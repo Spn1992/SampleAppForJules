@@ -20,7 +20,8 @@ public class CalculatorTests : IClassFixture<WebApplicationFactory<Program>>
     [InlineData(10, 5, "multiply", 50)]
     [InlineData(10, 5, "divide", 2)]
     [InlineData(5.5, 2.2, "add", 7.7)]
-    public async Task Calculate_ReturnsCorrectResult(double operand1, double operand2, string op, double expectedResult)
+    [InlineData(85, null, "percentage", 0.85)]
+    public async Task Calculate_ReturnsCorrectResult(double operand1, double? operand2, string op, double expectedResult)
     {
         // Arrange
         var request = new { Operand1 = operand1, Operand2 = operand2, Operator = op };

@@ -33,6 +33,22 @@ function appendNumber(number) {
 
 function appendOperator(operator) {
     errorMessage.textContent = '';
+    
+    if (operator === 'percentage') {
+        let operandStr = currentInput || previousInput;
+        if (!operandStr) {
+            errorMessage.textContent = 'Invalid input';
+            return;
+        }
+        let operand = parseFloat(operandStr);
+        if (isNaN(operand)) {
+            errorMessage.textContent = 'Invalid input';
+            return;
+        }
+        executeUnary(operator, operand);
+        return;
+    }
+
     if (currentOperator && !awaitingNextOperand) {
         calculate().then(() => {
             currentOperator = operator;
@@ -44,6 +60,36 @@ function appendOperator(operator) {
         awaitingNextOperand = true;
         currentInput = '';
     }
+}
+
+async function executeUnary(operator, operand) {
+    try {
+        const response = await fetch('/api/calculator/calculate', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                Operand1: operand,
+                Operator: operator
+            })
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+            errorMessage.textContent = data.error || 'An error occurred';
+            currentInput = '';
+        } else {
+            currentInput = data.result.toString();
+            awaitingNextOperand = false;
+        }
+    } catch (error) {
+        console.error('Calculation failed:', error);
+        errorMessage.textContent = 'Network error';
+    }
+
+    updateDisplay();
 }
 
 async function calculate() {

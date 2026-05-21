@@ -13,10 +13,11 @@ app.MapPost("/api/calculator/calculate", (CalculationRequest req) =>
 
     double result = req.Operator switch
     {
-        "add" => req.Operand1 + req.Operand2,
-        "subtract" => req.Operand1 - req.Operand2,
-        "multiply" => req.Operand1 * req.Operand2,
-        "divide" => req.Operand1 / req.Operand2,
+        "add" => req.Operand1 + (req.Operand2 ?? 0.0),
+        "subtract" => req.Operand1 - (req.Operand2 ?? 0.0),
+        "multiply" => req.Operand1 * (req.Operand2 ?? 1.0),
+        "divide" => req.Operand1 / (req.Operand2 ?? 1.0),
+        "percentage" => req.Operand1 / 100.0,
         _ => double.NaN
     };
 
@@ -33,7 +34,7 @@ app.Run();
 public class CalculationRequest
 {
     public double Operand1 { get; set; }
-    public double Operand2 { get; set; }
+    public double? Operand2 { get; set; }
     public string Operator { get; set; } = string.Empty;
 }
 
