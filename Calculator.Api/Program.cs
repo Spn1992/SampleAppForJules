@@ -17,6 +17,7 @@ app.MapPost("/api/calculator/calculate", (CalculationRequest req) =>
         "subtract" => req.Operand1 - req.Operand2,
         "multiply" => req.Operand1 * req.Operand2,
         "divide" => req.Operand1 / req.Operand2,
+        "modulus" => req.Operand1 % req.Operand2,
         _ => double.NaN
     };
 
