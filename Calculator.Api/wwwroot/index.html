@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Calculator</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-100 flex items-center justify-center h-screen">
+
+    <div class="bg-white p-6 rounded-lg shadow-lg w-80">
+        <h1 class="text-2xl font-bold mb-4 text-center">Calculator</h1>
+
+        <div class="mb-4">
+            <input type="text" id="display" class="w-full text-right p-3 text-2xl border rounded bg-gray-50 focus:outline-none" readonly value="0">
+            <div id="error-message" class="text-red-500 text-sm mt-1 text-center h-5"></div>
+        </div>
+
+        <div class="grid grid-cols-4 gap-2">
+            <!-- First row -->
+            <button class="col-span-2 bg-red-500 text-white p-3 rounded hover:bg-red-600 transition" onclick="clearDisplay()">C</button>
+            <button class="bg-gray-200 p-3 rounded hover:bg-gray-300 transition" onclick="appendOperator('divide')">/</button>
+            <button class="bg-gray-200 p-3 rounded hover:bg-gray-300 transition" onclick="appendOperator('multiply')">*</button>
+
+            <!-- Second row -->
+            <button class="bg-gray-100 p-3 rounded hover:bg-gray-200 transition font-bold" onclick="appendNumber('7')">7</button>
+            <button class="bg-gray-100 p-3 rounded hover:bg-gray-200 transition font-bold" onclick="appendNumber('8')">8</button>
+            <button class="bg-gray-100 p-3 rounded hover:bg-gray-200 transition font-bold" onclick="appendNumber('9')">9</button>
+            <button class="bg-gray-200 p-3 rounded hover:bg-gray-300 transition" onclick="appendOperator('subtract')">-</button>
+
+            <!-- Third row -->
+            <button class="bg-gray-100 p-3 rounded hover:bg-gray-200 transition font-bold" onclick="appendNumber('4')">4</button>
+            <button class="bg-gray-100 p-3 rounded hover:bg-gray-200 transition font-bold" onclick="appendNumber('5')">5</button>
+            <button class="bg-gray-100 p-3 rounded hover:bg-gray-200 transition font-bold" onclick="appendNumber('6')">6</button>
+            <button class="bg-gray-200 p-3 rounded hover:bg-gray-300 transition" onclick="appendOperator('add')">+</button>
+
+            <!-- Fourth row -->
+            <button class="bg-gray-100 p-3 rounded hover:bg-gray-200 transition font-bold" onclick="appendNumber('1')">1</button>
+            <button class="bg-gray-100 p-3 rounded hover:bg-gray-200 transition font-bold" onclick="appendNumber('2')">2</button>
+            <button class="bg-gray-100 p-3 rounded hover:bg-gray-200 transition font-bold" onclick="appendNumber('3')">3</button>
+            <button class="row-span-2 bg-blue-500 text-white p-3 rounded hover:bg-blue-600 transition font-bold" onclick="calculate()">=</button>
+
+            <!-- Fifth row -->
+            <button class="col-span-2 bg-gray-100 p-3 rounded hover:bg-gray-200 transition font-bold" onclick="appendNumber('0')">0</button>
+            <button class="bg-gray-100 p-3 rounded hover:bg-gray-200 transition font-bold" onclick="appendNumber('.')">.</button>
+        </div>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>
