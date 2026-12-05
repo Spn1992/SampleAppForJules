@@ -1,6 +1,6 @@
 # Dependencies & License Inventory
 
-All external libraries and adapted open-source packages are verified for active maintenance, Android minSdk 26–35 compatibility, absence of known critical vulnerabilities, and permissive licensing (**Apache-2.0**, **BSD-3-Clause**, **MIT**). The automated `./gradlew verifyLicenseCompliance` task fails the build on any **GPL-3.0**, **AGPL-3.0**, **LGPL**, or unverified dependency.
+All external libraries and adapted open-source packages are verified per `SPEC.md` Section 3 for active maintenance, Android `minSdk 26` / `compileSdk 35` compatibility, absence of network/telemetry side effects or known critical vulnerabilities, and permissive licensing (**Apache-2.0**, **BSD-3-Clause**, **MIT**; **EPL-1.0 / EPL-2.0** strictly in non-packaged test scopes). The automated `./gradlew verifyLicenseCompliance` task fails the build on any **GPL-3.0**, **AGPL-3.0**, **LGPL**, or unverified dependency.
 
 ## 1. Adapted Open-Source Source Code
 
@@ -12,7 +12,7 @@ All external libraries and adapted open-source packages are verified for active 
 
 | Coordinate | Version | License | Modules | Purpose |
 |---|---|---|---|---|
-| `org.jetbrains.kotlin:kotlin-stdlib` | `2.0.21` | Apache-2.0 | All | Kotlin language runtime |
+| `org.jetbrains.kotlin:kotlin-stdlib` | `2.0.21` | Apache-2.0 | All | Kotlin 2.0 language runtime including `@JvmInline value class` (`EpochMillis`, `RestoreFingerprint`) |
 | `org.jetbrains.kotlinx:kotlinx-coroutines-core` / `-android` | `1.9.0` | Apache-2.0 | `:core:common`, `:core:database`, `:core:telephony`, `:feature:backup` | Structured concurrency & Flow |
 | `androidx.core:core-ktx` | `1.13.1` | Apache-2.0 | `:app`, `:core:security`, `:core:telephony` | Scoped `FileProvider` (`androidx.core.content.FileProvider`) & AndroidX compat |
 | `androidx.collection:collection` | `1.4.4` | Apache-2.0 | `:core:telephony` | `ArrayMap` / `SimpleArrayMap` for PDU header & part maps |
@@ -29,12 +29,13 @@ All external libraries and adapted open-source packages are verified for active 
 
 | Coordinate | Version | License | Scope | Purpose |
 |---|---|---|---|---|
-| `com.android.tools.build:gradle` | `8.5.2` | Apache-2.0 | Build plugin | Android Gradle Plugin (`standard` & `offline` flavors) |
+| `com.android.tools.build:gradle` | `8.5.2` | Apache-2.0 | Build plugin | Android Gradle Plugin (`standard` & `offline` flavors, `minSdk 26`, `compileSdk 35`) |
 | `com.google.devtools.ksp` | `2.0.21-1.0.28` | Apache-2.0 | Build plugin | Room annotation processing |
 | `com.android.tools.lint:lint-api` / `lint-checks` / `lint-tests` | `31.5.2` | Apache-2.0 | `:lint-checks` | Custom `ForbiddenHttpClientDetector` lint gate |
-| `junit:junit` | `4.13.2` | EPL-1.0 | Test only | Unit & Robolectric test runner (not packaged in APKs) |
-| `org.robolectric:robolectric` | `4.14.1` | MIT | Test only | Android SDK 26–34 simulation for telephony, `FileProvider`, and `ContentProvider` tests |
-| `androidx.test:core-ktx` / `junit-ktx` | `1.6.1` / `1.2.1` | Apache-2.0 | Test only | Application context & test instrumentation helpers |
+| `org.junit.jupiter:junit-jupiter-*` | `5.11.3` | EPL-2.0 | Test only | JUnit 5 JVM unit tests for timestamp normalization, retention cutoffs, address canonicalization, and restore fingerprints |
+| `junit:junit` / `org.junit.vintage:junit-vintage-engine` | `4.13.2` / `5.11.3` | EPL-1.0 / EPL-2.0 | Test only | Executes `@RunWith(RobolectricTestRunner::class)` and JUnit 4 tests alongside JUnit 5 on JUnit Platform |
+| `org.robolectric:robolectric` | `4.14.1` | MIT / Apache-2.0 | Test only | Android SDK 26–34 simulation for telephony, `FileProvider`, `ContentProvider`, and streaming `Part` file descriptors |
+| `androidx.test:core-ktx` / `junit-ktx` | `1.6.1` / `1.2.1` | Apache-2.0 | Test only | `ApplicationProvider.getApplicationContext()` & test instrumentation helpers |
 | `androidx.work:work-testing` | `2.9.1` | Apache-2.0 | Test only | Deterministic `StalePduCleanupWorker` verification |
 | `org.jetbrains.kotlinx:kotlinx-coroutines-test` | `1.9.0` | Apache-2.0 | Test only | Coroutine test dispatchers |
 | `io.mockk:mockk` | `1.13.13` | Apache-2.0 | Test only | Kotlin mocking in unit tests |

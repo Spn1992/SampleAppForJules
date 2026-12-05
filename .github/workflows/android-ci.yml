@@ -23,7 +23,7 @@ jobs:
         run: ./gradlew checkArchitectureGates
 
       - name: Run Custom Lint Detector Tests & Module Unit/Robolectric Tests
-        run: ./gradlew :lint-checks:test :core:logging:testDebugUnitTest :core:security:testDebugUnitTest :core:database:testDebugUnitTest :core:telephony:testDebugUnitTest :app:testOfflineDebugUnitTest :app:testStandardDebugUnitTest
+        run: ./gradlew :lint-checks:test :core:logging:testDebugUnitTest :core:security:testDebugUnitTest :core:database:testDebugUnitTest :core:telephony:testDebugUnitTest :feature:backup:testOfflineDebugUnitTest :feature:backup:testStandardDebugUnitTest :app:testOfflineDebugUnitTest :app:testStandardDebugUnitTest
 
       - name: Run Android Lint (offline & standard flavors)
         run: ./gradlew :core:telephony:lintDebug :app:lintOfflineDebug :app:lintStandardDebug

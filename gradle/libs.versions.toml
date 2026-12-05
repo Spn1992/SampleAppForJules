@@ -14,6 +14,7 @@ composeBom = "2024.10.01"
 room = "2.6.1"
 sqlite = "2.4.0"
 sqlcipher = "4.6.1"
+junitJupiter = "5.11.3"
 junit4 = "4.13.2"
 androidxTestCore = "1.6.1"
 androidxTestExtJunit = "1.2.1"
@@ -51,7 +52,12 @@ android-lint-checks = { group = "com.android.tools.lint", name = "lint-checks", 
 android-lint-tests = { group = "com.android.tools.lint", name = "lint-tests", version.ref = "lint" }
 android-lint-cli = { group = "com.android.tools.lint", name = "lint", version.ref = "lint" }
 
+junit-jupiter-api = { group = "org.junit.jupiter", name = "junit-jupiter-api", version.ref = "junitJupiter" }
+junit-jupiter-params = { group = "org.junit.jupiter", name = "junit-jupiter-params", version.ref = "junitJupiter" }
+junit-jupiter-engine = { group = "org.junit.jupiter", name = "junit-jupiter-engine", version.ref = "junitJupiter" }
+junit-vintage-engine = { group = "org.junit.vintage", name = "junit-vintage-engine", version.ref = "junitJupiter" }
 junit4 = { group = "junit", name = "junit", version.ref = "junit4" }
+androidx-test-core = { group = "androidx.test", name = "core-ktx", version.ref = "androidxTestCore" }
 androidx-test-core-ktx = { group = "androidx.test", name = "core-ktx", version.ref = "androidxTestCore" }
 androidx-test-ext-junit = { group = "androidx.test.ext", name = "junit-ktx", version.ref = "androidxTestExtJunit" }
 robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }

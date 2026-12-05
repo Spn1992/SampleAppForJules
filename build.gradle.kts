@@ -150,6 +150,8 @@ val approvedDependencyGroups = mapOf(
     "org.jetbrains.kotlin" to "Apache-2.0",
     "org.jetbrains.kotlinx" to "Apache-2.0",
     "net.zetetic:sqlcipher-android" to "BSD-3-Clause",
+    "org.junit.jupiter" to "EPL-2.0",
+    "org.junit.vintage" to "EPL-2.0",
     "junit:junit" to "EPL-1.0",
     "org.robolectric" to "MIT",
     "io.mockk" to "Apache-2.0"
