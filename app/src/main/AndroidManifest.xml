@@ -1,7 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Allowed permission set strictly per SPEC.md Section 7 (no location, camera, mic, call log, or broad storage) -->
+    <!-- Allowed permission set strictly per SPEC.md Section 7 (no location, camera, mic, call log, or broad storage).
+         INTERNET and ACCESS_NETWORK_STATE are absent here so the `offline` flavor has zero network permissions;
+         they are added strictly in `src/standard/AndroidManifest.xml` for E2EE Drive backup. -->
+    <uses-feature
+        android:name="android.hardware.telephony"
+        android:required="false" />
+
     <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.SEND_SMS" />
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
@@ -15,18 +21,15 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
-    <uses-feature
-        android:name="android.hardware.telephony"
-        android:required="false" />
-
     <!-- Hardening per SPEC.md Section 5.3: allowBackup=false + dataExtractionRules excluding DB and keys -->
     <application
-        android:name=".PrivateSmsApplication"
+        android:name=".MySmsApplication"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="false"
         android:label="@string/app_name"
         android:supportsRtl="true"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:usesCleartextTraffic="false">
 
         <activity
@@ -36,7 +39,12 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Required Default SMS Compose/SendTo intents (SPEC.md Section 4.1) -->
+        </activity>
+
+        <!-- Required Default SMS Handler Activity (SPEC.md Section 4.1) -->
+        <activity
+            android:name=".ComposeSmsEntryActivity"
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <action android:name="android.intent.action.SENDTO" />
@@ -49,9 +57,9 @@
             </intent-filter>
         </activity>
 
-        <!-- Required Default SMS Receiver for SMS_DELIVER guarded by BROADCAST_SMS -->
+        <!-- Required Default SMS Handler SMS_DELIVER Receiver -->
         <receiver
-            android:name=".telephony.SmsDeliverReceiver"
+            android:name="com.mysmsapp.privatesms.core.telephony.manifest.SmsDeliverReceiver"
             android:exported="true"
             android:permission="android.permission.BROADCAST_SMS">
             <intent-filter>
@@ -59,9 +67,9 @@
             </intent-filter>
         </receiver>
 
-        <!-- Required Default SMS Receiver for WAP_PUSH_DELIVER (MMS) guarded by BROADCAST_WAP_PUSH -->
+        <!-- Required Default SMS Handler WAP_PUSH_DELIVER Receiver -->
         <receiver
-            android:name=".telephony.MmsWapPushDeliverReceiver"
+            android:name="com.mysmsapp.privatesms.core.telephony.manifest.WapPushDeliverReceiver"
             android:exported="true"
             android:permission="android.permission.BROADCAST_WAP_PUSH">
             <intent-filter>
@@ -70,9 +78,9 @@
             </intent-filter>
         </receiver>
 
-        <!-- Required Default SMS Headless Service guarded by SEND_RESPOND_VIA_MESSAGE -->
+        <!-- Required Default SMS Handler RESPOND_VIA_MESSAGE Service -->
         <service
-            android:name=".telephony.HeadlessSmsSendService"
+            android:name="com.mysmsapp.privatesms.core.telephony.manifest.HeadlessSmsSendService"
             android:exported="true"
             android:permission="android.permission.SEND_RESPOND_VIA_MESSAGE">
             <intent-filter>
@@ -85,5 +93,4 @@
             </intent-filter>
         </service>
     </application>
-
 </manifest>

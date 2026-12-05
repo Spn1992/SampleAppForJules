@@ -4,12 +4,15 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val compileSdkVal = providers.gradleProperty("mysms.compileSdk").get().toInt()
+val minSdkVal = providers.gradleProperty("mysms.minSdk").get().toInt()
+
 android {
     namespace = "com.mysmsapp.privatesms.core.designsystem"
-    compileSdk = providers.gradleProperty("privatesms.compileSdk").get().toInt()
+    compileSdk = compileSdkVal
 
     defaultConfig {
-        minSdk = providers.gradleProperty("privatesms.minSdk").get().toInt()
+        minSdk = minSdkVal
     }
 
     compileOptions {
@@ -24,14 +27,19 @@ android {
     buildFeatures {
         compose = true
     }
+
+    lint {
+        abortOnError = true
+    }
 }
 
 dependencies {
+    api(project(":core:model"))
     api(platform(libs.androidx.compose.bom))
     api(libs.androidx.compose.ui)
     api(libs.androidx.compose.ui.graphics)
     api(libs.androidx.compose.ui.tooling.preview)
     api(libs.androidx.compose.material3)
     api(libs.androidx.compose.material.icons.extended)
-    debugImplementation(libs.androidx.compose.ui.tooling)
+    debugApi(libs.androidx.compose.ui.tooling)
 }

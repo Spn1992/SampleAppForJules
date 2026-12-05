@@ -136,6 +136,7 @@ class PrivacySearchNotificationAndArchitectureTest {
         val moduleRootsToScan = listOf(
             File(repoRoot, "app/src/main"),
             File(repoRoot, "core"),
+            File(repoRoot, "feature/onboarding/src/main"),
             File(repoRoot, "feature/inbox/src/main"),
             File(repoRoot, "feature/search/src/main"),
             File(repoRoot, "feature/settings/src/main"),
