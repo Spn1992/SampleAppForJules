@@ -1,26 +1,29 @@
-import org.jetbrains.kotlin.gradle.dsl.JvmTarget
-
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.hilt)
+    alias(libs.plugins.ksp)
 }
 
-val appPackageId = providers.gradleProperty("app.packageId").get()
-val appCompileSdk = providers.gradleProperty("app.compileSdk").get().toInt()
-val appMinSdk = providers.gradleProperty("app.minSdk").get().toInt()
+val compileSdkVal = providers.gradleProperty("mysms.compileSdk").get().toInt()
+val minSdkVal = providers.gradleProperty("mysms.minSdk").get().toInt()
 
 android {
-    namespace = "$appPackageId.core.telephony"
-    compileSdk = appCompileSdk
+    namespace = "com.mysmsapp.privatesms.core.telephony"
+    compileSdk = compileSdkVal
 
     defaultConfig {
-        minSdk = appMinSdk
+        minSdk = minSdkVal
         consumerProguardFiles("consumer-rules.pro")
     }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
     }
 
     testOptions {
@@ -43,18 +46,22 @@ android {
     }
 }
 
-kotlin {
-    compilerOptions {
-        jvmTarget.set(JvmTarget.JVM_17)
-    }
-}
-
 dependencies {
-    testImplementation(libs.junit.jupiter.api)
-    testImplementation(libs.junit.jupiter.params)
-    testRuntimeOnly(libs.junit.jupiter.engine)
+    api(project(":core:model"))
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.datastore.preferences)
+    implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.hilt.android)
+    ksp(libs.hilt.compiler)
+
+    testImplementation(platform(libs.junit.bom))
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.platform.launcher)
     testImplementation(libs.junit4)
     testRuntimeOnly(libs.junit.vintage.engine)
-    testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.turbine)
 }

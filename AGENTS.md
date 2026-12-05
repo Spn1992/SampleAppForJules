@@ -1,0 +1,7 @@
+# Agent Conventions (`AGENTS.md`)
+
+1. **Single-Source Branding:** App name (`MySMSApp`) and application ID (`com.MySMSApp.privatesms`) are defined in `gradle.properties` and exposed via Gradle `resValue`/`BuildConfig`. Never hardcode divergent package IDs across modules.
+2. **Restricted Settings Guardrail:** Never call `@SystemApi` `EnhancedConfirmationManager`, `MANAGE_ENHANCED_CONFIRMATION_STATES`, or reflection. Always detect sideloaded installs on API 33+ via `PackageManager.getInstallSourceInfo().packageSource` (`PACKAGE_SOURCE_LOCAL_FILE = 3` or `PACKAGE_SOURCE_DOWNLOADED_FILE = 4`) and trigger `RoleManager.createRequestRoleIntent(RoleManager.ROLE_SMS)` **before** opening `Settings.ACTION_APPLICATION_DETAILS_SETTINGS`.
+3. **Offline & Data Safety:** Keep zero network permissions (`INTERNET`, `ACCESS_NETWORK_STATE`) in onboarding, telephony, settings, and app manifests. Never read, modify, or delete Telephony provider rows while onboarding is incomplete or when `RoleManager.ROLE_SMS` is not held (`TelephonyAccessGuard`).
+4. **Accessibility:** All interactive Compose elements must maintain at least `48.dp` touch target height/size, heading semantics, and polite live-region announcements for state transitions.
+5. **Testing:** Run `./gradlew lintDebug testDebugUnitTest assembleDebug assembleDebugAndroidTest` and `./scripts/ci/verify_restricted_onboarding.sh --self-test` before committing.
