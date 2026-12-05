@@ -18,14 +18,14 @@ android {
         resValue("string", "app_name", providers.gradleProperty("privatesms.appName").get())
     }
 
-    flavorDimensions += "connectivity"
+    flavorDimensions += "distribution"
     productFlavors {
         create("standard") {
-            dimension = "connectivity"
+            dimension = "distribution"
             isDefault = true
         }
         create("offline") {
-            dimension = "connectivity"
+            dimension = "distribution"
             applicationIdSuffix = ".offline"
             versionNameSuffix = "-offline"
         }

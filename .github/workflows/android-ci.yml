@@ -79,5 +79,5 @@ jobs:
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
           echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
 
-      - name: Run unit, Robolectric & Compose UI tests + Lint + Flavor builds
-        run: ./gradlew test lintDebug :app:lintStandardDebug :app:lintOfflineDebug assembleStandardDebug assembleOfflineDebug --no-daemon
+      - name: Run unit, Robolectric & Compose UI tests + 16 KB native alignment + Lint + Flavor builds
+        run: ./gradlew verifyNative16KbAlignment test lintDebug :app:lintStandardDebug :app:lintOfflineDebug assembleStandardDebug assembleOfflineDebug --no-daemon

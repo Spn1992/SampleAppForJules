@@ -5,17 +5,30 @@ plugins {
     alias(libs.plugins.kotlin.android)
 }
 
-val appPackageId = providers.gradleProperty("app.packageId").get()
-val appCompileSdk = providers.gradleProperty("app.compileSdk").get().toInt()
-val appMinSdk = providers.gradleProperty("app.minSdk").get().toInt()
-
 android {
-    namespace = "$appPackageId.feature.backup"
-    compileSdk = appCompileSdk
+    namespace = "com.mysmsapp.privatesms.feature.backup"
+    compileSdk = libs.versions.compileSdk.get().toInt()
 
     defaultConfig {
-        minSdk = appMinSdk
+        minSdk = libs.versions.minSdk.get().toInt()
         consumerProguardFiles("consumer-rules.pro")
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("standard") {
+            dimension = "distribution"
+            isDefault = true
+            buildConfigField("boolean", "ALLOW_CLOUD_BACKUP", "true")
+        }
+        create("offline") {
+            dimension = "distribution"
+            buildConfigField("boolean", "ALLOW_CLOUD_BACKUP", "false")
+        }
     }
 
     compileOptions {
@@ -26,9 +39,10 @@ android {
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
-            all {
-                it.useJUnitPlatform()
-                it.jvmArgs(
+            all { test ->
+                test.useJUnitPlatform()
+                test.maxHeapSize = "256m"
+                test.jvmArgs(
                     "--add-opens=java.base/java.io=ALL-UNNAMED",
                     "--add-opens=java.base/java.lang=ALL-UNNAMED",
                     "--add-opens=java.base/java.util=ALL-UNNAMED",
@@ -51,16 +65,17 @@ kotlin {
 
 dependencies {
     api(project(":core:model"))
+    api(project(":core:security"))
     api(project(":core:telephony"))
-    implementation(project(":core:security"))
     implementation(project(":core:database"))
     implementation(libs.androidx.core.ktx)
+    implementation(libs.kotlinx.coroutines.core)
 
-    testImplementation(libs.junit.jupiter.api)
-    testImplementation(libs.junit.jupiter.params)
-    testRuntimeOnly(libs.junit.jupiter.engine)
+    testImplementation(platform(libs.junit.bom))
+    testImplementation(libs.junit.jupiter)
     testImplementation(libs.junit4)
     testRuntimeOnly(libs.junit.vintage.engine)
+    testRuntimeOnly(libs.junit.platform.launcher)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
