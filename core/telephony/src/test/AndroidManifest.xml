@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <provider
+            android:name="com.mysmsapp.privatesms.core.telephony.MmsFileProvider"
+            android:authorities="${applicationId}.mmsprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/mms_file_provider_paths" />
+        </provider>
+
+        <receiver
+            android:name="com.mysmsapp.privatesms.core.telephony.MmsTransferResultReceiver"
+            android:exported="false" />
+    </application>
+
+</manifest>

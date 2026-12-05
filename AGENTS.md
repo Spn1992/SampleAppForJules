@@ -1,0 +1,8 @@
+# AGENTS.md — Engineering Rules & Architectural Guardrails
+
+1. **Zero Network Outside `:feature:backup`:** Never add OkHttp, Retrofit, Ktor client, `HttpURLConnection`, or `org.apache.http.legacy` to `:core:telephony` or any module other than `:feature:backup`. Both `:lint-checks` (`ForbiddenHttpClientDetector`) and `./gradlew verifyHttpClientIsolation` enforce this at build time.
+2. **MMS Architecture:** All outbound MMSC uploads and inbound downloads MUST go through `android.telephony.SmsManager` (`sendMultimediaMessage` / `downloadMultimediaMessage`) paired with the adapted Apache-2.0 AOSP binary PDU codec (`com.android.messaging.mmslib.pdu`). Never introduce `MmsHttpClient`, `MmsNetworkManager`, `HttpUtils`, or `TransactionService`.
+3. **Legal & License Compliance:** Never copy GPL-3.0 code (e.g., QKSMS, Fossify Messages) or unlicensed `FossifyOrg/mmslib` packages. Record every dependency in `docs/DEPENDENCIES.md` and keep `NOTICE` accurate. Run `./gradlew verifyLicenseCompliance`.
+4. **Offline Flavor Integrity:** `offline` flavor APKs must never declare `INTERNET` or `ACCESS_NETWORK_STATE`. Never add `CHANGE_NETWORK_STATE` or `FOREGROUND_SERVICE` to any manifest or `docs/PERMISSIONS.md`. Verify via `./gradlew verifyMergedManifestPermissions`.
+5. **Privacy-Safe Logging & Hostile Intents:** Validate all `WAP_PUSH_DELIVER` and `SMS_DELIVER` extras defensively without crashing. Never log phone numbers, OTPs, attachment names, content URIs, or message bodies; use `PrivacySafeLogger`.
+6. **Database Key Safety:** Never bind the SQLCipher master wrapping key to biometric enrollment (`setUserAuthenticationRequired(false)`), and never enable `fallbackToDestructiveMigration` in release builds.

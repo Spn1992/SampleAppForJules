@@ -19,10 +19,10 @@
 # Mono auto generated files
 mono_crash.*
 
-# Build results
-[Dd]ebug/
+# Build results (.NET)
+Calculator.*/[Dd]ebug/
+Calculator.*/[Rr]elease/
 [Dd]ebugPublic/
-[Rr]elease/
 [Rr]eleases/
 x64/
 x86/
@@ -30,10 +30,10 @@ x86/
 [Aa][Rr][Mm]/
 [Aa][Rr][Mm]64/
 bld/
-[Bb]in/
-[Oo]bj/
-[Ll]og/
-[Ll]ogs/
+Calculator.*/[Bb]in/
+Calculator.*/[Oo]bj/
+Calculator.*/[Ll]og/
+Calculator.*/[Ll]ogs/
 
 # Visual Studio 2015/2017 cache/options directory
 .vs/
@@ -480,3 +480,19 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+# Android & Gradle
+.gradle/
+**/build/
+local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+*.keystore
+*.jks
+captures/
+.externalNativeBuild/
+.cxx/
+sms_samples/private/
+

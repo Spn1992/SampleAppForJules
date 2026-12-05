@@ -1,0 +1,32 @@
+name: Android CI
+
+on:
+  push:
+    branches: [ main, master, "feat/**", "stitch/**" ]
+  pull_request:
+
+jobs:
+  verify-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Run Architecture, HTTP Isolation & License Gates
+        run: ./gradlew checkArchitectureGates
+
+      - name: Run Custom Lint Detector Tests & Module Unit/Robolectric Tests
+        run: ./gradlew :lint-checks:test :core:logging:testDebugUnitTest :core:security:testDebugUnitTest :core:database:testDebugUnitTest :core:telephony:testDebugUnitTest :app:testOfflineDebugUnitTest :app:testStandardDebugUnitTest
+
+      - name: Run Android Lint (offline & standard flavors)
+        run: ./gradlew :core:telephony:lintDebug :app:lintOfflineDebug :app:lintStandardDebug
+
+      - name: Assemble Offline & Standard APKs and Verify Merged Manifests
+        run: ./gradlew assembleOfflineDebug assembleStandardDebug verifyMergedManifestPermissions
