@@ -1,0 +1,3 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Primary SAF backup requires zero storage or network permissions. -->
+</manifest>

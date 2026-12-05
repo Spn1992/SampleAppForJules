@@ -480,3 +480,12 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+# Android & Gradle
+.gradle/
+**/build/
+local.properties
+*.jks
+*.keystore
+sms_samples/private/
+

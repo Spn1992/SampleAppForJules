@@ -1,0 +1,32 @@
+name: Android Backup & Baseline CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - "stitch/**"
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Run baseline .NET tests
+        run: dotnet test CalculatorApp.slnx
+
+      - name: Build standard and offline APKs and run Android backup tests
+        run: ./gradlew assembleStandardDebug assembleOfflineDebug test
