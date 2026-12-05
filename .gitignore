@@ -483,6 +483,7 @@ $RECYCLE.BIN/
 
 # Android & Gradle build artifacts
 .gradle/
+.kotlin/
 build/
 **/build/
 local.properties
@@ -495,5 +496,21 @@ local.properties
 captures/
 .externalNativeBuild/
 .cxx/
-sms_samples/private/
 
+# IDE & OS
+.idea/
+*.iml
+.vscode/
+.vs/
+.DS_Store
+Thumbs.db
+
+# .NET
+**/bin/
+**/obj/
+TestResults/
+*.nupkg
+*.snupkg
+
+# Private SMS samples (never commit real SMS)
+sms_samples/private/

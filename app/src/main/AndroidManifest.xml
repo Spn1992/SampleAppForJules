@@ -2,7 +2,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Default SMS & MMS handler permissions (Spec Section 7) -->
+    <!-- Default SMS & MMS handler permissions (SPEC.md Section 4.1 & Section 7) -->
+    <uses-feature
+        android:name="android.hardware.telephony"
+        android:required="false" />
+
     <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.SEND_SMS" />
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
@@ -22,17 +26,14 @@
         android:name="android.permission.CHANGE_NETWORK_STATE"
         tools:node="remove" />
 
-    <uses-feature
-        android:name="android.hardware.telephony"
-        android:required="false" />
-
     <application
         android:name=".MySmsApplication"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="false"
         android:label="@string/app_name"
-        android:supportsRtl="true">
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
         <!-- Remove WorkManager foreground service since MySMSApp uses no persistent foreground service -->
         <service
@@ -64,9 +65,13 @@
             </intent-filter>
         </activity>
 
-        <!-- Default SMS receiver guarded by BROADCAST_SMS -->
+        <activity
+            android:name=".ComposeSmsEntryActivity"
+            android:exported="false" />
+
+        <!-- Required Default SMS Handler SMS_DELIVER Receiver -->
         <receiver
-            android:name="com.mysmsapp.privatesms.core.telephony.SmsDeliverReceiver"
+            android:name="com.mysmsapp.privatesms.core.telephony.manifest.SmsDeliverReceiver"
             android:exported="true"
             android:permission="android.permission.BROADCAST_SMS">
             <intent-filter>
@@ -74,9 +79,9 @@
             </intent-filter>
         </receiver>
 
-        <!-- Default MMS WAP Push receiver guarded by BROADCAST_WAP_PUSH -->
+        <!-- Required Default SMS Handler WAP_PUSH_DELIVER Receiver -->
         <receiver
-            android:name="com.mysmsapp.privatesms.core.telephony.WapPushDeliverReceiver"
+            android:name="com.mysmsapp.privatesms.core.telephony.manifest.WapPushDeliverReceiver"
             android:exported="true"
             android:permission="android.permission.BROADCAST_WAP_PUSH">
             <intent-filter>
@@ -90,9 +95,9 @@
             android:name="com.mysmsapp.privatesms.core.telephony.MmsTransferResultReceiver"
             android:exported="false" />
 
-        <!-- Default SMS quick-reply service guarded by SEND_RESPOND_VIA_MESSAGE -->
+        <!-- Required Default SMS Handler RESPOND_VIA_MESSAGE Service -->
         <service
-            android:name="com.mysmsapp.privatesms.core.telephony.RespondViaMessageService"
+            android:name="com.mysmsapp.privatesms.core.telephony.manifest.HeadlessSmsSendService"
             android:exported="true"
             android:permission="android.permission.SEND_RESPOND_VIA_MESSAGE">
             <intent-filter>
@@ -105,7 +110,7 @@
             </intent-filter>
         </service>
 
-        <!-- Scoped single-file FileProvider for private cache MMS PDU staging (Spec 5.3) -->
+        <!-- Scoped single-file FileProvider for private cache MMS PDU staging (SPEC.md Section 5.3) -->
         <provider
             android:name="com.mysmsapp.privatesms.core.telephony.MmsFileProvider"
             android:authorities="${applicationId}.mmsprovider"

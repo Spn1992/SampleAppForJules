@@ -4,24 +4,33 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.hilt)
+    alias(libs.plugins.ksp)
 }
 
-val appPackageId = property("app.packageId").toString()
-val appDisplayName = property("app.name").toString()
+val appNameVal = providers.gradleProperty("mysms.appName").get()
+val appIdVal = providers.gradleProperty("mysms.applicationId").get()
+val compileSdkVal = providers.gradleProperty("mysms.compileSdk").get().toInt()
+val minSdkVal = providers.gradleProperty("mysms.minSdk").get().toInt()
+val targetSdkVal = providers.gradleProperty("mysms.targetSdk").get().toInt()
 
 android {
-    namespace = appPackageId
-    compileSdk = property("app.compileSdk").toString().toInt()
+    namespace = "com.mysmsapp.privatesms"
+    compileSdk = compileSdkVal
 
     defaultConfig {
-        applicationId = appPackageId
-        minSdk = property("app.minSdk").toString().toInt()
-        targetSdk = property("app.targetSdk").toString().toInt()
-        versionCode = property("app.versionCode").toString().toInt()
-        versionName = property("app.versionName").toString()
+        applicationId = appIdVal
+        minSdk = minSdkVal
+        targetSdk = targetSdkVal
+        versionCode = providers.gradleProperty("app.versionCode").get().toInt()
+        versionName = providers.gradleProperty("app.versionName").get()
 
-        resValue("string", "app_name", appDisplayName)
+        resValue("string", "app_name", appNameVal)
         buildConfigField("String", "COMPANY_NAME", "\"${property("app.companyName")}\"")
+        buildConfigField("String", "BRAND_APP_NAME", "\"$appNameVal\"")
+        buildConfigField("String", "BRAND_PACKAGE_ID", "\"$appIdVal\"")
+
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     flavorDimensions += "connectivity"
@@ -34,7 +43,7 @@ android {
             dimension = "connectivity"
             applicationIdSuffix = ".offline"
             versionNameSuffix = "-offline"
-            resValue("string", "app_name", "$appDisplayName Offline")
+            resValue("string", "app_name", "$appNameVal Offline")
             buildConfigField("Boolean", "IS_OFFLINE_FLAVOR", "true")
         }
     }
@@ -48,14 +57,9 @@ android {
             isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
+                "proguard-rules.pro",
             )
         }
-    }
-
-    buildFeatures {
-        compose = true
-        buildConfig = true
     }
 
     compileOptions {
@@ -67,13 +71,30 @@ android {
         jvmTarget = "17"
     }
 
-    lint {
-        abortOnError = true
-        checkDependencies = true
+    buildFeatures {
+        compose = true
+        buildConfig = true
     }
 
     testOptions {
-        unitTests.isIncludeAndroidResources = true
+        unitTests {
+            isIncludeAndroidResources = true
+            all {
+                it.systemProperty("robolectric.graphicsMode", "NATIVE")
+            }
+        }
+    }
+
+    lint {
+        abortOnError = true
+        checkDependencies = true
+        checkReleaseBuilds = false
+    }
+
+    packaging {
+        resources {
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
     }
 }
 
@@ -83,14 +104,20 @@ dependencies {
     implementation(project(":core:model"))
     implementation(project(":core:common"))
     implementation(project(":core:logging"))
+    implementation(project(":core:designsystem"))
     implementation(project(":core:security"))
     implementation(project(":core:database"))
     implementation(project(":core:telephony"))
+    implementation(project(":feature:onboarding"))
+    implementation(project(":feature:settings"))
     implementation(project(":feature:backup"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.navigation.compose)
+    implementation(libs.androidx.hilt.navigation.compose)
     implementation(libs.androidx.work.runtime.ktx)
 
     implementation(platform(libs.androidx.compose.bom))
@@ -99,9 +126,25 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
 
+    implementation(libs.hilt.android)
+    ksp(libs.hilt.compiler)
+
     testImplementation(libs.junit4)
-    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.core.ktx)
+    testImplementation(libs.androidx.test.ext.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
+
+    androidTestImplementation(libs.junit4)
+    androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.uiautomator)
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
 }
 
 // ============================================================================
@@ -164,7 +207,7 @@ tasks.register("verifyMergedManifestPermissions") {
             "android.permission.INTERNET",
             "android.permission.ACCESS_NETWORK_STATE",
             "android.permission.CHANGE_NETWORK_STATE",
-            "android.permission.FOREGROUND_SERVICE"
+            "android.permission.FOREGROUND_SERVICE",
         )
         forbiddenInOffline.forEach { perm ->
             if (perm in offlinePerms) {
@@ -174,7 +217,7 @@ tasks.register("verifyMergedManifestPermissions") {
 
         val forbiddenEverywhere = listOf(
             "android.permission.CHANGE_NETWORK_STATE",
-            "android.permission.FOREGROUND_SERVICE"
+            "android.permission.FOREGROUND_SERVICE",
         )
         forbiddenEverywhere.forEach { perm ->
             if (perm in standardPerms) {
@@ -187,7 +230,7 @@ tasks.register("verifyMergedManifestPermissions") {
             "android.permission.SEND_SMS",
             "android.permission.RECEIVE_SMS",
             "android.permission.RECEIVE_MMS",
-            "android.permission.RECEIVE_WAP_PUSH"
+            "android.permission.RECEIVE_WAP_PUSH",
         )
         requiredSmsMmsPerms.forEach { perm ->
             if (perm !in offlinePerms || perm !in standardPerms) {

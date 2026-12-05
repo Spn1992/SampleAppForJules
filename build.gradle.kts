@@ -8,6 +8,7 @@ plugins {
     alias(libs.plugins.kotlin.android) apply false
     alias(libs.plugins.kotlin.jvm) apply false
     alias(libs.plugins.kotlin.compose) apply false
+    alias(libs.plugins.hilt) apply false
     alias(libs.plugins.ksp) apply false
     base
 }
@@ -162,6 +163,7 @@ tasks.register("verifyHttpClientIsolation") {
 val approvedDependencyGroups = mapOf(
     "androidx." to "Apache-2.0",
     "com.google.android." to "Apache-2.0",
+    "com.google.dagger" to "Apache-2.0",
     "com.google.testing.platform" to "Apache-2.0",
     "com.google.devtools.ksp" to "Apache-2.0",
     "com.android.tools." to "Apache-2.0",
@@ -175,7 +177,8 @@ val approvedDependencyGroups = mapOf(
     "org.junit" to "EPL-2.0",
     "junit:junit" to "EPL-1.0",
     "org.robolectric" to "MIT",
-    "io.mockk" to "Apache-2.0"
+    "io.mockk" to "Apache-2.0",
+    "app.cash.turbine" to "Apache-2.0"
 )
 
 val prohibitedPackagesAndLicenses = listOf(
