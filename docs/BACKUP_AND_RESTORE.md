@@ -1,12 +1,12 @@
 # Backup and Restore Guide & Specification (`.psmsbak`)
 
-This document specifies the encrypted `.psmsbak` archive format, primary Storage Access Framework (SAF) folder configuration, optional visible Google Drive (`drive.file`) mirroring, protocol-aware canonical restore fingerprints (`RestoreFingerprinter`), browser download steps, and independent restore steps on a second phone (even when rebuilding a sideloaded APK with a brand-new signing keystore).
+This document specifies the encrypted `.psmsbak` archive formats (`PSMSBAK1` and streaming `PSMSBK01`), primary Storage Access Framework (SAF) folder configuration, optional visible Google Drive (`drive.file`) mirroring, protocol-aware canonical restore fingerprints (`RestoreFingerprinter`), browser download steps, and independent restore steps on a second phone (even when rebuilding a sideloaded APK with a brand-new signing keystore).
 
 ---
 
 ## 1. Architecture Overview: Why SAF Primary + Visible `drive.file`
 
-Backups in **MySMSApp** are strictly opt-in and **end-to-end encrypted on-device** before leaving app memory (`SPEC.md` Section 4.11 & Section 5.1).
+Backups in **MySMSApp** are strictly opt-in and **end-to-end encrypted on-device** before leaving app memory (`SPEC.md` Section 4.11 & Section 5.1). Neither Google nor any storage provider ever receives plaintext messages, MMS attachments, categories, rules, reminders, financial records, or encryption keys.
 
 Sideloaded Android builds face two critical failure modes when relying solely on hidden Google Drive `appDataFolder` backups:
 
@@ -19,17 +19,17 @@ To guarantee uninterrupted backups and independent recovery:
   - **Syncthing** (`com.nutomic.syncthingandroid.documents` / Syncthing-Fork)
   - **Nextcloud** (`org.nextcloud.documents`)
   - **Google Drive `DocumentsProvider`** (`com.google.android.apps.docs.storage`)
-- **Optional Secondary Mirror — Visible Google Drive Folder (`drive.file`)**: Available in the `standard` build flavor (`INTERNET` is omitted from the `offline` flavor). Uses `https://www.googleapis.com/auth/drive.file` to mirror encrypted `.psmsbak` archives into a visible `PrivateSMS Backups` folder in Google Drive that can be downloaded in any web browser.
+- **Optional Secondary Mirror — Visible Google Drive Folder (`drive.file`)**: Available in the `standard` build flavor (`INTERNET` is omitted from the `offline` flavor; `BuildConfig.ALLOW_CLOUD_BACKUP == false` / `BuildConfig.ENABLE_DRIVE_SYNC == false`). Uses `https://www.googleapis.com/auth/drive.file` to mirror encrypted `.psmsbak` archives into a visible `PrivateSMS Backups` folder in Google Drive that can be downloaded in any web browser.
 - **Advanced Legacy Option — Hidden `appDataFolder` (`drive.appdata`)**: Available only after acknowledging an explicit signing-key lock-in warning dialog. Broad `drive` scope and `MANAGE_EXTERNAL_STORAGE` are never requested.
 - **Proactive OAuth Health Monitoring**: Backup Settings tracks token issuance age and surfaces a warm amber expiry banner before day 7 in Testing mode, as well as actionable alerts on `invalid_grant` or `client_user_mismatch` errors, while primary SAF backups continue uninterrupted.
 
 ---
 
-## 2. Encrypted `.psmsbak` File Format Specification (v1)
+## 2. Encrypted `.psmsbak` Archive Specifications (v1)
 
 Every `.psmsbak` archive is encrypted locally on-device **before** writing to SAF or uploading over HTTPS. Keys, passphrases, and printable recovery keys are never stored in plaintext or written to logs.
 
-### 2.1 Binary Layout
+### 2.1 `PSMSBAK1` Structured JSON-Header Envelope (`PsmsbakArchiveCodec`)
 
 ```text
 +-------------------------------------------------------------------+
@@ -43,97 +43,33 @@ Every `.psmsbak` archive is encrypted locally on-device **before** writing to SA
 +-------------------------------------------------------------------+
 ```
 
-### 2.2 Key Derivation & Dual Unlock Slots
+- **Slot 1 (Passphrase KEK)**: **Argon2id** (`v=0x13`, default `65,536 KiB` memory, `3` iterations, `parallelism = 2`, 16-byte random salt) or **PBKDF2-HMAC-SHA256** (`>= 600,000` iterations) wrapping a fresh 256-bit DEK via Tink `AES-256-GCM`.
+- **Slot 2 (Printable Recovery Key KEK)**: 256-bit printable recovery key wrapping the same DEK with an independent 16-byte salt.
+- **Post-Backup Verification & Rotation**: Immediately re-opens the written `.psmsbak` file, verifies Tink AEAD decryption + `SHA-256(plaintext) == payloadSha256Hex`, and only **after** verification succeeds prunes older `.psmsbak` archives beyond `keepLastN` (default `10`).
 
-1. **Random Data Encryption Key (DEK)**: A fresh 256-bit (32-byte) key generated via `SecureRandom` for every backup run.
-2. **Passphrase Key-Encryption Key (KEK)**:
-   - **Primary KDF**: **Argon2id** (`v=0x13`, default `65,536 KiB` memory, `3` iterations, `parallelism = 2`, 16-byte random salt, 32-byte output).
-   - **Fallback KDF**: **PBKDF2-HMAC-SHA256** with a strict minimum of **`600,000` iterations**, 16-byte random salt, 32-byte output.
-   - Wraps the DEK via Google Tink `AES-256-GCM` (`AesGcmJce`) using domain-separated AAD `"psmsbak-v1-dek-slot-passphrase"`.
-3. **Printable Recovery Key KEK**:
-   - Generated as an 8-group, 32-character unambiguous Base32 key (`XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX`).
-   - Normalized (hyphens/spaces stripped, uppercased) and passed through Argon2id (or PBKDF2-HMAC-SHA256 >= 600,000 iterations) with an independent 16-byte random salt.
-   - Wraps the same 256-bit DEK via Tink `AES-256-GCM` using domain-separated AAD `"psmsbak-v1-dek-slot-recovery"`.
-4. **Authenticated Payload Encryption & Checksum**:
-   - The serialized UTF-8 JSON `BackupPayload` (containing schema version, creation timestamp, SMS records, categories/labels, sender rules, smart reminders, finance transactions, and app settings) is hashed with `SHA-256` (`payloadSha256Hex` in header).
-   - Encrypted with Google Tink `AES-256-GCM` under `DEK`, passing the exact `headerBytes` as **Associated Data (AAD)** so any tampering with KDF parameters, salts, or metadata immediately fails GCM tag authentication.
+### 2.2 `PSMSBK01` Streaming Envelope for Multi-Hundred-MB MMS Archives (`StreamingBackupEngine`)
 
-### 2.3 Post-Backup Verification & Archive Rotation
-
-- Immediately after writing `sms-backup-<YYYYMMDD-HHMMSS>-<epochMs>.psmsbak`, `:feature:backup` re-opens the file from the destination stream, decrypts the payload via Tink `AES-256-GCM`, and verifies `SHA-256(plaintext) == payloadSha256Hex`.
-- Only **after** verification succeeds does rotation prune older `.psmsbak` archives beyond `keepLastN` (default `10`). If verification fails, the corrupt output is removed and prior verified archives remain untouched.
+For bounded-memory streaming of multi-hundred-megabyte MMS archives (`260 MiB+` inside `-Xmx256m`):
+1. **Streaming Payload Encryption (`AES256_GCM_HKDF_1MB`)**:
+   - Generates a fresh 256-bit DEK using Tink `PredefinedStreamingAeadParameters.AES256_GCM_HKDF_1MB` and streams `1 MiB` (`1,048,576`-byte) authenticated segments with truncation-resistant `isLastSegment` tags.
+2. **Dual-Slot Envelope Header (`PSMSBK01`) & Key Commitment (`HMAC_SHA256_256BITTAG`)**:
+   - Wraps the DEK keyset via `TinkProtoKeysetFormat.serializeEncryptedKeyset` into Slot 1 (Argon2id v1.3 via `argon2kt` JNI / BouncyCastle fallback / PBKDF2 >= 600,000) and Slot 2 (256-bit Crockford Base32 recovery key via `HKDF-SHA256`).
+   - Authenticates the entire canonical header prefix with `PredefinedMacParameters.HMAC_SHA256_256BITTAG` derived from the DEK and binds the full header as `associatedData`.
+3. **Mandatory Post-Backup Verification & Atomic Pre-Verified Restore**:
+   - `StreamingBackupEngine.createAndVerifyBackup` re-reads the destination stream through `newDecryptingStream` and verifies constant-time `SHA-256` and byte-count equality.
+   - `StreamingBackupEngine.restoreBackup` authenticates 100% of segments into an app-private staging file before invoking `BackupArchiveRestorer.applyVerifiedArchive`, zero-wiping and deleting staging files in `finally`.
 
 ---
 
 ## 3. Protocol-Aware Canonical Restore Fingerprints (`v1`)
 
-A naive `hash(address + timestamp + body)` rule breaks on Android's dual SMS/MMS provider architecture for three root reasons:
-
-1. **Epoch-second truncation in `MmsProvider`:**
-   AOSP `SmsProvider.java:L783` stores `Telephony.Sms.DATE` in **milliseconds**, whereas `MmsProvider.java:L476-L480` divides timestamps by `1000L` and stores `Telephony.Mms.DATE` in **whole seconds**. An MMS backed up with millisecond precision (e.g., `1796485331456` ms) and written to `content://mms` is persisted as `1796485331` s (`1796485331000` ms when normalized). Hashing raw millisecond timestamps on MMS causes a sub-second mismatch (`456 ms` delta), duplicating every restored MMS.
-2. **Child-table schema in `Telephony.Mms`:**
-   `Telephony.BaseMmsColumns` defines neither a top-level `address` column nor a `body` column. Participant roles (`FROM`, `TO`, `CC`, `BCC`) live in `content://mms/<id>/addr` (`Telephony.Mms.Addr`), and text/media attachments live in `content://mms/<id>/part` (`Telephony.Mms.Part`).
-3. **Media-only MMS burst collisions:**
-   Two distinct image-only or video-only MMS messages received from the same sender within the same second have empty text bodies (`""`). Without hashing ordered `Telephony.Mms.Part` binary payload digests (and MMS message identifiers), both messages collapse to the same hash and the second attachment is silently dropped—violating the Golden Rule (`SPEC.md` Section 4).
-
-### 3.1 Canonical Field Framing
-
-All restore fingerprints are 64-character lowercase hexadecimal `SHA-256` digests computed over a bijective, domain-separated, length-prefixed UTF-8 byte stream (`CanonicalFrameDigester` in `:feature:backup`). Every field $F$ (beginning with the protocol domain tag) is encoded in UTF-8 bytes $B = \text{UTF8}(F)$ and framed as:
+All restore fingerprints are 64-character lowercase hexadecimal `SHA-256` digests computed over a bijective, domain-separated, length-prefixed UTF-8 byte stream (`CanonicalFrameDigester` in `:feature:backup`):
 
 $$\text{frame}(F) = \text{ASCII}(\text{len}(B)) \;\|\; \text{":"} \;\|\; B \;\|\; \text{"\textbackslash n"}$$
 
-Length-prefixing guarantees that field boundaries are injective regardless of colons, newlines, or arbitrary Unicode characters inside message bodies or headers.
-
-### 3.2 Address & Sender Normalization (`SenderAddressNormalizer`)
-
-Before hashing SMS addresses or `Telephony.Mms.Addr` participant addresses:
-1. Normalize text to **Unicode NFC** and strip invisible Unicode bidi/zero-width formatting controls (`U+200B`–`U+200F`, `U+202A`–`U+202E`, `U+2066`–`U+2069`, `U+FEFF`).
-2. **Email addresses** (containing `@`): trim and lowercase in `Locale.ROOT`.
-3. **Alphanumeric / TRAI sender headers** (containing any letter, e.g., `VM-HDFCBK-T`, `jd-zomato-s`, `insert-address-token`): trim, collapse internal whitespace runs to a single ASCII space, and uppercase in `Locale.ROOT`.
-4. **Phone numbers & short codes:**
-   - Strip visual separators (` `, `\t`, `U+00A0`, `-`, `(`, `)`, `.`, `/`).
-   - Explicit `+` international numbers (`1..15` digits): preserve canonical E.164 `+<digits>`.
-   - `00`-prefixed international numbers (`> 6` total digits): replace leading `00` with `+`.
-   - Short codes (`1..6` digits without `+`, e.g., `1909`, `121`): preserve exact digits without prepending a country code.
-   - 10-digit national subscriber numbers and `0`-prefixed 11-digit trunk numbers: normalize to `+<defaultCountryCallingCode><10digits>` (default `"91"` per `SPEC.md` Section 0).
-
-### 3.3 Formula A: SMS Restore Fingerprint (`restore-fingerprint:v1:sms`)
-
-SMS rows preserve full millisecond precision from `Telephony.Sms.DATE`:
-
-$$\begin{aligned}
-\text{Fingerprint}_{\text{SMS}} = \text{SHA256}\Big(
-  &\text{frame}(\text{"restore-fingerprint:v1:sms"}) \\
-  &\;\|\; \text{frame}(\text{normalizeAddress}(\text{address})) \\
-  &\;\|\; \text{frame}(\text{decimalString}(\text{epochMillis.value})) \\
-  &\;\|\; \text{frame}(\text{NFC}(\text{body}))
-\Big)
-\end{aligned}$$
-
-### 3.4 Formula B: MMS Restore Fingerprint (`restore-fingerprint:v1:mms`)
-
-MMS rows align timestamps to whole seconds (`timestampSeconds = epochMillis.value / 1000L`) and incorporate message identifiers, sorted participant roles, and ordered attachment digests:
-
-1. **Canonical Message Identifier (`canonicalMessageId`):** Use trimmed `NFC(Telephony.Mms.MESSAGE_ID)` when non-blank, else trimmed `NFC(Telephony.Mms.TRANSACTION_ID)` when non-blank, else `""`.
-2. **Whole-Second Timestamp (`timestampSeconds`):** `epochMillis.toMmsProviderSeconds()` (`epochMillis.value / 1000L`).
-3. **Sorted Participant Roles (`Telephony.Mms.Addr`):** Query `content://mms/<id>/addr` for `(TYPE, ADDRESS)`, normalize each non-blank address via `SenderAddressNormalizer`, deduplicate identical `(type, normalizedAddress)` pairs, and sort ascending by `(type ASC, normalizedAddress ASC)`.
-4. **Ordered Part Digests (`Telephony.Mms.Part`):** Query `content://mms/<id>/part` ordered by `SEQ ASC, _ID ASC`, normalize `CONTENT_TYPE` (lowercase, default `"application/octet-stream"`), and stream binary payloads via `ContentResolver.openInputStream(content://mms/part/<partId>)` in 8 KiB chunks into `SHA-256` (`PartPayloadHasher`, falling back to `UTF8(NFC(Part.TEXT))` when `_data` is `NULL`).
-
-$$\begin{aligned}
-\text{Fingerprint}_{\text{MMS}} = \text{SHA256}\Big(
-  &\text{frame}(\text{"restore-fingerprint:v1:mms"}) \\
-  &\;\|\; \text{frame}(\text{canonicalMessageId}) \\
-  &\;\|\; \text{frame}(\text{decimalString}(\text{epochMillis.value} / 1000)) \\
-  &\;\|\; \text{frame}(\text{decimalString}(|\text{addrs}|)) \\
-  &\;\|\; \big\|_{i=1}^{|\text{addrs}|} \big(\text{frame}(\text{decimalString}(\text{type}_i)) \;\|\; \text{frame}(\text{normalizedAddress}_i)\big) \\
-  &\;\|\; \text{frame}(\text{decimalString}(|\text{parts}|)) \\
-  &\;\|\; \big\|_{j=1}^{|\text{parts}|} \big(\text{frame}(\text{contentType}_j) \;\|\; \text{frame}(\text{payloadSha256Hex}_j)\big)
-\Big)
-\end{aligned}$$
-
-### 3.5 Writing Restored Messages to Telephony Provider
-- **SMS (`content://sms`):** Write `EpochMillis.value` directly to `Telephony.Sms.DATE` and `Telephony.Sms.DATE_SENT`.
-- **MMS (`content://mms`):** Convert `EpochMillis` via `toMmsProviderSeconds()` (`value / 1000L`) using `ContentValues.putMmsDate` / `MmsTimestampStore.buildMmsContentValues` so `content://mms` stores whole seconds matching `MmsProvider.java:L479`. Preserve `0L` when `DATE_SENT` is absent.
+- **Address Normalization (`SenderAddressNormalizer`)**: Normalizes Unicode NFC, strips invisible bidi controls, lowercases email addresses, uppercases alphanumeric/TRAI headers (`VM-HDFCBK-T`), preserves short codes (`1909`), and canonicalizes national/international phone numbers to E.164 (`+91...`).
+- **Formula A — SMS (`restore-fingerprint:v1:sms`)**: Hashes `normalizeAddress(address)`, full millisecond `EpochMillis.value`, and `NFC(body)`.
+- **Formula B — MMS (`restore-fingerprint:v1:mms`)**: Hashes `canonicalMessageId` (`MESSAGE_ID` -> `TRANSACTION_ID` -> `""`), whole-second `epochMillis.toMmsProviderSeconds()` (`value / 1000L`, matching `MmsProvider.java:L479`), sorted `Telephony.Mms.Addr` `(type, normalizedAddress)` roles, and ordered `Telephony.Mms.Part` `(contentType, sha256(payload))` digests.
 
 ---
 
@@ -141,42 +77,25 @@ $$\begin{aligned}
 
 1. Open **Settings → Backup & restore**.
 2. In **Primary Backup Folder · SAF**, tap **Choose folder** (or **Change folder**).
-3. In the Android system picker (`ACTION_OPEN_DOCUMENT_TREE`), choose a folder in:
-   - Internal storage (e.g., `Documents/SMSBackups`),
-   - A **Syncthing** or **Nextcloud** synced folder for zero-Google off-device replication, or
-   - Your **Google Drive** provider folder.
-4. Tap **Use this folder** and confirm access. The app calls `takePersistableUriPermission` so `WorkManager` retains read/write access across reboots without OAuth tokens.
-5. Verify the green **Active · No Google Auth Needed** badge appears and tap **Back up now** to create and verify your first `.psmsbak` archive.
-6. Tap **View printable recovery key** under **Schedule & Encryption** and store the 32-character recovery key offline (printed on paper or in a separate password manager).
+3. In the Android system picker (`ACTION_OPEN_DOCUMENT_TREE`), choose a folder in internal storage, **Syncthing**, **Nextcloud**, or **Google Drive** `DocumentsProvider`.
+4. Tap **Use this folder** so the app persists read/write access via `takePersistableUriPermission`.
+5. Verify the green **Active · No Google Auth Needed** badge appears, tap **Back up now**, and store your **printable recovery key** offline.
 
 ---
 
 ## 5. Downloading Visible Google Drive Backups in Any Web Browser
 
-When **Optional Google Drive Sync** is enabled with **Visible Drive folder (`drive.file`)** (the default), you can retrieve your encrypted archives even if your phone is lost, broken, or you rebuild the APK with a new keystore:
-
-1. Open any desktop or mobile web browser and sign in to [https://drive.google.com](https://drive.google.com).
-2. Open **My Drive → PrivateSMS Backups**.
-3. Locate the newest `sms-backup-<timestamp>.psmsbak` file (or inspect timestamps to pick an earlier rotated archive).
-4. Right-click (or tap the three-dot menu) and choose **Download**.
-5. Transfer the downloaded `.psmsbak` file to your new phone (USB cable, LocalSend, Syncthing, Nextcloud, or local `Downloads/` folder). Because the file is encrypted end-to-end with AES-256-GCM, Google Drive and transfer channels never see plaintext SMS data.
+When **Optional Google Drive Sync** is enabled with **Visible Drive folder (`drive.file`)** (the default):
+1. Sign in to [https://drive.google.com](https://drive.google.com) in any browser.
+2. Open **My Drive → PrivateSMS Backups** and download the newest `sms-backup-<timestamp>.psmsbak` archive.
+3. Transfer the `.psmsbak` file to your new phone (`Downloads/`, USB OTG, Syncthing, or Nextcloud).
 
 ---
 
 ## 6. Restoring on a Second Phone (Including After APK Keystore Change)
 
-Restoring via SAF requires **zero Google Cloud configuration** and works across completely different APK signing keys:
-
-1. Install the app (`standard` or `offline` APK, signed with any debug or release keystore) on the new phone, complete onboarding, and grant the **Default SMS App** role (`RoleManager.ROLE_SMS`) when writing restored rows to the system Telephony provider.
-2. Open **Settings → Backup & restore**.
-3. Tap **Restore from .psmsbak file** at the bottom of the screen.
-4. In the Android file picker (`ACTION_OPEN_DOCUMENT`), navigate to:
-   - Your `Downloads` folder (if downloaded from `drive.google.com` in a browser), or
-   - Your synced **Syncthing** / **Nextcloud** / **Local** / **Drive** SAF directory,
-   and select the desired `.psmsbak` archive.
-5. Enter **either** your backup passphrase **or** your 32-character printable recovery key.
-6. **Integrity Check**: The app verifies the `PSMSBAK1` header, authenticates the Tink `AES-256-GCM` tag (including header AAD), and confirms the `SHA-256` payload checksum before reading any records.
-7. **Safe Merge & Deduplication**:
-   - Messages are deduplicated via canonical `RestoreFingerprint`s (`RestoreFingerprinter` / `RestoreDeduplicator` / `BackupRestoreManager`) so repeated restores and cross-format phone numbers (`+91 98765-43210` vs `9876543210`) never create duplicate SMS or MMS entries.
-   - **Overwrite Protection**: Existing SMS/MMS messages on the device are **never** overwritten silently. If any archive record conflicts with an existing message slot, Backup & Restore pauses and prompts you to choose **Merge & keep existing** (default) or **Overwrite conflicts**.
-   - Categories, labels, sender rules, smart reminders, and finance passbook records are merged idempotently alongside your messages.
+1. Install the app (`standard` or `offline` APK, signed with any keystore) on the new phone and grant the **Default SMS App** role (`RoleManager.ROLE_SMS`).
+2. Open **Settings → Backup & restore** and tap **Restore from .psmsbak file**.
+3. Select the `.psmsbak` file via SAF (`ACTION_OPEN_DOCUMENT`) from `Downloads` or your synced SAF folder.
+4. Enter **either** your backup passphrase **or** your printable recovery key.
+5. **Pre-Write Integrity Check & Safe Merge**: The app authenticates AEAD tags and `SHA-256` checksums before modifying data, deduplicates via canonical `RestoreFingerprint`s, and **never** overwrites conflicting messages without explicit user confirmation.

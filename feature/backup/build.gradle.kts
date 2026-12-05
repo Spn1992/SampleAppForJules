@@ -25,10 +25,12 @@ android {
     productFlavors {
         create("standard") {
             dimension = "distribution"
+            buildConfigField("boolean", "ALLOW_CLOUD_BACKUP", "true")
             buildConfigField("Boolean", "ENABLE_DRIVE_SYNC", "true")
         }
         create("offline") {
             dimension = "distribution"
+            buildConfigField("boolean", "ALLOW_CLOUD_BACKUP", "false")
             buildConfigField("Boolean", "ENABLE_DRIVE_SYNC", "false")
         }
     }
@@ -46,10 +48,11 @@ android {
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
-            all {
-                it.useJUnitPlatform()
-                it.systemProperty("robolectric.graphicsMode", "NATIVE")
-                it.jvmArgs(
+            all { test ->
+                test.useJUnitPlatform()
+                test.maxHeapSize = "256m"
+                test.systemProperty("robolectric.graphicsMode", "NATIVE")
+                test.jvmArgs(
                     "--add-opens=java.base/java.io=ALL-UNNAMED",
                     "--add-opens=java.base/java.lang=ALL-UNNAMED",
                     "--add-opens=java.base/java.util=ALL-UNNAMED",

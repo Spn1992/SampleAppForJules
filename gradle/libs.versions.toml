@@ -1,6 +1,8 @@
 [versions]
 agp = "8.5.2"
 kotlin = "2.0.21"
+compileSdk = "35"
+minSdk = "26"
 coreKtx = "1.13.1"
 activityCompose = "1.9.3"
 lifecycle = "2.8.7"
@@ -9,9 +11,13 @@ documentfile = "1.0.1"
 work = "2.9.1"
 coroutines = "1.8.1"
 serializationJson = "1.7.3"
-tink = "1.15.0"
+tink = "1.24.0"
+argon2kt = "1.6.0"
 bouncycastle = "1.78.1"
+sqlcipher = "4.21.0"
+litert = "2.4.1"
 okhttp = "4.12.0"
+junitBom = "5.11.3"
 junitJupiter = "5.11.3"
 junit4 = "4.13.2"
 androidxTestCore = "1.6.1"
@@ -42,9 +48,17 @@ kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-
 kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutines" }
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "serializationJson" }
 google-tink-android = { group = "com.google.crypto.tink", name = "tink-android", version.ref = "tink" }
+tink-android = { module = "com.google.crypto.tink:tink-android", version.ref = "tink" }
+argon2kt = { module = "com.lambdapioneer.argon2kt:argon2kt", version.ref = "argon2kt" }
 bouncycastle-prov = { group = "org.bouncycastle", name = "bcprov-jdk18on", version.ref = "bouncycastle" }
+bouncycastle-bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
+sqlcipher-android = { module = "net.zetetic:sqlcipher-android", version.ref = "sqlcipher" }
+litert = { module = "com.google.ai.edge.litert:litert", version.ref = "litert" }
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
 okhttp-mockwebserver = { group = "com.squareup.okhttp3", name = "mockwebserver", version.ref = "okhttp" }
+junit-bom = { module = "org.junit:junit-bom", version.ref = "junitBom" }
+junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junitJupiter" }
+junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
 junit-jupiter-api = { group = "org.junit.jupiter", name = "junit-jupiter-api", version.ref = "junitJupiter" }
 junit-jupiter-params = { group = "org.junit.jupiter", name = "junit-jupiter-params", version.ref = "junitJupiter" }
 junit-jupiter-engine = { group = "org.junit.jupiter", name = "junit-jupiter-engine", version.ref = "junitJupiter" }
