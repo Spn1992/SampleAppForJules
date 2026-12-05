@@ -9,6 +9,7 @@ android {
 
     defaultConfig {
         minSdk = libs.versions.minSdk.get().toInt()
+        consumerProguardFiles("consumer-rules.pro")
     }
 
     buildFeatures {
@@ -37,19 +38,38 @@ android {
     }
 
     testOptions {
-        unitTests.all { test ->
-            test.useJUnitPlatform()
-            test.maxHeapSize = "256m"
+        unitTests {
+            isIncludeAndroidResources = true
+            all { test ->
+                test.useJUnitPlatform()
+                test.maxHeapSize = "256m"
+                test.forkEvery = 1L
+                test.jvmArgs(
+                    "--add-opens=java.base/java.io=ALL-UNNAMED",
+                    "--add-opens=java.base/java.lang=ALL-UNNAMED",
+                    "--add-opens=java.base/java.util=ALL-UNNAMED",
+                )
+            }
         }
+    }
+
+    lint {
+        warningsAsErrors = false
+        abortOnError = true
     }
 }
 
 dependencies {
     api(project(":core:security"))
+    api(project(":core:telephony"))
     implementation(libs.kotlinx.coroutines.core)
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.kotlinx.coroutines.test)
     testRuntimeOnly(libs.junit.platform.launcher)
+    testImplementation(libs.junit4)
+    testRuntimeOnly(libs.junit.vintage.engine)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
 }

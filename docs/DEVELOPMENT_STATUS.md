@@ -1,0 +1,10 @@
+# Development Status
+
+| Feature / Module | Status | Key Files | Tests Added | Notes |
+|---|---|---|---|---|
+| Install-source & OEM skin detection (`:core:model`, `:core:telephony`) | Tested | `InstallSourceClassification.kt`, `OemSkin.kt`, `InstallSourceDetector.kt` | `InstallSourceAndOemSkinTest`, `TelephonyGuardAndInstallSourceTest` | Public `PackageManager.getInstallSourceInfo()` on API 33+; zero `@SystemApi` or reflection |
+| Reusable Restricted Settings Unlock UI (`:core:designsystem`) | Tested | `Theme.kt`, `RestrictedSettingsUnlockGuide.kt` | `OnboardingComposeUiAndScreenshotTest`, `SettingsRecoveryTest` | Implements Stitch node `4483561314cd4662af15909938591616`, >=48dp touch targets, TalkBack semantics, Pixel/Samsung/Xiaomi/OnePlus/Vivo guides |
+| Guided SMS Onboarding State Machine (`:feature:onboarding`) | Tested | `OnboardingState.kt`, `OnboardingViewModel.kt`, `OnboardingScreen.kt` | `OnboardingViewModelTest`, `OnboardingComposeUiAndScreenshotTest`, `RestrictedSettingsInstrumentationTest` | `Explanation -> RoleTrigger -> AppInfoUnlock -> FinalGrant -> Notifications -> Completed` with `LifecycleResumeEffect` |
+| Telephony Provider Isolation & Background Inbox Sorter (`:core:telephony`) | Tested | `BackgroundInboxSorter.kt`, `DefaultSmsManifestComponents.kt` | `TelephonyGuardAndInstallSourceTest`, `OnboardingViewModelTest` | Zero Telephony reads/writes while onboarding is incomplete; pauses immediately on lost `ROLE_SMS` |
+| Lost `ROLE_SMS` Banner & Settings Recovery (`:feature:settings`, `:app`) | Tested | `SettingsViewModel.kt`, `SettingsScreen.kt`, `MainActivity.kt` | `SettingsRecoveryTest`, `SecurityAndManifestGuardrailsTest` | Detects revoked `ROLE_SMS`, shows recovery banner, and reuses `RestrictedSettingsUnlockChecklistContent` |
+| CI Sideload Verification (`scripts/ci`, `.github/workflows`) | Tested | `verify_restricted_onboarding.sh`, `android-ci.yml` | `verify_restricted_onboarding.sh --self-test`, `RestrictedSettingsInstrumentationTest` | Verifies both plain `adb install` and `adb install --package-source 4` |
