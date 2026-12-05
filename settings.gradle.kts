@@ -21,7 +21,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "PrivateSms"
+rootProject.name = "MySMSApp"
 
 // 27 planned modules from SPEC.md Section 3
 include(":app")

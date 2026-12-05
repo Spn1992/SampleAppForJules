@@ -9,6 +9,10 @@ local.properties
 captures/
 output-metadata.json
 
+*.apk
+*.aab
+*.dex
+
 # Android Studio & IntelliJ IDEA
 .idea/
 *.iml
