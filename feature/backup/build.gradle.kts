@@ -43,7 +43,7 @@ android {
             all { test ->
                 test.useJUnitPlatform()
                 test.maxHeapSize = "256m"
-                test.forkEvery = 1
+                test.forkEvery = 1L
                 test.jvmArgs(
                     "--add-opens=java.base/java.io=ALL-UNNAMED",
                     "--add-opens=java.base/java.lang=ALL-UNNAMED",
@@ -51,6 +51,11 @@ android {
                 )
             }
         }
+    }
+
+    lint {
+        warningsAsErrors = false
+        abortOnError = true
     }
 }
 
