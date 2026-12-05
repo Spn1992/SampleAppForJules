@@ -151,4 +151,22 @@ class ArchitectureBootstrapVerificationTest {
             assertTrue(docFile.exists() && docFile.length() > 200L, "Required Phase 1 doc $docPath must exist and be non-trivial")
         }
     }
+
+    @Test
+    fun `GitHub Actions workflows use Node 24 actions and valid Android SDK packages`() {
+        val ciWorkflow = File(repoRoot, ".github/workflows/ci.yml")
+        assertTrue(ciWorkflow.exists(), ".github/workflows/ci.yml must exist")
+        val ciContent = ciWorkflow.readText()
+
+        assertFalse(
+            ciContent.contains("android-actions/setup-android@v3"),
+            "ci.yml must not use android-actions/setup-android@v3 (its default 'tools' SDK package was removed upstream)",
+        )
+        assertTrue(
+            ciContent.contains("android-actions/setup-android@v4"),
+            "ci.yml must use android-actions/setup-android@v4",
+        )
+        assertFalse(ciContent.contains("actions/setup-java@v4"), "ci.yml must not use deprecated actions/setup-java@v4")
+        assertFalse(ciContent.contains("actions/checkout@v4"), "ci.yml must not use Node 20 actions/checkout@v4")
+    }
 }
