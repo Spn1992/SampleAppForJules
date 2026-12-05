@@ -60,7 +60,7 @@ run_self_test() {
 #!/usr/bin/env bash
 echo "\$*" >> "${log_file}"
 if [[ "\$*" == "shell getprop ro.build.version.sdk" ]]; then
-  echo "34"
+  echo "35"
 elif [[ "\$*" == *"am instrument"* ]]; then
   echo "OK (1 test)"
 fi
@@ -74,7 +74,29 @@ EOF
   grep -Fq "installMode default_adb" "$log_file"
   grep -Fq "install --package-source 4 ${fake_app}" "$log_file"
   grep -Fq "installMode sideload_restricted" "$log_file"
-  echo "Self-test passed: verified both plain 'adb install' and 'adb install --package-source 4' orchestration."
+  grep -Fq "packageSourceFlagSupported true" "$log_file"
+
+  # Also verify API 33/34 fallback where AOSP pm install predates --package-source
+  local fallback_log="${tmp_dir}/adb_fallback.log"
+  cat > "${tmp_dir}/bin/adb" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >> "${fallback_log}"
+if [[ "\$*" == "shell getprop ro.build.version.sdk" ]]; then
+  echo "34"
+elif [[ "\$*" == *"--package-source"* ]]; then
+  echo "Error: Unknown option: --package-source" >&2
+  exit 1
+elif [[ "\$*" == *"am instrument"* ]]; then
+  echo "OK (1 test)"
+fi
+exit 0
+EOF
+  chmod +x "${tmp_dir}/bin/adb"
+
+  PATH="${tmp_dir}/bin:${PATH}" "$0" --mode sideload --app-apk "$fake_app" --test-apk "$fake_test"
+  grep -Fq "appops set ${PACKAGE_ID} ACCESS_RESTRICTED_SETTINGS deny" "$fallback_log"
+  grep -Fq "packageSourceFlagSupported false" "$fallback_log"
+  echo "Self-test passed: verified plain 'adb install', API 35+ 'adb install --package-source 4', and API 33-34 appops fallback."
 }
 
 if [[ "$SELF_TEST" == "true" ]]; then
@@ -121,9 +143,19 @@ run_sideload_restricted_flow() {
   adb uninstall "$PACKAGE_ID" >/dev/null 2>&1 || true
   adb uninstall "$TEST_PACKAGE_ID" >/dev/null 2>&1 || true
 
-  if [[ "$DEVICE_SDK" -ge 33 ]]; then
-    # PACKAGE_SOURCE_DOWNLOADED_FILE = 4 triggers EnhancedConfirmationService guarding on API 33+
+  local package_source_flag_supported="false"
+  if [[ "$DEVICE_SDK" -ge 35 ]]; then
+    # AOSP PackageManagerShellCommand added --package-source in Android 15 (API 35)
     adb install --package-source 4 "$APP_APK"
+    package_source_flag_supported="true"
+  elif [[ "$DEVICE_SDK" -ge 33 ]]; then
+    if adb install --package-source 4 "$APP_APK" 2>/dev/null; then
+      package_source_flag_supported="true"
+    else
+      echo "Note: API ${DEVICE_SDK} pm install lacks --package-source; installing APK and guarding ACCESS_RESTRICTED_SETTINGS via appops."
+      adb install -r "$APP_APK"
+      adb shell appops set "$PACKAGE_ID" ACCESS_RESTRICTED_SETTINGS deny || true
+    fi
   else
     adb install -r "$APP_APK"
   fi
@@ -133,6 +165,7 @@ run_sideload_restricted_flow() {
   output="$(adb shell am instrument -w \
     -e class "$TEST_CLASS" \
     -e installMode sideload_restricted \
+    -e packageSourceFlagSupported "$package_source_flag_supported" \
     "$TEST_RUNNER")"
   echo "$output"
   if [[ "$output" != *"OK ("* ]]; then

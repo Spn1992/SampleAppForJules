@@ -61,7 +61,7 @@ When MySMSApp opens **App Info** via `Settings.ACTION_APPLICATION_DETAILS_SETTIN
 
 ## 3. Developer & CI Reproduction (`adb install --package-source 4`)
 
-Plain `adb install app-debug.apk` whitelists restricted permissions in AOSP `PackageManagerShellCommand`, bypassing Enhanced Confirmation Mode. To reproduce real browser/file-manager sideloading in local development and CI:
+Plain `adb install app-debug.apk` whitelists restricted permissions in AOSP `PackageManagerShellCommand`, bypassing Enhanced Confirmation Mode. On Android 15+ (API 35+), `adb install --package-source 4` natively sets `PACKAGE_SOURCE_DOWNLOADED_FILE` (`4`); on Android 13–14 (API 33–34) where AOSP `pm install` predates `--package-source`, the verification script automatically falls back to guarding `ACCESS_RESTRICTED_SETTINGS` via `appops`:
 
 ```bash
 # Exercises both plain adb install and sideloaded PACKAGE_SOURCE_DOWNLOADED_FILE (4):
