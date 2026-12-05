@@ -1,10 +1,10 @@
-# Database Schema (`docs/DATABASE_SCHEMA.md`)
+# Database Schema & Timestamp Persistence (`docs/DATABASE_SCHEMA.md`)
 
 `PrivateSmsDatabase` (Room schema version `2`, encrypted via SQLCipher 4 `SupportOpenHelperFactory`) stores message ownership metadata, archived Private Vault and Recycle Bin envelopes, provider suppression tombstones, vaulted-thread rules, and the FTS4 search index.
 
-## 1. Plaintext Body Storage Audit (SPEC Section 6)
+## 1. Architecture, Encryption & Plaintext Body Minimization Audit (`SPEC.md` Sections 5.1 & 6)
 
-Per our data minimization policy, **Android's `TelephonyProvider` is the source of truth for active `PROVIDER_BACKED` messages**, while `PrivateSmsDatabase` stores message bodies only in three explicitly justified encrypted tables inside SQLCipher:
+Per our data minimization policy, **Android's `TelephonyProvider` (`content://sms` and `content://mms`) is the source of truth for active `PROVIDER_BACKED` messages**, while `PrivateSmsDatabase` (encrypted at rest with a random 256-bit SQLCipher key wrapped by a biometric-independent Android Keystore `AES-256-GCM` master key) stores message bodies only in three explicitly justified encrypted tables:
 
 1. **`message_meta.preview_text`**: Single-line snippet (truncated preview) for conversation list rendering without N+1 provider queries. Encrypted at rest by SQLCipher.
 2. **`archived_sms_envelope.body` & `archived_mms_part.text_content`**: Full message text/SMIL layout stored **only** for `VAULT_OWNED` and `TRASH_OWNED` items because their cleartext counterparts have been deleted from `TelephonyProvider` and must be byte-for-byte re-materializable upon unvault/restore. Deleted immediately when transitioning back to `PROVIDER_BACKED` or when purged.
@@ -34,7 +34,7 @@ erDiagram
         long provider_message_id "nullable when VAULT_OWNED or TRASH_OWNED"
         string storage_state "PROVIDER_BACKED | VAULT_OWNED | TRASH_OWNED"
         string origin_before_trash "nullable: PROVIDER_BACKED | VAULT_OWNED"
-        long timestamp_millis
+        long timestamp_millis "EpochMillis (INTEGER ms, normalized)"
         boolean is_read
         string display_title
         string preview_text
@@ -164,11 +164,28 @@ erDiagram
 
 ---
 
-## 3. Indexes, Foreign Keys & Retention Policies
+## 3. `EpochMillis` Timestamp Normalization Contract (`:core:telephony`)
+
+Android's `SmsProvider` and `MmsProvider` use different units for `DATE` and `DATE_SENT`. All app-level timestamps (`timestamp_millis`, `trashed_at_millis`, `purge_eligible_at_millis`, `created_at_millis`, `updated_at_millis`) are stored in **Unix epoch milliseconds** (`EpochMillis`):
+
+| Provider Source | Raw Column Units | Ingress Conversion Rule (`:core:telephony`) | Persisted `MessageMeta` Value |
+|---|---|---|---|
+| `content://sms` (`Sms.DATE`, `Sms.DATE_SENT`) | Milliseconds (`SmsProvider.java:L783`) | `EpochMillis.fromSmsProvider(raw)` (unmodified `Long`) | Exact epoch milliseconds |
+| `content://mms` (`Mms.DATE`, `Mms.DATE_SENT`) with `1 <= raw < 10_000_000_000L` | Whole seconds (`MmsProvider.java:L479`) | `EpochMillis.fromMmsProvider(raw)` $\rightarrow$ `raw * 1000L` | Second-aligned epoch milliseconds |
+| `content://mms` with `raw == 0L` (e.g., absent `DATE_SENT`) | Sentinel `0` | `EpochMillis.fromMmsProvider(0L)` $\rightarrow$ `EpochMillis.ZERO` (`0L`) | `0` |
+| `content://mms` with `raw >= 10_000_000_000L` (legacy/OEM ms row) | Milliseconds | Guard skips `* 1000L` $\rightarrow$ `EpochMillis(raw)` | Exact epoch milliseconds (no overflow) |
+
+When inserting or restoring messages into the system Telephony provider:
+- **`content://sms`:** Persist `dateMillis` and `dateSentMillis` directly in milliseconds (`ContentValues.putSmsTimestamps`).
+- **`content://mms`:** Store `Mms.DATE` and `Mms.DATE_SENT` in whole epoch seconds via `EpochMillis.toMmsProviderSeconds()` (`ContentValues.putMmsDate` / `putMmsDateSent`), preserving exact `archived_mms_pdu.date_seconds` on Vault/Trash re-materialization.
+
+---
+
+## 4. Indexes, Foreign Keys & Retention Policies
 
 - **`message_meta`**:
   - Indexes: `storage_state`, `thread_id`, `(protocol, provider_message_id)`, `purge_eligible_at_millis`.
-  - Retention: `PROVIDER_BACKED` and `VAULT_OWNED` kept indefinitely until user action; `TRASH_OWNED` purged automatically when `purge_eligible_at_millis <= nowMillis` (`trashed_at_millis + 30 days`) via `TrashPurgeWorker`.
+  - Retention: `PROVIDER_BACKED` and `VAULT_OWNED` kept indefinitely until user action; `TRASH_OWNED` purged automatically when `purge_eligible_at_millis <= nowMillis` (`trashed_at_millis + 30 days`) via `TrashPurgeWorker`. Retention cutoffs for OTP/Promotions/Spam cleanup follow `RetentionPolicy.computeCutoff(now, windowMillis)`.
 - **`archived_sms_envelope`, `archived_mms_pdu`, `archived_mms_addr`, `archived_mms_part`**:
   - Foreign key `message_meta_id -> message_meta(message_meta_id)` with `ON DELETE CASCADE`.
   - Retention: Exists strictly while parent `message_meta.storage_state` is `VAULT_OWNED` or `TRASH_OWNED`.
@@ -180,6 +197,6 @@ erDiagram
 
 ---
 
-## 4. Explicit Room Migrations
+## 5. Explicit Room Migrations
 
-Destructive migrations are strictly prohibited. `PrivateSmsDatabase.MIGRATION_1_2` upgrades version `1` databases to version `2` by adding `archived_sms_envelope`, `archived_mms_pdu`, `archived_mms_addr`, `archived_mms_part`, `suppression_tombstone`, and `vaulted_thread_rule` alongside all indexes while preserving existing `message_meta` rows intact (verified by `DatabaseMigrationTest`).
+Destructive migrations (`fallbackToDestructiveMigration`) are strictly prohibited. `PrivateSmsDatabase.MIGRATION_1_2` upgrades version `1` databases to version `2` by adding `archived_sms_envelope`, `archived_mms_pdu`, `archived_mms_addr`, `archived_mms_part`, `suppression_tombstone`, and `vaulted_thread_rule` alongside all indexes while preserving existing `message_meta` rows intact (verified by `DatabaseMigrationTest`).

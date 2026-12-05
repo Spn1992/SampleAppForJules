@@ -20,7 +20,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "PrivateSmsApp"
+rootProject.name = "MySMSApp"
 
 include(":app")
 include(":core:model")

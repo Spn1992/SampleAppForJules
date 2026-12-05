@@ -1,14 +1,21 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.android)
 }
 
+val appPackageId = providers.gradleProperty("app.packageId").get()
+val appCompileSdk = providers.gradleProperty("app.compileSdk").get().toInt()
+val appMinSdk = providers.gradleProperty("app.minSdk").get().toInt()
+
 android {
-    namespace = "com.mysmsapp.privatesms.feature.backup"
-    compileSdk = providers.gradleProperty("privatesms.compileSdk").get().toInt()
+    namespace = "$appPackageId.feature.backup"
+    compileSdk = appCompileSdk
 
     defaultConfig {
-        minSdk = providers.gradleProperty("privatesms.minSdk").get().toInt()
+        minSdk = appMinSdk
+        consumerProguardFiles("consumer-rules.pro")
     }
 
     compileOptions {
@@ -16,23 +23,44 @@ android {
         targetCompatibility = JavaVersion.VERSION_21
     }
 
-    kotlinOptions {
-        jvmTarget = "21"
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all {
+                it.useJUnitPlatform()
+                it.jvmArgs(
+                    "--add-opens=java.base/java.io=ALL-UNNAMED",
+                    "--add-opens=java.base/java.lang=ALL-UNNAMED",
+                    "--add-opens=java.base/java.util=ALL-UNNAMED",
+                )
+            }
+        }
     }
 
-    testOptions {
-        unitTests.isIncludeAndroidResources = true
+    lint {
+        warningsAsErrors = false
+        abortOnError = true
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_21)
     }
 }
 
 dependencies {
     api(project(":core:model"))
+    api(project(":core:telephony"))
     implementation(project(":core:security"))
     implementation(project(":core:database"))
-    implementation(project(":core:telephony"))
     implementation(libs.androidx.core.ktx)
 
-    testImplementation(libs.junit)
+    testImplementation(libs.junit.jupiter.api)
+    testImplementation(libs.junit.jupiter.params)
+    testRuntimeOnly(libs.junit.jupiter.engine)
+    testImplementation(libs.junit4)
+    testRuntimeOnly(libs.junit.vintage.engine)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
