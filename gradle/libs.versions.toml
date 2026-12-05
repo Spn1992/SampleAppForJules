@@ -1,0 +1,28 @@
+[versions]
+agp = "8.5.2"
+kotlin = "2.0.21"
+compileSdk = "35"
+minSdk = "26"
+tink = "1.24.0"
+argon2kt = "1.6.0"
+bouncycastle = "1.87"
+sqlcipher = "4.21.0"
+litert = "2.4.1"
+coroutines = "1.9.0"
+junitBom = "5.11.4"
+
+[libraries]
+tink-android = { module = "com.google.crypto.tink:tink-android", version.ref = "tink" }
+argon2kt = { module = "com.lambdapioneer.argon2kt:argon2kt", version.ref = "argon2kt" }
+bouncycastle-bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
+sqlcipher-android = { module = "net.zetetic:sqlcipher-android", version.ref = "sqlcipher" }
+litert = { module = "com.google.ai.edge.litert:litert", version.ref = "litert" }
+kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
+kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
+junit-bom = { module = "org.junit:junit-bom", version.ref = "junitBom" }
+junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
+junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
+
+[plugins]
+android-library = { id = "com.android.library", version.ref = "agp" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
