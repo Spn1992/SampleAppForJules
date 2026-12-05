@@ -2,6 +2,13 @@
 agp = "8.7.2"
 kotlin = "2.0.21"
 ksp = "2.0.21-1.0.27"
+compileSdk = "35"
+minSdk = "26"
+tink = "1.24.0"
+argon2kt = "1.6.0"
+bouncycastle = "1.87"
+sqlcipher = "4.6.1"
+litert = "2.4.1"
 coroutines = "1.9.0"
 coreKtx = "1.15.0"
 lifecycle = "2.8.7"
@@ -9,9 +16,9 @@ activityCompose = "1.9.3"
 composeBom = "2024.10.01"
 room = "2.6.1"
 sqlite = "2.4.0"
-sqlcipher = "4.6.1"
 securityCrypto = "1.0.0"
-junitJupiter = "5.11.3"
+junitBom = "5.11.4"
+junitJupiter = "5.11.4"
 junit = "4.13.2"
 junit4 = "4.13.2"
 robolectric = "4.14.1"
@@ -21,6 +28,12 @@ roborazzi = "1.32.2"
 json = "20240303"
 
 [libraries]
+tink-android = { module = "com.google.crypto.tink:tink-android", version.ref = "tink" }
+argon2kt = { module = "com.lambdapioneer.argon2kt:argon2kt", version.ref = "argon2kt" }
+bouncycastle-bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
+sqlcipher-android = { module = "net.zetetic:sqlcipher-android", version.ref = "sqlcipher" }
+litert = { module = "com.google.ai.edge.litert:litert", version.ref = "litert" }
+
 kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "coroutines" }
 kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutines" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -43,8 +56,10 @@ androidx-room-ktx = { group = "androidx.room", name = "room-ktx", version.ref = 
 androidx-room-compiler = { group = "androidx.room", name = "room-compiler", version.ref = "room" }
 androidx-room-testing = { group = "androidx.room", name = "room-testing", version.ref = "room" }
 androidx-sqlite = { group = "androidx.sqlite", name = "sqlite-ktx", version.ref = "sqlite" }
-sqlcipher-android = { group = "net.zetetic", name = "sqlcipher-android", version.ref = "sqlcipher" }
 
+junit-bom = { module = "org.junit:junit-bom", version.ref = "junitBom" }
+junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
+junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
 junit-jupiter-api = { group = "org.junit.jupiter", name = "junit-jupiter-api", version.ref = "junitJupiter" }
 junit-jupiter-params = { group = "org.junit.jupiter", name = "junit-jupiter-params", version.ref = "junitJupiter" }
 junit-jupiter-engine = { group = "org.junit.jupiter", name = "junit-jupiter-engine", version.ref = "junitJupiter" }
