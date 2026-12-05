@@ -23,6 +23,7 @@ class ArchitectureAndManifestGuardrailTest {
             File(root, "core/model/build.gradle.kts"),
             File(root, "core/security/build.gradle.kts"),
             File(root, "core/designsystem/build.gradle.kts"),
+            File(root, "core/telephony/build.gradle.kts"),
         )
         for (file in nonBackupBuildFiles) {
             val content = file.readText()
@@ -73,6 +74,7 @@ class ArchitectureAndManifestGuardrailTest {
             File(root, "core/model/src/main"),
             File(root, "core/security/src/main"),
             File(root, "core/designsystem/src/main"),
+            File(root, "core/telephony/src/main"),
             File(root, "feature/backup/src/main"),
             File(root, "feature/backup/src/standard"),
             File(root, "feature/backup/src/offline"),

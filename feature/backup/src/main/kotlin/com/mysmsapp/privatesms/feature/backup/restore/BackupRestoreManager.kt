@@ -10,7 +10,9 @@ import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
-import java.nio.charset.StandardCharsets
+import com.mysmsapp.privatesms.core.telephony.EpochMillis
+import com.mysmsapp.privatesms.feature.backup.RestoreFingerprinter
+import com.mysmsapp.privatesms.feature.backup.SenderAddressNormalizer
 
 interface SmsRestoreStore {
     fun currentMessages(): List<SmsMessageRecord>
@@ -69,8 +71,12 @@ sealed interface RestoreOutcome {
 }
 
 object MessageDeduplicator {
+    private val addressNormalizer = SenderAddressNormalizer()
+    private val fingerprinter = RestoreFingerprinter(addressNormalizer)
+
     /**
-     * Computes deterministic deduplication hash from normalized address, timestamp, and SHA-256 body hash.
+     * Computes deterministic canonical SMS restore fingerprint (`restore-fingerprint:v1:sms`)
+     * from normalized address, millisecond EpochMillis timestamp, and Unicode NFC body text.
      */
     fun messageFingerprint(record: SmsMessageRecord): String {
         return messageFingerprint(
@@ -85,10 +91,11 @@ object MessageDeduplicator {
         timestampEpochMs: Long,
         body: String,
     ): String {
-        val normalizedAddress = normalizeAddress(address)
-        val bodyHash = PsmsbakArchiveCodec.sha256Hex(body.toByteArray(StandardCharsets.UTF_8))
-        val composite = "$normalizedAddress|$timestampEpochMs|$bodyHash"
-        return PsmsbakArchiveCodec.sha256Hex(composite.toByteArray(StandardCharsets.UTF_8))
+        return fingerprinter.fingerprintSms(
+            address = address,
+            timestamp = EpochMillis(timestampEpochMs),
+            body = body,
+        ).value
     }
 
     fun slotIdentityKey(record: SmsMessageRecord): String {
@@ -100,19 +107,7 @@ object MessageDeduplicator {
         }
     }
 
-    fun normalizeAddress(rawAddress: String): String {
-        val trimmed = rawAddress.trim()
-        val hasLetters = trimmed.any { it.isLetter() }
-        if (hasLetters) {
-            return trimmed.uppercase()
-        }
-        val digitsOnly = trimmed.filter { it.isDigit() }
-        return if (digitsOnly.length > 10) {
-            digitsOnly.takeLast(10)
-        } else {
-            digitsOnly
-        }
-    }
+    fun normalizeAddress(rawAddress: String): String = addressNormalizer.normalize(rawAddress)
 }
 
 class BackupRestoreManager(

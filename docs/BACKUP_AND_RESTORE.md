@@ -1,10 +1,12 @@
-# Backup and Restore Guide (`.psmsbak`)
+# Backup and Restore Guide & Specification (`.psmsbak`)
 
-This document specifies the encrypted `.psmsbak` archive format, primary Storage Access Framework (SAF) folder configuration, optional visible Google Drive (`drive.file`) mirroring, browser download steps, and independent restore steps on a second phone (even when rebuilding a sideloaded APK with a brand-new signing keystore).
+This document specifies the encrypted `.psmsbak` archive format, primary Storage Access Framework (SAF) folder configuration, optional visible Google Drive (`drive.file`) mirroring, protocol-aware canonical restore fingerprints (`RestoreFingerprinter`), browser download steps, and independent restore steps on a second phone (even when rebuilding a sideloaded APK with a brand-new signing keystore).
 
 ---
 
 ## 1. Architecture Overview: Why SAF Primary + Visible `drive.file`
+
+Backups in **MySMSApp** are strictly opt-in and **end-to-end encrypted on-device** before leaving app memory (`SPEC.md` Section 4.11 & Section 5.1).
 
 Sideloaded Android builds face two critical failure modes when relying solely on hidden Google Drive `appDataFolder` backups:
 
@@ -63,7 +65,79 @@ Every `.psmsbak` archive is encrypted locally on-device **before** writing to SA
 
 ---
 
-## 3. Setting Up Unattended SAF Backups
+## 3. Protocol-Aware Canonical Restore Fingerprints (`v1`)
+
+A naive `hash(address + timestamp + body)` rule breaks on Android's dual SMS/MMS provider architecture for three root reasons:
+
+1. **Epoch-second truncation in `MmsProvider`:**
+   AOSP `SmsProvider.java:L783` stores `Telephony.Sms.DATE` in **milliseconds**, whereas `MmsProvider.java:L476-L480` divides timestamps by `1000L` and stores `Telephony.Mms.DATE` in **whole seconds**. An MMS backed up with millisecond precision (e.g., `1796485331456` ms) and written to `content://mms` is persisted as `1796485331` s (`1796485331000` ms when normalized). Hashing raw millisecond timestamps on MMS causes a sub-second mismatch (`456 ms` delta), duplicating every restored MMS.
+2. **Child-table schema in `Telephony.Mms`:**
+   `Telephony.BaseMmsColumns` defines neither a top-level `address` column nor a `body` column. Participant roles (`FROM`, `TO`, `CC`, `BCC`) live in `content://mms/<id>/addr` (`Telephony.Mms.Addr`), and text/media attachments live in `content://mms/<id>/part` (`Telephony.Mms.Part`).
+3. **Media-only MMS burst collisions:**
+   Two distinct image-only or video-only MMS messages received from the same sender within the same second have empty text bodies (`""`). Without hashing ordered `Telephony.Mms.Part` binary payload digests (and MMS message identifiers), both messages collapse to the same hash and the second attachment is silently dropped—violating the Golden Rule (`SPEC.md` Section 4).
+
+### 3.1 Canonical Field Framing
+
+All restore fingerprints are 64-character lowercase hexadecimal `SHA-256` digests computed over a bijective, domain-separated, length-prefixed UTF-8 byte stream (`CanonicalFrameDigester` in `:feature:backup`). Every field $F$ (beginning with the protocol domain tag) is encoded in UTF-8 bytes $B = \text{UTF8}(F)$ and framed as:
+
+$$\text{frame}(F) = \text{ASCII}(\text{len}(B)) \;\|\; \text{":"} \;\|\; B \;\|\; \text{"\textbackslash n"}$$
+
+Length-prefixing guarantees that field boundaries are injective regardless of colons, newlines, or arbitrary Unicode characters inside message bodies or headers.
+
+### 3.2 Address & Sender Normalization (`SenderAddressNormalizer`)
+
+Before hashing SMS addresses or `Telephony.Mms.Addr` participant addresses:
+1. Normalize text to **Unicode NFC** and strip invisible Unicode bidi/zero-width formatting controls (`U+200B`–`U+200F`, `U+202A`–`U+202E`, `U+2066`–`U+2069`, `U+FEFF`).
+2. **Email addresses** (containing `@`): trim and lowercase in `Locale.ROOT`.
+3. **Alphanumeric / TRAI sender headers** (containing any letter, e.g., `VM-HDFCBK-T`, `jd-zomato-s`, `insert-address-token`): trim, collapse internal whitespace runs to a single ASCII space, and uppercase in `Locale.ROOT`.
+4. **Phone numbers & short codes:**
+   - Strip visual separators (` `, `\t`, `U+00A0`, `-`, `(`, `)`, `.`, `/`).
+   - Explicit `+` international numbers (`1..15` digits): preserve canonical E.164 `+<digits>`.
+   - `00`-prefixed international numbers (`> 6` total digits): replace leading `00` with `+`.
+   - Short codes (`1..6` digits without `+`, e.g., `1909`, `121`): preserve exact digits without prepending a country code.
+   - 10-digit national subscriber numbers and `0`-prefixed 11-digit trunk numbers: normalize to `+<defaultCountryCallingCode><10digits>` (default `"91"` per `SPEC.md` Section 0).
+
+### 3.3 Formula A: SMS Restore Fingerprint (`restore-fingerprint:v1:sms`)
+
+SMS rows preserve full millisecond precision from `Telephony.Sms.DATE`:
+
+$$\begin{aligned}
+\text{Fingerprint}_{\text{SMS}} = \text{SHA256}\Big(
+  &\text{frame}(\text{"restore-fingerprint:v1:sms"}) \\
+  &\;\|\; \text{frame}(\text{normalizeAddress}(\text{address})) \\
+  &\;\|\; \text{frame}(\text{decimalString}(\text{epochMillis.value})) \\
+  &\;\|\; \text{frame}(\text{NFC}(\text{body}))
+\Big)
+\end{aligned}$$
+
+### 3.4 Formula B: MMS Restore Fingerprint (`restore-fingerprint:v1:mms`)
+
+MMS rows align timestamps to whole seconds (`timestampSeconds = epochMillis.value / 1000L`) and incorporate message identifiers, sorted participant roles, and ordered attachment digests:
+
+1. **Canonical Message Identifier (`canonicalMessageId`):** Use trimmed `NFC(Telephony.Mms.MESSAGE_ID)` when non-blank, else trimmed `NFC(Telephony.Mms.TRANSACTION_ID)` when non-blank, else `""`.
+2. **Whole-Second Timestamp (`timestampSeconds`):** `epochMillis.toMmsProviderSeconds()` (`epochMillis.value / 1000L`).
+3. **Sorted Participant Roles (`Telephony.Mms.Addr`):** Query `content://mms/<id>/addr` for `(TYPE, ADDRESS)`, normalize each non-blank address via `SenderAddressNormalizer`, deduplicate identical `(type, normalizedAddress)` pairs, and sort ascending by `(type ASC, normalizedAddress ASC)`.
+4. **Ordered Part Digests (`Telephony.Mms.Part`):** Query `content://mms/<id>/part` ordered by `SEQ ASC, _ID ASC`, normalize `CONTENT_TYPE` (lowercase, default `"application/octet-stream"`), and stream binary payloads via `ContentResolver.openInputStream(content://mms/part/<partId>)` in 8 KiB chunks into `SHA-256` (`PartPayloadHasher`, falling back to `UTF8(NFC(Part.TEXT))` when `_data` is `NULL`).
+
+$$\begin{aligned}
+\text{Fingerprint}_{\text{MMS}} = \text{SHA256}\Big(
+  &\text{frame}(\text{"restore-fingerprint:v1:mms"}) \\
+  &\;\|\; \text{frame}(\text{canonicalMessageId}) \\
+  &\;\|\; \text{frame}(\text{decimalString}(\text{epochMillis.value} / 1000)) \\
+  &\;\|\; \text{frame}(\text{decimalString}(|\text{addrs}|)) \\
+  &\;\|\; \big\|_{i=1}^{|\text{addrs}|} \big(\text{frame}(\text{decimalString}(\text{type}_i)) \;\|\; \text{frame}(\text{normalizedAddress}_i)\big) \\
+  &\;\|\; \text{frame}(\text{decimalString}(|\text{parts}|)) \\
+  &\;\|\; \big\|_{j=1}^{|\text{parts}|} \big(\text{frame}(\text{contentType}_j) \;\|\; \text{frame}(\text{payloadSha256Hex}_j)\big)
+\Big)
+\end{aligned}$$
+
+### 3.5 Writing Restored Messages to Telephony Provider
+- **SMS (`content://sms`):** Write `EpochMillis.value` directly to `Telephony.Sms.DATE` and `Telephony.Sms.DATE_SENT`.
+- **MMS (`content://mms`):** Convert `EpochMillis` via `toMmsProviderSeconds()` (`value / 1000L`) using `ContentValues.putMmsDate` / `MmsTimestampStore.buildMmsContentValues` so `content://mms` stores whole seconds matching `MmsProvider.java:L479`. Preserve `0L` when `DATE_SENT` is absent.
+
+---
+
+## 4. Setting Up Unattended SAF Backups
 
 1. Open **Settings → Backup & restore**.
 2. In **Primary Backup Folder · SAF**, tap **Choose folder** (or **Change folder**).
@@ -77,7 +151,7 @@ Every `.psmsbak` archive is encrypted locally on-device **before** writing to SA
 
 ---
 
-## 4. Downloading Visible Google Drive Backups in Any Web Browser
+## 5. Downloading Visible Google Drive Backups in Any Web Browser
 
 When **Optional Google Drive Sync** is enabled with **Visible Drive folder (`drive.file`)** (the default), you can retrieve your encrypted archives even if your phone is lost, broken, or you rebuild the APK with a new keystore:
 
@@ -89,11 +163,11 @@ When **Optional Google Drive Sync** is enabled with **Visible Drive folder (`dri
 
 ---
 
-## 5. Restoring on a Second Phone (Including After APK Keystore Change)
+## 6. Restoring on a Second Phone (Including After APK Keystore Change)
 
 Restoring via SAF requires **zero Google Cloud configuration** and works across completely different APK signing keys:
 
-1. Install the app (`standard` or `offline` APK, signed with any debug or release keystore) on the new phone and complete onboarding.
+1. Install the app (`standard` or `offline` APK, signed with any debug or release keystore) on the new phone, complete onboarding, and grant the **Default SMS App** role (`RoleManager.ROLE_SMS`) when writing restored rows to the system Telephony provider.
 2. Open **Settings → Backup & restore**.
 3. Tap **Restore from .psmsbak file** at the bottom of the screen.
 4. In the Android file picker (`ACTION_OPEN_DOCUMENT`), navigate to:
@@ -103,6 +177,6 @@ Restoring via SAF requires **zero Google Cloud configuration** and works across 
 5. Enter **either** your backup passphrase **or** your 32-character printable recovery key.
 6. **Integrity Check**: The app verifies the `PSMSBAK1` header, authenticates the Tink `AES-256-GCM` tag (including header AAD), and confirms the `SHA-256` payload checksum before reading any records.
 7. **Safe Merge & Deduplication**:
-   - Messages are deduplicated by `SHA-256(normalizedAddress + "|" + timestampEpochMs + "|" + SHA-256(body))` so repeated restores never create duplicate SMS entries.
-   - **Overwrite Protection**: Existing SMS messages on the device are **never** overwritten silently. If any archive record conflicts with an existing message slot, Backup & Restore pauses and prompts you to choose **Merge & keep existing** (default) or **Overwrite conflicts**.
+   - Messages are deduplicated via canonical `RestoreFingerprint`s (`RestoreFingerprinter` / `RestoreDeduplicator` / `BackupRestoreManager`) so repeated restores and cross-format phone numbers (`+91 98765-43210` vs `9876543210`) never create duplicate SMS or MMS entries.
+   - **Overwrite Protection**: Existing SMS/MMS messages on the device are **never** overwritten silently. If any archive record conflicts with an existing message slot, Backup & Restore pauses and prompts you to choose **Merge & keep existing** (default) or **Overwrite conflicts**.
    - Categories, labels, sender rules, smart reminders, and finance passbook records are merged idempotently alongside your messages.

@@ -1,3 +1,5 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.android)
@@ -5,13 +7,18 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+val appPackageId = providers.gradleProperty("app.packageId").get()
+val appCompileSdk = providers.gradleProperty("app.compileSdk").get().toInt()
+val appMinSdk = providers.gradleProperty("app.minSdk").get().toInt()
+
 android {
-    namespace = "com.mysmsapp.privatesms.feature.backup"
-    compileSdk = 35
+    namespace = "$appPackageId.feature.backup"
+    compileSdk = appCompileSdk
 
     defaultConfig {
-        minSdk = 26
+        minSdk = appMinSdk
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        consumerProguardFiles("consumer-rules.pro")
     }
 
     flavorDimensions += "distribution"
@@ -31,10 +38,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
     buildFeatures {
         compose = true
         buildConfig = true
@@ -44,15 +47,33 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             all {
+                it.useJUnitPlatform()
                 it.systemProperty("robolectric.graphicsMode", "NATIVE")
+                it.jvmArgs(
+                    "--add-opens=java.base/java.io=ALL-UNNAMED",
+                    "--add-opens=java.base/java.lang=ALL-UNNAMED",
+                    "--add-opens=java.base/java.util=ALL-UNNAMED",
+                )
             }
         }
+    }
+
+    lint {
+        warningsAsErrors = false
+        abortOnError = true
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
     }
 }
 
 val standardImplementation by configurations
 
 dependencies {
+    api(project(":core:telephony"))
     api(project(":core:model"))
     api(project(":core:security"))
     implementation(project(":core:designsystem"))
@@ -75,7 +96,12 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     testImplementation(libs.androidx.compose.ui.test.manifest)
 
+    testImplementation(libs.junit.jupiter.api)
+    testImplementation(libs.junit.jupiter.params)
+    testRuntimeOnly(libs.junit.jupiter.engine)
     testImplementation(libs.junit4)
+    testRuntimeOnly(libs.junit.vintage.engine)
+    testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.core.ktx)
     testImplementation(libs.androidx.test.ext.junit)
     testImplementation(libs.androidx.work.testing)
