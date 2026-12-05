@@ -1,4 +1,9 @@
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.zip.ZipFile
+
 plugins {
+    base
     alias(libs.plugins.android.application) apply false
     alias(libs.plugins.android.library) apply false
     alias(libs.plugins.kotlin.android) apply false
@@ -6,6 +11,190 @@ plugins {
     alias(libs.plugins.kotlin.compose) apply false
     alias(libs.plugins.ksp) apply false
     alias(libs.plugins.hilt) apply false
+}
+
+val nativeAlignmentAudit: Configuration by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    isTransitive = false
+}
+
+dependencies {
+    nativeAlignmentAudit(libs.sqlcipher.android)
+    nativeAlignmentAudit(libs.argon2kt)
+    nativeAlignmentAudit(libs.litert)
+}
+
+abstract class VerifyNative16KbAlignmentTask : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val aarFiles: ConfigurableFileCollection
+
+    @get:OutputFile
+    abstract val reportFile: RegularFileProperty
+
+    @TaskAction
+    fun verify() {
+        val files = aarFiles.files.sortedBy { it.name }
+        check(files.size == 3) {
+            "Expected 3 pinned native AARs (sqlcipher-android, argon2kt, litert), resolved ${files.size}: ${files.map { it.name }}"
+        }
+
+        val requiredAbis = setOf("arm64-v8a", "x86_64")
+        val minPageAlignment = 0x4000L // 16 KB (16,384 bytes)
+        val reportLines = mutableListOf<String>()
+        val violations = mutableListOf<String>()
+
+        for (aar in files) {
+            val foundAbis = mutableSetOf<String>()
+            var soCount = 0
+
+            ZipFile(aar).use { zip ->
+                val soEntries = zip.entries().asSequence()
+                    .filter { !it.isDirectory && it.name.startsWith("jni/") && it.name.endsWith(".so") }
+                    .sortedBy { it.name }
+                    .toList()
+
+                if (soEntries.isEmpty()) {
+                    violations += "${aar.name}: contains no JNI shared libraries under jni/"
+                }
+
+                for (entry in soEntries) {
+                    soCount++
+                    val parts = entry.name.split('/')
+                    if (parts.size >= 3) {
+                        foundAbis += parts[1]
+                    }
+
+                    val elfBytes = zip.getInputStream(entry).use { it.readBytes() }
+                    val loadAlignments = inspectElfPtLoadAlignments(
+                        artifactName = aar.name,
+                        entryName = entry.name,
+                        elfBytes = elfBytes,
+                        minAlignment = minPageAlignment,
+                        violations = violations,
+                    )
+                    val formattedAlignments = loadAlignments.joinToString(", ") { "0x${it.toString(16)}" }
+                    reportLines += "${aar.name}!/${entry.name} -> PT_LOAD alignments: [$formattedAlignments]"
+                }
+            }
+
+            val missingAbis = requiredAbis - foundAbis
+            if (missingAbis.isNotEmpty()) {
+                violations += "${aar.name}: missing required 64-bit ABIs $missingAbis (found $foundAbis)"
+            }
+            logger.lifecycle("Verified 16 KB (0x4000) ELF alignment for ${aar.name} ($soCount shared libraries across $foundAbis)")
+        }
+
+        val outFile = reportFile.get().asFile
+        outFile.parentFile.mkdirs()
+        outFile.writeText(reportLines.joinToString(separator = "\n", postfix = "\n"))
+
+        if (violations.isNotEmpty()) {
+            throw GradleException(
+                "Android 16 KB (0x4000) ELF PT_LOAD alignment check failed:\n" +
+                    violations.joinToString(separator = "\n") { " - $it" }
+            )
+        }
+    }
+
+    private fun inspectElfPtLoadAlignments(
+        artifactName: String,
+        entryName: String,
+        elfBytes: ByteArray,
+        minAlignment: Long,
+        violations: MutableList<String>,
+    ): List<Long> {
+        if (elfBytes.size < 64 ||
+            elfBytes[0] != 0x7f.toByte() ||
+            elfBytes[1] != 'E'.code.toByte() ||
+            elfBytes[2] != 'L'.code.toByte() ||
+            elfBytes[3] != 'F'.code.toByte()
+        ) {
+            violations += "$artifactName!/$entryName: invalid ELF magic header"
+            return emptyList()
+        }
+
+        val elfClass = elfBytes[4].toInt() and 0xFF // 1 = ELFCLASS32, 2 = ELFCLASS64
+        val elfData = elfBytes[5].toInt() and 0xFF  // 1 = ELFDATA2LSB, 2 = ELFDATA2MSB
+        val byteOrder = when (elfData) {
+            1 -> ByteOrder.LITTLE_ENDIAN
+            2 -> ByteOrder.BIG_ENDIAN
+            else -> {
+                violations += "$artifactName!/$entryName: unsupported ELF endianness $elfData"
+                return emptyList()
+            }
+        }
+
+        val buf = ByteBuffer.wrap(elfBytes).order(byteOrder)
+        val phoff: Long
+        val phentsize: Int
+        val phnum: Int
+
+        when (elfClass) {
+            1 -> {
+                phoff = buf.getInt(28).toLong() and 0xFFFF_FFFFL
+                phentsize = buf.getShort(42).toInt() and 0xFFFF
+                phnum = buf.getShort(44).toInt() and 0xFFFF
+            }
+            2 -> {
+                phoff = buf.getLong(32)
+                phentsize = buf.getShort(54).toInt() and 0xFFFF
+                phnum = buf.getShort(56).toInt() and 0xFFFF
+            }
+            else -> {
+                violations += "$artifactName!/$entryName: unsupported ELF class $elfClass"
+                return emptyList()
+            }
+        }
+
+        val ptLoad = 1
+        val alignments = mutableListOf<Long>()
+
+        for (i in 0 until phnum) {
+            val offset = (phoff + i.toLong() * phentsize.toLong()).toInt()
+            if (offset < 0 || offset + phentsize > elfBytes.size) {
+                violations += "$artifactName!/$entryName: program header $i exceeds file bounds"
+                return alignments
+            }
+
+            val pType = buf.getInt(offset)
+            if (pType != ptLoad) continue
+
+            val pOffset: Long
+            val pVaddr: Long
+            val pAlign: Long
+            if (elfClass == 1) {
+                pOffset = buf.getInt(offset + 4).toLong() and 0xFFFF_FFFFL
+                pVaddr = buf.getInt(offset + 8).toLong() and 0xFFFF_FFFFL
+                pAlign = buf.getInt(offset + 28).toLong() and 0xFFFF_FFFFL
+            } else {
+                pOffset = buf.getLong(offset + 8)
+                pVaddr = buf.getLong(offset + 16)
+                pAlign = buf.getLong(offset + 48)
+            }
+
+            alignments += pAlign
+            val isPowerOfTwo = pAlign > 0 && (pAlign and (pAlign - 1)) == 0L
+            val isCongruent = pAlign > 0 && Math.floorMod(pVaddr - pOffset, pAlign) == 0L
+            if (pAlign < minAlignment || !isPowerOfTwo || !isCongruent) {
+                violations += "$artifactName!/$entryName: PT_LOAD[$i] has p_align=0x${pAlign.toString(16)} " +
+                    "(p_vaddr=0x${pVaddr.toString(16)}, p_offset=0x${pOffset.toString(16)}); expected >= 0x${minAlignment.toString(16)} power-of-two congruent alignment"
+            }
+        }
+
+        if (alignments.isEmpty()) {
+            violations += "$artifactName!/$entryName: no PT_LOAD segments found"
+        }
+        return alignments
+    }
+}
+
+val verifyNative16KbAlignment by tasks.registering(VerifyNative16KbAlignmentTask::class) {
+    group = "verification"
+    description = "Verifies 16 KB (0x4000) ELF PT_LOAD alignment for pinned native Android AARs."
+    aarFiles.from(nativeAlignmentAudit)
+    reportFile.set(layout.buildDirectory.file("reports/native-alignment/16kb-alignment-report.txt"))
 }
 
 val verifyNetworkIsolation by tasks.registering {
@@ -157,4 +346,8 @@ val verifyOfflineManifestNoInternet by tasks.registering {
             }
         }
     }
+}
+
+tasks.named("check") {
+    dependsOn(verifyNative16KbAlignment, verifyNetworkIsolation)
 }

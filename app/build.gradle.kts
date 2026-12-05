@@ -6,6 +6,12 @@ plugins {
 
 android {
     namespace = "com.mysmsapp.privatesms"
+
+    packaging {
+        resources {
+            excludes += "/META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+        }
+    }
 }
 
 dependencies {

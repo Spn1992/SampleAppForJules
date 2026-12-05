@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
-    <!-- Offline flavor strictly strips all network permissions -->
+    <!-- Offline flavor strictly strips all network permissions; local SAF encrypted backups only -->
     <uses-permission
         android:name="android.permission.INTERNET"
         tools:node="remove" />

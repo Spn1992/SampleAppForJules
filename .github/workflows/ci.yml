@@ -30,10 +30,11 @@ jobs:
           packages: "platform-tools platforms;android-35 build-tools;35.0.0"
           log-accepted-android-sdk-licenses: false
 
-      - name: Verify network isolation, assemble standard & offline flavors, and run tests
+      - name: Verify network isolation, 16 KB native alignment, assemble flavors, and run tests
         run: |
           ./gradlew \
             verifyNetworkIsolation \
+            verifyNative16KbAlignment \
             assembleStandardDebug \
             assembleOfflineDebug \
             verifyOfflineManifestNoInternet \
