@@ -1,0 +1,156 @@
+package com.mysmsapp.privatesms.core.designsystem
+
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+
+/**
+ * Extended palette tokens derived from the approved Stitch design (`0e20fc6b46954d77b442ac4857ad4ac1`).
+ */
+@Immutable
+data class PrivateSmsExtendedColors(
+    val primaryFixed: Color,
+    val onPrimaryFixed: Color,
+    val primaryContainerSolid: Color,
+    val secondaryFixed: Color,
+    val onSecondaryFixed: Color,
+    val onSecondaryFixedVariant: Color,
+    val surfaceLowest: Color,
+    val surfaceContainerLow: Color,
+    val cardBorder: Color,
+)
+
+val LightExtendedColors = PrivateSmsExtendedColors(
+    primaryFixed = Color(0xFF9CF2E8),
+    onPrimaryFixed = Color(0xFF00201D),
+    primaryContainerSolid = Color(0xFF0F766E),
+    secondaryFixed = Color(0xFFFFDBCA),
+    onSecondaryFixed = Color(0xFF331200),
+    onSecondaryFixedVariant = Color(0xFF763300),
+    surfaceLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF5F4F0),
+    cardBorder = Color(0xFFE3E2DF),
+)
+
+val DarkExtendedColors = PrivateSmsExtendedColors(
+    primaryFixed = Color(0xFF0B4F49),
+    onPrimaryFixed = Color(0xFF9CF2E8),
+    primaryContainerSolid = Color(0xFF0F766E),
+    secondaryFixed = Color(0xFF562500),
+    onSecondaryFixed = Color(0xFFFFDBCA),
+    onSecondaryFixedVariant = Color(0xFFFFB68E),
+    surfaceLowest = Color(0xFF1F211F),
+    surfaceContainerLow = Color(0xFF191B19),
+    cardBorder = Color(0xFF353A38),
+)
+
+val LocalPrivateSmsExtendedColors = staticCompositionLocalOf { LightExtendedColors }
+
+private val LightColorScheme = lightColorScheme(
+    primary = Color(0xFF005C55),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFF9CF2E8),
+    onPrimaryContainer = Color(0xFF00201D),
+    secondary = Color(0xFF9B4500),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFFFDBCA),
+    onSecondaryContainer = Color(0xFF331200),
+    tertiary = Color(0xFF7F4025),
+    onTertiary = Color(0xFFFFFFFF),
+    background = Color(0xFFFAF9F5),
+    onBackground = Color(0xFF1B1C1A),
+    surface = Color(0xFFFAF9F5),
+    onSurface = Color(0xFF1B1C1A),
+    surfaceVariant = Color(0xFFE3E2DF),
+    onSurfaceVariant = Color(0xFF3E4947),
+    outline = Color(0xFF6E7977),
+    outlineVariant = Color(0xFFBDC9C6),
+    error = Color(0xFFBA1A1A),
+    onError = Color(0xFFFFFFFF),
+)
+
+private val DarkColorScheme = darkColorScheme(
+    primary = Color(0xFF80D5CB),
+    onPrimary = Color(0xFF003733),
+    primaryContainer = Color(0xFF00504A),
+    onPrimaryContainer = Color(0xFF9CF2E8),
+    secondary = Color(0xFFFFB68E),
+    onSecondary = Color(0xFF532200),
+    secondaryContainer = Color(0xFF763300),
+    onSecondaryContainer = Color(0xFFFFDBCA),
+    background = Color(0xFF131413),
+    onBackground = Color(0xFFE3E2DF),
+    surface = Color(0xFF131413),
+    onSurface = Color(0xFFE3E2DF),
+    surfaceVariant = Color(0xFF3E4947),
+    onSurfaceVariant = Color(0xFFBDC9C6),
+    outline = Color(0xFF889390),
+)
+
+private val PrivateSmsTypography = Typography(
+    headlineMedium = TextStyle(
+        fontSize = 20.sp,
+        lineHeight = 28.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = (-0.2).sp,
+    ),
+    headlineSmall = TextStyle(
+        fontSize = 18.sp,
+        lineHeight = 24.sp,
+        fontWeight = FontWeight.SemiBold,
+    ),
+    bodyLarge = TextStyle(
+        fontSize = 16.sp,
+        lineHeight = 24.sp,
+        fontWeight = FontWeight.Normal,
+    ),
+    bodyMedium = TextStyle(
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+        fontWeight = FontWeight.Normal,
+    ),
+    bodySmall = TextStyle(
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        fontWeight = FontWeight.Normal,
+        letterSpacing = 0.1.sp,
+    ),
+    labelLarge = TextStyle(
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.1.sp,
+    ),
+    labelMedium = TextStyle(
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.2.sp,
+    ),
+)
+
+@Composable
+fun PrivateSmsTheme(
+    darkTheme: Boolean = isSystemInDarkTheme(),
+    content: @Composable () -> Unit,
+) {
+    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
+    val extended = if (darkTheme) DarkExtendedColors else LightExtendedColors
+    CompositionLocalProvider(LocalPrivateSmsExtendedColors provides extended) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = PrivateSmsTypography,
+            content = content,
+        )
+    }
+}
