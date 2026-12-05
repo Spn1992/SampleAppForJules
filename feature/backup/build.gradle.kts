@@ -51,6 +51,7 @@ android {
             all { test ->
                 test.useJUnitPlatform()
                 test.maxHeapSize = "256m"
+                test.forkEvery = 1L
                 test.systemProperty("robolectric.graphicsMode", "NATIVE")
                 test.jvmArgs(
                     "--add-opens=java.base/java.io=ALL-UNNAMED",
@@ -99,9 +100,12 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     testImplementation(libs.androidx.compose.ui.test.manifest)
 
+    testImplementation(platform(libs.junit.bom))
+    testImplementation(libs.junit.jupiter)
     testImplementation(libs.junit.jupiter.api)
     testImplementation(libs.junit.jupiter.params)
     testRuntimeOnly(libs.junit.jupiter.engine)
+    testRuntimeOnly(libs.junit.platform.launcher)
     testImplementation(libs.junit4)
     testRuntimeOnly(libs.junit.vintage.engine)
     testImplementation(libs.androidx.test.core)

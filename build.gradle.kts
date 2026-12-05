@@ -9,6 +9,8 @@ plugins {
     alias(libs.plugins.kotlin.jvm) apply false
     alias(libs.plugins.kotlin.compose) apply false
     alias(libs.plugins.kotlin.serialization) apply false
+    alias(libs.plugins.hilt) apply false
+    alias(libs.plugins.ksp) apply false
     base
 }
 
@@ -198,4 +200,15 @@ val verifyNative16KbAlignment by tasks.registering(VerifyNative16KbAlignmentTask
 
 tasks.named("check") {
     dependsOn(verifyNative16KbAlignment)
+}
+
+subprojects {
+    tasks.withType<Test>().configureEach {
+        if (systemProperties["robolectric.dependency.repo.url"] == null) {
+            systemProperty(
+                "robolectric.dependency.repo.url",
+                "https://maven-central.storage-download.googleapis.com/maven2",
+            )
+        }
+    }
 }
