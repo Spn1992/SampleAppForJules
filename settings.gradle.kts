@@ -20,6 +20,8 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "PrivateSms"
+rootProject.name = "MySMSApp"
+
 include(":core:security")
+include(":core:telephony")
 include(":feature:backup")

@@ -1,14 +1,20 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.android)
 }
 
+val appPackageId = providers.gradleProperty("app.packageId").get()
+val appCompileSdk = providers.gradleProperty("app.compileSdk").get().toInt()
+val appMinSdk = providers.gradleProperty("app.minSdk").get().toInt()
+
 android {
-    namespace = "com.mysmsapp.privatesms.core.security"
-    compileSdk = libs.versions.compileSdk.get().toInt()
+    namespace = "$appPackageId.core.security"
+    compileSdk = appCompileSdk
 
     defaultConfig {
-        minSdk = libs.versions.minSdk.get().toInt()
+        minSdk = appMinSdk
         consumerProguardFiles("consumer-rules.pro")
     }
 
@@ -27,15 +33,22 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
     testOptions {
         unitTests.all { test ->
             test.useJUnitPlatform()
             test.maxHeapSize = "256m"
         }
+    }
+
+    lint {
+        warningsAsErrors = false
+        abortOnError = true
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
     }
 }
 
