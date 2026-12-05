@@ -25,6 +25,8 @@ rootProject.name = "MySMSApp"
 include(":app")
 include(":core:model")
 include(":core:designsystem")
+include(":core:security")
 include(":core:telephony")
 include(":feature:onboarding")
 include(":feature:settings")
+include(":feature:backup")

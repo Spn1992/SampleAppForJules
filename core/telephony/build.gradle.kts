@@ -14,6 +14,7 @@ android {
 
     defaultConfig {
         minSdk = minSdkVal
+        consumerProguardFiles("consumer-rules.pro")
     }
 
     compileOptions {
@@ -28,10 +29,19 @@ android {
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
+            all {
+                it.useJUnitPlatform()
+                it.jvmArgs(
+                    "--add-opens=java.base/java.io=ALL-UNNAMED",
+                    "--add-opens=java.base/java.lang=ALL-UNNAMED",
+                    "--add-opens=java.base/java.util=ALL-UNNAMED",
+                )
+            }
         }
     }
 
     lint {
+        warningsAsErrors = false
         abortOnError = true
     }
 }
@@ -45,7 +55,11 @@ dependencies {
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
 
+    testImplementation(platform(libs.junit.bom))
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.platform.launcher)
     testImplementation(libs.junit4)
+    testRuntimeOnly(libs.junit.vintage.engine)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.robolectric)
     testImplementation(libs.kotlinx.coroutines.test)

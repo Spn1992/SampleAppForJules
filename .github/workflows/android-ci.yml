@@ -30,11 +30,11 @@ jobs:
       - name: Make scripts executable
         run: chmod +x gradlew scripts/ci/verify_restricted_onboarding.sh
 
-      - name: Run Unit & Robolectric Compose UI Tests
-        run: ./gradlew :core:model:test testDebugUnitTest --max-workers=1 --no-daemon
+      - name: Run Unit, Security/Backup & Robolectric Compose UI Tests
+        run: ./gradlew verifyNative16KbAlignment :core:model:test :core:security:testOfflineDebugUnitTest :feature:backup:testOfflineDebugUnitTest testDebugUnitTest --max-workers=1 --no-daemon
 
       - name: Run Android Lint and Build APKs
-        run: ./gradlew lintDebug assembleDebug assembleDebugAndroidTest --max-workers=2 --no-daemon
+        run: ./gradlew :app:lintDebug :core:designsystem:lintDebug :core:telephony:lintDebug :feature:onboarding:lintDebug :feature:settings:lintDebug :core:security:lintOfflineDebug :feature:backup:lintOfflineDebug assembleDebug assembleDebugAndroidTest --max-workers=2 --no-daemon
 
       - name: Self-test CI restricted-settings adb orchestration script
         run: ./scripts/ci/verify_restricted_onboarding.sh --self-test

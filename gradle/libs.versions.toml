@@ -1,6 +1,8 @@
 [versions]
 agp = "8.5.2"
 kotlin = "2.0.21"
+compileSdk = "35"
+minSdk = "26"
 ksp = "2.0.21-1.0.27"
 hilt = "2.52"
 coreKtx = "1.15.0"
@@ -11,6 +13,12 @@ hiltNavigationCompose = "1.2.0"
 composeBom = "2024.10.01"
 coroutines = "1.9.0"
 datastore = "1.1.1"
+tink = "1.24.0"
+argon2kt = "1.6.0"
+bouncycastle = "1.87"
+sqlcipher = "4.21.0"
+litert = "2.4.1"
+junitBom = "5.11.4"
 junit4 = "4.13.2"
 androidxTestCore = "1.6.1"
 androidxTestExtJunit = "1.2.1"
@@ -46,6 +54,20 @@ kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-cor
 
 hilt-android = { group = "com.google.dagger", name = "hilt-android", version.ref = "hilt" }
 hilt-compiler = { group = "com.google.dagger", name = "hilt-android-compiler", version.ref = "hilt" }
+
+tink-android = { module = "com.google.crypto.tink:tink-android", version.ref = "tink" }
+argon2kt = { module = "com.lambdapioneer.argon2kt:argon2kt", version.ref = "argon2kt" }
+bouncycastle-bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
+sqlcipher-android = { module = "net.zetetic:sqlcipher-android", version.ref = "sqlcipher" }
+litert = { module = "com.google.ai.edge.litert:litert", version.ref = "litert" }
+
+junit-bom = { module = "org.junit:junit-bom", version.ref = "junitBom" }
+junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
+junit-jupiter-api = { module = "org.junit.jupiter:junit-jupiter-api", version.ref = "junitBom" }
+junit-jupiter-params = { module = "org.junit.jupiter:junit-jupiter-params", version.ref = "junitBom" }
+junit-jupiter-engine = { module = "org.junit.jupiter:junit-jupiter-engine", version.ref = "junitBom" }
+junit-vintage-engine = { module = "org.junit.vintage:junit-vintage-engine", version.ref = "junitBom" }
+junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
 
 junit4 = { group = "junit", name = "junit", version.ref = "junit4" }
 androidx-test-core = { group = "androidx.test", name = "core-ktx", version.ref = "androidxTestCore" }

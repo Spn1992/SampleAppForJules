@@ -92,9 +92,11 @@ class SecurityAndManifestGuardrailsTest {
             "app/src/main",
             "core/model/src/main",
             "core/designsystem/src/main",
+            "core/security/src/main",
             "core/telephony/src/main",
             "feature/onboarding/src/main",
             "feature/settings/src/main",
+            "feature/backup/src/main",
         ).map { File(repoRoot, it) }.filter { it.exists() }
 
         assertTrue("Expected non-empty production source directories", moduleMainDirs.isNotEmpty())

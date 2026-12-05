@@ -1,5 +1,7 @@
 # Android / Gradle
 .gradle/
+.kotlin/
+build/
 **/build/
 local.properties
 *.apk
@@ -12,14 +14,20 @@ captures/
 *.keystore
 *.jks
 
-# IDE
+# IDE & OS
 .idea/
 *.iml
 .vscode/
+.vs/
+.DS_Store
+Thumbs.db
 
 # .NET
 **/bin/
 **/obj/
+TestResults/
+*.nupkg
+*.snupkg
 
 # Private SMS samples (never commit real SMS)
 sms_samples/private/
