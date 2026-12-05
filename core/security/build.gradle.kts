@@ -5,10 +5,11 @@ plugins {
 
 android {
     namespace = "${property("app.packageId")}.core.security"
-    compileSdk = property("app.compileSdk").toString().toInt()
+    compileSdk = libs.versions.compileSdk.get().toInt()
 
     defaultConfig {
-        minSdk = property("app.minSdk").toString().toInt()
+        minSdk = libs.versions.minSdk.get().toInt()
+        consumerProguardFiles("consumer-rules.pro")
     }
 
     compileOptions {
@@ -25,7 +26,13 @@ android {
     }
 
     testOptions {
-        unitTests.isIncludeAndroidResources = true
+        unitTests {
+            isIncludeAndroidResources = true
+            all { test ->
+                test.useJUnitPlatform()
+                test.maxHeapSize = "256m"
+            }
+        }
     }
 }
 
@@ -33,6 +40,14 @@ dependencies {
     lintChecks(project(":lint-checks"))
     implementation(project(":core:logging"))
     implementation(libs.androidx.core.ktx)
+    api(libs.tink.android)
+    implementation(libs.argon2kt)
+    implementation(libs.bouncycastle.bcprov)
+
+    testImplementation(platform(libs.junit.bom))
+    testImplementation(libs.junit.jupiter)
     testImplementation(libs.junit4)
+    testRuntimeOnly(libs.junit.vintage.engine)
+    testRuntimeOnly(libs.junit.platform.launcher)
     testImplementation(libs.robolectric)
 }

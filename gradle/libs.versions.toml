@@ -3,6 +3,8 @@ agp = "8.5.2"
 lint = "31.5.2"
 kotlin = "2.0.21"
 ksp = "2.0.21-1.0.28"
+compileSdk = "36"
+minSdk = "26"
 coroutines = "1.9.0"
 androidxCore = "1.13.1"
 androidxCollection = "1.4.4"
@@ -13,8 +15,13 @@ androidxWork = "2.9.1"
 composeBom = "2024.10.01"
 room = "2.6.1"
 sqlite = "2.4.0"
-sqlcipher = "4.6.1"
-junitJupiter = "5.11.3"
+sqlcipher = "4.21.0"
+tink = "1.24.0"
+argon2kt = "1.6.0"
+bouncycastle = "1.87"
+litert = "2.4.1"
+junitBom = "5.11.4"
+junitJupiter = "5.11.4"
 junit4 = "4.13.2"
 androidxTestCore = "1.6.1"
 androidxTestExtJunit = "1.2.1"
@@ -41,21 +48,29 @@ androidx-room-ktx = { group = "androidx.room", name = "room-ktx", version.ref = 
 androidx-room-compiler = { group = "androidx.room", name = "room-compiler", version.ref = "room" }
 androidx-sqlite-ktx = { group = "androidx.sqlite", name = "sqlite-ktx", version.ref = "sqlite" }
 androidx-sqlite-framework = { group = "androidx.sqlite", name = "sqlite-framework", version.ref = "sqlite" }
-sqlcipher-android = { group = "net.zetetic", name = "sqlcipher-android", version.ref = "sqlcipher" }
+sqlcipher-android = { module = "net.zetetic:sqlcipher-android", version.ref = "sqlcipher" }
 
-kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "coroutines" }
+tink-android = { module = "com.google.crypto.tink:tink-android", version.ref = "tink" }
+argon2kt = { module = "com.lambdapioneer.argon2kt:argon2kt", version.ref = "argon2kt" }
+bouncycastle-bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
+litert = { module = "com.google.ai.edge.litert:litert", version.ref = "litert" }
+
+kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
-kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutines" }
+kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 
 android-lint-api = { group = "com.android.tools.lint", name = "lint-api", version.ref = "lint" }
 android-lint-checks = { group = "com.android.tools.lint", name = "lint-checks", version.ref = "lint" }
 android-lint-tests = { group = "com.android.tools.lint", name = "lint-tests", version.ref = "lint" }
 android-lint-cli = { group = "com.android.tools.lint", name = "lint", version.ref = "lint" }
 
+junit-bom = { module = "org.junit:junit-bom", version.ref = "junitBom" }
+junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
 junit-jupiter-api = { group = "org.junit.jupiter", name = "junit-jupiter-api", version.ref = "junitJupiter" }
 junit-jupiter-params = { group = "org.junit.jupiter", name = "junit-jupiter-params", version.ref = "junitJupiter" }
 junit-jupiter-engine = { group = "org.junit.jupiter", name = "junit-jupiter-engine", version.ref = "junitJupiter" }
 junit-vintage-engine = { group = "org.junit.vintage", name = "junit-vintage-engine", version.ref = "junitJupiter" }
+junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
 junit4 = { group = "junit", name = "junit", version.ref = "junit4" }
 androidx-test-core = { group = "androidx.test", name = "core-ktx", version.ref = "androidxTestCore" }
 androidx-test-core-ktx = { group = "androidx.test", name = "core-ktx", version.ref = "androidxTestCore" }
