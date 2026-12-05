@@ -1,0 +1,46 @@
+plugins {
+    alias(libs.plugins.privatesms.android.application)
+    alias(libs.plugins.privatesms.android.compose)
+    alias(libs.plugins.privatesms.android.hilt)
+}
+
+android {
+    namespace = "com.mysmsapp.privatesms"
+}
+
+dependencies {
+    implementation(project(":domain"))
+
+    implementation(project(":core:model"))
+    implementation(project(":core:common"))
+    implementation(project(":core:database"))
+    implementation(project(":core:telephony"))
+    implementation(project(":core:security"))
+    implementation(project(":core:notifications"))
+    implementation(project(":core:designsystem"))
+    implementation(project(":core:logging"))
+
+    implementation(project(":intelligence:rules"))
+    implementation(project(":intelligence:classifier"))
+    implementation(project(":intelligence:extractors"))
+    implementation(project(":intelligence:scam"))
+
+    implementation(project(":feature:onboarding"))
+    implementation(project(":feature:inbox"))
+    implementation(project(":feature:conversation"))
+    implementation(project(":feature:compose"))
+    implementation(project(":feature:reminders"))
+    implementation(project(":feature:finance"))
+    implementation(project(":feature:offers"))
+    implementation(project(":feature:search"))
+    implementation(project(":feature:scheduler"))
+    implementation(project(":feature:blocking"))
+    implementation(project(":feature:backup"))
+    implementation(project(":feature:settings"))
+    implementation(project(":feature:applock"))
+
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.navigation.compose)
+}

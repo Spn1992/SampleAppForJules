@@ -1,0 +1,38 @@
+name: Android CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - feat/calculator-spa-10429529913694183197
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Set up Android SDK (API 35)
+        uses: android-actions/setup-android@v3
+
+      - name: Verify network isolation, assemble standard & offline flavors, and run tests
+        run: |
+          ./gradlew \
+            verifyNetworkIsolation \
+            assembleStandardDebug \
+            assembleOfflineDebug \
+            verifyOfflineManifestNoInternet \
+            test \
+            lintStandardDebug
