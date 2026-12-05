@@ -39,6 +39,11 @@ android {
             }
         }
     }
+
+    lint {
+        warningsAsErrors = false
+        abortOnError = true
+    }
 }
 
 dependencies {
@@ -49,8 +54,6 @@ dependencies {
     // Network client restricted strictly to :feature:backup on standard flavor ONLY (SPEC Section 5.2)
     add("standardImplementation", libs.okhttp)
 
-    testImplementation(libs.junit4)
-    testRuntimeOnly(libs.junit.vintage.engine)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
 }

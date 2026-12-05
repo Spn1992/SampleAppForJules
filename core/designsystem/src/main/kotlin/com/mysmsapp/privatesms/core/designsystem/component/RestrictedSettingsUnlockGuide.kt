@@ -1,0 +1,774 @@
+package com.mysmsapp.privatesms.core.designsystem.component
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.model.OemSkin
+
+/**
+ * Active step inside the 3-step restricted-settings unlock checklist.
+ */
+enum class UnlockChecklistPhase {
+    /** Step 1 complete; Step 2 (Open App Info -> Allow restricted settings) highlighted. */
+    ALLOW_RESTRICTED_SETTINGS,
+
+    /** Step 1 & 2 complete; Step 3 (Set default SMS role) highlighted. */
+    SET_DEFAULT_SMS_ROLE,
+}
+
+object UnlockGuideTestTags {
+    const val TOP_BAR_STEP = "unlock_top_bar_step"
+    const val OFFLINE_BADGE = "unlock_offline_badge"
+    const val OPEN_APP_INFO_BUTTON = "unlock_open_app_info_button"
+    const val RETRY_ROLE_BUTTON = "unlock_retry_role_button"
+    const val OEM_TOGGLE_BUTTON = "unlock_oem_toggle_button"
+    const val STATUS_BANNER = "unlock_status_banner"
+    const val APP_INFO_DIAGRAM = "unlock_app_info_diagram"
+}
+
+@Composable
+fun OfflinePrivateBadge(
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier
+            .testTag(UnlockGuideTestTags.OFFLINE_BADGE)
+            .semantics(mergeDescendants = true) {
+                contentDescription = "Offline and Private: zero network permissions"
+            },
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Shield,
+                contentDescription = null,
+                modifier = Modifier.size(15.dp),
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            Text(
+                text = "Offline & Private",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+        }
+    }
+}
+
+/**
+ * Shared TopAppBar matching the Stitch onboarding header (`Back` | `Step X of 7` | `Offline & Private`).
+ */
+@Composable
+fun GuidedStepTopBar(
+    stepLabel: String,
+    onBackClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        if (onBackClick != null) {
+            IconButton(
+                onClick = onBackClick,
+                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Go back",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            Spacer(modifier = Modifier.width(48.dp))
+        }
+
+        Text(
+            text = stepLabel,
+            modifier = Modifier.testTag(UnlockGuideTestTags.TOP_BAR_STEP),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        OfflinePrivateBadge()
+    }
+}
+
+/**
+ * Full-screen guided restricted-settings unlock layout used in `:feature:onboarding`
+ * and reusable in `:feature:settings` when `RoleManager.ROLE_SMS` access needs recovery.
+ */
+@Composable
+fun RestrictedSettingsUnlockScreen(
+    appName: String,
+    stepLabel: String,
+    phase: UnlockChecklistPhase,
+    selectedOemSkin: OemSkin,
+    isOemGuideExpanded: Boolean,
+    statusAnnouncement: String?,
+    onBackClick: (() -> Unit)?,
+    onOpenAppInfoClick: () -> Unit,
+    onRetryRolePromptClick: () -> Unit,
+    onToggleOemGuide: () -> Unit,
+    onSelectOemSkin: (OemSkin) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.surface,
+        topBar = {
+            GuidedStepTopBar(
+                stepLabel = stepLabel,
+                onBackClick = onBackClick,
+            )
+        },
+        bottomBar = {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val primaryIsAppInfo = phase == UnlockChecklistPhase.ALLOW_RESTRICTED_SETTINGS
+                    Button(
+                        onClick = if (primaryIsAppInfo) onOpenAppInfoClick else onRetryRolePromptClick,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag(
+                                if (primaryIsAppInfo) {
+                                    UnlockGuideTestTags.OPEN_APP_INFO_BUTTON
+                                } else {
+                                    UnlockGuideTestTags.RETRY_ROLE_BUTTON
+                                },
+                            ),
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                    ) {
+                        if (primaryIsAppInfo) {
+                            Text(
+                                text = "Open App Info",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        } else {
+                            Text(
+                                text = "Set $appName as default SMS",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                    }
+
+                    TextButton(
+                        onClick = if (primaryIsAppInfo) onRetryRolePromptClick else onOpenAppInfoClick,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag(
+                                if (primaryIsAppInfo) {
+                                    UnlockGuideTestTags.RETRY_ROLE_BUTTON
+                                } else {
+                                    UnlockGuideTestTags.OPEN_APP_INFO_BUTTON
+                                },
+                            ),
+                        shape = CircleShape,
+                    ) {
+                        Text(
+                            text = if (primaryIsAppInfo) {
+                                "I enabled it, try again"
+                            } else {
+                                "Open App Info again"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+        },
+    ) { innerPadding ->
+        RestrictedSettingsUnlockChecklistContent(
+            appName = appName,
+            phase = phase,
+            selectedOemSkin = selectedOemSkin,
+            isOemGuideExpanded = isOemGuideExpanded,
+            statusAnnouncement = statusAnnouncement,
+            onToggleOemGuide = onToggleOemGuide,
+            onSelectOemSkin = onSelectOemSkin,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+    }
+}
+
+/**
+ * Embeddable 3-step guided checklist + App Info overflow diagram + OEM skin instructions.
+ * Used directly by [RestrictedSettingsUnlockScreen] and inside `:feature:settings`.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun RestrictedSettingsUnlockChecklistContent(
+    appName: String,
+    phase: UnlockChecklistPhase,
+    selectedOemSkin: OemSkin,
+    isOemGuideExpanded: Boolean,
+    statusAnnouncement: String?,
+    onToggleOemGuide: () -> Unit,
+    onSelectOemSkin: (OemSkin) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "Unlock default SMS access",
+                modifier = Modifier.semantics { heading() },
+                style = MaterialTheme.typography.headlineMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = "Android blocks sideloaded messaging apps until you allow restricted settings once in App Info.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        if (!statusAnnouncement.isNullOrBlank()) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag(UnlockGuideTestTags.STATUS_BANNER)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+            ) {
+                Text(
+                    text = statusAnnouncement,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // Step 1: Completed
+            CompletedChecklistCard(
+                title = "1. Triggered SMS role prompt",
+                subtitle = "Unlocked the hidden setting in Android App Info.",
+            )
+
+            // Step 2: Active or Completed depending on phase
+            if (phase == UnlockChecklistPhase.ALLOW_RESTRICTED_SETTINGS) {
+                ActiveStepTwoCard(
+                    appName = appName,
+                    selectedOemSkin = selectedOemSkin,
+                    isOemGuideExpanded = isOemGuideExpanded,
+                    onToggleOemGuide = onToggleOemGuide,
+                    onSelectOemSkin = onSelectOemSkin,
+                )
+            } else {
+                CompletedChecklistCard(
+                    title = "2. Allow restricted settings",
+                    subtitle = "Returned from App Info — ready to grant default SMS access.",
+                )
+            }
+
+            // Step 3: Upcoming or Active depending on phase
+            val isStepThreeActive = phase == UnlockChecklistPhase.SET_DEFAULT_SMS_ROLE
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(if (isStepThreeActive) 1f else 0.85f),
+                shape = RoundedCornerShape(12.dp),
+                color = if (isStepThreeActive) {
+                    MaterialTheme.colorScheme.surfaceContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerLow
+                },
+                border = if (isStepThreeActive) {
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f))
+                } else {
+                    null
+                },
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    StepBadge(
+                        number = "3",
+                        highlighted = isStepThreeActive,
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "3. Set $appName as default SMS",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (isStepThreeActive) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                        )
+                        Text(
+                            text = if (isStepThreeActive) {
+                                "Confirm the Android prompt to finish setup and start offline inbox sorting."
+                            } else {
+                                "Return here and we will finish setup automatically."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompletedChecklistCard(
+    title: String,
+    subtitle: String,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .background(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = CircleShape,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = "Completed",
+                    modifier = Modifier.size(15.dp),
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ActiveStepTwoCard(
+    appName: String,
+    selectedOemSkin: OemSkin,
+    isOemGuideExpanded: Boolean,
+    onToggleOemGuide: () -> Unit,
+    onSelectOemSkin: (OemSkin) -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                StepBadge(number = "2", highlighted = true)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "2. Allow restricted settings",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = selectedOemSkin.menuSummary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            // Simulated Android App Info Top Bar & Overflow Menu Popover (from Stitch design)
+            SimulatedAppInfoDiagram(
+                appName = appName,
+                menuTriggerLabel = selectedOemSkin.menuTriggerLabel,
+            )
+
+            // Biometric / PIN helper note
+            Row(
+                modifier = Modifier.padding(horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Fingerprint,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = "Confirm with your fingerprint or screen PIN.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            // Accessible OEM instructions toggle (Pixel, Samsung, Xiaomi, OnePlus, Vivo)
+            TextButton(
+                onClick = onToggleOemGuide,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag(UnlockGuideTestTags.OEM_TOGGLE_BUTTON),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Phone skin steps (${selectedOemSkin.displayName})",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Icon(
+                        imageVector = if (isOemGuideExpanded) {
+                            Icons.Filled.ExpandLess
+                        } else {
+                            Icons.Filled.ExpandMore
+                        },
+                        contentDescription = if (isOemGuideExpanded) {
+                            "Collapse phone skin steps"
+                        } else {
+                            "Expand phone skin steps"
+                        },
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = isOemGuideExpanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        OemSkin.entries.forEach { skin ->
+                            FilterChip(
+                                selected = skin == selectedOemSkin,
+                                onClick = { onSelectOemSkin(skin) },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                label = {
+                                    Text(
+                                        text = skin.displayName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                },
+                            )
+                        }
+                    }
+
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            selectedOemSkin.steps.forEachIndexed { idx, stepText ->
+                                Text(
+                                    text = "${idx + 1}. $stepText",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                            selectedOemSkin.extraSecurityNote?.let { note ->
+                                Text(
+                                    text = note,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SimulatedAppInfoDiagram(
+    appName: String,
+    menuTriggerLabel: String,
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(UnlockGuideTestTags.APP_INFO_DIAGRAM)
+            .semantics(mergeDescendants = true) {
+                contentDescription =
+                    "Visual diagram of Android App info screen: $menuTriggerLabel opens Allow restricted settings for $appName."
+            },
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = "App info",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .background(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = CircleShape,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.MoreVert,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f, fill = false),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .background(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shape = RoundedCornerShape(8.dp),
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Sms,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp),
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = appName,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "Installed",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(6.dp))
+
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
+                    ),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.VerifiedUser,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = "Allow restricted settings",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StepBadge(
+    number: String,
+    highlighted: Boolean,
+) {
+    Box(
+        modifier = Modifier
+            .size(24.dp)
+            .background(
+                color = if (highlighted) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHighest
+                },
+                shape = CircleShape,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = number,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (highlighted) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        )
+    }
+}

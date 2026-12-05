@@ -53,6 +53,13 @@ internal fun Project.configureKotlinAndroid(
             targetCompatibility = JavaVersion.VERSION_17
         }
 
+        packaging {
+            resources {
+                excludes += "/META-INF/{AL2.0,LGPL2.1}"
+                excludes += "/META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+            }
+        }
+
         lint {
             abortOnError = true
             checkReleaseBuilds = false
@@ -86,9 +93,11 @@ internal fun Project.configureKotlinAndroid(
     dependencies {
         add("implementation", libs.findLibrary("androidx-core-ktx").get())
         add("implementation", libs.findLibrary("kotlinx-coroutines-android").get())
+        add("testImplementation", libs.findLibrary("junit4").get())
         add("testImplementation", libs.findLibrary("junit-jupiter-api").get())
         add("testImplementation", libs.findLibrary("junit-jupiter-params").get())
         add("testRuntimeOnly", libs.findLibrary("junit-jupiter-engine").get())
+        add("testRuntimeOnly", libs.findLibrary("junit-vintage-engine").get())
         add("testRuntimeOnly", libs.findLibrary("junit-platform-launcher").get())
         add("testImplementation", libs.findLibrary("kotlinx-coroutines-test").get())
         add("testImplementation", libs.findLibrary("mockk").get())

@@ -5,26 +5,29 @@
 - **Note on Remote Archive Branch**: Commit `0f87f2869deb1eb6961e539f46e6e9107a020acd` is preserved in Git history and locally on `legacy/dotnet-calculator` (`legacy/dotnet-calculator-v1`). Because automated bot credentials are branch-scoped, run `./scripts/archive-legacy-dotnet.sh` (or trigger `.github/workflows/archive-legacy-dotnet.yml`) with repository maintainer permissions if `origin/legacy/dotnet-calculator` has not yet been published.
 
 ## 2. Single-Source Identity & SDK Coordinates
-- **Branding Source of Truth**: `gradle.properties` (`appName=MySMSApp`, `applicationId=com.mysmsapp.privatesms`, `companyName=MySMSApp`), mirrored as centralized defaults in `gradle/libs.versions.toml` and wired through `build-logic` convention plugins.
+- **Branding Source of Truth**: `gradle.properties` (`appName=MySMSApp`, `applicationId=com.mysmsapp.privatesms`, `companyName=MySMSApp`), mirrored as centralized defaults in `gradle/libs.versions.toml` and `AppBrandConfig`, and wired through `build-logic` convention plugins (`resValue` + `BuildConfig`). Never hardcode divergent package IDs across modules.
 - **Immutability Rule**: `applicationId` (`com.mysmsapp.privatesms`) is strictly lowercase and MUST NEVER change after the first signed APK or Play release.
 - **SDK Levels**: `compileSdk = 35`, `targetSdk = 35`, `minSdk = 26`.
 
-## 3. Non-Negotiable Security, Privacy & Licensing Guardrails
+## 3. Non-Negotiable Security, Privacy, Restricted-Settings & Licensing Guardrails
 1. **Database Master Key**: `:core:database` uses Room + SQLCipher (`net.zetetic:sqlcipher-android`) encrypted with a 256-bit random key wrapped by Android Keystore AES-256-GCM in `:core:security`. **NEVER** bind the SQLCipher master key to biometric enrollment or user authentication (`setUserAuthenticationRequired(false)` is mandatory to prevent `KeyPermanentlyInvalidatedException` data loss).
 2. **Network & Flavor Isolation**:
-   - `offline` product flavor MUST contain **zero** `android.permission.INTERNET` entries in merged manifests.
-   - `standard` product flavor restricts `INTERNET`, `ACCESS_NETWORK_STATE`, and HTTP client libraries exclusively to `:feature:backup` (for optional E2E-encrypted Google Drive `appDataFolder` sync).
-   - `./gradlew verifyNetworkIsolation verifyOfflineManifestNoInternet` enforces this on every build/check.
-3. **Zero Telemetry / Forbidden Libraries**: Never add analytics SDKs, ad libraries, crash-reporting trackers, cloud AI clients, or GPL-3.0 / AGPL-3.0 code to any module. Every dependency addition requires licence and CVE verification in `docs/DEPENDENCIES.md`.
-4. **Privacy-Safe Logging**: Never log SMS/MMS bodies, OTPs, phone numbers, sender names, financial amounts, account digits, or search queries (`:core:logging` enforces redaction).
-5. **Golden Message Safety Rule**: Never silently drop, hide, or auto-delete messages due to classification or spam heuristics; `fallbackToDestructiveMigration` is strictly forbidden.
+   - `offline` product flavor MUST contain **zero** `android.permission.INTERNET` or `ACCESS_NETWORK_STATE` entries in merged manifests.
+   - `standard` product flavor restricts `INTERNET`, `ACCESS_NETWORK_STATE`, and HTTP client libraries exclusively to `:feature:backup` (for optional E2E-encrypted Google Drive `appDataFolder` sync). Never add network permissions to `:app`, `:core:telephony`, `:feature:onboarding`, or `:feature:settings`.
+   - `./gradlew verifyNetworkIsolation verifyOfflineManifestNoInternet` and `SecurityAndManifestGuardrailsTest` enforce this on every build/check.
+3. **Restricted Settings & Telephony Provider Isolation**:
+   - Never call `@SystemApi` `EnhancedConfirmationManager`, `MANAGE_ENHANCED_CONFIRMATION_STATES`, or reflection. Always detect sideloaded installs on API 33+ via public `PackageManager.getInstallSourceInfo().packageSource` (`PACKAGE_SOURCE_LOCAL_FILE = 3` or `PACKAGE_SOURCE_DOWNLOADED_FILE = 4`) and trigger `RoleManager.createRequestRoleIntent(RoleManager.ROLE_SMS)` **before** opening `Settings.ACTION_APPLICATION_DETAILS_SETTINGS`.
+   - Never read, modify, or delete Telephony provider rows while onboarding is incomplete or when `RoleManager.ROLE_SMS` is not held (`TelephonyAccessGuard`).
+4. **Zero Telemetry / Forbidden Libraries**: Never add analytics SDKs, ad libraries, crash-reporting trackers, cloud AI clients, or GPL-3.0 / AGPL-3.0 code to any module. Every dependency addition requires licence, 16 KB ELF alignment, and CVE verification in `docs/DEPENDENCIES.md`.
+5. **Privacy-Safe Logging**: Never log SMS/MMS bodies, OTPs, phone numbers, sender names, financial amounts, account digits, or search queries (`:core:logging` enforces redaction).
+6. **Accessibility & Golden Message Safety**: All interactive Compose elements must maintain at least `48.dp` touch target height/size, heading semantics, and polite live-region announcements for state transitions. Never silently drop, hide, or auto-delete messages due to classification or spam heuristics; `fallbackToDestructiveMigration` is strictly forbidden.
 
 ## 4. Build & Verification Commands
-- Assemble both flavors and run all unit/architecture tests:
+- Assemble both flavors, build AndroidTest APKs, and run all unit/Compose/architecture tests:
   ```bash
-  ./gradlew assembleStandardDebug assembleOfflineDebug test
+  ./gradlew verifyNetworkIsolation verifyNative16KbAlignment assembleStandardDebug assembleOfflineDebug assembleOfflineDebugAndroidTest verifyOfflineManifestNoInternet test lintStandardDebug lintOfflineDebug
   ```
-- Run static network/manifest isolation and lint checks:
+- Verify CI restricted-settings orchestration script:
   ```bash
-  ./gradlew verifyNetworkIsolation verifyOfflineManifestNoInternet lintStandardDebug
+  ./scripts/ci/verify_restricted_onboarding.sh --self-test
   ```

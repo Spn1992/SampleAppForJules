@@ -40,6 +40,8 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
 
                     resValue("string", "app_name", appNameVal)
                     buildConfigField("String", "APP_NAME", "\"$appNameVal\"")
+                    buildConfigField("String", "BRAND_APP_NAME", "\"$appNameVal\"")
+                    buildConfigField("String", "BRAND_PACKAGE_ID", "\"$applicationIdVal\"")
                     buildConfigField("String", "COMPANY_NAME", "\"$companyNameVal\"")
                 }
 

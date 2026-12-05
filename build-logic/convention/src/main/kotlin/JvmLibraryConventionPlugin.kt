@@ -33,9 +33,11 @@ class JvmLibraryConventionPlugin : Plugin<Project> {
             dependencies {
                 add("implementation", libs.findLibrary("kotlinx-coroutines-core").get())
                 add("implementation", libs.findLibrary("javax-inject").get())
+                add("testImplementation", libs.findLibrary("junit4").get())
                 add("testImplementation", libs.findLibrary("junit-jupiter-api").get())
                 add("testImplementation", libs.findLibrary("junit-jupiter-params").get())
                 add("testRuntimeOnly", libs.findLibrary("junit-jupiter-engine").get())
+                add("testRuntimeOnly", libs.findLibrary("junit-vintage-engine").get())
                 add("testRuntimeOnly", libs.findLibrary("junit-platform-launcher").get())
                 add("testImplementation", libs.findLibrary("kotlinx-coroutines-test").get())
                 add("testImplementation", libs.findLibrary("mockk").get())
