@@ -11,6 +11,9 @@ dependencies {
     implementation(project(":domain"))
     api(project(":core:model"))
     api(project(":core:common"))
+    implementation(project(":core:logging"))
+    implementation(project(":intelligence:rules"))
 
     testImplementation(libs.org.json)
+    testImplementation(libs.kotlinx.serialization.json)
 }

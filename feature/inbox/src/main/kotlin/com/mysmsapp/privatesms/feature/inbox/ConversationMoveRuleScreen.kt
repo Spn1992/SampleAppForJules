@@ -1,0 +1,891 @@
+package com.mysmsapp.privatesms.feature.inbox
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.model.ClassificationDecision
+import com.mysmsapp.privatesms.core.model.MessageLabel
+import com.mysmsapp.privatesms.core.model.PhishingBanner
+import com.mysmsapp.privatesms.core.model.RuleScope
+import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.model.TraiHeaderInfo
+
+enum class ActiveSheetMode {
+    NONE,
+    MOVE_AND_SET_RULE,
+    WHY_IS_THIS_HERE
+}
+
+data class ConversationMoveUiState(
+    val threadHeader: TraiHeaderInfo,
+    val dateLabel: String = "Today",
+    val messages: List<EvaluatedSmsMessage>,
+    val selectedMessageId: String?,
+    val activeSheetMode: ActiveSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
+    val selectedDestination: SmsCategory = SmsCategory.PROMOTIONS,
+    val selectedScope: RuleScope = RuleScope.SIMILAR_MESSAGES
+) {
+    val selectedItem: EvaluatedSmsMessage?
+        get() = messages.firstOrNull { it.sms.messageId == selectedMessageId }
+            ?: messages.lastOrNull()
+}
+
+@Composable
+fun ConversationMoveRuleScreen(
+    state: ConversationMoveUiState,
+    onBackClick: () -> Unit = {},
+    onSelectMessage: (String) -> Unit = {},
+    onSelectDestination: (SmsCategory) -> Unit = {},
+    onSelectScope: (RuleScope) -> Unit = {},
+    onApplyScopedMove: () -> Unit = {},
+    onJustThisMessageClick: () -> Unit = {},
+    onOpenWhyIsThisHere: () -> Unit = {},
+    onEditRuleFromWhySheet: () -> Unit = {},
+    onDeleteActiveRule: (String) -> Unit = {},
+    onDismissSheet: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    val selectedItem = state.selectedItem
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(colors.surface)
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            ConversationTopBar(
+                header = state.threadHeader,
+                onBackClick = onBackClick
+            )
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // Date pill separator
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        color = colors.surfaceContainerLow,
+                        shape = CircleShape
+                    ) {
+                        Text(
+                            text = state.dateLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                // Requirement 2: Phishing banner when OTP or banking text arrives on -P
+                val activePhishingBanner = state.messages
+                    .firstNotNullOfOrNull { it.decision.phishingBanner }
+                if (activePhishingBanner != null) {
+                    PromotionalPhishingWarningBanner(banner = activePhishingBanner)
+                }
+
+                for (item in state.messages) {
+                    val isHighlighted = state.activeSheetMode != ActiveSheetMode.NONE &&
+                        item.sms.messageId == selectedItem?.sms?.messageId
+                    IncomingSmsBubble(
+                        item = item,
+                        isHighlighted = isHighlighted,
+                        onClick = { onSelectMessage(item.sms.messageId) }
+                    )
+                }
+            }
+        }
+
+        if (state.activeSheetMode != ActiveSheetMode.NONE && selectedItem != null) {
+            // Dimmed Scrim Overlay
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(colors.onSurface.copy(alpha = 0.40f))
+                    .clickable(onClick = onDismissSheet)
+                    .testTag("sheet_scrim")
+            )
+
+            when (state.activeSheetMode) {
+                ActiveSheetMode.MOVE_AND_SET_RULE -> {
+                    MoveMessageBottomSheetContent(
+                        senderDisplay = state.threadHeader.rawSender,
+                        decision = selectedItem.decision,
+                        selectedDestination = state.selectedDestination,
+                        selectedScope = state.selectedScope,
+                        onWhyCardClick = onOpenWhyIsThisHere,
+                        onSelectDestination = onSelectDestination,
+                        onSelectScope = onSelectScope,
+                        onPrimaryMoveClick = onApplyScopedMove,
+                        onJustThisMessageClick = onJustThisMessageClick,
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                    )
+                }
+
+                ActiveSheetMode.WHY_IS_THIS_HERE -> {
+                    WhyIsThisHereSheetContent(
+                        senderDisplay = state.threadHeader.rawSender,
+                        decision = selectedItem.decision,
+                        onEditRuleClick = onEditRuleFromWhySheet,
+                        onRemoveRuleClick = { ruleId -> onDeleteActiveRule(ruleId) },
+                        onCloseClick = onDismissSheet,
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                    )
+                }
+
+                ActiveSheetMode.NONE -> Unit
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConversationTopBar(
+    header: TraiHeaderInfo,
+    onBackClick: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .background(colors.surface)
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            IconButton(
+                onClick = onBackClick,
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back",
+                    tint = colors.onSurface
+                )
+            }
+            Column {
+                Text(
+                    text = header.rawSender,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = colors.onSurface
+                )
+                Text(
+                    text = header.displaySubtitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.onSurfaceVariant
+                )
+            }
+        }
+
+        IconButton(
+            onClick = {},
+            modifier = Modifier.size(48.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.MoreVert,
+                contentDescription = "More options",
+                tint = colors.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+fun PromotionalPhishingWarningBanner(
+    banner: PhishingBanner,
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        color = colors.errorContainer,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, colors.error.copy(alpha = 0.5f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("phishing_warning_banner")
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.WarningAmber,
+                contentDescription = "Phishing warning",
+                tint = colors.error,
+                modifier = Modifier
+                    .size(22.dp)
+                    .padding(top = 1.dp)
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = banner.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.onErrorContainer
+                )
+                Text(
+                    text = banner.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onErrorContainer
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun IncomingSmsBubble(
+    item: EvaluatedSmsMessage,
+    isHighlighted: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(
+        topStart = 4.dp,
+        topEnd = 16.dp,
+        bottomEnd = 16.dp,
+        bottomStart = 16.dp
+    )
+    val bgColor = if (isHighlighted) {
+        colors.secondaryContainer.copy(alpha = 0.35f)
+    } else {
+        colors.surfaceContainerLowest
+    }
+    val borderStroke = if (isHighlighted) {
+        BorderStroke(2.dp, colors.primary)
+    } else {
+        BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.65f))
+    }
+
+    Surface(
+        color = bgColor,
+        shape = shape,
+        border = borderStroke,
+        modifier = Modifier
+            .widthIn(max = 315.dp)
+            .clickable(onClick = onClick)
+            .testTag("sms_bubble_${item.sms.messageId}")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = item.sms.body,
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurface
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = if (isHighlighted) {
+                    Arrangement.End
+                } else {
+                    Arrangement.SpaceBetween
+                },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (!isHighlighted) {
+                    Surface(
+                        color = colors.surfaceContainerLow,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.55f))
+                    ) {
+                        Text(
+                            text = item.decision.category.displayName,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+
+                if (item.sms.formattedTime.isNotBlank()) {
+                    Text(
+                        text = item.sms.formattedTime,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun MoveMessageBottomSheetContent(
+    senderDisplay: String,
+    decision: ClassificationDecision,
+    selectedDestination: SmsCategory,
+    selectedScope: RuleScope,
+    onWhyCardClick: () -> Unit,
+    onSelectDestination: (SmsCategory) -> Unit,
+    onSelectScope: (RuleScope) -> Unit,
+    onPrimaryMoveClick: () -> Unit,
+    onJustThisMessageClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    val destinations = listOf(
+        SmsCategory.TRANSACTIONS,
+        SmsCategory.PROMOTIONS,
+        SmsCategory.PERSONAL,
+        SmsCategory.CUSTOM_FOLDER
+    )
+
+    Surface(
+        color = colors.surfaceContainerLowest,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shadowElevation = 12.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("move_message_bottom_sheet")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(top = 12.dp, bottom = 18.dp)
+        ) {
+            // Drag Handle
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .width(32.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(colors.outlineVariant)
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Text(
+                text = "Move message & set rule",
+                style = MaterialTheme.typography.titleLarge,
+                color = colors.onSurface
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Compact Soft-Slate "Why is this here?" Info Card
+            Surface(
+                color = colors.surfaceContainerLow,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.65f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onWhyCardClick)
+                    .testTag("why_is_this_here_card")
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Info,
+                        contentDescription = "Why is this here info",
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .padding(top = 1.dp)
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Why is this here?",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.onSurface
+                        )
+                        Text(
+                            text = decision.whyIsThisHere.compactCardSummary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Horizontal Destination Chips
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                for (dest in destinations) {
+                    val isSelected = dest == selectedDestination
+                    DestinationChip(
+                        category = dest,
+                        isSelected = isSelected,
+                        onClick = { onSelectDestination(dest) }
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            // Section Label
+            Text(
+                text = "Apply to future messages from $senderDisplay",
+                style = MaterialTheme.typography.titleSmall,
+                color = colors.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Stacked Selectable Radio Cards (Scoped rules only — no whole-sender override)
+            val similarSubtitle = buildSimilarSubtitle(decision.labels)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ScopedRuleRadioCard(
+                    title = "Only similar messages from $senderDisplay",
+                    subtitle = similarSubtitle,
+                    isSelected = selectedScope == RuleScope.SIMILAR_MESSAGES,
+                    testTag = "radio_card_similar",
+                    onClick = { onSelectScope(RuleScope.SIMILAR_MESSAGES) }
+                )
+
+                ScopedRuleRadioCard(
+                    title = "All non-OTP messages from $senderDisplay",
+                    subtitle = "Moves promos & general updates. Protects OTPs and debit alerts.",
+                    isSelected = selectedScope == RuleScope.ALL_NON_OTP,
+                    testTag = "radio_card_all_non_otp",
+                    onClick = { onSelectScope(RuleScope.ALL_NON_OTP) }
+                )
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            // Primary Action CTA
+            Button(
+                onClick = onPrimaryMoveClick,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.primaryContainer,
+                    contentColor = colors.onPrimary
+                ),
+                shape = CircleShape,
+                contentPadding = PaddingValues(vertical = 12.dp, horizontal = 20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("primary_move_cta")
+            ) {
+                Text(
+                    text = "Move to ${selectedDestination.displayName}",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            // Secondary Action CTA
+            TextButton(
+                onClick = onJustThisMessageClick,
+                shape = CircleShape,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("just_this_message_cta")
+            ) {
+                Text(
+                    text = "Just this message",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.primary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DestinationChip(
+    category: SmsCategory,
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val containerColor = if (isSelected) colors.secondaryContainer else colors.surfaceContainerLow
+    val contentColor = if (isSelected) colors.onSecondaryContainer else colors.onSurfaceVariant
+    val border = if (isSelected) null else BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.65f))
+
+    Surface(
+        color = containerColor,
+        contentColor = contentColor,
+        shape = CircleShape,
+        border = border,
+        modifier = Modifier
+            .heightIn(min = 36.dp)
+            .clickable(role = Role.RadioButton, onClick = onClick)
+            .semantics { selected = isSelected }
+            .testTag("dest_chip_${category.name}")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (isSelected) {
+                Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+            Text(
+                text = category.displayName,
+                style = MaterialTheme.typography.labelLarge,
+                color = contentColor
+            )
+        }
+    }
+}
+
+@Composable
+private fun ScopedRuleRadioCard(
+    title: String,
+    subtitle: String,
+    isSelected: Boolean,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val bgColor = if (isSelected) {
+        colors.secondaryContainer.copy(alpha = 0.25f)
+    } else {
+        colors.surfaceContainerLowest
+    }
+    val border = if (isSelected) {
+        BorderStroke(2.dp, colors.primary)
+    } else {
+        BorderStroke(1.dp, colors.outlineVariant)
+    }
+    val ringColor = if (isSelected) colors.primary else colors.onSurfaceVariant
+
+    Surface(
+        color = bgColor,
+        shape = RoundedCornerShape(16.dp),
+        border = border,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable(role = Role.RadioButton, onClick = onClick)
+            .semantics { selected = isSelected }
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .size(20.dp)
+                    .border(width = 2.dp, color = ringColor, shape = CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isSelected) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(colors.primary)
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.onSurface
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Requirement 11 & Acceptance Criterion 5:
+ * Dedicated `Why is this here?` sheet displaying both the parsed TRAI suffix prior signal
+ * and the winning content anchor or scoped user rule, with an interactive Edit rule action.
+ */
+@Composable
+fun WhyIsThisHereSheetContent(
+    senderDisplay: String,
+    decision: ClassificationDecision,
+    onEditRuleClick: () -> Unit,
+    onRemoveRuleClick: (String) -> Unit,
+    onCloseClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    val why = decision.whyIsThisHere
+
+    Surface(
+        color = colors.surfaceContainerLowest,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shadowElevation = 12.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("why_is_this_here_sheet")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(top = 12.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .width(32.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(colors.outlineVariant)
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Why is this here?",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = colors.onSurface
+                )
+                IconButton(
+                    onClick = onCloseClick,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Close",
+                        tint = colors.onSurfaceVariant
+                    )
+                }
+            }
+
+            // 1. Parsed TRAI Suffix Prior Signal
+            WhySignalDetailRow(
+                label = "TRAI Header Signal",
+                primaryValue = "$senderDisplay • ${why.traiSignalSummary}",
+                secondaryValue = "Parsed suffix: ${decision.traiHeader.displaySubtitle}",
+                testTag = "why_trai_signal_row"
+            )
+
+            // 2. Winning Content Anchor or Scoped User Rule
+            val ruleHeading = if (why.appliedScopedRule != null) {
+                "Winning Scoped User Rule"
+            } else {
+                "Winning Content Intent / Anchor"
+            }
+            WhySignalDetailRow(
+                label = ruleHeading,
+                primaryValue = why.winningSignalSummary,
+                secondaryValue = "Rule ID: ${decision.winningRuleId} • Pack v${decision.rulePackVersion}",
+                testTag = "why_winning_rule_row"
+            )
+
+            // 3. Passbook Ledger Gate Status
+            Surface(
+                color = colors.surfaceContainerLow,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Shield,
+                        contentDescription = null,
+                        tint = colors.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Passbook & Alert Gate",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.onSurface
+                        )
+                        Text(
+                            text = "Placed in ${decision.category.displayName} • ${why.passbookNote}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            // Edit Rule Action (Acceptance Criterion 5)
+            OutlinedButton(
+                onClick = onEditRuleClick,
+                shape = CircleShape,
+                border = BorderStroke(1.5.dp, colors.primary),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("why_edit_rule_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Edit,
+                    contentDescription = null,
+                    tint = colors.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (why.appliedScopedRule != null) "Edit rule" else "Set or edit rule",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.primary
+                )
+            }
+
+            if (why.appliedScopedRule != null) {
+                TextButton(
+                    onClick = { onRemoveRuleClick(why.appliedScopedRule!!.ruleId) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 44.dp)
+                        .testTag("why_remove_rule_button")
+                ) {
+                    Text(
+                        text = "Remove scoped rule",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.error
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WhySignalDetailRow(
+    label: String,
+    primaryValue: String,
+    secondaryValue: String,
+    testTag: String
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        color = colors.surfaceContainerLow,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.6f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(testTag)
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.primary
+            )
+            Text(
+                text = primaryValue,
+                style = MaterialTheme.typography.titleSmall,
+                color = colors.onSurface
+            )
+            Text(
+                text = secondaryValue,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant
+            )
+        }
+    }
+}
+
+private fun buildSimilarSubtitle(labels: Set<MessageLabel>): String {
+    return if (labels.contains(MessageLabel.LOAN) && labels.contains(MessageLabel.OFFER)) {
+        "Matches Loan & Offer templates. Keeps OTPs, debits & balance alerts in Transactions."
+    } else if (labels.isNotEmpty()) {
+        val labelSummary = labels.take(2).joinToString(" & ") { it.displayName }
+        "Matches $labelSummary templates. Keeps OTPs, debits & balance alerts in Transactions."
+    } else {
+        "Matches similar message templates. Keeps OTPs, debits & balance alerts in Transactions."
+    }
+}
