@@ -4,11 +4,13 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -40,10 +43,14 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.work.WorkManager
+import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.PrivateSmsTheme
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
+import com.mysmsapp.privatesms.core.model.IncomingSms
+import com.mysmsapp.privatesms.core.model.RuleScope
+import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
@@ -59,17 +66,24 @@ import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import com.mysmsapp.privatesms.feature.backup.worker.BackupScheduler
 import com.mysmsapp.privatesms.feature.backup.worker.SharedPrefsBackupConfigRepository
+import com.mysmsapp.privatesms.feature.inbox.ActiveSheetMode
+import com.mysmsapp.privatesms.feature.inbox.ConversationMoveRuleScreen
+import com.mysmsapp.privatesms.feature.inbox.ConversationMoveUiState
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingRoute
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingViewModel
 import com.mysmsapp.privatesms.feature.settings.LostDefaultSmsBanner
 import com.mysmsapp.privatesms.feature.settings.SettingsRoute
 import com.mysmsapp.privatesms.feature.settings.SettingsViewModel
+import com.mysmsapp.privatesms.intelligence.extractors.PassbookExtractor
+import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
+import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
 object AppRoutes {
     const val ONBOARDING = "onboarding"
     const val INBOX = "inbox"
+    const val CONVERSATION = "conversation"
     const val SETTINGS = "settings"
     const val BACKUP = "backup"
 }
@@ -167,7 +181,81 @@ class MainActivity : ComponentActivity() {
                             onOpenSettingsClick = {
                                 navController.navigate(AppRoutes.SETTINGS)
                             },
+                            onOpenSampleConversationClick = {
+                                navController.navigate(AppRoutes.CONVERSATION)
+                            },
                         )
+                    }
+
+                    composable(AppRoutes.CONVERSATION) {
+                        PrivateSmsTheme {
+                            val initialEvaluated = remember {
+                                val scorer = JointSmsScorer()
+                                val extractor = PassbookExtractor(scorer)
+                                listOf(
+                                    IncomingSms(
+                                        messageId = "msg-debit-1",
+                                        sender = "AX-HDFCBK-S",
+                                        body = "HDFC Bank Credit Card XX4821 used for INR 18,450.00 at AMAZON. To check EMI eligibility log on hdfcbk.io/emi T&C Apply",
+                                        timestampEpochMs = 1_764_920_040_000L,
+                                        formattedTime = "10:14 AM",
+                                    ),
+                                    IncomingSms(
+                                        messageId = "msg-loan-2",
+                                        sender = "AX-HDFCBK-S",
+                                        body = "Dear Customer, Pre-approved Personal Loan of Rs. 5,00,000 on A/c XX1902. Check eligibility: hdfcbk.io/pl",
+                                        timestampEpochMs = 1_764_925_320_000L,
+                                        formattedTime = "11:42 AM",
+                                    ),
+                                ).map { sms ->
+                                    val decision = scorer.classify(sms)
+                                    EvaluatedSmsMessage(
+                                        sms = sms,
+                                        decision = decision,
+                                        passbookEntry = extractor.extract(sms, decision),
+                                    )
+                                }
+                            }
+
+                            var uiState by remember {
+                                mutableStateOf(
+                                    ConversationMoveUiState(
+                                        threadHeader = TraiHeaderParser.parse("AX-HDFCBK-S"),
+                                        messages = initialEvaluated,
+                                        selectedMessageId = "msg-loan-2",
+                                        activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
+                                        selectedDestination = SmsCategory.PROMOTIONS,
+                                        selectedScope = RuleScope.SIMILAR_MESSAGES,
+                                    ),
+                                )
+                            }
+
+                            ConversationMoveRuleScreen(
+                                state = uiState,
+                                onBackClick = { navController.popBackStack() },
+                                onSelectMessage = { id ->
+                                    uiState = uiState.copy(
+                                        selectedMessageId = id,
+                                        activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
+                                    )
+                                },
+                                onSelectDestination = { dest ->
+                                    uiState = uiState.copy(selectedDestination = dest)
+                                },
+                                onSelectScope = { scope ->
+                                    uiState = uiState.copy(selectedScope = scope)
+                                },
+                                onOpenWhyIsThisHere = {
+                                    uiState = uiState.copy(activeSheetMode = ActiveSheetMode.WHY_IS_THIS_HERE)
+                                },
+                                onEditRuleFromWhySheet = {
+                                    uiState = uiState.copy(activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE)
+                                },
+                                onDismissSheet = {
+                                    uiState = uiState.copy(activeSheetMode = ActiveSheetMode.NONE)
+                                },
+                            )
+                        }
                     }
 
                     composable(AppRoutes.SETTINGS) {
@@ -180,7 +268,7 @@ class MainActivity : ComponentActivity() {
                     }
 
                     composable(AppRoutes.BACKUP) {
-                        PrivateSmsTheme {
+                        PrivateSmsTheme(useBackupPalette = true) {
                             BackupSettingsRoute(
                                 viewModel = backupViewModel,
                                 onNavigateBack = { navController.popBackStack() },
@@ -199,6 +287,7 @@ fun InboxHomeScreen(
     isSmsRoleHeld: Boolean,
     sortingState: InboxSortingState,
     onOpenSettingsClick: () -> Unit,
+    onOpenSampleConversationClick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var selectedTab by remember { mutableStateOf("Personal") }
@@ -264,12 +353,43 @@ fun InboxHomeScreen(
                     FilterChip(
                         selected = selectedTab == tab,
                         onClick = { selectedTab = tab },
+                        modifier = Modifier.heightIn(min = 48.dp),
                         label = { Text(tab) },
                     )
                 }
             }
 
             InboxSortingStatusCard(sortingState = sortingState)
+
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 64.dp)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "Open AX-HDFCBK-S conversation",
+                        onClick = onOpenSampleConversationClick,
+                    )
+                    .testTag("inbox_sample_trai_thread_card"),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "AX-HDFCBK-S · Service (-S)",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "Inspect joint TRAI header + intent classification & scoped Move rules",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
     }
 }

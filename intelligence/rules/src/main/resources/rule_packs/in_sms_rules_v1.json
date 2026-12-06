@@ -1,0 +1,203 @@
+{
+  "version": "1.0.0",
+  "transactionThreshold": 0.55,
+  "promotionThreshold": 0.50,
+  "suffixPriors": {
+    "P": {
+      "transactionPrior": -1.00,
+      "promotionPrior": 0.90,
+      "hardCapCategory": "PROMOTIONS",
+      "autoLabels": ["MARKETING"],
+      "signalDescription": "TRAI -P (Promotional) cap"
+    },
+    "S": {
+      "transactionPrior": 0.15,
+      "promotionPrior": 0.10,
+      "hardCapCategory": null,
+      "autoLabels": [],
+      "signalDescription": "TRAI -S (Service) prior (+0.15)"
+    },
+    "T": {
+      "transactionPrior": 0.45,
+      "promotionPrior": 0.00,
+      "hardCapCategory": null,
+      "autoLabels": [],
+      "signalDescription": "TRAI -T (Transactional) prior (+0.45)"
+    },
+    "G": {
+      "transactionPrior": 0.85,
+      "promotionPrior": 0.00,
+      "hardCapCategory": null,
+      "autoLabels": ["GOVERNMENT"],
+      "signalDescription": "TRAI -G (Government) boost (+0.85)"
+    },
+    "NONE": {
+      "transactionPrior": 0.05,
+      "promotionPrior": 0.05,
+      "hardCapCategory": null,
+      "autoLabels": [],
+      "signalDescription": "No TRAI suffix (+0.05)"
+    }
+  },
+  "failedTransactionGuardPattern": "\\b(?:failed|declined|unsuccessful|could\\s+not\\s+be\\s+processed|not\\s+processed|rejected)\\b",
+  "conditionalOfferExclusionPattern": "^\\s*(?:spend|shop\\s+for|transact\\s+for|pay\\s+using|use\\s+your\\s+card\\s+for)\\b.*?\\b(?:and\\s+get|to\\s+get|to\\s+win|to\\s+earn|cashback|voucher)\\b",
+  "positiveAnchors": [
+    {
+      "id": "anchor.otp.code",
+      "anchorType": "OTP",
+      "pattern": "(?:\\b(?:otp|one[\\s-]time\\s+password|verification\\s+code|login\\s+code|security\\s+code|auth(?:entication)?\\s+code)\\b[^\\n]{0,45}\\b[a-z0-9]{4,8}\\b|\\b[a-z0-9]{4,8}\\b\\s+(?:is\\s+(?:your|the)\\s+(?:[\\w-]+\\s+){0,3}(?:otp|code|password)))",
+      "transactionWeight": 0.90,
+      "labels": ["OTP"],
+      "summary": "Verified OTP anchor"
+    },
+    {
+      "id": "anchor.refund.completed",
+      "anchorType": "REFUND",
+      "pattern": "(?:\\brefund\\s+of\\s+(?:rs\\.?|inr|₹)\\s*[\\d,]+(?:\\.\\d+)?\\b|\\b(?:rs\\.?|inr|₹)\\s*[\\d,]+(?:\\.\\d+)?\\s+(?:has\\s+been\\s+|is\\s+)?refunded\\b|\\breversal\\s+of\\s+(?:rs\\.?|inr|₹)\\s*[\\d,]+(?:\\.\\d+)?\\b)",
+      "transactionWeight": 0.90,
+      "labels": ["BANKING", "FINANCIAL_TRANSACTION", "REFUND"],
+      "summary": "Verified Refund anchor"
+    },
+    {
+      "id": "anchor.debit.completed",
+      "anchorType": "DEBIT",
+      "pattern": "(?:\\b(?:debited|withdrawn)\\s+(?:from|by|for|with|of)?\\b|\\b(?:rs\\.?|inr|₹)\\s*[\\d,]+(?:\\.\\d+)?\\s+(?:has\\s+been\\s+|is\\s+)?(?:debited|withdrawn|deducted|spent)\\b|\\b(?:card|a/c|ac|acct)\\s+(?:ending\\s+(?:with\\s+)?|no\\.?\\s*)?[x*\\d]{2,10}\\s+(?:is\\s+|has\\s+been\\s+)?used\\s+for\\s+(?:rs\\.?|inr|₹)\\s*[\\d,]+|\\bspent\\s+on\\s+(?:your\\s+)?(?:[\\w-]+\\s+){0,4}card\\b|\\bsent\\s+(?:rs\\.?|inr|₹)\\s*[\\d,]+(?:\\.\\d+)?\\s+from\\s+(?:[\\w-]+\\s+){0,4}(?:a/c|ac|acct|account|bank)\\b|\\bpaid\\s+(?:rs\\.?|inr|₹)\\s*[\\d,]+(?:\\.\\d+)?\\s+(?:to|at)\\b[^\\n]*\\b(?:upi|utr|ref|a/c|card)\\b|\\btxn\\s+of\\s+(?:rs\\.?|inr|₹)\\s*[\\d,]+(?:\\.\\d+)?\\s+(?:on|using)\\s+(?:your\\s+)?(?:[\\w-]+\\s+){0,4}card\\b)",
+      "transactionWeight": 0.90,
+      "labels": ["BANKING", "FINANCIAL_TRANSACTION", "DEBIT"],
+      "summary": "Verified Debit anchor"
+    },
+    {
+      "id": "anchor.credit.completed",
+      "anchorType": "CREDIT",
+      "pattern": "(?:\\b(?:credited|deposited)\\s+(?:to|in|into|with|by)\\b|\\b(?:rs\\.?|inr|₹)\\s*[\\d,]+(?:\\.\\d+)?\\s+(?:has\\s+been\\s+|is\\s+)?(?:credited|deposited|received\\s+in)\\b|\\b(?:a/c|ac|acct|account)\\s+[x*\\d\\w-]+\\s+(?:is\\s+|has\\s+been\\s+)?credited\\b)",
+      "transactionWeight": 0.90,
+      "labels": ["BANKING", "FINANCIAL_TRANSACTION", "CREDIT"],
+      "summary": "Verified Credit anchor"
+    },
+    {
+      "id": "anchor.mandate.alert",
+      "anchorType": "MANDATE",
+      "pattern": "(?:\\be-?mandate\\b|\\bauto-?debit\\s+(?:mandate|of\\s+(?:rs\\.?|inr|₹)|scheduled|will\\s+be)\\b|\\b(?:upi\\s+)?autopay\\s+(?:mandate|for|of|set|created|executed)\\b|\\bstanding\\s+instruction\\b|\\bnach\\s+(?:mandate|debit|ecs|registered|scheduled)\\b|\\bmandate\\s+(?:of|for)\\s+(?:rs\\.?|inr|₹)\\s*[\\d,]+)",
+      "transactionWeight": 0.85,
+      "labels": ["BANKING", "MANDATE"],
+      "summary": "Verified Mandate notice"
+    },
+    {
+      "id": "anchor.security.alert",
+      "anchorType": "SECURITY_ALERT",
+      "pattern": "(?:\\bnew\\s+device\\s+login\\b|\\blogin\\s+(?:alert|detected|attempt|from\\s+a?\\s*new\\s+device)\\b|\\bnetbanking\\s+login\\b|\\bpassword\\s+(?:has\\s+been\\s+|was\\s+)?(?:changed|reset)\\b|\\b(?:upi|atm|card|mpin)\\s*pin\\s+(?:has\\s+been\\s+|was\\s+)?(?:changed|set|reset)\\b|\\bcard\\s+[x*\\d]{2,8}\\s+(?:has\\s+been\\s+|is\\s+)?(?:blocked|hotlisted|disabled)\\b|\\bunauthori[sz]ed\\s+(?:login|access|transaction)\\b)",
+      "transactionWeight": 0.88,
+      "labels": ["BANKING", "SECURITY_ALERT"],
+      "summary": "Verified Security alert"
+    },
+    {
+      "id": "anchor.balance.update",
+      "anchorType": "BALANCE_UPDATE",
+      "pattern": "(?:\\b(?:available|avl\\.?|clear|closing|effective)\\s+(?:balance|bal)\\s+(?:in|for|of)\\s+(?:your\\s+)?(?:a/c|ac|acct|account)\\b[^\\n]{0,40}(?:rs\\.?|inr|₹)\\s*[\\d,]+|\\bbalance\\s+(?:in|for)\\s+(?:your\\s+)?(?:a/c|ac|acct|account)\\s+[x*\\d\\w-]+\\s+(?:as\\s+(?:on|of)|is)\\b[^\\n]{0,40}(?:rs\\.?|inr|₹)\\s*[\\d,]+)",
+      "transactionWeight": 0.80,
+      "labels": ["BANKING", "BALANCE_UPDATE"],
+      "summary": "Verified Balance update"
+    },
+    {
+      "id": "anchor.travel.pnr",
+      "anchorType": "PNR_TRAVEL",
+      "pattern": "(?:\\bpnr\\s*(?:no\\.?|[:#-])?\\s*[a-z0-9]{6,10}\\b|\\b(?:ticket|booking|flight|train)\\s+(?:is\\s+|has\\s+been\\s+)?confirmed\\b|\\bboarding\\s+pass\\b|\\bcoach\\s+[a-z0-9]{1,4}\\s*,?\\s*(?:seat|berth)\\s*\\d+)",
+      "transactionWeight": 0.82,
+      "labels": ["TRAVEL"],
+      "summary": "Verified Travel / PNR anchor"
+    },
+    {
+      "id": "anchor.delivery.status",
+      "anchorType": "DELIVERY",
+      "pattern": "(?:\\bout\\s+for\\s+delivery\\b|\\b(?:order|shipment|package|parcel)\\b[^\\n]{0,45}\\b(?:has\\s+been\\s+|is\\s+)?(?:shipped|dispatched|delivered|arriving\\s+today)\\b|\\bawb\\s*(?:no\\.?|[:#-])?\\s*[a-z0-9]{6,}\\b)",
+      "transactionWeight": 0.80,
+      "labels": ["DELIVERY"],
+      "summary": "Verified Delivery anchor"
+    }
+  ],
+  "serviceUpdateRules": [
+    {
+      "id": "service.general.notice",
+      "pattern": "(?:\\b(?:statement|e-statement|preference|nominee|email\\s+id|address)\\b[^\\n]{0,40}\\b(?:updated|generated|registered|processed)\\b|\\b(?:grievance|service\\s+request|ticket|sr)\\s*(?:no\\.?|#)?\\s*[a-z0-9-]+\\s+(?:is\\s+)?(?:open|resolved|closed|registered)\\b|\\b(?:citizen|tax|challan|aadhaar|epf|uan|pension|passport|digilocker|filing|assessment)\\b)",
+      "transactionWeight": 0.48,
+      "labels": ["BANKING"],
+      "summary": "Service / Citizen notice"
+    }
+  ],
+  "bfsiSolicitationRules": [
+    {
+      "id": "promo.bfsi.pre_approved",
+      "pattern": "\\bpre-?approved\\b",
+      "promotionWeight": 0.88,
+      "transactionPenalty": -0.55,
+      "labels": ["LOAN", "OFFER"],
+      "summary": "Loan offer intent"
+    },
+    {
+      "id": "promo.bfsi.top_up_loan",
+      "pattern": "\\btop-?up\\s+(?:personal\\s+|home\\s+)?loan\\b",
+      "promotionWeight": 0.88,
+      "transactionPenalty": -0.55,
+      "labels": ["LOAN", "OFFER"],
+      "summary": "Top-up loan offer intent"
+    },
+    {
+      "id": "promo.bfsi.credit_limit_offer",
+      "pattern": "(?:\\bcredit\\s+limit\\b[^\\n]{0,45}\\b(?:increase|enhancement|upgrade|up\\s+to|offer|avail|eligible|enhance)\\b|\\b(?:increase|enhance|upgrade|boost)\\s+(?:your\\s+)?credit\\s+limit\\b|\\bfree\\s+limit\\s+(?:increase|upgrade|enhancement)\\b)",
+      "promotionWeight": 0.86,
+      "transactionPenalty": -0.55,
+      "labels": ["LOAN", "OFFER"],
+      "summary": "Credit limit offer intent"
+    },
+    {
+      "id": "promo.bfsi.encash_or_jumbo",
+      "pattern": "(?:\\bencash\\b[^\\n]{0,50}\\b(?:card|limit|rs\\.?|inr|₹|loan|emi)\\b|\\b(?:insta|instant|jumbo|xpress|flexi)\\s*(?:cash|loan|credit)\\b)",
+      "promotionWeight": 0.86,
+      "transactionPenalty": -0.55,
+      "labels": ["LOAN", "OFFER"],
+      "summary": "Card encash / instant loan intent"
+    },
+    {
+      "id": "promo.bfsi.loan_solicitation",
+      "pattern": "(?:\\b(?:personal|home|car|auto|business|gold|two-?wheeler|education|property)\\s+loan\\s+(?:of|up\\s+to|worth)\\s+(?:rs\\.?|inr|₹)\\s*[\\d,]+|\\b(?:avail|apply\\s+for|get\\s+an?\\s+instant|unlock)\\b[^\\n]{0,35}\\b(?:loan|overdraft|credit\\s+line|card\\s+upgrade)\\b|\\bemi\\s+on\\s+call\\b|\\boverdraft\\s+(?:limit|facility)\\s+(?:of|up\\s+to)\\s+(?:rs\\.?|inr|₹)\\s*[\\d,]+[^\\n]{0,45}\\b(?:avail|activate|apply|offer|eligib)\\b|\\b(?:card\\s+upgrade|lifetime\\s+free\\s+(?:credit\\s+)?card)\\b[^\\n]{0,45}\\b(?:limit|apply|upgrade|offer|eligib)\\b)",
+      "promotionWeight": 0.85,
+      "transactionPenalty": -0.50,
+      "labels": ["LOAN", "OFFER"],
+      "summary": "Loan / Credit solicitation intent"
+    },
+    {
+      "id": "promo.bfsi.eligibility_cta",
+      "pattern": "\\b(?:check\\s+(?:your\\s+)?(?:loan\\s+)?eligibility|zero\\s+processing\\s+fee|disbursal\\s+in\\s+\\d+\\s*(?:mins?|minutes?|hrs?|hours?))\\b",
+      "promotionWeight": 0.65,
+      "transactionPenalty": -0.35,
+      "labels": ["LOAN", "OFFER"],
+      "summary": "BFSI eligibility solicitation"
+    }
+  ],
+  "generalPromotionalRules": [
+    {
+      "id": "promo.retail.discount",
+      "pattern": "(?:\\b\\d{1,2}%\\s*(?:off|cashback|discount)\\b|\\bflat\\s+(?:rs\\.?|inr|₹)\\s*\\d+\\s*off\\b|\\buse\\s+(?:promo\\s+)?code\\b|\\bbuy\\s+1\\s+get\\s+1\\b|\\bflash\\s+sale\\b|\\bbig\\s+billion\\b|\\bgreat\\s+indian\\s+festival\\b)",
+      "promotionWeight": 0.80,
+      "transactionPenalty": -0.45,
+      "labels": ["MARKETING", "OFFER"],
+      "summary": "Promotional discount / coupon intent"
+    },
+    {
+      "id": "promo.footer.terms_and_emi",
+      "pattern": "(?:\\bconvert\\s+to\\s+emi\\b|\\bcheck\\s+emi\\s+eligibility\\b|\\bt&c\\s*apply\\b|\\*t&c\\b|\\bterms\\s+and\\s+conditions\\s+apply\\b|\\bopt[\\s-]?out\\b)",
+      "promotionWeight": 0.45,
+      "transactionPenalty": -0.25,
+      "labels": ["OFFER"],
+      "summary": "Promotional footer / EMI pitch"
+    }
+  ],
+  "promotionalHeaderPhishingRules": [
+    {
+      "id": "scam.p_header_otp_or_banking",
+      "pattern": "(?:\\b(?:otp|one[\\s-]time\\s+password|verification\\s+code|debited|withdrawn|kyc\\s+(?:expired|suspended|update|blocked)|account\\s+will\\s+be\\s+(?:blocked|suspended|closed|frozen)|pan\\s+card\\s+block)\\b)",
+      "bannerTitle": "Suspicious bank or OTP text on Promotional (-P) sender",
+      "bannerDescription": "Promotional (-P) senders are prohibited from sending real OTPs, account debits, or KYC suspension notices. Do not share codes or tap links."
+    }
+  ]
+}
