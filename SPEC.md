@@ -157,12 +157,13 @@ Before adding any dependency: verify it is maintained, its licence, compatibilit
 - Never auto-open URLs found in OTP messages. Never log OTPs; never in crash reports; **never in unencrypted exports** (redact as `••••••`).
 
 ### 4.5 Smart reminders
-**Types:** electricity, water, gas, broadband, mobile recharge/postpaid, DTH, credit card, loan EMI, insurance premium, subscription renewal, trains, flights, buses, hotels, movies, restaurant/other reservations, doctor/hospital/lab appointments, shopping & package deliveries, exam/education dates, custom events.
+**Types:** electricity, water, gas, broadband, mobile recharge/postpaid, DTH, credit card, loan EMI, insurance premium, subscription renewal, **24-hour RBI UPI AutoPay / e-mandate pre-debit notices (`UPCOMING_MANDATE`)**, trains, flights, buses, hotels, movies, restaurant/other reservations, doctor/hospital/lab appointments, shopping & package deliveries, exam/education dates, custom events.
 
-**Extract:** title, provider, date, time, due date, amount (total/minimum due), booking reference/PNR, seat/coach/berth, from/to, location, link to the original message.
+**Extract:** title, provider, date, time, due date, amount (total/minimum due), booking reference/PNR, mandate UMN/ref, seat/coach/berth, from/to, location, link to the original message.
 
 **Behaviour:**
 - High-confidence → auto-created card; **uncertain → suggestion the user confirms** before a reminder is scheduled.
+- **AutoPay Mandate Sync:** Every open `UPCOMING_MANDATE` pre-debit alert automatically syncs to Smart Reminders and transitions to completed when superseded by a settled 12-digit `RRN` debit within 48 hours, or to expired 48 hours after the scheduled debit date when opted out.
 - Custom reminders (from any message or blank), recurring reminders, **multiple reminder times** (e.g., 3 days before + on the day), snooze, dismiss, complete/mark paid, edit, delete, reminder history.
 - **Smart Assist** buttons open official websites/apps for PNR status, flight status, web check-in, cab booking — **no scraping, no private APIs**.
 - **Share bill** with a contact (plain SMS/share sheet; no server).
@@ -172,16 +173,21 @@ Before adding any dependency: verify it is maintained, its licence, compatibilit
 - **OEM battery restrictions:** detect aggressive battery management (common on Xiaomi, Realme, Vivo, Oppo), show a one-time guide to whitelist the app; never promise exact delivery where Android/OEM power policy prevents it.
 
 ### 4.6 Finance / Passbook
-**Sources:** banks, UPI apps, wallets, credit cards, payment gateways, loan providers.
+**Sources:** banks, UPI apps, wallets, credit cards (including RuPay Credit Cards on UPI), payment gateways, loan providers.
 
-**Extract:** institution, transaction type (UPI/IMPS/NEFT/RTGS/card/ATM/NACH/wallet), credit/debit, amount, currency, date/time, masked account/card (last 4 only), UPI ref / transaction ID, merchant/payee, available balance, confidence, link to source SMS.
+**Extract:** institution, transaction type (UPI/UPI AutoPay/RuPay Credit UPI/e-Mandate/IMPS/NEFT/RTGS/card/ATM/NACH/wallet), explicit ledger state (`POSTED_EXPENSE`, `UPCOMING_MANDATE`, `MANDATE_REGISTRATION`, `CREDIT_CARD_UPI_SPEND`, `INTERNAL_TRANSFER`), credit/debit, amount, max mandate cap, currency, date/time, scheduled debit date, masked account/card (`last4` digits only), 12-digit UPI `RRN` / transaction ID, `UMN` / Mandate Ref, merchant/payee (raw + normalized), available balance, available credit limit, confidence, link to source SMS.
 
-**Correctness rules:**
-- Don't treat every number as an amount; distinguish **transaction amount vs. available balance vs. limits vs. minimum due**.
+**Multi-state ledger & correctness rules:**
+- Don't treat every number as an amount; distinguish **transaction amount vs. available balance vs. available credit limits vs. mandate caps vs. minimum due**.
+- **Mandate registrations (`MANDATE_REGISTRATION`):** Map `UMN` or `Mandate Ref` alerts containing `"mandate registered"` or `"max amount"` (including the `15,000 INR` AFA cap under RBI Circular 447 & S-518) to `MANDATE_REGISTRATION` metadata with zero spend or balance impact.
+- **24-hour pre-debit notices (`UPCOMING_MANDATE`):** Route future-tense `"will be debited"` notices (RBI Circular 447 & DPSS.CO.PD No.1324) to `UPCOMING_MANDATE`, surface them in the `"Upcoming AutoPay"` strip, and sync them to Smart Reminders.
+- **48-hour settlement matching & opt-out expiry:** Match settled `POSTED_EXPENSE` debits carrying a 12-digit `RRN` against open `UPCOMING_MANDATE` notices within a 48-hour window using `(last4, normalizedMerchant, amount)` and mark matched notices `SUPERSEDED`. Expire unmatched `UPCOMING_MANDATE` notices 48 hours after the scheduled debit date so paused/cancelled mandates never enter posted spend.
+- **RuPay Credit Card on UPI (`CREDIT_CARD_UPI_SPEND`):** Classify UPI alerts referencing `"RuPay Credit Card"` or `"Avl Limit"` (RBI Press Release 2022-2023/334) as `CREDIT_CARD_UPI_SPEND` under card liability (`Available Limit`), leaving bank balances unchanged while counting the purchase once in net spend.
+- **Neutral internal transfers (`INTERNAL_TRANSFER`):** Classify credit card bill repayments (via issuer VPAs or paired `RRN` receipts) and bank-to-wallet loads as `INTERNAL_TRANSFER`. Update account balances and card limits, but exclude `INTERNAL_TRANSFER` rows from net spend totals and charts.
 - **Failed/declined/pending** transactions are not counted as successful; handle **refunds and reversals**.
-- **Duplicate detection** (same txn reported by bank + UPI app) to avoid double counting.
-- The original SMS is always the source of truth; users can **correct** any extracted field or mark "not a transaction".
-- Never store full card/account numbers, even if present in the SMS.
+- **Duplicate detection** (same 12-digit `RRN` + amount reported by bank + UPI app) to avoid double counting.
+- The original SMS is always the source of truth; users can **override any state or merchant link locally** from the detail sheet with immediate spend/chart recalculation, or mark "not a transaction".
+- Never store full card/account numbers in SQLCipher or logs, even if present in the SMS; retain strictly `last4`.
 
 **Screens:** dashboard (per-account balance as last reported), transaction history with filters (date, amount range, type, account, merchant/category), weekly/monthly/annual summaries, charts (monthly spend, credits vs debits, category-wise, account-wise), search, CSV export.
 
@@ -304,7 +310,7 @@ SMS permissions only as default SMS handler; role requested before SMS permissio
 
 ## 6. Data model & database
 - **Source of truth for messages:** Android Telephony provider. **Our encrypted DB:** derived data + private app data. Avoid duplicating message bodies unless needed (FTS index, private conversations) — document every place plaintext body is stored and why.
-- Suggested entities: Conversation (metadata), Sender, ContactRef, MessageMeta, AttachmentMeta, Category, Label, MessageLabel, ClassificationResult, UserCorrection, SenderRule, Folder, Favorite, BlockedSender, SpamRecord, OtpRecord, Reminder, ReminderSchedule, FinancialAccountRef, FinancialTransaction, Offer, ScheduledMessage, BackupRecord, SearchHistory, UserSetting.
+- Suggested entities: Conversation (metadata), Sender, ContactRef, MessageMeta, AttachmentMeta, Category, Label, MessageLabel, ClassificationResult, UserCorrection, SenderRule, Folder, Favorite, BlockedSender, SpamRecord, OtpRecord, Reminder, ReminderSchedule, FinancialAccountRef (with `accountKind`: `BANK_ACCOUNT` / `RUPAY_CREDIT_CARD` / `WALLET`, masked `last4`, `reportedBalancePaise`, `availableCreditLimitPaise`, `lastSmsTimestampMillis`), FinancialTransaction (with explicit 5-state `FinancialTransactionState`: `POSTED_EXPENSE`, `UPCOMING_MANDATE`, `MANDATE_REGISTRATION`, `CREDIT_CARD_UPI_SPEND`, `INTERNAL_TRANSFER`, plus `MandateLifecycleStatus`: `NONE` / `OPEN` / `SUPERSEDED` / `EXPIRED`, `supersededByTransactionId`, `matchedMandateId`, `umnOrMandateRef`, 12-digit `rrn`, `merchantNormalized`, and `sourceSmsId`), Offer, ScheduledMessage, BackupRecord, SearchHistory, UserSetting.
 - Each entity: stable id, indexes, `createdAt`/`updatedAt`, relationships/foreign keys, validation, retention policy. Persist message timestamps (`MessageMeta.receivedAt`, `sentAt`, `createdAt`, `updatedAt`) as normalized millisecond `EpochMillis` (`INTEGER NOT NULL`, `0L` when `DATE_SENT` is absent) for unified SMS/MMS inbox sorting and retention cutoffs.
 - Transaction-safe writes; duplicate detection; integrity checks; **explicit, tested Room migrations — never destroy user data on upgrade** (no `fallbackToDestructiveMigration` in release).
 - Document everything in `docs/DATABASE_SCHEMA.md` with an ER diagram (Mermaid).

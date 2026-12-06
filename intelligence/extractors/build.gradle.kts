@@ -9,6 +9,8 @@ android {
 
 dependencies {
     implementation(project(":domain"))
-    implementation(project(":core:model"))
-    implementation(project(":core:common"))
+    api(project(":core:model"))
+    api(project(":core:common"))
+
+    testImplementation(libs.org.json)
 }

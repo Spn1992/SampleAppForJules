@@ -13,19 +13,30 @@
 1. **Database Master Key**: `:core:database` uses Room + SQLCipher (`net.zetetic:sqlcipher-android`) encrypted with a 256-bit random key wrapped by Android Keystore AES-256-GCM in `:core:security`. **NEVER** bind the SQLCipher master key to biometric enrollment or user authentication (`setUserAuthenticationRequired(false)` is mandatory to prevent `KeyPermanentlyInvalidatedException` data loss).
 2. **Network & Flavor Isolation**:
    - `offline` product flavor MUST contain **zero** `android.permission.INTERNET` or `ACCESS_NETWORK_STATE` entries in merged manifests.
-   - `standard` product flavor restricts `INTERNET`, `ACCESS_NETWORK_STATE`, and HTTP client libraries exclusively to `:feature:backup` (for optional E2E-encrypted Google Drive `appDataFolder` sync). Never add network permissions to `:app`, `:core:telephony`, `:feature:onboarding`, or `:feature:settings`.
+   - `standard` product flavor restricts `INTERNET`, `ACCESS_NETWORK_STATE`, and HTTP client libraries exclusively to `:feature:backup` (for optional E2E-encrypted Google Drive `appDataFolder` sync). Never add network permissions to `:app`, `:core:telephony`, `:feature:onboarding`, `:feature:finance`, or `:feature:settings`.
    - `./gradlew verifyNetworkIsolation verifyOfflineManifestNoInternet` and `SecurityAndManifestGuardrailsTest` enforce this on every build/check.
 3. **Restricted Settings & Telephony Provider Isolation**:
    - Never call `@SystemApi` `EnhancedConfirmationManager`, `MANAGE_ENHANCED_CONFIRMATION_STATES`, or reflection. Always detect sideloaded installs on API 33+ via public `PackageManager.getInstallSourceInfo().packageSource` (`PACKAGE_SOURCE_LOCAL_FILE = 3` or `PACKAGE_SOURCE_DOWNLOADED_FILE = 4`) and trigger `RoleManager.createRequestRoleIntent(RoleManager.ROLE_SMS)` **before** opening `Settings.ACTION_APPLICATION_DETAILS_SETTINGS`.
    - Never read, modify, or delete Telephony provider rows while onboarding is incomplete or when `RoleManager.ROLE_SMS` is not held (`TelephonyAccessGuard`).
 4. **Zero Telemetry / Forbidden Libraries**: Never add analytics SDKs, ad libraries, crash-reporting trackers, cloud AI clients, or GPL-3.0 / AGPL-3.0 code to any module. Every dependency addition requires licence, 16 KB ELF alignment, and CVE verification in `docs/DEPENDENCIES.md`.
-5. **Privacy-Safe Logging**: Never log SMS/MMS bodies, OTPs, phone numbers, sender names, financial amounts, account digits, or search queries (`:core:logging` enforces redaction).
+5. **Privacy-Safe Logging**: Never log SMS/MMS bodies, OTPs, phone numbers, sender names, financial amounts, account digits, or search queries (`:core:logging` and `SafeLogger` enforce redaction).
 6. **Accessibility & Golden Message Safety**: All interactive Compose elements must maintain at least `48.dp` touch target height/size, heading semantics, and polite live-region announcements for state transitions. Never silently drop, hide, or auto-delete messages due to classification or spam heuristics; `fallbackToDestructiveMigration` is strictly forbidden.
 
-## 4. Build & Verification Commands
+## 4. Multi-State Passbook Ledger Rules (`:core:model`, `:intelligence:extractors`, `:feature:finance`)
+1. `FinancialTransactionState` models five explicit states:
+   - `POSTED_EXPENSE`: Settled bank or prepaid wallet debits counted in net spend.
+   - `UPCOMING_MANDATE`: Future-tense 24h RBI pre-debit alerts (`"will be debited"`), surfaced in `"Upcoming AutoPay"` and synced to `:feature:reminders` (`OPEN` -> `SUPERSEDED` within 48h when a 12-digit `RRN` debit matches `(last4, normalizedMerchant, amount)`, or `EXPIRED` 48h after scheduled debit date).
+   - `MANDATE_REGISTRATION`: `UMN` / `Mandate Ref` alerts with `"mandate registered"` or `"max amount"` (including the `15,000 INR` AFA cap), adding `0 INR` to spend and bank debits.
+   - `CREDIT_CARD_UPI_SPEND`: UPI alerts referencing `"RuPay Credit Card"` or `"Avl Limit"`, tracked under card liability (`Available Limit`) without changing bank balances.
+   - `INTERNAL_TRANSFER`: Credit card bill settlements (issuer VPAs or paired `RRN` receipts) and bank-to-wallet loads, updating account balances/card limits while excluded from net spend totals.
+2. **Passbook Privacy & Source-SMS Invariants**:
+   - Store strictly masked `last4` digits (`AccountMaskValidator`); never store full card/account numbers.
+   - Every Passbook row preserves `sourceSmsId` linking back to `All Messages`.
+
+## 5. Build & Verification Commands
 - Assemble both flavors, build AndroidTest APKs, and run all unit/Compose/architecture tests:
   ```bash
-  ./gradlew verifyNetworkIsolation verifyNative16KbAlignment assembleStandardDebug assembleOfflineDebug assembleOfflineDebugAndroidTest verifyOfflineManifestNoInternet test lintStandardDebug lintOfflineDebug
+  ./gradlew verifyNetworkIsolation verifyNative16KbAlignment :app:assembleStandardDebug :app:assembleOfflineDebug :app:assembleOfflineDebugAndroidTest verifyOfflineManifestNoInternet :domain:test :core:model:test testStandardDebugUnitTest testOfflineDebugUnitTest lintStandardDebug lintOfflineDebug
   ```
 - Verify CI restricted-settings orchestration script:
   ```bash
