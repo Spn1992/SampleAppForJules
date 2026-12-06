@@ -23,19 +23,15 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
-
-      - name: Set up .NET
-        uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: |
-            8.0.x
-            10.0.x
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+          log-accepted-android-sdk-licenses: false
 
-      - name: Run baseline .NET tests
-        run: dotnet test CalculatorApp.slnx
+      - name: Make scripts executable
+        run: chmod +x gradlew scripts/ci/verify_restricted_onboarding.sh
 
       - name: Build standard and offline backup variants and APKs
-        run: ./gradlew assembleStandardDebug assembleOfflineDebug assembleDebug --max-workers=2 --no-daemon
+        run: ./gradlew verifyNetworkIsolation verifyNative16KbAlignment :app:assembleStandardDebug :app:assembleOfflineDebug verifyOfflineManifestNoInternet --max-workers=2 --no-daemon
 
       - name: Run standard and offline Android backup and app guardrail tests
-        run: ./gradlew verifyNative16KbAlignment :core:model:test :core:security:testStandardDebugUnitTest :core:security:testOfflineDebugUnitTest :feature:backup:testStandardDebugUnitTest :feature:backup:testOfflineDebugUnitTest :app:testDebugUnitTest --max-workers=1 --no-daemon
+        run: ./gradlew :domain:test :core:model:test :core:security:testStandardDebugUnitTest :core:security:testOfflineDebugUnitTest :feature:backup:testStandardDebugUnitTest :feature:backup:testOfflineDebugUnitTest :app:testStandardDebugUnitTest :app:testOfflineDebugUnitTest --max-workers=1 --no-daemon

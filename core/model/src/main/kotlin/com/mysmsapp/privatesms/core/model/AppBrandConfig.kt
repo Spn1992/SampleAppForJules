@@ -10,6 +10,6 @@ data class AppBrandConfig(
 ) {
     companion object {
         const val DEFAULT_APP_NAME: String = "MySMSApp"
-        const val DEFAULT_APPLICATION_ID: String = "com.MySMSApp.privatesms"
+        const val DEFAULT_APPLICATION_ID: String = "com.mysmsapp.privatesms"
     }
 }

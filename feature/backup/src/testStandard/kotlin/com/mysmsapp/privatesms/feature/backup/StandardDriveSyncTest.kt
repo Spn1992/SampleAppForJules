@@ -13,13 +13,14 @@ import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
 import com.mysmsapp.privatesms.feature.backup.drive.OkHttpGoogleDriveSyncClient
 import kotlinx.coroutines.test.runTest
-import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+
+private typealias MockWebServer = okhttp3.mockwebserver.MockWebServer
+private typealias MockResponse = okhttp3.mockwebserver.MockResponse
 
 class StandardDriveSyncTest {
 
