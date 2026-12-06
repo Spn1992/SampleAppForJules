@@ -49,6 +49,7 @@ android {
 dependencies {
     api(project(":core:telephony"))
     api(project(":core:security"))
+    implementation(project(":core:database"))
     implementation(project(":core:logging"))
     implementation(libs.kotlinx.coroutines.core)
     // Network client restricted strictly to :feature:backup on standard flavor ONLY (SPEC Section 5.2)

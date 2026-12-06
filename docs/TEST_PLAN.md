@@ -4,65 +4,80 @@
 
 ## 1. Automated Test Pyramid
 
-### 1.1 Unit & Architecture Tests (JUnit 5 + MockK + Turbine) — `./gradlew test`
-- **Currently Active in Bootstrap**:
-  - `ArchitectureBootstrapVerificationTest` (`:app`): Verifies `SPEC.md` zero-bracket Section 0, lowercase `applicationId = com.mysmsapp.privatesms`, all 27 modules, all 18 Phase 1 docs, non-backup HTTP-client/permission isolation, and `offline` merged manifest zero-`INTERNET` guarantee.
-  - `KeystoreKeyPolicyTest` (`:core:security`): Verifies `userAuthenticationRequired == false`, rejects auth-bound SQLCipher master keys, and validates AES-256-GCM wrap/unwrap + 1-bit ciphertext tamper detection (`AEADBadTagException`).
-  - `SensitiveDataRedactorTest` (`:core:logging`): Verifies OTPs, phone numbers, currency amounts, and emails are scrubbed before logging.
-  - `DatabaseBootstrapTest` (`:core:database`): Verifies `ALLOW_DESTRUCTIVE_MIGRATION == false`.
-  - `CoreModelsTest`, `AppResultTest`, `NotificationChannelSpecTest`, `GetBootstrapMetadataUseCaseTest`, `BackupTransportPolicyTest`, and intelligence/feature contract tests across all 27 modules.
-- **Planned Unit Suites (Phases 3–6)**:
+### 1.1 Unit, Robolectric, Compose UI & Architecture Tests — `./gradlew test`
+- **Active & Passing Across All 27 Modules**:
+  - **`:app` (`ArchitectureBootstrapVerificationTest`, `SecurityAndManifestGuardrailsTest`, `PrivacySearchNotificationAndArchitectureTest`)**:
+    - Verifies `SPEC.md` zero-bracket Section 0, lowercase `applicationId = com.mysmsapp.privatesms`, all 27 modules, all 18 Phase 1 docs, non-backup HTTP-client/permission isolation, `offline` merged manifest zero-`INTERNET` guarantee, Default SMS manifest receivers/services, and exclusion of `VAULT_OWNED` / `TRASH_OWNED` items from FTS search and notifications.
+  - **`:core:security` (`KeystoreKeyPolicyTest`, `SecurityKeyPolicyAndCryptoTest`, `BackupEnvelopeSecurityTest`)**:
+    - Verifies Android Keystore `KeyGenParameterSpec` enforces `userAuthenticationRequired = false` and `invalidatedByBiometricEnrollment = false`.
+    - Verifies Tink `StreamingAead` (`AES256_GCM_HKDF_1MB`) streaming encrypt/decrypt round-trip, tampered-byte detection, AAD mismatch rejection, and `IOException` cleanup when `FileDescriptor.sync()` fails.
+    - Verifies `VaultAuthSessionManager` PBKDF2-HMAC-SHA256 PIN verification, exponential lockout backoff, and dual-slot Argon2id/recovery-key backup envelope wrapping.
+  - **`:core:database` (`DatabaseBootstrapTest`, `DatabaseMigrationTest`)**:
+    - Verifies `ALLOW_DESTRUCTIVE_MIGRATION == false` and validates Room `MIGRATION_1_2` upgrading schema v1 to v2 while preserving existing rows.
+  - **`:core:telephony` (`VaultTrashStateMachineIntegrationTest`, `TelephonyGuardAndInstallSourceTest`, `EpochMillisAndRetentionTest`, `MmsTimestampProviderRobolectricTest`)**:
+    - Simulates AOSP `TelephonyProvider` (`sms`, `pdu`, `addr`, `part`, `_data`) including `MmsProvider` cascade deletes on `pdu` removal.
+    - Exercises all 8 state transitions (`PROVIDER_BACKED <-> VAULT_OWNED`, `PROVIDER_BACKED <-> TRASH_OWNED`, `VAULT_OWNED <-> TRASH_OWNED`, `TRASH_OWNED -> PURGED`, `VAULT_OWNED -> PURGED`) for both SMS and Group MMS with SMIL + multiple binary attachments, verifying byte-for-byte restoration and zero cleartext left in `TelephonyProvider`.
+    - Injects `IOException` mid-attachment encryption and asserts `TelephonyProvider` rows and media remain 100% untouched.
+    - Triggers `TelephonyContentObserver` + `TelephonySyncReconciler` and asserts `SuppressionTombstoneEntity` prevents pruning of `VAULT_OWNED` and `TRASH_OWNED` items while pruning externally deleted `PROVIDER_BACKED` rows.
+    - Runs `TrashPurgeWorker` at `+30 days` and asserts expired `TRASH_OWNED` rows and `.tink` files are purged without touching `TelephonyProvider`.
+  - **`:feature:onboarding` (`OnboardingViewModelTest`, `OnboardingComposeUiAndScreenshotTest`, `RestrictedSettingsInstrumentationTest` + `verify_restricted_onboarding.sh --self-test`)**:
+    - Verifies restricted-settings unlock state machine, 48dp touch targets, and TalkBack semantics across standard and sideloaded flows.
+  - **`:feature:backup` (`StreamingBackupIntegrationTest`, `EncryptedBackupVaultTrashTest`, `MmsRestoreFingerprintRobolectricTest`, `BackupTransportPolicyTest`)**:
+    - Verifies constant-heap streaming encryption (260 MiB under `-Xmx256m`), canonical SMS/MMS restore deduplication, and SAF + HTTPS Google Drive (`appDataFolder`) E2EE backup/restore round-trip of `VAULT_OWNED` and `TRASH_OWNED` SMS + Group MMS attachments without writing cleartext to `TelephonyProvider`.
+  - **`:feature:settings` (`VaultAndRecycleBinComposeUiAndScreenshotTest`, `SettingsRecoveryTest`)**:
+    - Interactive Compose UI + Roborazzi tests for `Vault & Recycle Bin`, `Private Vault` (`FLAG_SECURE` verified), `Recycle Bin`, `DefaultSmsRoleBanner`, lost-role Settings recovery, and guided *"Restore hidden messages before switching default SMS app"* offboarding flow.
+  - **`:core:logging` (`SensitiveDataRedactorTest`)** & remaining `:core:*`, `:domain`, `:intelligence:*`, and `:feature:*` contract tests.
+- **Planned Unit Suites (Phases 4–5)**:
   - TRAI `-P/-S/-T/-G` header parser & 5-layer classification determinism.
   - OTP extraction precision (positive 4–8 char codes vs negative amounts, dates, mobile numbers, account digits, 10-digit PNRs).
   - Financial extraction disambiguation (transaction amount vs available balance vs credit limit vs minimum due; failed/pending/refund states; twin Bank + UPI deduplication).
-  - E2E Backup cryptography (Argon2id/PBKDF2 key derivation, AES-256-GCM round-trip, wrong passphrase rejection, truncated/tampered header detection).
-  - Room `MigrationTestHelper` verification across every schema version upgrade.
 
 ### 1.2 Synthetic Golden-File Corpus (`SPEC.md` Section 9)
 - Stored in `src/test/resources/sms_samples/*.json` (**100% synthetic data only** — modelled on HDFC, ICICI, SBI, Axis, Kotak, PhonePe, GPay, Paytm, IRCTC, IndiGo, Air India, Amazon, Flipkart, Swiggy, BESCOM/MSEDCL electricity boards, Jio, Airtel, Vi, plus adversarial scam/negative samples).
 - **Quality Target**: `≥ 95%` precision on OTPs and financial transactions; `0%` false-positive auto-deletion.
 - **Private Samples Rule**: Owner's personal anonymised test samples belong **exclusively** under `sms_samples/private/` (gitignored via `.gitignore`). **Never commit real SMS messages.**
 
-### 1.3 Static Security & Build Isolation Checks (CI)
+### 1.3 Static Security, 16 KB ELF & Build Isolation Checks (CI)
 ```bash
-./gradlew verifyNetworkIsolation assembleStandardDebug assembleOfflineDebug verifyOfflineManifestNoInternet test lintStandardDebug
+./gradlew \
+  verifyNetworkIsolation \
+  verifyNative16KbAlignment \
+  :app:assembleStandardDebug \
+  :app:assembleOfflineDebug \
+  verifyOfflineManifestNoInternet \
+  testStandardDebugUnitTest \
+  testOfflineDebugUnitTest \
+  lintStandardDebug \
+  lintOfflineDebug
+./scripts/ci/verify_restricted_onboarding.sh --self-test
 ```
 - `verifyNetworkIsolation`: Fails build if any module outside `:feature:backup` (`standard` flavor) imports HTTP/socket clients or declares `INTERNET`, or if any module adds analytics/ad/cloud-AI dependencies.
+- `verifyNative16KbAlignment`: Verifies every bundled `.so` ELF `PT_LOAD` segment meets Android 15 16 KB alignment (`>= 0x4000`).
 - `verifyOfflineManifestNoInternet`: Inspects merged `offline` manifests to prove zero `android.permission.INTERNET` entries exist.
-
-### 1.4 Instrumented, UI & Security Tests (Phases 3–8)
-- `adb emu sms send <sender> "<text>"` end-to-end delivery → Telephony provider write → SQLCipher metadata sync → notification action (`Copy OTP`, `Reply`, `Mark Read`).
-- SQLCipher at-rest encryption test: open `privatesms_encrypted.db` with standard unencrypted `SQLiteDatabase.openDatabase` and assert `SQLiteException` (`file is not a database`).
-- Automated `logcat` scanner during test runs asserting zero synthetic OTP codes or message bodies appear in logs.
-- Scheduled message reboot recovery test confirming stuck `SENDING` messages transition to `NEEDS_ATTENTION` and are never transmitted twice.
 
 ---
 
 ## 2. Step-by-Step Manual Phone Verification Checklist (`Android 14 + Airtel`)
 
-### Phase 1 / Phase 2 Bootstrap Checklist (Current Milestone)
-1. **Verify Build & Flavors on Developer Machine**:
+### 2.1 Build, Flavor & Permission Check
+1. **Build & Install Side-by-Side Debug Flavors**:
    ```bash
-   ./gradlew assembleStandardDebug assembleOfflineDebug test
+   ./gradlew assembleStandardDebug assembleOfflineDebug
+   adb install -r app/build/outputs/apk/standard/debug/app-standard-debug.apk
+   adb install -r app/build/outputs/apk/offline/debug/app-offline-debug.apk
    ```
-   Confirm `BUILD SUCCESSFUL` and inspect APKs under:
-   - `app/build/outputs/apk/standard/debug/app-standard-debug.apk`
-   - `app/build/outputs/apk/offline/debug/app-offline-debug.apk`
+   *(Both `com.mysmsapp.privatesms.debug` and `com.mysmsapp.privatesms.offline.debug` coexist cleanly.)*
 2. **Verify `offline` APK Has Zero Internet Permission**:
    ```bash
    $ANDROID_HOME/build-tools/35.0.0/aapt2 dump permissions app/build/outputs/apk/offline/debug/app-offline-debug.apk
    ```
    Confirm `android.permission.INTERNET` is **absent** from the output.
-3. **Install Both Debug Flavors Side-by-Side on Android 14 Phone**:
-   ```bash
-   adb install -r app/build/outputs/apk/standard/debug/app-standard-debug.apk
-   adb install -r app/build/outputs/apk/offline/debug/app-offline-debug.apk
-   ```
-   *(Because `offline` uses `.offline` suffix and `debug` uses `.debug`, both `com.mysmsapp.privatesms.debug` and `com.mysmsapp.privatesms.offline.debug` coexist cleanly without touching your current Default SMS App!)*
-4. **Verify System App Info Permissions on Phone**:
-   - Long-press **MySMSApp (Offline)** → **App info → Permissions** → verify Android reports *No permissions requested* and zero network capability.
-   - Launch both apps and confirm clean Material 3 rendering with zero crashes.
 
-### Phase 3+ Preview Checklists (Executed in Upcoming Phases)
-- **Phase 3 (SMS Core)**: Switch Default SMS App to `MySMSApp` → confirm all existing Airtel SMS threads appear intact → send/receive multipart Hindi + English SMS on SIM 1 & SIM 2 → switch Default SMS App back and verify zero lost messages.
-- **Phase 4–6**: Verify TRAI `-T/-P/-S/-G` sorting, OTP sensitive clipboard copy, Passbook twin-SMS deduplication, reboot survival of reminders, and E2E backup/restore to a second phone.
+### 2.2 Vault, Recycle Bin & Guided Offboarding Check
+1. Open **Vault & Recycle Bin** and confirm the zero-cleartext assurance card, Private Vault card, Recycle Bin card, and amber default-SMS offboarding card render cleanly.
+2. Lock a conversation containing both SMS and photo MMS into **Private Vault**:
+   - Confirm the thread disappears from main Inbox and Search.
+   - Unlock **Private Vault** and verify screenshot capture is blocked (`FLAG_SECURE`).
+3. Tap **Restore or backup before switching** on the offboarding card:
+   - Verify hidden Vault and Recycle Bin thread/MMS counts match.
+   - Restore selected threads and confirm they reappear in Android's system SMS store before switching the default SMS app.

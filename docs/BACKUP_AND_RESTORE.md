@@ -2,7 +2,7 @@
 
 ## 1. Security Invariant & Architecture Overview
 
-`MySMSApp` (`com.mysmsapp.privatesms`) encrypts all backup archives **end-to-end on the device** before writing a single byte to Storage Access Framework (SAF) local files or Google Drive (`appDataFolder`) (`SPEC.md` Section 4.11 & Section 5.1). Transport-layer HTTPS is **not** end-to-end encryption: neither Google Drive nor any storage provider ever receives plaintext messages, MMS attachments, categories, rules, reminders, financial records, encryption keys, or passphrases.
+`MySMSApp` (`com.mysmsapp.privatesms`) encrypts all backup archives **end-to-end on the device** before writing a single byte to Storage Access Framework (SAF) local files or Google Drive (`appDataFolder`) (`SPEC.md` Section 4.11 & Section 5.1). Transport-layer HTTPS is **not** end-to-end encryption: neither Google Drive nor any storage provider ever receives plaintext messages, MMS attachments, Vault/Trash envelopes, categories, rules, reminders, financial records, encryption keys, or passphrases.
 
 1. **Streaming Payload Encryption (`AES256_GCM_HKDF_1MB`)**:
    - Every backup generates a fresh cryptographically random 256-bit Data Encryption Key (DEK) using Google Tink `PredefinedStreamingAeadParameters.AES256_GCM_HKDF_1MB` (`StreamingAeadConfig.register()`).
@@ -10,65 +10,60 @@
 2. **Dual-Slot Envelope Header (`PSMSBK01`)**:
    - The DEK keyset is wrapped independently into **two KEK slots** using `TinkProtoKeysetFormat.serializeEncryptedKeyset`:
      - **Slot 1 (Passphrase KEK)**: Derived from the user's passphrase (`CharArray`) and a `16`-byte random salt via **Argon2id v1.3** (`com.lambdapioneer.argon2kt:argon2kt:1.6.0` on Android JNI, with automatic RFC 9106-compatible fallback to `org.bouncycastle.crypto.generators.Argon2BytesGenerator` or `600,000`-iteration `PBKDF2WithHmacSHA256` if Argon2id is unavailable).
-     - **Slot 2 (Printable Recovery Key KEK)**: Derived from a `256`-bit (`32`-byte) printable Crockford Base32 recovery key and an independent `16`-byte random salt via **HKDF-SHA256**.
+     - **Slot 2 (Printable Recovery Key KEK)**: Derived from a `256`-bit (`32`-byte) printable Crockford Base32 recovery key (`XXXX-XXXX-...`, 13 groups of 4 chars) and an independent `16`-byte random salt via **HKDF-SHA256**.
 3. **Header Key Commitment (`HMAC_SHA256_256BITTAG`)**:
-   - Because AES-GCM is not key-committing across distinct keys, a domain-separated `256`-bit HMAC key is derived from the DEK via HKDF-SHA256 and used with `PredefinedMacParameters.HMAC_SHA256_256BITTAG` to authenticate the entire canonical header prefix (including both Slot 1 and Slot 2).
-   - Unwrapping via **either** slot verifies the `HMAC_SHA256_256BITTAG` tag before returning `StreamingAead`, preventing split-view envelopes and detecting tampering in the inactive slot.
-   - The full serialized header (including the HMAC tag) is passed as `associatedData` to `StreamingAead.newEncryptingStream` / `newDecryptingStream`.
+   - A domain-separated `256`-bit HMAC key derived from the DEK via HKDF-SHA256 authenticates the entire canonical header prefix (including both Slot 1 and Slot 2) via `PredefinedMacParameters.HMAC_SHA256_256BITTAG`, and the full serialized header is bound as `associatedData` to `StreamingAead`.
+4. **Vault & Trash Archive Coverage (`EncryptedBackupService`)**:
+   - Backups include `PROVIDER_BACKED`, `VAULT_OWNED`, and `TRASH_OWNED` SMS/MMS envelopes (`pdu`, ordered `addr` roles, SMIL/text `part` rows, and decrypted-in-stream MMS attachments with `plaintextSha256`) plus `VaultedThreadRule` entries.
 
 ---
 
 ## 2. Binary File Format (`.psmsbak`, Format Version 1)
 
-All multi-byte integer fields in the envelope header use **big-endian** network byte order. Immediately following byte `headerTotalLength - 1`, the Tink `AES256_GCM_HKDF_1MB` ciphertext stream begins.
-
-### 2.1 Envelope Header Layout
+All multi-byte integer fields in `BackupEnvelopeHeader` use **big-endian** byte order, followed immediately by the Tink `AES256_GCM_HKDF_1MB` ciphertext stream:
 
 | Offset | Field | Type / Size | Description & Validation Rules |
 |---|---|---|---|
 | `0..7` | `magic` | `8` bytes ASCII | Constant `"PSMSBK01"` (`50 53 4D 53 42 4B 30 31`). |
 | `8..9` | `formatVersion` | `uint16` (`2` B) | Format version (`1`). Unknown versions fail fast. |
-| `10..13` | `headerTotalLength` | `int32` (`4` B) | Total byte length of header including MAC tag. Enforced `in 128..16,384` prior to allocation. |
-| `14..29` | `backupId` | `UUID` (`16` B) | Unique per-backup UUID (`mostSignificantBits`, `leastSignificantBits`); also used in HKDF/slot AAD domain separation. |
+| `10..13` | `headerTotalLength` | `int32` (`4` B) | Total byte length of header including MAC tag (`in 128..16,384`). |
+| `14..29` | `backupId` | `UUID` (`16` B) | Unique per-backup UUID used in HKDF/slot AAD domain separation. |
 | `30..37` | `createdAtEpochMillis` | `int64` (`8` B) | Backup creation UTC timestamp in epoch milliseconds. |
-| `38` | `slot1KdfAlgorithm` | `uint8` (`1` B) | `1` = `ARGON2ID_V13` (RFC 9106 v1.3), `2` = `PBKDF2_HMAC_SHA256`. |
-| `39..42` | `slot1MemoryKiB` | `int32` (`4` B) | Argon2id memory cost in KiB (default `65,536` = 64 MiB; enforced `16,384..262,144`; `0` for PBKDF2). |
-| `43..46` | `slot1Iterations` | `int32` (`4` B) | Argon2id passes (default `3`; enforced `2..16`) or PBKDF2 iterations (default `600,000`; enforced `600,000..5,000,000`). |
-| `47..50` | `slot1Parallelism` | `int32` (`4` B) | Argon2id lanes/parallelism (default `2`; enforced `1..8`; `1` for PBKDF2). |
+| `38` | `slot1KdfAlgorithm` | `uint8` (`1` B) | `1` = `ARGON2ID_V13`, `2` = `PBKDF2_HMAC_SHA256`. |
+| `39..42` | `slot1MemoryKiB` | `int32` (`4` B) | Argon2id memory cost in KiB (default `65,536` = 64 MiB; enforced `16,384..262,144`). |
+| `43..46` | `slot1Iterations` | `int32` (`4` B) | Argon2id passes (`2..16`) or PBKDF2 iterations (`600,000..5,000,000`). |
+| `47..50` | `slot1Parallelism` | `int32` (`4` B) | Argon2id parallelism (`1..8`). |
 | `51..66` | `slot1Salt` | `16` bytes | Random 128-bit salt for Slot 1 passphrase KDF. |
 | `67..68` | `slot1WrappedKeysetLength` | `uint16` (`2` B) | Byte length `N` of Slot 1 wrapped keyset (`in 32..2,048`). |
-| `69..(69+N-1)` | `slot1WrappedKeyset` | `N` bytes | Output of `TinkProtoKeysetFormat.serializeEncryptedKeyset` under Slot 1 `AES256_GCM` KEK + Slot 1 AAD. |
+| `69..(69+N-1)` | `slot1WrappedKeyset` | `N` bytes | `TinkProtoKeysetFormat.serializeEncryptedKeyset` under Slot 1 `AES256_GCM` KEK + AAD. |
 | `69+N` | `slot2KdfAlgorithm` | `uint8` (`1` B) | `1` = `HKDF_SHA256`. |
 | `70+N..(85+N)` | `slot2Salt` | `16` bytes | Random 128-bit salt for Slot 2 recovery-key HKDF-SHA256. |
 | `86+N..(87+N)` | `slot2WrappedKeysetLength` | `uint16` (`2` B) | Byte length `M` of Slot 2 wrapped keyset (`in 32..2,048`). |
-| `88+N..(88+N+M-1)` | `slot2WrappedKeyset` | `M` bytes | Output of `TinkProtoKeysetFormat.serializeEncryptedKeyset` under Slot 2 `AES256_GCM` KEK + Slot 2 AAD. |
-| `macOffset..(macOffset+1)` | `headerMacLength` | `uint16` (`2` B) | Byte length `K` of header MAC tag (`37` bytes for Tink `HMAC_SHA256_256BITTAG`: 5-byte Tink prefix + 32-byte tag). |
+| `88+N..(88+N+M-1)` | `slot2WrappedKeyset` | `M` bytes | `TinkProtoKeysetFormat.serializeEncryptedKeyset` under Slot 2 `AES256_GCM` KEK + AAD. |
+| `macOffset..(macOffset+1)` | `headerMacLength` | `uint16` (`2` B) | Byte length `K` of header MAC tag (`37` bytes for Tink `HMAC_SHA256_256BITTAG`). |
 | `macOffset+2..(headerTotalLength-1)` | `headerMacTag` | `K` bytes | Tink `HMAC_SHA256_256BITTAG` computed over `rawHeaderBytes[0 until macOffset]`. |
 
-### 2.2 Tink `AES256_GCM_HKDF_1MB` Ciphertext Stream Layout
-Immediately after `headerMacTag`, Tink `StreamingAead` writes:
-1. **40-byte Tink stream header**: `1`-byte header length (`0x28`), `32`-byte random per-stream HKDF salt, and `7`-byte nonce prefix.
-2. **Authenticated `1 MiB` ciphertext segments**: Each segment encrypts up to `1,048,536` plaintext bytes (`1,048,576` ciphertext bytes including the 16-byte GCM authentication tag; first segment additionally accounts for the 40-byte stream header) under a segment nonce encoding the 32-bit big-endian segment index and a `1`-byte `isLastSegment` flag (`0x00` for intermediate segments, `0x01` for the final segment).
-3. **Truncation resistance**: If an upload is truncated on a segment boundary or mid-segment, `newDecryptingStream` detects either a GCM tag mismatch or a missing `isLastSegment == 0x01` marker and throws `IOException` before returning EOF (`-1`).
+---
+
+## 3. Protocol-Aware Canonical Restore Fingerprints (`RestoreFingerprinter`)
+
+All restore fingerprints are 64-character lowercase hexadecimal `SHA-256` digests computed over a bijective, domain-separated, length-prefixed UTF-8 byte stream (`len:bytes\n`), with addresses normalized via `SenderAddressNormalizer`:
+
+1. **SMS (`restore-fingerprint:v1:sms`)**:
+   - Hashes `normalizeAddress(address)`, full millisecond `EpochMillis.value`, and `NFC(body)`.
+2. **MMS (`restore-fingerprint:v1:mms`)**:
+   - Aligns timestamps to whole seconds (`epochMillis.value / 1000L` matching AOSP `MmsProvider.java:L479` truncation), combined with `canonicalMessageId` (`MESSAGE_ID` -> `TRANSACTION_ID` -> `""`), sorted deduplicated `Telephony.Mms.Addr` `(type, normalizedAddress)` roles, and ordered `Telephony.Mms.Part` `(contentType, payloadSha256Hex)` digests streamed via `PartPayloadHasher`.
 
 ---
 
-## 3. Verification and Atomic Restore Workflows
+## 4. Verification, Privacy-Preserving Restore & Build Flavors
 
-### 3.1 Mandatory Post-Backup Verification
-`StreamingBackupEngine.createAndVerifyBackup`:
-1. Computes a running `SHA-256` digest and exact byte count over the source plaintext stream while writing `1 MiB` chunks into `newEncryptingStream`.
-2. Immediately re-opens the destination store (`LocalFileBackupStore`, `SafDocumentBackupStore`, or `GoogleDriveAppDataBackupStore`), parses and unlocks `BackupEnvelopeHeader`, streams `newDecryptingStream` in `1 MiB` buffers into a fresh `MessageDigest.getInstance("SHA-256")`, and verifies constant-time equality of both the `SHA-256` digest and plaintext byte count before marking the backup successful.
-
-### 3.2 Atomic Pre-Verified Restore
-`StreamingBackupEngine.restoreBackup`:
-1. Streams the entire encrypted backup through `newDecryptingStream` in `1 MiB` buffers into an app-private staging file (`verified-restore-<uuid>.tmp`), computing its `SHA-256` digest.
-2. Only **after** `newDecryptingStream` returns `-1` (proving every segment and the final `isLastSegment = 1` tag authenticated cleanly) does `BackupArchiveRestorer.applyVerifiedArchive` run to merge messages and metadata into Room/Telephony without duplicates.
-3. If credentials are wrong, any header/slot byte is altered, any ciphertext bit is flipped, or the file is truncated at any offset, `newDecryptingStream` fails **before any database rows are written**, and the temporary staging file is zero-wiped and deleted in `finally`.
-
----
-
-## 4. Storage Destinations & Build Flavors
+1. **Mandatory Post-Backup Verification**: Immediately re-opens the written `.psmsbak` store, unlocks `BackupEnvelopeHeader`, streams `newDecryptingStream` into `SHA-256`, and verifies exact byte count and digest equality before marking backup complete.
+2. **Atomic Pre-Verified & Cleartext-Free Restore**:
+   - Streams 100% of segments (including Tink's `isLastSegment == 0x01` end-of-stream tag) into an app-private staging file before touching any database rows; zero-wipes and unlinks staging files in `finally`.
+   - Deduplicates incoming records via `RestoreDeduplicator` without overwriting existing messages.
+   - **`VAULT_OWNED` and `TRASH_OWNED` records restore directly into SQLCipher + fresh Tink `.tink` files** alongside `SuppressionTombstoneEntity` rows — **never** written in cleartext to `TelephonyProvider`.
+3. **Storage Destinations & Build Flavors**:
 
 | Build Flavor | Local SAF (`LOCAL_SAF`) | Google Drive `appDataFolder` (`GOOGLE_DRIVE_APPDATA`) | Network Permissions in Manifest |
 |---|---|---|---|
@@ -153,7 +148,7 @@ XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX
 *(Input is case-insensitive, ignores spaces/hyphens, and normalizes `O` -> `0` and `I`/`L` -> `1` to prevent transcription mistakes from printed paper.)*
 
 1. Install `MySMSApp` (`standard` or `offline` APK matching your preference) on the new Android phone and grant the Default SMS App role (`RoleManager.ROLE_SMS`) during onboarding.
-2. Open **Settings -> Backup & Restore -> Restore Backup** (or select **Restore from Backup** during onboarding).
+2. Open **Settings -> Backup & Restore -> Restore Backup** (or **Settings -> Vault & Recycle Bin**, or select **Restore from Backup** during onboarding).
 3. Choose the backup source:
    - **Local file (works completely offline)**: Tap **Choose Backup File (SAF)** and select the `.psmsbak` file from USB OTG, SD card, or Downloads.
    - **Google Drive (`standard` flavor only)**: Sign in to authorize `drive.appdata` access and select the `.psmsbak` snapshot from `appDataFolder`.
@@ -161,7 +156,7 @@ XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX
    - **Unlock with Passphrase** (Slot 1), **or**
    - **Forgot Passphrase? Use Recovery Key** (Slot 2) and enter the 52-character recovery key from your printed recovery sheet.
 5. Wait for **Integrity Verification** (`100%` streaming `AES256_GCM_HKDF_1MB` authentication + `SHA-256` check). If the file was truncated or corrupted in transit, restore stops safely without modifying any messages.
-6. Confirm merge options (existing SMS/MMS on the phone are merged without duplicates and are never overwritten without explicit confirmation).
+6. Confirm merge options: `PROVIDER_BACKED` messages merge without duplicates, `Private Vault` (`VAULT_OWNED`) threads reappear directly inside SQLCipher + Tink under biometric/PIN lock without touching `TelephonyProvider`, and `Recycle Bin` (`TRASH_OWNED`) items retain their remaining 30-day window.
 
 ---
 

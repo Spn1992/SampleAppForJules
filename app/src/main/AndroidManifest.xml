@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Zero INTERNET or ACCESS_NETWORK_STATE permissions in :app (backup standard flavor only) -->
+    <!-- Allowed permission set strictly per SPEC.md Section 7 (no location, camera, mic, call log, or broad storage).
+         Zero INTERNET or ACCESS_NETWORK_STATE permissions in :app (:feature:backup standard flavor only). -->
     <uses-feature
         android:name="android.hardware.telephony"
         android:required="false" />
@@ -11,8 +12,15 @@
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <uses-permission android:name="android.permission.RECEIVE_MMS" />
     <uses-permission android:name="android.permission.RECEIVE_WAP_PUSH" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
+    <!-- Hardening per SPEC.md Section 5.3: allowBackup=false + dataExtractionRules excluding DB and keys -->
     <application
         android:name=".PrivateSmsApplication"
         android:allowBackup="false"
@@ -21,7 +29,8 @@
         android:label="@string/app_name"
         android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:usesCleartextTraffic="false">
 
         <activity
             android:name=".MainActivity"

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -23,6 +24,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,18 +41,27 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.designsystem.PrivateSmsTheme
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
+import com.mysmsapp.privatesms.core.security.AndroidKeystoreMasterKeyWrapper
+import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.core.telephony.AndroidTelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import com.mysmsapp.privatesms.domain.GetBootstrapMetadataUseCase
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingRoute
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingViewModel
 import com.mysmsapp.privatesms.feature.settings.LostDefaultSmsBanner
 import com.mysmsapp.privatesms.feature.settings.SettingsRoute
 import com.mysmsapp.privatesms.feature.settings.SettingsViewModel
+import com.mysmsapp.privatesms.feature.settings.VaultAndRecycleBinStatefulRoute
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -58,6 +69,7 @@ object AppRoutes {
     const val ONBOARDING = "onboarding"
     const val INBOX = "inbox"
     const val SETTINGS = "settings"
+    const val VAULT_AND_RECYCLE_BIN = "vault_and_recycle_bin"
 }
 
 @AndroidEntryPoint
@@ -74,6 +86,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var backgroundInboxSorter: BackgroundInboxSorter
+
+    @Inject
+    lateinit var encryptedDatabase: PrivateSmsDatabase
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -125,6 +140,9 @@ class MainActivity : ComponentActivity() {
                             onOpenSettingsClick = {
                                 navController.navigate(AppRoutes.SETTINGS)
                             },
+                            onOpenVaultAndRecycleBinClick = {
+                                navController.navigate(AppRoutes.VAULT_AND_RECYCLE_BIN)
+                            },
                         )
                     }
 
@@ -133,7 +151,52 @@ class MainActivity : ComponentActivity() {
                         SettingsRoute(
                             viewModel = vm,
                             onBackClick = { navController.popBackStack() },
+                            onOpenVaultAndRecycleBinClick = {
+                                navController.navigate(AppRoutes.VAULT_AND_RECYCLE_BIN)
+                            },
                         )
+                    }
+
+                    composable(AppRoutes.VAULT_AND_RECYCLE_BIN) {
+                        val vaultDeps = remember {
+                            val db = encryptedDatabase
+                            val keyWrapper = AndroidKeystoreMasterKeyWrapper()
+                            val attachmentCrypto = TinkStreamingAttachmentCrypto(applicationContext.filesDir, keyWrapper)
+                            val providerGateway = AndroidTelephonyProviderGateway(applicationContext)
+                            val stateMachine = VaultTrashStateMachine(
+                                dao = db.vaultTrashDao(),
+                                providerGateway = providerGateway,
+                                attachmentCrypto = attachmentCrypto,
+                            )
+                            val authSessionManager = VaultAuthSessionManager()
+                            val roleController = DefaultSmsRoleController(applicationContext)
+                            VaultRouteDependencies(
+                                db = db,
+                                stateMachine = stateMachine,
+                                authSessionManager = authSessionManager,
+                                roleController = roleController,
+                            )
+                        }
+                        DisposableEffect(vaultDeps) {
+                            onDispose {
+                                vaultDeps.authSessionManager.lockSession()
+                            }
+                        }
+                        PrivateSmsTheme {
+                            VaultAndRecycleBinStatefulRoute(
+                                stateMachine = vaultDeps.stateMachine,
+                                dao = vaultDeps.db.vaultTrashDao(),
+                                authSessionManager = vaultDeps.authSessionManager,
+                                roleController = vaultDeps.roleController,
+                                onNavigateUpFromHub = { navController.popBackStack() },
+                                onLaunchSystemDefaultSmsPicker = {
+                                    runCatching {
+                                        startActivity(vaultDeps.roleController.createSwitchDefaultSmsAppSettingsIntent())
+                                    }
+                                },
+                                onRequestEncryptedSafBackup = {},
+                            )
+                        }
                     }
                 }
             }
@@ -141,12 +204,20 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private class VaultRouteDependencies(
+    val db: PrivateSmsDatabase,
+    val stateMachine: VaultTrashStateMachine,
+    val authSessionManager: VaultAuthSessionManager,
+    val roleController: DefaultSmsRoleController,
+)
+
 @Composable
 fun InboxHomeScreen(
     appName: String,
     isSmsRoleHeld: Boolean,
     sortingState: InboxSortingState,
     onOpenSettingsClick: () -> Unit,
+    onOpenVaultAndRecycleBinClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var selectedTab by remember { mutableStateOf("Personal") }
@@ -171,9 +242,23 @@ fun InboxHomeScreen(
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     OfflinePrivateBadge()
+                    if (onOpenVaultAndRecycleBinClick != null) {
+                        IconButton(
+                            onClick = onOpenVaultAndRecycleBinClick,
+                            modifier = Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("inbox_open_vault_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = "Vault & Recycle Bin",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = onOpenSettingsClick,
                         modifier = Modifier

@@ -1,177 +1,192 @@
-# Database Schema & Data Model (`docs/DATABASE_SCHEMA.md`)
+# Database Schema & Timestamp Persistence (`docs/DATABASE_SCHEMA.md`)
 
-## 1. Source-of-Truth & Encryption Boundary
+## 1. Source-of-Truth, Encryption Boundary & Plaintext Body Minimization Audit (`SPEC.md` Sections 5.1 & 6)
 
-1. **System SMS/MMS Store (Source of Truth for Standard Messages)**:
-   - Android's `Telephony.Sms` / `Telephony.Mms` / `Telephony.MmsSms` `ContentProvider` (`content://sms` and `content://mms`) remains the canonical store for standard SMS and MMS messages so switching default SMS apps never strands or loses messages (`SPEC.md` Section 4.1 & Section 6).
-2. **App-Managed Encrypted Database (`privatesms_encrypted.db` in `:core:database`)**:
-   - Powered by **Room 2.7.1 + SQLCipher (`net.zetetic:sqlcipher-android` 4.9.0)** encrypted with a 256-bit `SecureRandom` key wrapped by Android Keystore AES-256-GCM (`userAuthenticationRequired = false` to prevent `KeyPermanentlyInvalidatedException` data loss).
-   - Stores derived metadata, classification results, user rules, smart cards (OTPs, reminders, financial transactions, offers), scheduled messages, search history, and private vault records.
+1. **System SMS/MMS Store (Source of Truth for Active `PROVIDER_BACKED` Messages)**:
+   - Android's `TelephonyProvider` (`content://sms` and `content://mms`) remains the canonical store for active inbox SMS and MMS messages so switching default SMS apps never strands or loses standard messages.
+2. **App-Managed Encrypted Database (`privatesms_encrypted.db` in `:core:database`, Room Schema `version = 2`)**:
+   - Powered by **Room `2.7.1` + SQLCipher (`net.zetetic:sqlcipher-android` `4.17.0`)** encrypted with a 256-bit `SecureRandom` key wrapped by Android Keystore AES-256-GCM (`userAuthenticationRequired = false` to prevent `KeyPermanentlyInvalidatedException` data loss).
+   - Stores bootstrap metadata (`app_metadata`), message ownership metadata (`message_meta`), archived Private Vault and Recycle Bin SMS/MMS envelopes (`archived_sms_envelope`, `archived_mms_pdu`, `archived_mms_addr`, `archived_mms_part`), provider suppression tombstones (`suppression_tombstone`), vaulted-thread rules (`vaulted_thread_rule`), and the FTS4 search index (`message_search_fts`).
 3. **Plaintext Message Body Minimisation Audit (`SPEC.md` Section 6)**:
-   - Standard `message_meta` rows reference Telephony provider URIs (`provider_message_id`, `protocol`) + canonical `SHA-256` `restore_fingerprint` **without** duplicating raw message bodies.
-   - Plaintext message text exists inside the **SQLCipher-encrypted** database in **only two explicitly justified tables**:
-     1. `message_fts` (Room `@Fts4` index): Required for sub-50ms offline full-text search across 100k messages (`SPEC.md` Section 4.10); cleared/rebuilt on user request and excluded for locked Private Conversations.
-     2. `private_messages` (Phase 6 Private Conversations vault): Required when a user moves a thread into the hidden Private Vault removed from the public system Telephony store (`SPEC.md` Section 4.15).
+   - Inside the **SQLCipher-encrypted** database, message text exists in **only three explicitly justified locations**:
+     1. `message_meta.preview_summary`: Truncated snippet for conversation list rendering without N+1 provider queries.
+     2. `archived_sms_envelope.body` & `archived_mms_part.text_content`: Full text/SMIL layout stored **only** while an item is `VAULT_OWNED` or `TRASH_OWNED` (removed from `TelephonyProvider`) so it can be byte-for-byte re-materialized on unvault/restore; deleted immediately when transitioning back to `PROVIDER_BACKED` or purged.
+     3. `message_search_fts.searchable_body` (Room `@Fts4` index): Populated **exclusively** for `PROVIDER_BACKED` inbox messages; atomically deleted whenever a message transitions to `VAULT_OWNED` or `TRASH_OWNED`.
+   - Binary MMS media (`image/*`, `video/*`, `audio/*`, `text/x-vcard`) for `VAULT_OWNED` and `TRASH_OWNED` items is stored as Tink `StreamingAead` (`AES256_GCM_HKDF_1MB`) ciphertext files in `filesDir/vault_attachments/<uuid>.tink`.
 4. **Migration Safety Invariant**:
    - `exportSchema = true` exports versioned JSON schemas into `core/database/schemas/`.
-   - `fallbackToDestructiveMigration` is **strictly forbidden** (`DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION = false`). Every schema version bump in Phases 2–8 requires an explicit `Migration(n, n+1)` verified by `MigrationTestHelper`.
+   - `fallbackToDestructiveMigration` is **strictly forbidden** (`DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION = false`). `PrivateSmsDatabase.MIGRATION_1_2` upgrades v1 databases non-destructively (verified by `DatabaseMigrationTest` and `DatabaseBootstrapTest`).
 
 ---
 
-## 2. Bootstrap Status vs Target Phase 2–6 Schema
-- **Currently Implemented in Bootstrap (`version = 1`)**: `app_metadata` (`AppMetadataEntity`, `AppMetadataDao`) verifying end-to-end Room + KSP + SQLCipher wiring.
-- **Designed Schema for Phases 2–6 (`version = 2+`)**: All 25 domain entities specified in `SPEC.md` Section 6 are defined below with primary keys, foreign keys, indexes, normalized `EpochMillis` timestamps, validation constraints, and retention policies.
-
----
-
-## 3. Entity-Relationship Diagram (Mermaid)
+## 2. Implemented Room v2 Entity-Relationship Diagram (Mermaid)
 
 ```mermaid
 erDiagram
-    SENDER ||--o{ CONVERSATION : "primary_sender"
-    CONTACT_REF ||--o{ SENDER : "resolves_to"
-    FOLDER ||--o{ CONVERSATION : "organises"
-    CONVERSATION ||--o{ MESSAGE_META : "contains"
-    SENDER ||--o{ MESSAGE_META : "sent_by"
-    MESSAGE_META ||--o{ ATTACHMENT_META : "has_parts"
-    CATEGORY ||--o{ CLASSIFICATION_RESULT : "assigns"
-    MESSAGE_META ||--o| CLASSIFICATION_RESULT : "classified_as"
-    MESSAGE_META ||--o{ MESSAGE_LABEL : "tagged_with"
-    LABEL ||--o{ MESSAGE_LABEL : "defines"
-    MESSAGE_META ||--o{ USER_CORRECTION : "corrected_by"
-    SENDER ||--o{ SENDER_RULE : "governed_by"
-    CONVERSATION ||--o| FAVORITE : "pinned_or_starred"
-    SENDER ||--o| BLOCKED_SENDER : "blocked_by"
-    MESSAGE_META ||--o| SPAM_RECORD : "flagged_in"
-    MESSAGE_META ||--o| OTP_RECORD : "extracts_otp"
-    MESSAGE_META ||--o{ REMINDER : "triggers"
-    REMINDER ||--o{ REMINDER_SCHEDULE : "fires_at"
-    FINANCIAL_ACCOUNT_REF ||--o{ FINANCIAL_TRANSACTION : "records"
-    MESSAGE_META ||--o| FINANCIAL_TRANSACTION : "extracts_txn"
-    MESSAGE_META ||--o| OFFER : "extracts_offer"
-    CONVERSATION ||--o{ SCHEDULED_MESSAGE : "queues"
+    MESSAGE_META ||--o| ARCHIVED_SMS_ENVELOPE : "1:0..1 (VAULT_OWNED | TRASH_OWNED SMS)"
+    MESSAGE_META ||--o| ARCHIVED_MMS_PDU : "1:0..1 (VAULT_OWNED | TRASH_OWNED MMS)"
+    ARCHIVED_MMS_PDU ||--o{ ARCHIVED_MMS_ADDR : "1:N group MMS participants"
+    ARCHIVED_MMS_PDU ||--o{ ARCHIVED_MMS_PART : "1:N SMIL + text + Tink media parts"
+    MESSAGE_META ||--o| SUPPRESSION_TOMBSTONE : "prevents sync pruning after provider delete"
+    MESSAGE_META ||--o| MESSAGE_SEARCH_FTS : "1:0..1 (PROVIDER_BACKED only)"
+    VAULTED_THREAD_RULE ||--o{ MESSAGE_META : "thread_id auto-vaults incoming SMS/MMS"
 
-    CONVERSATION {
-        long conversation_id PK
-        long system_thread_id UK
-        long primary_sender_id FK
-        long last_message_at "EpochMillis (INTEGER ms)"
-        boolean is_pinned
-        boolean is_archived
-        boolean is_muted
-        boolean is_private
-        long created_at_epoch_millis "EpochMillis (INTEGER ms)"
-        long updated_at_epoch_millis "EpochMillis (INTEGER ms)"
+    APP_METADATA {
+        string metadata_key PK
+        string metadata_value
+        long created_at_epoch_millis
+        long updated_at_epoch_millis
     }
 
     MESSAGE_META {
-        long message_id PK
-        string protocol "SMS, MMS, or PRIVATE"
-        long provider_message_id "Telephony _ID in content://sms or content://mms"
-        long conversation_id FK
-        long sender_id FK
-        int sub_id "SIM slot / sub_id"
-        long received_at "EpochMillis (INTEGER ms, normalized)"
-        long sent_at "EpochMillis (INTEGER ms, 0L if absent)"
+        long message_meta_id PK
+        long thread_id
+        string address
+        string protocol "SMS | MMS"
+        long provider_message_id "nullable when VAULT_OWNED or TRASH_OWNED"
+        string storage_state "PROVIDER_BACKED | VAULT_OWNED | TRASH_OWNED"
+        string origin_before_trash "nullable: PROVIDER_BACKED | VAULT_OWNED"
+        long timestamp_millis "EpochMillis (INTEGER ms, normalized)"
         boolean is_read
-        boolean is_starred
-        string restore_fingerprint "64-hex SHA-256 RestoreFingerprint"
-        long deleted_at_epoch_millis "EpochMillis (0L if active)"
-        long created_at_epoch_millis "EpochMillis (INTEGER ms)"
-        long updated_at_epoch_millis "EpochMillis (INTEGER ms)"
+        string display_title
+        string preview_summary
+        int attachment_count
+        int mms_photo_count
+        long trashed_at_millis "nullable"
+        long purge_eligible_at_millis "nullable (trashed_at + 30d)"
+        long created_at_millis
+        long updated_at_millis
     }
 
-    ATTACHMENT_META {
-        long attachment_id PK
-        long message_id FK
-        long provider_part_id "Telephony.Mms.Part._ID"
-        int seq_order "Telephony.Mms.Part.SEQ"
-        string mime_type "Normalized lowercase MIME"
-        string payload_sha256 "64-hex SHA-256 of streamed part"
-        long byte_size
-        long created_at_epoch_millis "EpochMillis (INTEGER ms)"
+    ARCHIVED_SMS_ENVELOPE {
+        long message_meta_id PK, FK
+        long original_provider_id
+        long original_thread_id
+        string address
+        string body
+        long date_millis
+        long date_sent_millis
+        int sms_type
+        boolean read
+        boolean seen
+        int status
+        string subject
+        string service_center
+        int protocol_id
+        boolean reply_path_present
+        boolean locked
+        int sub_id
+        int error_code
+        string creator
+        int person
+    }
+
+    ARCHIVED_MMS_PDU {
+        long message_meta_id PK, FK
+        long original_pdu_id
+        long original_thread_id
+        int msg_box
+        long date_seconds
+        long date_sent_seconds
+        boolean read
+        boolean seen
+        string m_id
+        string sub
+        string ct_t
+        int m_type
+        int v
+        int pri
+        string tr_id
+        boolean locked
+        int sub_id
+        boolean text_only
+    }
+
+    ARCHIVED_MMS_ADDR {
+        long archived_addr_id PK
+        long message_meta_id FK
+        int seq_order
+        string address
+        int addr_type "137=FROM, 151=TO, 130=CC, 129=BCC"
+        int charset
+    }
+
+    ARCHIVED_MMS_PART {
+        long archived_part_id PK
+        long message_meta_id FK
+        int seq_order
+        int seq
+        string ct
+        string text_content "SMIL or text/plain"
+        string encrypted_file_relative_path "vault_attachments/<uuid>.tink"
+        string plaintext_sha256
+        string ciphertext_sha256
+        long plaintext_byte_size
+        string associated_data
+    }
+
+    SUPPRESSION_TOMBSTONE {
+        long tombstone_id PK
+        long message_meta_id FK
+        string protocol "SMS | MMS"
+        long suppressed_provider_id
+        string suppressed_provider_uri
+        string envelope_fingerprint
+        string ownership_state "VAULT_OWNED | TRASH_OWNED"
+        long created_at_millis
+    }
+
+    VAULTED_THREAD_RULE {
+        long thread_id PK
+        string normalized_address_key
+        long locked_at_millis
+    }
+
+    MESSAGE_SEARCH_FTS {
+        long rowid PK "matches message_meta_id"
+        string sender_address
+        string display_title
+        string searchable_body
     }
 ```
 
 ---
 
-## 4. `EpochMillis` Persistence Contract on `MessageMeta`
+## 3. `EpochMillis` Timestamp Normalization Contract (`:core:telephony`)
 
-### 4.1 Column Representation & Room Type Conversion
-All timestamps on `MessageMeta` (`received_at`, `sent_at`, `deleted_at_epoch_millis`, `created_at_epoch_millis`, `updated_at_epoch_millis`) are typed in Kotlin as `@JvmInline value class EpochMillis(val value: Long)` (from `:core:telephony`) and stored in SQLite/SQLCipher as `INTEGER NOT NULL` in **Unix epoch milliseconds**:
-
-```kotlin
-object EpochMillisConverters {
-    @TypeConverter
-    fun fromEpochMillis(timestamp: EpochMillis): Long = timestamp.value
-
-    @TypeConverter
-    fun toEpochMillis(rawMillis: Long): EpochMillis = EpochMillis(rawMillis)
-}
-```
-
-> **Note on Room + Kotlin `@JvmInline value class`:** Room persists `EpochMillis` directly as a non-null `INTEGER` column via its underlying `Long` representation or explicit `@TypeConverter` functions without boxing overhead on hot query paths.
-
-### 4.2 Ingress Normalization (`Telephony` $\rightarrow$ `MessageMeta`)
-Android's `SmsProvider` and `MmsProvider` use different units for `DATE` and `DATE_SENT`:
+Android's `SmsProvider` and `MmsProvider` use different units for `DATE` and `DATE_SENT`. All app-level timestamps (`timestamp_millis`, `trashed_at_millis`, `purge_eligible_at_millis`, `created_at_millis`, `updated_at_millis`) are typed via `@JvmInline value class EpochMillis(val value: Long)` and stored in SQLite/SQLCipher as `INTEGER NOT NULL` in **Unix epoch milliseconds**:
 
 | Provider Source | Raw Column Units | Ingress Conversion Rule (`:core:telephony`) | Persisted `MessageMeta` Value |
 |---|---|---|---|
 | `content://sms` (`Sms.DATE`, `Sms.DATE_SENT`) | Milliseconds (`SmsProvider.java:L783`) | `EpochMillis.fromSmsProvider(raw)` (unmodified `Long`) | Exact epoch milliseconds |
-| `content://mms` (`Mms.DATE`, `Mms.DATE_SENT`) with `1 <= raw < 10_000_000_000L` | Whole seconds (`MmsProvider.java:L479`) | `EpochMillis.fromMmsProvider(raw)` $\rightarrow$ `raw * 1000L` | Second-aligned epoch milliseconds (matches `MmsSmsProvider.java:L1004-L1007` `normalized_date`) |
-| `content://mms` with `raw == 0L` (e.g., absent `DATE_SENT`) | Sentinel `0` | `EpochMillis.fromMmsProvider(0L)` $\rightarrow$ `EpochMillis.ZERO` (`0L`) | `0` (`INTEGER NOT NULL DEFAULT 0`) |
-| `content://mms` with `raw >= 10_000_000_000L` (legacy/OEM ms row) | Milliseconds | Guard skips `* 1000L` $\rightarrow$ `EpochMillis(raw)` | Exact epoch milliseconds (no overflow or $1000\times$ inflation) |
+| `content://mms` (`Mms.DATE`, `Mms.DATE_SENT`) with `1 <= raw < 10_000_000_000L` | Whole seconds (`MmsProvider.java:L479`) | `EpochMillis.fromMmsProvider(raw)` $\rightarrow$ `raw * 1000L` | Second-aligned epoch milliseconds |
+| `content://mms` with `raw == 0L` (e.g., absent `DATE_SENT`) | Sentinel `0` | `EpochMillis.fromMmsProvider(0L)` $\rightarrow$ `EpochMillis.ZERO` (`0L`) | `0` |
+| `content://mms` with `raw >= 10_000_000_000L` (legacy/OEM ms row) | Milliseconds | Guard skips `* 1000L` $\rightarrow$ `EpochMillis(raw)` | Exact epoch milliseconds (no overflow) |
 
-### 4.3 Egress Conversion (`MessageMeta` $\rightarrow$ `Telephony`)
+### Egress Conversion (`MessageMeta` $\rightarrow$ `Telephony`)
 When inserting or restoring messages into the system Telephony provider:
-- **`content://sms`:** Persist `receivedAt.value` and `sentAt.value` directly in milliseconds (`ContentValues.putSmsTimestamps`).
-- **`content://mms`:** Divide `EpochMillis` by `1000L` via `EpochMillis.toMmsProviderSeconds()` (`ContentValues.putMmsDate` / `putMmsDateSent`) so `Mms.DATE` and `Mms.DATE_SENT` are stored in whole epoch seconds matching `MmsProvider.java:L479`. `EpochMillis.ZERO` (`0L`) writes `0L`.
-
-### 4.4 Required Indexes, Constraints, Sorting & Retention Queries on `MessageMeta`
-1. **Unique provider mapping:**
-   `UNIQUE INDEX index_message_meta_protocol_provider_id ON message_meta(protocol, provider_message_id)` ensures a 1-to-1 sync row per `("SMS", sms._id)` and `("MMS", mms._id)`.
-2. **Unified chronological sorting (`SPEC.md` Section 4.2):**
-   - `INDEX index_message_meta_conversation_received_at ON message_meta(conversation_id, received_at DESC)`
-   - `INDEX index_message_meta_received_at ON message_meta(received_at DESC)`
-   Because MMS dates are normalized to `EpochMillis` before insertion, `ORDER BY received_at DESC` interleaves SMS and MMS messages accurately without pushing MMS rows back to January 1970.
-3. **Retention & Recycle Bin cleanup (`SPEC.md` Sections 4.1, 4.4, and 4.9):**
-   - `INDEX index_message_meta_retention ON message_meta(is_starred, received_at)`
-   - OTP auto-delete (`1 / 3 / 7 / 30` days) and Promotions/Blocked/Spam cleanup (`7 / 30 / 365` days) compute `cutoffMillis = RetentionPolicy.computeCutoff(now, windowMillis).value` and enforce `WHERE is_starred = 0 AND received_at > 0 AND received_at <= :cutoffMillis`.
-   - When also deleting expired MMS rows from `content://mms`, selection arguments use `RetentionPolicy.computeMmsProviderCutoffSeconds(now, windowMillis)` (`cutoffMillis / 1000L`).
-4. **Restore deduplication lookup (`SPEC.md` Section 4.11):**
-   - `INDEX index_message_meta_restore_fingerprint ON message_meta(restore_fingerprint)` indexes cached canonical `RestoreFingerprint` values (`restore-fingerprint:v1:sms` and `restore-fingerprint:v1:mms`) to accelerate 100k-message restore merges.
+- **`content://sms`:** Persist `dateMillis` and `dateSentMillis` directly in milliseconds (`ContentValues.putSmsTimestamps`).
+- **`content://mms`:** Store `Mms.DATE` and `Mms.DATE_SENT` in whole epoch seconds via `EpochMillis.toMmsProviderSeconds()` (`ContentValues.putMmsDate` / `putMmsDateSent`), preserving exact `archived_mms_pdu.date_seconds` on Vault/Trash re-materialization.
 
 ---
 
-## 5. Entity Specifications (All 25 Section 6 Entities + Bootstrap Metadata)
+## 4. Implemented Indexes, Foreign Keys & Retention Policies (`version = 2`)
 
-Every table includes `created_at_epoch_millis INTEGER NOT NULL` and `updated_at_epoch_millis INTEGER NOT NULL`.
+- **`app_metadata`**: Indexed on `updated_at_epoch_millis`.
+- **`message_meta`**:
+  - Indexes: `storage_state`, `(thread_id, storage_state)`, `(protocol, provider_message_id)`, `purge_eligible_at_millis`.
+  - Retention: `PROVIDER_BACKED` and `VAULT_OWNED` kept indefinitely until user action; `TRASH_OWNED` purged automatically when `purge_eligible_at_millis <= nowMillis` (`trashed_at_millis + 30 days`) via `TrashPurgeWorker`. Retention cutoffs for OTP/Promotions/Spam cleanup follow `RetentionPolicy.computeCutoff(now, windowMillis)`.
+- **`archived_sms_envelope`, `archived_mms_pdu`, `archived_mms_addr`, `archived_mms_part`**:
+  - Foreign key `message_meta_id -> message_meta(message_meta_id)` (and `archived_mms_pdu`) with `ON DELETE CASCADE`.
+  - Retention: Exists strictly while parent `message_meta.storage_state` is `VAULT_OWNED` or `TRASH_OWNED`.
+- **`suppression_tombstone`**:
+  - Unique index on `message_meta_id` plus indexes on `(protocol, suppressed_provider_id)`, `suppressed_provider_uri`, and `envelope_fingerprint`.
+  - Retention: Created atomically before `TelephonyProvider` deletion; deleted when the message is re-materialized to `PROVIDER_BACKED` or permanently purged from Vault/Trash.
+- **`vaulted_thread_rule`**:
+  - Primary key `thread_id`. Marks threads whose newly arriving `SMS_DELIVER` / `WAP_PUSH_DELIVER` messages are automatically transitioned into `VAULT_OWNED`.
 
-| # | Table (`Entity`) | Primary Key | Key Columns & Foreign Keys | Indexes | Validation & Retention Policy |
-|---|---|---|---|---|---|
-| 0 | `app_metadata` (`AppMetadataEntity`) *(Implemented)* | `metadata_key TEXT` | `metadata_value TEXT` | `idx_app_metadata_updated` | Non-sensitive schema/sync watermarks; retained until app reset. |
-| 1 | `conversations` (`Conversation`) | `conversation_id INTEGER` | `system_thread_id INTEGER`, `primary_sender_id FK`, `folder_id FK?`, `default_sub_id INTEGER?`, `last_message_at INTEGER`, `is_pinned`, `is_archived`, `is_muted`, `is_private`, `deleted_at_epoch_millis?` | `UNIQUE(system_thread_id)`, `idx_conv_archived_pinned`, `idx_conv_deleted` | Recycle Bin rows (`deleted_at != null`) purged after 30 days; starred threads exempt from auto-cleanup. |
-| 2 | `senders` (`Sender`) | `sender_id INTEGER` | `normalized_address TEXT`, `trai_prefix TEXT?`, `trai_principal TEXT?`, `trai_suffix CHAR(1)?`, `contact_ref_id FK?`, `is_favorite` | `UNIQUE(normalized_address)`, `idx_sender_trai_principal` | Non-empty normalized E.164, short code, or alphanumeric TRAI sender ID; retained while referenced. |
-| 3 | `contact_refs` (`ContactRef`) | `contact_ref_id INTEGER` | `system_lookup_key TEXT`, `display_name TEXT`, `photo_uri TEXT?` | `UNIQUE(system_lookup_key)` | Cached only when `READ_CONTACTS` granted; wiped immediately if permission revoked or user clears cache. |
-| 4 | `message_meta` (`MessageMeta`) | `message_id INTEGER` | `protocol TEXT` (`SMS`/`MMS`/`PRIVATE`), `provider_message_id INTEGER?`, `conversation_id FK`, `sender_id FK`, `sub_id INTEGER?`, `received_at INTEGER`, `sent_at INTEGER`, `delivery_state TEXT`, `is_read`, `is_starred`, `restore_fingerprint TEXT`, `deleted_at_epoch_millis INTEGER` | `UNIQUE(protocol, provider_message_id)`, `index_message_meta_conversation_received_at`, `index_message_meta_received_at`, `index_message_meta_retention`, `index_message_meta_restore_fingerprint` | `delivery_state` = `DELIVERED` only upon carrier delivery report; normalized millisecond `EpochMillis`; Recycle Bin 30-day retention; starred never auto-deleted. |
-| 5 | `attachment_meta` (`AttachmentMeta`) | `attachment_id INTEGER` | `message_id FK` (`ON DELETE CASCADE`), `provider_part_id INTEGER?`, `seq_order INTEGER`, `mime_type TEXT`, `payload_sha256 TEXT`, `byte_size INTEGER`, `transfer_state TEXT` | `idx_att_message` | Validates normalized lowercase MIME type, streamed SHA-256 digest & carrier size cap; temp staging files deleted immediately after provider write. |
-| 6 | `categories` (`Category`) | `category_code TEXT` | `PERSONAL`, `TRANSACTIONS`, `PROMOTIONS`, `SPAM`, `GENERAL`, `sort_order INTEGER` | PK | Seeded immutable enum lookup table. |
-| 7 | `labels` (`Label`) | `label_code TEXT` | `Banking`, `Financial Transaction`, `OTP`, `Bill`, `Travel`, `Shopping`, `Delivery`, `Appointment`, `Government`, `Education`, `Healthcare`, `Utility`, `Telecom`, `Insurance`, `Loan`, `Marketing`, `Offer` | PK | Seeded multi-valued label taxonomy (`SPEC.md` Section 4.3). |
-| 8 | `message_labels` (`MessageLabel`) | `(message_id, label_code)` | `message_id FK` (`CASCADE`), `label_code FK`, `confidence REAL` | `idx_msg_label_code` | `confidence` in `0.0..1.0`; cascades with `message_meta`. |
-| 9 | `classification_results` (`ClassificationResult`) | `message_id FK` | `category_code FK`, `confidence REAL`, `winning_layer TEXT`, `rule_id TEXT`, `rule_pack_version INTEGER` | `idx_cls_category` | Below confidence threshold maps to `GENERAL`, **never** `SPAM`. |
-| 10 | `user_corrections` (`UserCorrection`) | `correction_id INTEGER` | `message_id FK`, `previous_category TEXT`, `new_category TEXT`, `apply_to_sender INTEGER` | `idx_corr_message` | Retained until deleted by user; exported in E2E backups. |
-| 11 | `sender_rules` (`SenderRule`) | `rule_id TEXT` (UUID) | `match_type TEXT` (`EXACT_SENDER`, `TRAI_PRINCIPAL`, `KEYWORD`), `pattern TEXT`, `target_category FK`, `target_folder_id FK?`, `priority INTEGER` | `idx_rule_priority`, `idx_rule_pattern` | User rules always take Pipeline Layer 1 precedence; user-editable/deletable. |
-| 12 | `folders` (`Folder`) | `folder_id TEXT` (UUID) | `display_name TEXT`, `icon_key TEXT`, `show_chip INTEGER` | `UNIQUE(display_name)` | Custom user folders; deleting a folder unassigns threads without deleting messages. |
-| 13 | `favorites` (`Favorite`) | `favorite_id INTEGER` | `target_type TEXT` (`CONVERSATION`/`SENDER`/`MESSAGE`), `target_ref_id INTEGER` | `UNIQUE(target_type, target_ref_id)` | Exempts target messages from OTP/Promotions/Blocked auto-cleanup. |
-| 14 | `blocked_senders` (`BlockedSender`) | `block_id TEXT` (UUID) | `block_type TEXT` (`NUMBER`, `HEADER`, `KEYWORD`, `PREFIX`), `pattern TEXT` | `UNIQUE(block_type, pattern)` | Segregates incoming messages silently; never auto-deletes unless cleanup rule enabled. |
-| 15 | `spam_records` (`SpamRecord`) | `message_id FK` | `scam_flags_mask INTEGER`, `reason_codes_json TEXT`, `user_verdict TEXT?` (`SPAM`/`NOT_SPAM`) | `idx_spam_verdict` | Optional cleanup after off / 7d / 30d / 365d (starred exempt). |
-| 16 | `otp_records` (`OtpRecord`) | `message_id FK` | `otp_ciphertext BLOB` (or masked after expiry), `service_name TEXT`, `expires_at_epoch_millis`, `copied_at_epoch_millis?` | `idx_otp_expires` | Redacted as `••••••` in unencrypted exports; optional auto-delete off / 1 / 3 / 7 / 30 days (starred exempt). |
-| 17 | `reminders` (`Reminder`) | `reminder_id TEXT` (UUID) | `source_message_id FK?`, `reminder_type TEXT`, `title TEXT`, `provider_name TEXT?`, `event_epoch_millis`, `amount_paise INTEGER?`, `reference_code TEXT?`, `status TEXT` (`SUGGESTED`/`ACTIVE`/`COMPLETED`/`DISMISSED`), `recurrence_rule TEXT?` | `idx_rem_status_time`, `idx_rem_source_msg` | Uncertain extractions stay `SUGGESTED` until user confirms; retained in reminder history until user deletes. |
-| 18 | `reminder_schedules` (`ReminderSchedule`) | `schedule_id TEXT` (UUID) | `reminder_id FK` (`CASCADE`), `trigger_epoch_millis`, `exact_alarm_granted INTEGER`, `fired_at_epoch_millis?`, `snoozed_until_millis?` | `idx_rem_sched_trigger` | Reconciled on `BOOT_COMPLETED`, `TIME_SET`, and `TIMEZONE_CHANGED`. |
-| 19 | `financial_account_refs` (`FinancialAccountRef`) | `account_id TEXT` (UUID) | `institution_name TEXT`, `account_kind TEXT` (`BANK`/`CARD`/`WALLET`/`UPI`), `last4_digits TEXT?`, `last_reported_balance_paise INTEGER?`, `balance_sms_epoch_millis?`, `is_hidden INTEGER` | `UNIQUE(institution_name, account_kind, last4_digits)` | **Strict rule**: `last4_digits` max length = 4 (`CHECK(length(last4_digits) <= 4)`); full card/account numbers NEVER stored. |
-| 20 | `financial_transactions` (`FinancialTransaction`) | `txn_id TEXT` (UUID) | `source_message_id FK`, `account_id FK`, `txn_type TEXT` (`UPI`/`IMPS`/`NEFT`/`RTGS`/`CARD`/`ATM`/`NACH`/`WALLET`), `direction TEXT` (`CREDIT`/`DEBIT`), `status TEXT` (`SUCCESS`/`FAILED`/`PENDING`/`REFUND`), `amount_paise INTEGER`, `currency TEXT`, `merchant_or_payee TEXT?`, `upi_or_bank_ref TEXT?`, `dedup_signature TEXT`, `confidence REAL`, `user_overridden INTEGER` | `UNIQUE(dedup_signature)`, `idx_txn_account_time`, `idx_txn_status` | Failed/declined/pending excluded from spend totals; deduplicates bank + UPI twin alerts. |
-| 21 | `offers` (`Offer`) | `offer_id TEXT` (UUID) | `source_message_id FK` (`CASCADE`), `merchant_name TEXT`, `coupon_code TEXT?`, `discount_summary TEXT`, `expires_at_epoch_millis?` | `idx_offer_expires` | Auto-hidden in UI once expired; cascades when promotional SMS is cleaned up. |
-| 22 | `scheduled_messages` (`ScheduledMessage`) | `schedule_uuid TEXT` (UUID) | `conversation_id FK`, `recipient_addresses_json TEXT`, `body_text TEXT`, `sub_id INTEGER?`, `scheduled_for_epoch_millis`, `state TEXT` (`SCHEDULED`/`SENDING`/`SENT`/`FAILED`/`NEEDS_ATTENTION`), `attempt_count INTEGER` | `idx_sched_state_time` | **Idempotency rule**: state transitions to `SENDING` on disk **before** calling `SmsManager`; stuck `SENDING` after reboot transitions to `NEEDS_ATTENTION` so a message is **never sent twice**. |
-| 23 | `backup_records` (`BackupRecord`) | `backup_id TEXT` (UUID) | `destination TEXT` (`LOCAL_SAF`/`GOOGLE_DRIVE`), `archive_uri_or_file_id TEXT`, `byte_size INTEGER`, `sha256_checksum TEXT`, `kdf_algorithm TEXT`, `verified INTEGER`, `status TEXT` | `idx_backup_created` | Stores verification audit trail; never stores backup passphrase or recovery key. |
-| 24 | `search_history` (`SearchHistory`) | `query_hash TEXT` | `query_text TEXT`, `last_used_epoch_millis` | `idx_search_last_used` | Stored only inside encrypted SQLCipher DB when enabled; user can clear or disable completely; never written to logs. |
-| 25 | `user_settings` (`UserSetting`) | `setting_key TEXT` | `setting_value_json TEXT`, `sensitivity_tier TEXT` | PK | Complements Proto DataStore for transactional settings included in E2E backups. |
+---
+
+## 5. Planned Phase 3–6 Domain Entities (`SPEC.md` Section 6 Roadmap)
+
+Subsequent explicit Room migrations (`MIGRATION_2_3+`) extend `PrivateSmsDatabase` with the remaining smart-inbox entities (`conversations`, `senders`, `contact_refs`, `attachment_meta`, `categories`, `labels`, `message_labels`, `classification_results`, `user_corrections`, `sender_rules`, `folders`, `favorites`, `blocked_senders`, `spam_records`, `otp_records`, `reminders`, `reminder_schedules`, `financial_account_refs` enforcing `CHECK(length(last4_digits) <= 4)`, `financial_transactions`, `offers`, `scheduled_messages` with idempotent `SENDING`/`NEEDS_ATTENTION` state tracking, `backup_records`, `search_history`, and `user_settings`).
