@@ -10,14 +10,14 @@ set -euo pipefail
 #   ./scripts/ci/verify_restricted_onboarding.sh [--mode both|default|sideload] [--app-apk PATH] [--test-apk PATH]
 #   ./scripts/ci/verify_restricted_onboarding.sh --self-test
 
-PACKAGE_ID="com.MySMSApp.privatesms"
-TEST_PACKAGE_ID="com.MySMSApp.privatesms.test"
+PACKAGE_ID="com.mysmsapp.privatesms.offline.debug"
+TEST_PACKAGE_ID="${PACKAGE_ID}.test"
 TEST_RUNNER="${TEST_PACKAGE_ID}/androidx.test.runner.AndroidJUnitRunner"
 TEST_CLASS="com.mysmsapp.privatesms.RestrictedSettingsInstrumentationTest"
 
 MODE="both"
-APP_APK="app/build/outputs/apk/debug/app-debug.apk"
-TEST_APK="app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+APP_APK="app/build/outputs/apk/offline/debug/app-offline-debug.apk"
+TEST_APK="app/build/outputs/apk/androidTest/offline/debug/app-offline-debug-androidTest.apk"
 SELF_TEST=false
 
 while [[ $# -gt 0 ]]; do

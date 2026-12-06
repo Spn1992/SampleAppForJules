@@ -1,36 +1,10 @@
 plugins {
-    alias(libs.plugins.android.library)
-    alias(libs.plugins.kotlin.android)
-    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.privatesms.android.library)
+    alias(libs.plugins.privatesms.android.compose)
 }
-
-val compileSdkVal = providers.gradleProperty("mysms.compileSdk").get().toInt()
-val minSdkVal = providers.gradleProperty("mysms.minSdk").get().toInt()
 
 android {
     namespace = "com.mysmsapp.privatesms.core.designsystem"
-    compileSdk = compileSdkVal
-
-    defaultConfig {
-        minSdk = minSdkVal
-    }
-
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
-    buildFeatures {
-        compose = true
-    }
-
-    lint {
-        abortOnError = true
-    }
 }
 
 dependencies {

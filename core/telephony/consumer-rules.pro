@@ -1,1 +1,1 @@
-# Consumer ProGuard rules for :core:telephony
+# Consumer ProGuard/R8 rules for :core:telephony
