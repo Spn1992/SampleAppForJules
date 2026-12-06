@@ -2,25 +2,25 @@
 
 > **How to use this file**
 > 1. Create an empty project folder and save this file in it as `SPEC.md`.
-> 2. Fill in the `[[...]]` placeholders in Section 0.
+> 2. Confirm finalized project settings in Section 0 (single-source branding lives in `gradle.properties`).
 > 3. Open the folder in Claude Code (or Antigravity) and say:
 >    *"Read SPEC.md completely and follow Section 17 (First task)."*
 > 4. After each phase: build, install on a real phone, test using the agent's checklist, then say *"Phase N approved, continue."*
 
 ---
 
-## 0. Project settings (fill these in)
+## 0. Project settings
 
 | Setting | Value |
 |---|---|
-| App name | `RupeeVault` |
-| Package id | `com.rupeevault.privatesms` |
+| App name | `MySMSApp` (configured in `gradle.properties` as `appName`) |
+| Package id | `com.mysmsapp.privatesms` (lowercase permanent Android `applicationId` in `gradle.properties`) |
 | Primary market | India first (Indian banks, UPI, TRAI sender formats are first-class); English UI, i18n-ready |
-| Distribution | `Personal sideload only` |
-| Min SDK / Target SDK | minSdk 26 (Android 8.0); targetSdk 35 |
-| Agent autonomy | `continue phase to phase, stop only for blockers or data-safety decisions` |
+| Distribution | Personal sideload only (with Google Play SMS role & Data Safety compliance preserved) |
+| Min SDK / Target SDK | `minSdk 26` (Android 8.0); `targetSdk 35` and `compileSdk 35` (Android 15) |
+| Agent autonomy | Mode B — continue phase to phase, stop only for blockers or data-safety decisions |
 | My experience level | `intermediate` — explain steps and test instructions accordingly |
-| Test phone(s) | `Android 14 + Airtel` |
+| Test phone(s) | Android 14 + Airtel |
 
 App name, package id, company name and other branding must be defined **once** (Gradle + a single config/resources file), never hard-coded across the codebase.
 

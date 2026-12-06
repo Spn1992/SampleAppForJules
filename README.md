@@ -1,32 +1,60 @@
-# MySMSApp — Privacy-First Offline Smart SMS App for Android
+# MySMSApp (`com.mysmsapp.privatesms`)
 
-**MySMSApp** (`com.MySMSApp.privatesms`) is an offline-first, privacy-first Android default SMS app built with Kotlin, Jetpack Compose (Material 3), Hilt, and Clean Architecture.
+Privacy-first, offline-first Smart SMS/MMS Android application designed as a long-term replacement for Microsoft SMS Organizer.
 
 ## Highlights
+- **27-Module Clean Architecture & Flavor Isolation (`standard` vs `offline`):** Built with Kotlin `2.1.20`, Jetpack Compose (Material 3), Hilt, Room + SQLCipher (`net.zetetic:sqlcipher-android` `4.17.0`, 16 KB ELF aligned), and Tink `StreamingAead` + Argon2id E2E backup cryptography.
 - **Guided Android 13–15 Sideload Onboarding (`:feature:onboarding`):** Automatically detects `PACKAGE_SOURCE_LOCAL_FILE` and `PACKAGE_SOURCE_DOWNLOADED_FILE` via `PackageManager.getInstallSourceInfo()`, triggers an initial `RoleManager.ROLE_SMS` prompt to unlock Android's hidden `Allow restricted settings` option (`ECM_STATE_GUARDED_AND_ACKNOWLEDGED`), deep-links to `Settings.ACTION_APPLICATION_DETAILS_SETTINGS` with visual instructions for Pixel, Samsung, Xiaomi, OnePlus, and Vivo, and auto-resumes via `LifecycleResumeEffect`.
 - **Fast Single-Step Flow When Not Guarded:** Devices on Android 8–12L (API 26–32) and non-guarded store/developer installs skip App Info and advance directly when `RoleManager.ROLE_SMS` is granted.
-- **Lost Default SMS Recovery (`:feature:settings`):** Immediately pauses SMS reading/sorting if `RoleManager.ROLE_SMS` is lost, surfaces `LostDefaultSmsBanner` on the Inbox home screen, and reuses the guided restricted-settings unlock checklist in Settings.
-- **Strictly Offline & Safe:** Zero network permissions (`INTERNET` / `ACCESS_NETWORK_STATE` absent), zero analytics SDKs, zero `@SystemApi` or reflection, and strict `TelephonyAccessGuard` preventing any Telephony provider reads/writes while onboarding is incomplete.
+- **Lost Default SMS Recovery (`:feature:settings`):** Immediately pauses SMS reading/sorting if `RoleManager.ROLE_SMS` is lost (`TelephonyAccessGuard`), surfaces `LostDefaultSmsBanner` on the Inbox home screen, and reuses the guided restricted-settings unlock checklist in Settings.
 
-## Module Structure
-- `:app` — Application entry point, default-SMS manifest components, navigation between Onboarding, Inbox, and Settings.
-- `:core:model` — Install-source classification (`InstallSourceClassification`), OEM skin instructions (`OemSkin`), inbox sorting states.
-- `:core:designsystem` — Material 3 Stitch theme & shared `RestrictedSettingsUnlockScreen` / `RestrictedSettingsUnlockChecklistContent`.
-- `:core:telephony` — `InstallSourceDetector`, `SmsRoleController`, `OnboardingStateStore`, `TelephonyAccessGuard`, `BackgroundInboxSorter`, and default-SMS receivers/services.
-- `:feature:onboarding` — Guided SMS onboarding state machine (`Explanation -> RoleTrigger -> AppInfoUnlock -> FinalGrant -> Notifications -> Completed`).
-- `:feature:settings` — Default SMS status, lost-role recovery banner, and reused restricted-settings unlock flow.
+## Legacy `.NET 8` Baseline Archive
+Following repository owner sign-off recorded per [`SPEC.md`](SPEC.md) Section 12, the original `.NET 8` Minimal API calculator (`CalculatorApp.slnx`, `Calculator.Api`, `Calculator.Tests` — all 12 files with passing `dotnet test` history at commit `0f87f2869deb1eb6961e539f46e6e9107a020acd`) is preserved on branch `legacy/dotnet-calculator` (tag `legacy/dotnet-calculator-v1`). See [`scripts/archive-legacy-dotnet.sh`](scripts/archive-legacy-dotnet.sh) to publish or verify the remote archive ref.
 
-## Building & Testing
+## Single-Source Branding & Identity Coordinates
+All branding and SDK coordinates are centralized in [`gradle.properties`](gradle.properties) and [`gradle/libs.versions.toml`](gradle/libs.versions.toml) and propagated via `build-logic/` convention plugins:
+- `appName=MySMSApp` (injected as `@string/app_name`, `BuildConfig.APP_NAME`, and `BuildConfig.BRAND_APP_NAME`)
+- `applicationId=com.mysmsapp.privatesms` (lowercase permanent Android application ID — **never change after initial release**)
+- `compileSdk = 35`, `targetSdk = 35`, `minSdk = 26`
 
+## Product Flavors & Network Isolation
+| Flavor | Application ID (Release) | Network Permissions | Backup Transports |
+|---|---|---|---|
+| `standard` | `com.mysmsapp.privatesms` | `INTERNET` + `ACCESS_NETWORK_STATE` (contributed **exclusively** by `:feature:backup`) | Local SAF + optional E2E-encrypted Google Drive `appDataFolder` |
+| `offline` | `com.mysmsapp.privatesms.offline` | **Zero** (`INTERNET` & `ACCESS_NETWORK_STATE` stripped via manifest merger and verified statically) | Local SAF file backup only |
+
+## Module Layout (27 Gradle Modules)
+- **Application**: `:app`
+- **Domain**: `:domain`
+- **Core (8)**: `:core:model`, `:core:common`, `:core:database` (Room + SQLCipher), `:core:telephony` (`InstallSourceDetector`, `SmsRoleController`, `TelephonyAccessGuard`, `MmsTimestampMapper`), `:core:security` (Keystore AES-256-GCM wrapping, non-biometric master key, Tink + Argon2id backup envelope), `:core:notifications`, `:core:designsystem` (`MySmsTheme`, `RestrictedSettingsUnlockGuide`), `:core:logging`
+- **Intelligence (4)**: `:intelligence:rules`, `:intelligence:classifier`, `:intelligence:extractors`, `:intelligence:scam`
+- **Feature (13)**: `:feature:onboarding`, `:feature:inbox`, `:feature:conversation`, `:feature:compose`, `:feature:reminders`, `:feature:finance`, `:feature:offers`, `:feature:search`, `:feature:scheduler`, `:feature:blocking`, `:feature:backup`, `:feature:settings`, `:feature:applock`
+
+## Build & Verification Commands
 ```bash
-# Run Android Lint, unit tests, multi-API Robolectric Compose UI tests, and build APKs
-./gradlew lintDebug testDebugUnitTest assembleDebug assembleDebugAndroidTest
+# Assemble both flavors and run unit, Robolectric Compose UI, streaming backup, and architecture verification tests
+./gradlew verifyNetworkIsolation verifyNative16KbAlignment assembleStandardDebug assembleOfflineDebug assembleOfflineDebugAndroidTest verifyOfflineManifestNoInternet test lintStandardDebug lintOfflineDebug
 
-# Verify CI restricted-settings script (both plain adb install and adb install --package-source 4)
+# Verify CI restricted-settings script (plain adb install + adb install --package-source 4 + API 33-34 appops fallback)
 ./scripts/ci/verify_restricted_onboarding.sh --self-test
-
-# Run against a connected Android 13/14/15 device or emulator
-./scripts/ci/verify_restricted_onboarding.sh --mode both
 ```
 
-See [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md) for OEM-specific steps and [`docs/PERMISSIONS.md`](docs/PERMISSIONS.md) for permission details.
+## Documentation Index (Section 13)
+- [`SPEC.md`](SPEC.md) — Finalized Product & Engineering Specification
+- [`SECURITY.md`](SECURITY.md) — Security Architecture & 14-Threat Model
+- [`CHANGELOG.md`](CHANGELOG.md) — Release & Bootstrap History
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — Multi-Module Clean Architecture, ADRs & Feature Dependency Map
+- [`docs/DATABASE_SCHEMA.md`](docs/DATABASE_SCHEMA.md) — SQLCipher Room Schema & Mermaid ER Diagram
+- [`docs/PRIVACY.md`](docs/PRIVACY.md) — Technical Privacy Guarantees & System SMS Provider Disclosure
+- [`docs/PRIVACY_POLICY.md`](docs/PRIVACY_POLICY.md) — User-Facing & Play-Compliant Privacy Policy
+- [`docs/PERMISSIONS.md`](docs/PERMISSIONS.md) — Android Permission Matrix & Role-First Onboarding Policy
+- [`docs/FEATURE_MATRIX.md`](docs/FEATURE_MATRIX.md) — Feature Status & SMS Organizer Parity Table
+- [`docs/DEVELOPMENT_ROADMAP.md`](docs/DEVELOPMENT_ROADMAP.md) — Phase 1–8 Delivery Plan, Risks & Official Android Findings
+- [`docs/DEVELOPMENT_STATUS.md`](docs/DEVELOPMENT_STATUS.md) — Per-Feature Implementation & Verification Tracker
+- [`docs/TEST_PLAN.md`](docs/TEST_PLAN.md) — Automated, Golden-File, Security & Manual Device Test Checklists
+- [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md) — Android API 26–35, Restricted Settings, OEM Battery & Indian Carrier Matrix
+- [`docs/BACKUP_AND_RESTORE.md`](docs/BACKUP_AND_RESTORE.md) — E2E Encrypted Backup Format & New-Phone Recovery Guide
+- [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md) — Audited Dependency, Licence & 16 KB ELF Alignment Inventory
+- [`docs/UI_SPEC.md`](docs/UI_SPEC.md) — Material 3 Screen Inventory & Mermaid Navigation Graph
+- [`docs/RELEASE_GUIDE.md`](docs/RELEASE_GUIDE.md) — Signing, R8 Hardening, Checksums & Play/Sideload Release Guide
+- [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) — Build, Role, OEM Power & SQLCipher Diagnostics Guide

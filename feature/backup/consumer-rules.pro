@@ -1,1 +1,1 @@
-# Consumer ProGuard rules for :feature:backup
+# Consumer ProGuard/R8 rules for :feature:backup

@@ -1,21 +1,16 @@
 plugins {
-    alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.privatesms.android.library)
+    alias(libs.plugins.privatesms.android.hilt)
 }
 
-java {
-    sourceCompatibility = JavaVersion.VERSION_17
-    targetCompatibility = JavaVersion.VERSION_17
-}
-
-kotlin {
-    compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
-    }
+android {
+    namespace = "com.mysmsapp.privatesms.intelligence.extractors"
 }
 
 dependencies {
+    implementation(project(":domain"))
     api(project(":core:model"))
     api(project(":core:common"))
-    testImplementation(libs.junit)
+
     testImplementation(libs.org.json)
 }

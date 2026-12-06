@@ -1,0 +1,33 @@
+name: Archive Legacy .NET Baseline
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - feat/calculator-spa-10429529913694183197
+
+permissions:
+  contents: write
+
+jobs:
+  publish-legacy-branch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Ensure legacy/dotnet-calculator branch and tag exist on origin
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          LEGACY_COMMIT="0f87f2869deb1eb6961e539f46e6e9107a020acd"
+          if ! git ls-remote --exit-code --heads origin legacy/dotnet-calculator >/dev/null 2>&1; then
+            git push origin "${LEGACY_COMMIT}:refs/heads/legacy/dotnet-calculator"
+          fi
+          if ! git ls-remote --exit-code --tags origin legacy/dotnet-calculator-v1 >/dev/null 2>&1; then
+            git tag -f -a legacy/dotnet-calculator-v1 "${LEGACY_COMMIT}" -m "Archive working .NET 8 calculator baseline"
+            git push origin refs/tags/legacy/dotnet-calculator-v1
+          fi

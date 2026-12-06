@@ -1,32 +1,32 @@
-# Privacy Architecture (`docs/PRIVACY.md`)
+# Technical Privacy Architecture (`docs/PRIVACY.md`)
 
-- **100% On-Device Extraction & Matching**: All TRAI header parsing, RBI AutoPay lifecycle matching, RuPay Credit Card liability tracking, and internal transfer pairing execute locally on the device with zero network calls.
-- **Honest System SMS Store Disclosure**: Android's system Telephony SMS provider is managed by Android OS file-based encryption rather than app-level SQLCipher. RupeeVault encrypts all derived Passbook ledgers, overrides, and Smart Reminders inside its own SQLCipher database and never uploads SMS content.
-- **Balance Disclosure**: Every bank balance and RuPay credit limit is explicitly labeled `"as per last SMS on <date>"` — RupeeVault never polls live bank APIs or NPCI endpoints.
-
----
-
-# Verified Dependencies (`docs/DEPENDENCIES.md`)
-
-| Dependency | Version | License | Purpose |
-|---|---|---|---|
-| `org.jetbrains.kotlin:*` | `2.0.21` | Apache-2.0 | Kotlin compiler, stdlib, Compose plugin |
-| `org.jetbrains.kotlinx:kotlinx-coroutines-*` | `1.9.0` | Apache-2.0 | Structured concurrency & reactive `StateFlow` |
-| `androidx.compose:compose-bom` | `2024.10.01` | Apache-2.0 | Material 3 Jetpack Compose UI |
-| `androidx.room:room-*` | `2.6.1` | Apache-2.0 | Typed SQLite persistence & explicit migrations |
-| `net.zetetic:sqlcipher-android` | `4.6.1` | BSD-style | 256-bit AES database encryption at rest |
-| `junit:junit` | `4.13.2` | EPL-1.0 | Deterministic unit & golden-suite testing |
-| `org.robolectric:robolectric` | `4.14.1` | MIT | JVM Android & Native Skia Compose UI verification |
-| `io.github.takahirom.roborazzi:*` | `1.32.2` | Apache-2.0 | Compose UI screenshot verification |
+## 1. Core Privacy Guarantees
+1. **100% On-Device Intelligence**: Message classification, TRAI sender parsing, OTP extraction, reminder scheduling, multi-state Passbook accounting (RBI AutoPay lifecycle matching, RuPay Credit Card liability tracking, and internal transfer pairing), offer mining, scam heuristics, and full-text search execute locally on the phone. Zero cloud AI/LLM APIs exist anywhere in the codebase.
+2. **Zero Ads, Trackers, or Telemetry SDKs**: No Firebase Analytics, Crashlytics, Google Ads, Facebook SDK, Amplitude, Mixpanel, or third-party tracking libraries are permitted in `gradle/libs.versions.toml`.
+3. **Verifiable Network Isolation**:
+   - **`offline` product flavor**: Assembled with **zero `android.permission.INTERNET`** and **zero `android.permission.ACCESS_NETWORK_STATE`** in the merged APK manifest, enforced by Android's OS kernel sandbox.
+   - **`standard` product flavor**: Network permissions and `OkHttp` exist **solely** in `:feature:backup` (`standardImplementation`) for optional user-enabled Google Drive (`drive.appdata`) encrypted backups. Automated task `./gradlew verifyNetworkIsolation` fails the build if any other module adds an HTTP client or network permission.
+4. **Honest Passbook Balance Disclosure**: Every bank balance and RuPay credit limit is explicitly labeled `"as per last SMS on <date>"` — `MySMSApp` never polls live bank APIs, Account Aggregator feeds, or NPCI endpoints.
 
 ---
 
-# Development Status (`docs/DEVELOPMENT_STATUS.md`)
+## 2. Honest Storage & System SMS Provider Disclosure (`SPEC.md` Section 5.1.4)
+Android requires every Default SMS App to read and write standard SMS/MMS messages to the operating system's shared **Android Telephony Provider** (`content://sms`, `content://mms`, `content://mms-sms`) so users do not lose their message history if they switch messaging apps.
 
-| Feature / Module | Status | Notes |
-|---|---|---|
-| `:core:model` & `:core:common` | Tested | 5-state `FinancialTransactionState`, `AccountMaskValidator`, `MerchantNormalizer`, `SafeLogger` |
-| `:core:database` | Tested | Room + SQLCipher `PrivateSmsDatabase`, `MIGRATION_1_2`, `OfflinePassbookRepository` |
-| `:intelligence:extractors` | Tested | `IndianFinancialSmsExtractor` & 48h `PassbookLedgerEngine` (< 1 ms/SMS, >= 95% precision) |
-| `:feature:reminders` & `:feature:inbox` | Tested | AutoPay Smart Reminders sync & `All Messages` source SMS preservation |
-| `:feature:finance` & `:app` | Tested | Stitch-aligned `PassbookScreen`, 5-state detail override sheet, `offline` & `standard` flavors |
+- **What `MySMSApp` encrypts directly**: Our private Room database (`privatesms_encrypted.db` — categories, labels, rules, OTP metadata, reminders, multi-state Passbook financial transactions & user overrides, search history, and Private Vault conversations) is encrypted at rest with **256-bit SQLCipher** wrapped by Android Keystore AES-256-GCM (`setUserAuthenticationRequired(false)`). Only masked `last4` account/card digits are retained.
+- **What `MySMSApp` cannot encrypt**: **The Android system Telephony SMS/MMS provider is managed by Android OS and is NOT encrypted by our SQLCipher key.** On modern devices (Android 8.0+), the system Telephony database relies on Android's OS-level File-Based Encryption (FBE) and UID sandboxing. Any other app to which you explicitly grant `READ_SMS` can read standard messages from Android's Telephony store. This disclosure is surfaced both here and on the in-app Privacy screen.
+
+---
+
+## 3. Data Minimisation & Leakage Prevention Controls
+
+| Vector | Control |
+|---|---|
+| **Link Previews** | **Off by default** — automatic URL unfurling leaks sender links and client IP addresses to external servers. |
+| **Unknown-Sender URLs** | Never auto-opened or auto-clickable; tapping shows the full unshortened target domain and requires explicit user confirmation. |
+| **OTP Clipboard** | Never auto-copied on SMS arrival; copied only on explicit user tap; flagged with `ClipDescription.EXTRA_IS_SENSITIVE` (Android 13+) with optional timed clear. |
+| **Lock-Screen Notifications** | Default `VISIBILITY_PRIVATE` with redacted public version; OTP codes hidden on lock screen by default; Private Conversations suppress previews completely. |
+| **Passbook Balances & PANs** | One-tap `Hide balances` (`₹•••••`), `FLAG_SECURE` on Finance tab, and strict `last4` masking (`AccountMaskValidator`). |
+| **Diagnostic Logs & Crash Reports** | `:core:logging` and `SafeLogger` redact OTPs, phone numbers, amounts, full account/PAN digits, and emails; release R8 strips `Log.d`/`Log.v`; crash/diagnostic export is strictly local and user-initiated with automatic redaction. |
+| **OS Cloud Auto-Backup** | Disabled (`android:allowBackup="false"` + `dataExtractionRules`); backups occur only via our E2E AES-256-GCM encrypted backup engine when configured by the user. |
+| **Unencrypted Exports** | Exporting a conversation to plaintext PDF/TXT/CSV/JSON requires explicit warning confirmation and automatically redacts OTP codes as `••••••`. |

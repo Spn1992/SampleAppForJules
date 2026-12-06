@@ -1,34 +1,27 @@
 plugins {
-    alias(libs.plugins.android.library)
-    alias(libs.plugins.kotlin.android)
-    alias(libs.plugins.ksp)
+    alias(libs.plugins.privatesms.android.library)
+    alias(libs.plugins.privatesms.android.room)
+    alias(libs.plugins.privatesms.android.hilt)
 }
 
 android {
-    namespace = "com.rupeevault.privatesms.core.database"
-    compileSdk = 35
-
-    defaultConfig {
-        minSdk = 26
-        consumerProguardFiles("consumer-rules.pro")
-    }
-
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = "17"
-    }
+    namespace = "com.mysmsapp.privatesms.core.database"
 
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
-            all {
-                it.systemProperty(
+            all { test ->
+                test.systemProperty(
                     "robolectric.dependency.repo.url",
-                    "https://maven-central.storage-download.googleapis.com/maven2"
+                    System.getProperty(
+                        "robolectric.dependency.repo.url",
+                        "https://maven-central.storage-download.googleapis.com/maven2",
+                    ),
+                )
+                test.jvmArgs(
+                    "--add-opens=java.base/java.io=ALL-UNNAMED",
+                    "--add-opens=java.base/java.lang=ALL-UNNAMED",
+                    "--add-opens=java.base/java.util=ALL-UNNAMED",
                 )
             }
         }
@@ -38,16 +31,10 @@ android {
 dependencies {
     api(project(":core:model"))
     implementation(project(":core:common"))
+    implementation(project(":core:security"))
+    implementation(project(":core:logging"))
     implementation(libs.kotlinx.coroutines.core)
-    api(libs.androidx.room.runtime)
-    implementation(libs.androidx.room.ktx)
-    ksp(libs.androidx.room.compiler)
-    implementation(libs.androidx.sqlite)
-    implementation(libs.sqlcipher.android)
 
-    testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
-    testImplementation(libs.androidx.room.testing)
-    testImplementation(libs.kotlinx.coroutines.test)
 }
