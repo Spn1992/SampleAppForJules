@@ -25,7 +25,8 @@ dependencyResolutionManagement {
 
 rootProject.name = "MySMSApp"
 
-// 27 planned modules from SPEC.md Section 3
+// Custom Android Lint check module + 27 planned modules from SPEC.md Section 3
+include(":lint-checks")
 include(":app")
 
 include(

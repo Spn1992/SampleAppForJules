@@ -4,6 +4,9 @@
 
 `MySMSApp` (`com.mysmsapp.privatesms`) encrypts all backup archives **end-to-end on the device** before writing a single byte to Storage Access Framework (SAF) local files or Google Drive (`appDataFolder`) (`SPEC.md` Section 4.11 & Section 5.1). Transport-layer HTTPS is **not** end-to-end encryption: neither Google Drive nor any storage provider ever receives plaintext messages, MMS attachments, categories, rules, reminders, financial records, encryption keys, or passphrases.
 
+- **Module & flavor boundary:** `:feature:backup` is the sole module permitted to declare `INTERNET` and `ACCESS_NETWORK_STATE` (restricted strictly to the `standard` flavor). The `offline` flavor supports local encrypted archive backup and restore via SAF with zero network permissions.
+- **Non-destructive idempotent restore:** Integrity and AEAD authentication tags are verified **before** any database or Telephony provider write. Existing messages are **never overwritten** without explicit user confirmation; incoming records are merged idempotently via protocol-aware **Restore Fingerprints**.
+
 1. **Streaming Payload Encryption (`AES256_GCM_HKDF_1MB`)**:
    - Every backup generates a fresh cryptographically random 256-bit Data Encryption Key (DEK) using Google Tink `PredefinedStreamingAeadParameters.AES256_GCM_HKDF_1MB` (`StreamingAeadConfig.register()`).
    - Archive streams are piped through `StreamingAead.newEncryptingStream` and `StreamingAead.newDecryptingStream` in bounded `1 MiB` (`1,048,576`-byte) chunks so multi-hundred-megabyte MMS archives (`260 MiB+`) process smoothly inside a `256 MiB` (`-Xmx256m`) JVM heap without `OutOfMemoryError`.
@@ -48,7 +51,7 @@ All multi-byte integer fields in the envelope header use **big-endian** network 
 ### 2.2 Tink `AES256_GCM_HKDF_1MB` Ciphertext Stream Layout
 Immediately after `headerMacTag`, Tink `StreamingAead` writes:
 1. **40-byte Tink stream header**: `1`-byte header length (`0x28`), `32`-byte random per-stream HKDF salt, and `7`-byte nonce prefix.
-2. **Authenticated `1 MiB` ciphertext segments**: Each segment encrypts up to `1,048,536` plaintext bytes (`1,048,576` ciphertext bytes including the 16-byte GCM authentication tag; first segment additionally accounts for the 40-byte stream header) under a segment nonce encoding the 32-bit big-endian segment index and a `1`-byte `isLastSegment` flag (`0x00` for intermediate segments, `0x01` for the final segment).
+2. **Authenticated `1 MiB` ciphertext segments**: Each segment encrypts up to `1,048,536` plaintext bytes (`1,048,576` ciphertext bytes including the 16-byte GCM authentication tag) under a segment nonce encoding the 32-bit big-endian segment index and a `1`-byte `isLastSegment` flag (`0x00` for intermediate segments, `0x01` for the final segment).
 3. **Truncation resistance**: If an upload is truncated on a segment boundary or mid-segment, `newDecryptingStream` detects either a GCM tag mismatch or a missing `isLastSegment == 0x01` marker and throws `IOException` before returning EOF (`-1`).
 
 ---
@@ -82,55 +85,21 @@ Immediately after `headerMacTag`, Tink `StreamingAead` writes:
 Android's Telephony provider stores **SMS** timestamps in **milliseconds** (`content://sms`) and **MMS** timestamps in **whole seconds** (`content://mms`, per AOSP `MmsProvider.java:L479`), while carrier MMS `m_id` / `tr_id` headers can be absent or rewritten across devices, and media-only MMS messages often have empty text bodies. `:feature:backup` therefore computes protocol-aware, collision-resistant SHA-256 restore fingerprints (`RestoreFingerprinter`) before merging archives.
 
 ### 5.1 Canonical Field Framing (`CanonicalFrameDigester`)
-
 Every variable-length UTF-8 byte sequence $B$ is length-prefixed before feeding `SHA-256`:
 
 $$\text{frame}(F) = \text{ASCII}(\text{len}(B)) \;\|\; \text{":"} \;\|\; B \;\|\; \text{"\textbackslash n"}$$
 
-Length-prefixing guarantees that field boundaries are injective regardless of colons, newlines, or arbitrary Unicode characters inside message bodies or headers.
-
 ### 5.2 Address & Sender Normalization (`SenderAddressNormalizer`)
-
-Before hashing SMS addresses or `Telephony.Mms.Addr` participant addresses:
 1. Normalize text to **Unicode NFC** and strip invisible Unicode bidi/zero-width formatting controls (`U+200B`–`U+200F`, `U+202A`–`U+202E`, `U+2066`–`U+2069`, `U+FEFF`).
 2. **Email addresses** (containing `@`): trim and lowercase in `Locale.ROOT`.
-3. **Alphanumeric / TRAI sender headers** (containing any letter, e.g., `VM-HDFCBK-T`, `jd-zomato-s`, `insert-address-token`): trim, collapse internal whitespace runs to a single ASCII space, and uppercase in `Locale.ROOT`.
-4. **Phone numbers & short codes**:
-   - Strip visual separators (` `, `\t`, `U+00A0`, `-`, `(`, `)`, `.`, `/`).
-   - Explicit `+` international numbers (`1..15` digits): preserve canonical E.164 `+<digits>`.
-   - `00`-prefixed international numbers (`> 6` total digits): replace leading `00` with `+`.
-   - Short codes (`1..6` digits without `+`, e.g., `1909`, `121`): preserve exact digits without prepending a country code.
-   - 10-digit national subscriber numbers and `0`-prefixed 11-digit trunk numbers: normalize to `+<defaultCountryCallingCode><10digits>` (default `"91"` per `SPEC.md` Section 0).
+3. **Alphanumeric / TRAI sender headers** (e.g., `VM-HDFCBK-T`): trim, collapse internal whitespace runs to a single ASCII space, and uppercase in `Locale.ROOT`.
+4. **Phone numbers & short codes**: preserve explicit `+<digits>`, replace international `00` (`> 6` digits) with `+`, preserve `1..6` digit short codes (`1909`, `121`) without country code, and normalize 10-digit national / `0`-prefixed 11-digit trunk numbers to `+<defaultCountryCallingCode><10digits>` (default `"91"`).
 
 ### 5.3 Formula A: SMS Restore Fingerprint (`restore-fingerprint:v1:sms`)
-
-$$\begin{aligned}
-\text{Fingerprint}_{\text{SMS}} = \text{SHA256}\Big(
-  &\text{frame}(\text{"restore-fingerprint:v1:sms"}) \\
-  &\;\|\; \text{frame}(\text{normalizeAddress}(\text{address})) \\
-  &\;\|\; \text{frame}(\text{decimalString}(\text{epochMillis.value})) \\
-  &\;\|\; \text{frame}(\text{NFC}(\text{body}))
-\Big)
-\end{aligned}$$
-
-- **Sub-second sensitivity**: Distinct SMS messages arriving within the same second (e.g., `1796485331120` vs `1796485331890`) retain distinct fingerprints.
-- **Unicode equivalence**: Decomposed (`NFD`) and composed (`NFC`) SMS bodies produce identical digests.
+SMS rows preserve full millisecond precision (`EpochMillis.value`) from `Telephony.Sms.DATE` alongside `normalizeAddress(address)` and `NFC(body)`.
 
 ### 5.4 Formula B: MMS Restore Fingerprint (`restore-fingerprint:v1:mms`)
-
-$$\begin{aligned}
-\text{Fingerprint}_{\text{MMS}} = \text{SHA256}\Big(
-  &\text{frame}(\text{"restore-fingerprint:v1:mms"}) \\
-  &\;\|\; \text{frame}(\text{decimalString}(\text{epochMillis.toMmsProviderSeconds()})) \\
-  &\;\|\; \text{frame}(\text{decimalString}(\text{msgBox})) \\
-  &\;\|\; \text{frame}(\text{NFC}(\text{messageId})) \;\|\; \text{frame}(\text{NFC}(\text{transactionId})) \;\|\; \text{frame}(\text{NFC}(\text{subject})) \\
-  &\;\|\; \text{frame}(\text{sortedNormalizedParticipantRoles}(\text{participants})) \\
-  &\;\|\; \text{frame}(\text{orderedPartDigests}(\text{parts}))
-\Big)
-\end{aligned}$$
-
-- **Timestamp canonicalization**: Uses `epochMillis.toMmsProviderSeconds()` (`value / 1000L`) so sub-second backup timestamps match `content://mms` whole-second storage after restore.
-- **Media-burst collision resistance**: Each MMS part contributes `(contentType, name/cl/fn, byteSize, payloadSha256)` streamed in `8 KiB` chunks via `PartPayloadHasher` (`ContentResolver.openInputStream(content://mms/part/<id>)`), preventing false duplicate drops when multiple photo-only MMS messages arrive within the same second.
+MMS rows align timestamps to whole seconds (`epochMillis.toMmsProviderSeconds()` = `value / 1000L`), incorporate `canonicalMessageId` / `transactionId` / `subject`, sorted normalized `Telephony.Mms.Addr` participant roles, and ordered `Telephony.Mms.Part` digests streamed in `8 KiB` chunks via `PartPayloadHasher`, preventing false duplicate drops when multiple photo-only MMS messages arrive within the same second.
 
 ---
 
@@ -139,11 +108,10 @@ $$\begin{aligned}
 ### 6.1 Writing Restored Messages to Telephony Provider
 1. **Pre-Restore Integrity Gate**: Entire `.psmsbak` archive is authenticated and verified across all `1 MiB` `StreamingAead` segments **before** modifying any local database row or Telephony provider record.
 2. **SMS (`content://sms`)**: Write `EpochMillis.value` directly to `Telephony.Sms.DATE` and `Telephony.Sms.DATE_SENT`.
-3. **MMS (`content://mms`)**: Convert `EpochMillis` via `toMmsProviderSeconds()` (`value / 1000L`) using `ContentValues.putMmsDate` / `MmsTimestampStore.buildMmsContentValues` so `content://mms` stores whole seconds matching `MmsProvider.java:L479`. Preserve `0L` when `DATE_SENT` is absent.
+3. **MMS (`content://mms`)**: Convert `EpochMillis` via `toMmsProviderSeconds()` (`value / 1000L`) using `MmsTimestampStore.buildMmsContentValues` so `content://mms` stores whole seconds matching `MmsProvider.java:L479`. Preserve `0L` when `DATE_SENT` is absent.
 4. **Non-Destructive Deduplication**: `RestoreDeduplicator` skips any archive message whose canonical SMS or MMS `RestoreFingerprint` already exists on the device and **never** overwrites existing messages, user rules, or reminders without explicit user confirmation.
 
 ### 6.2 Step-by-Step Manual Recovery Procedure on a New Phone
-
 When setting up backup encryption, the user creates a passphrase and receives a **printable 256-bit recovery key** formatted as 13 groups of 4 Crockford Base32 characters:
 
 ```text

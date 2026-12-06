@@ -47,6 +47,14 @@ class SecurityAndManifestGuardrailsTest {
                 Manifest.permission.INTERNET in requestedPermissions,
             )
         }
+        assertFalse(
+            "CHANGE_NETWORK_STATE permission is strictly forbidden",
+            Manifest.permission.CHANGE_NETWORK_STATE in requestedPermissions,
+        )
+        assertFalse(
+            "FOREGROUND_SERVICE permission is strictly forbidden",
+            Manifest.permission.FOREGROUND_SERVICE in requestedPermissions,
+        )
 
         val allowBackup = (context.applicationInfo.flags and ApplicationInfo.FLAG_ALLOW_BACKUP) != 0
         assertFalse("android:allowBackup must be false (SPEC.md Section 5.3)", allowBackup)

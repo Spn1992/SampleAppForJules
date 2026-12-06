@@ -1,18 +1,19 @@
 # Architecture Specification (`docs/ARCHITECTURE.md`)
 
 ## 1. Architectural Overview
-`MySMSApp` (`com.mysmsapp.privatesms`) follows **Clean Architecture** combined with **MVVM / Unidirectional Data Flow (UDF)** across **27 Gradle modules** managed by composite `build-logic` convention plugins and a single version catalog (`gradle/libs.versions.toml`).
+`MySMSApp` (`com.mysmsapp.privatesms`) follows **Clean Architecture** combined with **MVVM / Unidirectional Data Flow (UDF)** across **27 planned Gradle modules** (plus custom lint gate `:lint-checks`) managed by composite `build-logic` convention plugins and a single version catalog (`gradle/libs.versions.toml`).
 
 ### Guiding Priorities (in strict order)
 `Data Safety → Privacy → Security → Correctness → Reliability → Maintainability → Features → Speed of Development`
 
 ---
 
-## 2. Module Graph (27 Modules)
+## 2. Module Graph (27 Modules + `:lint-checks`)
 
 ```mermaid
 graph TD
-    APP[":app"]
+    APP[":app (standard / offline)"]
+    LINT[":lint-checks (ForbiddenHttpClientDetector)"]
     DOMAIN[":domain"]
 
     subgraph Feature["Feature Layer (13 modules)"]
@@ -43,12 +44,13 @@ graph TD
         C_COM[":core:common"]
         C_DB[":core:database (Room + SQLCipher)"]
         C_SEC[":core:security (Keystore + Tink)"]
-        C_TEL[":core:telephony"]
+        C_TEL[":core:telephony (SmsManager IPC + AOSP PDU)"]
         C_NOT[":core:notifications"]
         C_DES[":core:designsystem (Compose M3)"]
         C_LOG[":core:logging (Redacted)"]
     end
 
+    APP -.-> LINT
     APP --> Feature
     APP --> Intelligence
     APP --> DOMAIN
@@ -58,10 +60,18 @@ graph TD
     Feature --> C_COM
     Feature --> C_MOD
     F_BKP --> C_SEC
+    F_BKP --> C_TEL
+    F_ONB --> C_TEL
+    F_SET --> C_TEL
     Intelligence --> DOMAIN
     Intelligence --> C_COM
     Intelligence --> C_MOD
     DOMAIN --> C_MOD
+    C_TEL --> C_DB
+    C_TEL --> C_SEC
+    C_TEL --> C_LOG
+    C_TEL --> C_COM
+    C_TEL --> C_MOD
     C_DB --> C_SEC
     C_DB --> C_LOG
     C_DB --> C_COM
@@ -72,10 +82,11 @@ graph TD
 | Layer | Modules | Responsibilities & Constraints |
 |---|---|---|
 | **Application (`:app`)** | `:app` | Hilt root graph (`@HiltAndroidApp`), `MainActivity` host, hardened `AndroidManifest.xml`, R8 rules, flavor assembly (`standard` vs `offline`). |
+| **Lint Gate (`:lint-checks`)** | `:lint-checks` | Custom Android Lint detector (`ForbiddenHttpClientDetector`) blocking HTTP clients and legacy MMS network sockets outside `:feature:backup`. |
 | **Domain (`:domain`)** | `:domain` | Pure Kotlin JVM module (`privatesms.jvm.library`). Repository interfaces and business use cases with zero Android framework imports. |
 | **Intelligence (`:intelligence:*`)** | `rules`, `classifier`, `extractors`, `scam` | Deterministic JSON rule packs, TRAI `-P/-S/-T/-G` header parser, OTP/finance/reminder/offer extractors, phishing heuristics, and optional Phase 7 offline LiteRT classifier. Strictly offline. |
 | **Feature (`:feature:*`)** | 13 vertical slices | Compose screens, `ViewModel` state holders (`StateFlow<UiState>`), user intent handlers, and typed Navigation Compose destinations. Only `:feature:backup` (`standard` flavor) may import an HTTP client. |
-| **Core (`:core:*`)** | 8 foundational libraries | Shared immutable models (`:core:model`), dispatchers (`:core:common`), SQLCipher Room DB (`:core:database`), Keystore/Tink crypto (`:core:security`), Telephony provider sync (`:core:telephony`), Notification channels (`:core:notifications`), Material 3 theme (`:core:designsystem`), and redacting logger (`:core:logging`). |
+| **Core (`:core:*`)** | 8 foundational libraries | Shared immutable models (`:core:model`), dispatchers (`:core:common`), SQLCipher Room DB (`:core:database`), Keystore/Tink crypto (`:core:security`), Telephony provider sync & OS `SmsManager` MMS IPC (`:core:telephony`), Notification channels (`:core:notifications`), Material 3 theme (`:core:designsystem`), and redacting logger (`:core:logging`). |
 
 ---
 
@@ -93,17 +104,39 @@ graph TD
 
 ---
 
-## 4. Feature Dependency Map (Phases 1–8)
+## 4. MMS End-to-End Data Flow (`:core:telephony` + `:core:database`)
+
+### Outbound MMS (`PlatformMmsClient.sendMultimediaMessage`)
+1. `SubscriptionSmsManagerFactory` binds `SmsManager` to the user-selected SIM (`createForSubscriptionId` on API 31+ or `getSmsManagerForSubscriptionId` on API 26–30).
+2. `MmsCarrierConfigReader` queries `SmsManager.getCarrierConfigValues()` (`KEY_MMS_MAX_MESSAGE_SIZE_INT`, image dimensions, recipient limit).
+3. `MmsPduPayloadBuilder` compresses raster images to fit the carrier byte/dimension budget, attaches audio/vCard/UTF-8 text + SMIL (`SmilBuilder`), and encodes binary `M-Send.req` bytes via adapted AOSP `PduComposer`.
+4. `MmsPersistenceCoordinator` writes the `SendReq` to `Telephony.Mms.Outbox` (source of truth) and syncs metadata to encrypted `PrivateSmsDatabase`.
+5. `MmsStagingFileManager` writes `send_<id>.pdu` into private `cacheDir/mms_pdu_staging/` and grants a narrow single-file read URI via `MmsFileProvider`.
+6. `SmsManager.sendMultimediaMessage` sends the PDU over the OS radio's cellular MMS APN.
+7. `MmsTransferResultReceiver` verifies the explicit `PendingIntent` auth token, wipes/deletes the staged cache file via `SecureFileDeleter`, maps `MMS_ERROR_*` via `MmsErrorMapper`, and moves the message to `Telephony.Mms.Sent` (or records retryable/permanent error state).
+
+### Inbound MMS (`WapPushDeliverReceiver` -> `WapPushProcessor`)
+1. `WapPushDeliverReceiver` (`BROADCAST_WAP_PUSH`) validates intent action, MIME type (`application/vnd.wap.mms-message`), and payload size bounds.
+2. `SubscriptionSmsManagerFactory.extractSubscriptionIdFromIntent` resolves the exact receiving SIM (`subId`) on dual-SIM phones.
+3. Hardened AOSP `PduParser` decodes `M-Notification.ind` (or `M-Delivery.ind` / `M-Read-Orig.ind`) without crashing on malformed/truncated bytes and without logging PII.
+4. `MmsPersistenceCoordinator` persists `NotificationInd` to `Telephony.Mms.Inbox` and syncs encrypted metadata.
+5. `PlatformMmsClient.downloadMultimediaMessage` creates a target file in `cacheDir/mms_pdu_staging/`, grants single-file write/read URI permission via `MmsFileProvider`, and delegates download to `SmsManager.downloadMultimediaMessage` on the receiving SIM.
+6. Upon `PendingIntent` completion, `PlatformMmsClient.handleTransferCallback` reads `RetrieveConf`, immediately wipes the staged file, persists full parts/addresses to `Telephony.Mms.Inbox`, removes the superseded `NotificationInd`, and updates `PrivateSmsDatabase`.
+7. `StalePduCleanupWorker` runs every 6 hours via `WorkManager` to sweep any orphaned `.pdu` files older than 30 minutes.
+
+---
+
+## 5. Feature Dependency Map (Phases 1–8)
 
 1. **Foundation (`:core:model`, `:core:common`, `:core:logging`, `:core:security`, `:core:database`, `:core:designsystem`, `:domain`)** → prerequisite for all runtime features.
-2. **Default SMS Core (`:core:telephony`, `:core:notifications`, `:feature:onboarding`, `:feature:inbox`, `:feature:conversation`, `:feature:compose`)** → requires Foundation; establishes `RoleManager.ROLE_SMS`, `SMS_DELIVER`, `WAP_PUSH_DELIVER`, `RESPOND_VIA_MESSAGE`, dual-SIM sending, and Telephony `ContentObserver` reconciliation.
+2. **Default SMS & MMS Core (`:core:telephony`, `:core:notifications`, `:feature:onboarding`, `:feature:inbox`, `:feature:conversation`, `:feature:compose`)** → requires Foundation; establishes `RoleManager.ROLE_SMS`, `SMS_DELIVER`, `WAP_PUSH_DELIVER`, `RESPOND_VIA_MESSAGE`, dual-SIM sending, OS `SmsManager` MMS IPC, and Telephony `ContentObserver` reconciliation.
 3. **Organisation & Intelligence (`:intelligence:rules`, `:intelligence:classifier`, `:intelligence:scam`, `:intelligence:extractors`, `:feature:blocking`, `:feature:search`)** → requires Default SMS Core + SQLCipher FTS tables.
 4. **Productivity (`:feature:reminders`, `:feature:finance`, `:feature:offers`, `:feature:scheduler`)** → requires `:intelligence:extractors` + WorkManager / `AlarmManager` (with inexact fallback).
 5. **Security Gates & E2E Backup (`:feature:applock`, `:feature:backup`, `:feature:settings`)** → requires `:core:security` (Tink + Argon2id/PBKDF2) + `:core:database` export/merge pipelines.
 
 ---
 
-## 5. Architecture Decision Records (ADRs)
+## 6. Architecture Decision Records (ADRs)
 
 ### ADR-001: Archive Legacy `.NET 8` Calculator & Bootstrap Android Root
 - **Context**: Commit `0f87f2869deb1eb6961e539f46e6e9107a020acd` contained a 12-file `.NET 8` calculator (`CalculatorApp.slnx`, `Calculator.Api`, `Calculator.Tests`) and a Visual Studio `.gitignore` blocking `:core:logging` and `src/debug`.
@@ -115,8 +148,8 @@ graph TD
 
 ### ADR-003: Dual Product Flavors (`standard` vs `offline`) & Build-Time Network Isolation
 - **Context**: Privacy-sensitive users want cryptographic and OS-enforced proof that their SMS app cannot transmit messages over the internet, while others want optional E2E-encrypted Google Drive backups.
-- **Decision**: Define `standard` and `offline` product flavors across Android modules. Only `:feature:backup/src/standard` declares `INTERNET`/`ACCESS_NETWORK_STATE` and `standardImplementation(libs.okhttp)`. `:app/src/offline` and `:feature:backup/src/offline` strip network permissions via `tools:node="remove"`, verified by `./gradlew verifyNetworkIsolation verifyOfflineManifestNoInternet`.
+- **Decision**: Define `standard` and `offline` product flavors across Android modules. Only `:feature:backup/src/standard` declares `INTERNET`/`ACCESS_NETWORK_STATE` and `standardImplementation(libs.okhttp)`. `:app/src/offline` and `:feature:backup/src/offline` strip network permissions via `tools:node="remove"`, verified by `:lint-checks`, `./gradlew checkArchitectureGates verifyNetworkIsolation verifyOfflineManifestNoInternet :app:verifyMergedManifestPermissions`.
 
-### ADR-004: Phase 3 MMS PDU Encoding Plan (Apache-2.0 Clean-Room Implementation)
-- **Context**: Android's public `SmsManager.sendMultimediaMessage` / `downloadMultimediaMessage` handles carrier MMSC transport, but requires apps to encode/decode OMA MMS `Send.req` / `Retrieve.conf` / `Notification.ind` binary PDUs. Popular open-source SMS apps (QKSMS, Fossify Messages) are licensed under **GPL-3.0**, which we cannot copy unless licensing the whole app GPL-3.0 (`SPEC.md` Section 15).
-- **Decision**: Implement MMS PDU encoding/decoding in `:core:telephony` during Phase 3 as clean Kotlin code informed by **AOSP Messaging / `frameworks/opt/mms` (Apache-2.0)** specifications, recording attribution in `NOTICE`. Zero GPL-3.0 code will be copied or linked.
+### ADR-004: Platform `SmsManager` IPC + Adapted Apache-2.0 AOSP Messaging PDU Codec
+- **Context**: Android's public `SmsManager.sendMultimediaMessage` / `downloadMultimediaMessage` handles carrier MMSC transport in the OS radio process without requiring app-level `INTERNET` permission, while popular open-source SMS apps (QKSMS, Fossify Messages) are **GPL-3.0** (`SPEC.md` Section 15) and `klinker41/android-smsmms` embeds legacy app-process HTTP sockets.
+- **Decision**: Adapt the Apache-2.0 binary PDU package (`com.android.messaging.mmslib.pdu`) from AOSP `packages/apps/Messaging` in `:core:telephony` with full `NOTICE` attribution, removing all app-process HTTP/network classes and pairing it with `PlatformMmsClient` + single-file `MmsFileProvider` staging.

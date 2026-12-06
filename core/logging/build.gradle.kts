@@ -5,4 +5,14 @@ plugins {
 
 android {
     namespace = "com.mysmsapp.privatesms.core.logging"
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+}
+
+dependencies {
+    lintChecks(project(":lint-checks"))
+    implementation(libs.androidx.annotation)
+    testImplementation(libs.robolectric)
 }

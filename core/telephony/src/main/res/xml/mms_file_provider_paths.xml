@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Strictly scoped to temporary MMS PDU staging directory in private app cache (Spec 5.3) -->
+    <cache-path
+        name="mms_pdu_staging"
+        path="mms_pdu_staging/" />
+</paths>

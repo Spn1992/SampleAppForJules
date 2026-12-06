@@ -8,6 +8,7 @@ android {
 }
 
 dependencies {
+    lintChecks(project(":lint-checks"))
     api(project(":core:model"))
     api(platform(libs.androidx.compose.bom))
     api(libs.androidx.compose.ui)

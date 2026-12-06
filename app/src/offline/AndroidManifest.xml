@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Guarantee zero network permissions in merged offline manifests, even from transitive AARs -->
+    <!-- Guarantee zero network permissions in merged offline manifests, even from transitive AARs (SPEC 5.2.2) -->
     <uses-permission
         android:name="android.permission.INTERNET"
         tools:node="remove" />

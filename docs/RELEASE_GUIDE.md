@@ -8,7 +8,18 @@ Per the official [Android Guide for App Modules](https://developer.android.com/b
 
 ---
 
-## 2. Production Keystore Setup (Outside Version Control)
+## 2. Building Debug & Release Artifacts
+
+- **Offline Flavor (No `INTERNET` permission — recommended for sideloading)**:
+  - Debug APK: `./gradlew assembleOfflineDebug`
+  - Release APK (R8 shrinking + debug log stripping): `./gradlew assembleOfflineRelease`
+- **Standard Flavor (Includes `:feature:backup` Drive capability)**:
+  - Debug APK: `./gradlew assembleStandardDebug`
+  - Release APK / Bundle: `./gradlew assembleStandardRelease` / `./gradlew bundleStandardRelease`
+
+---
+
+## 3. Production Keystore Setup (Outside Version Control)
 **Never commit `.jks`, `.keystore`, or `keystore.properties` files** (all are blocked in `.gitignore`).
 
 1. Generate a 4096-bit RSA or ECDSA P-256 signing keystore stored in an encrypted password manager / hardware token backup:
@@ -26,27 +37,34 @@ Per the official [Android Guide for App Modules](https://developer.android.com/b
 
 ---
 
-## 3. Release Hardening & Pre-Release Verification Checklist
+## 4. Release Hardening & Pre-Release Verification Checklist
 Before producing any release APK or AAB:
 
-1. **Run Full Static & Unit Verification**:
+1. **Run Full Static, Gate, Lint & Unit Verification**:
    ```bash
    ./gradlew \
+     checkArchitectureGates \
      verifyNetworkIsolation \
      assembleStandardDebug \
      assembleOfflineDebug \
      verifyOfflineManifestNoInternet \
-     test \
-     lintStandardDebug
+     :app:verifyMergedManifestPermissions \
+     :lint-checks:test \
+     :domain:test \
+     :core:model:test \
+     testStandardDebugUnitTest \
+     testOfflineDebugUnitTest \
+     lintStandardDebug \
+     lintOfflineDebug
    ```
 2. **Verify Release R8 Shrinking & Debug Log Stripping**:
    - `isMinifyEnabled = true` and `isShrinkResources = true` are active on `release` buildTypes in `AndroidApplicationConventionPlugin`.
-   - `app/proguard-rules.pro` strips `android.util.Log.d` and `Log.v` via `-assumenosideeffects` while preserving SQLCipher JNI bindings.
+   - `app/proguard-rules.pro` strips `android.util.Log.d` and `Log.v` via `-assumenosideeffects` while preserving SQLCipher JNI bindings and AOSP PDU constructors.
 3. **Verify `offline` Release APK Contains Zero Network Permissions**:
    ```bash
    $ANDROID_HOME/build-tools/35.0.0/aapt2 dump permissions app/build/outputs/apk/offline/release/app-offline-release*.apk
    ```
-   Confirm `android.permission.INTERNET` does **not** appear.
+   Confirm `android.permission.INTERNET`, `ACCESS_NETWORK_STATE`, `CHANGE_NETWORK_STATE`, and `FOREGROUND_SERVICE` do **not** appear.
 4. **Verify APK Signature v2/v3**:
    ```bash
    $ANDROID_HOME/build-tools/35.0.0/apksigner verify --verbose --print-certs app-standard-release.apk
@@ -54,13 +72,13 @@ Before producing any release APK or AAB:
 
 ---
 
-## 4. Distribution Paths
+## 5. Distribution Paths
 
 ### Path A: Personal Sideload (Primary Mode in `SPEC.md` Section 0)
 1. Copy the verified `app-standard-release.apk` (or `app-offline-release.apk` if you only want local SAF backups) to your Android 14 phone.
 2. Install via `adb install app-offline-release.apk` or your file manager.
 3. Note on Android 13–15 Restricted Settings for sideloaded APKs:
-   - If Android greys out special permissions on a sideloaded APK, open **System Settings → Apps → MySMSApp → top-right `⋮` menu → Allow restricted settings**, authenticate with your device lock screen, and then grant Default SMS Role (`ROLE_SMS`) during onboarding.
+   - If Android greys out special permissions on a sideloaded APK, `MySMSApp` displays OEM-tailored step-by-step instructions to open **System Settings → Apps → MySMSApp → top-right `⋮` menu → Allow restricted settings**, authenticate with your device lock screen, and then grant Default SMS Role (`ROLE_SMS`) during onboarding.
 
 ### Path B: Optional Google Play Publishing (`SPEC.md` Section 5.5)
 If publishing to Google Play in Phase 8:

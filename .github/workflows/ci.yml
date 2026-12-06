@@ -7,6 +7,7 @@ on:
       - main
       - master
       - "feat/**"
+      - "stitch/**"
   workflow_dispatch:
 
 permissions:
@@ -14,6 +15,7 @@ permissions:
 
 jobs:
   build-and-verify:
+    name: Gates, Lint, Unit/Compose Tests & APK Build
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -26,29 +28,31 @@ jobs:
           java-version: "21"
           cache: gradle
 
-      - name: Set up Android SDK (API 35)
+      - name: Set up Android SDK (API 35 & 36)
         uses: android-actions/setup-android@v4
         with:
-          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+          packages: "platform-tools platforms;android-35 platforms;android-36 build-tools;35.0.0"
           log-accepted-android-sdk-licenses: false
 
       - name: Make scripts executable
         run: chmod +x gradlew scripts/ci/verify_restricted_onboarding.sh
 
-      - name: Verify network isolation, 16 KB alignment, and assemble flavors
+      - name: Run Architecture, Network Isolation, License & 16 KB Alignment Gates
         run: |
           ./gradlew \
+            checkArchitectureGates \
             verifyNetworkIsolation \
-            verifyNative16KbAlignment \
             :app:assembleStandardDebug \
             :app:assembleOfflineDebug \
             :app:assembleOfflineDebugAndroidTest \
             verifyOfflineManifestNoInternet \
+            :app:verifyMergedManifestPermissions \
             --max-workers=2
 
-      - name: Run unit, Robolectric, and Compose UI tests
+      - name: Run Lint Detector, JVM, Robolectric, and Compose UI Tests
         run: |
           ./gradlew \
+            :lint-checks:test \
             :domain:test \
             :core:model:test \
             testStandardDebugUnitTest \
@@ -86,10 +90,10 @@ jobs:
           java-version: "21"
           cache: gradle
 
-      - name: Set up Android SDK (API 35)
+      - name: Set up Android SDK (API 35 & 36)
         uses: android-actions/setup-android@v4
         with:
-          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+          packages: "platform-tools platforms;android-35 platforms;android-36 build-tools;35.0.0"
           log-accepted-android-sdk-licenses: false
 
       - name: Enable KVM group permissions
@@ -110,4 +114,4 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: ./scripts/ci/verify_restricted_onboarding.sh --mode both
+          script: ./scripts/ci/verify_restricted_onboarding.sh --mode both --app-apk app/build/outputs/apk/offline/debug/app-offline-debug.apk --test-apk app/build/outputs/apk/androidTest/offline/debug/app-offline-debug-androidTest.apk

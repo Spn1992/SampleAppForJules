@@ -86,7 +86,11 @@ data class DatabaseMasterKeyPolicy(
 
 interface DatabaseKeyProvider {
     val policy: DatabaseMasterKeyPolicy
-    fun getOrCreateDatabaseKey(): ByteArray
+        get() = DatabaseMasterKeyPolicy()
+
+    fun getOrCreateDatabaseKey(): ByteArray = getOrCreatePassphrase()
+
+    fun getOrCreatePassphrase(): ByteArray = getOrCreateDatabaseKey()
 }
 
 @Singleton

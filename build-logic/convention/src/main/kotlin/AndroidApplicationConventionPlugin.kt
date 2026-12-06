@@ -51,12 +51,14 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
 
                 productFlavors.named("standard") {
                     buildConfigField("boolean", "OFFLINE_ONLY", "false")
+                    buildConfigField("boolean", "IS_OFFLINE_FLAVOR", "false")
                 }
 
                 productFlavors.named("offline") {
                     applicationIdSuffix = ".offline"
                     resValue("string", "app_name", "$appNameVal (Offline)")
                     buildConfigField("boolean", "OFFLINE_ONLY", "true")
+                    buildConfigField("boolean", "IS_OFFLINE_FLAVOR", "true")
                 }
 
                 buildTypes {

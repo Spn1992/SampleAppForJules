@@ -6,9 +6,14 @@ import android.content.Context
 import android.content.Intent
 import android.os.IBinder
 import android.provider.Telephony
+import com.mysmsapp.privatesms.core.telephony.MmsEngineLocator
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
  * Required default-SMS `SMS_DELIVER` receiver (`SPEC.md` Section 4.1).
@@ -25,12 +30,15 @@ class SmsDeliverReceiver : BroadcastReceiver() {
         if (!::accessGuard.isInitialized || !accessGuard.canAccessTelephonyProvider()) {
             return
         }
+        MmsEngineLocator.get(context).logger.i("SmsDeliverReceiver", "sms_deliver_received")
     }
 }
 
 /**
  * Required default-SMS `WAP_PUSH_DELIVER` receiver for MMS (`SPEC.md` Section 4.1).
- * Guarded by `android.permission.BROADCAST_WAP_PUSH` in `AndroidManifest.xml`.
+ * Guarded by `android.permission.BROADCAST_WAP_PUSH` in `AndroidManifest.xml`, gated by
+ * [TelephonyAccessGuard], and delegated to [MmsEngineLocator] for bounded AOSP PDU parsing
+ * and SIM-bound `SmsManager.downloadMultimediaMessage` IPC.
  */
 @AndroidEntryPoint
 class WapPushDeliverReceiver : BroadcastReceiver() {
@@ -41,6 +49,15 @@ class WapPushDeliverReceiver : BroadcastReceiver() {
         if (intent?.action != Telephony.Sms.Intents.WAP_PUSH_DELIVER_ACTION) return
         if (!::accessGuard.isInitialized || !accessGuard.canAccessTelephonyProvider()) {
             return
+        }
+        val pendingResult = goAsync()
+        val appContext = context.applicationContext
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                MmsEngineLocator.get(appContext).wapPushProcessor.processWapPushIntent(intent)
+            } finally {
+                pendingResult?.finish()
+            }
         }
     }
 }

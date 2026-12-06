@@ -6,9 +6,16 @@ plugins {
 android {
     namespace = "com.mysmsapp.privatesms.core.telephony"
 
+    lint {
+        warningsAsErrors = false
+        abortOnError = true
+        checkDependencies = false
+    }
+
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
+            isReturnDefaultValues = false
             all {
                 it.systemProperty(
                     "robolectric.dependency.repo.url",
@@ -28,11 +35,25 @@ android {
 }
 
 dependencies {
+    lintChecks(project(":lint-checks"))
+
     api(project(":core:model"))
     implementation(project(":core:common"))
+    implementation(project(":core:logging"))
+    implementation(project(":core:security"))
+    implementation(project(":core:database"))
+
+    implementation(libs.androidx.collection)
+    implementation(libs.androidx.annotation)
     implementation(libs.androidx.datastore.preferences)
+    implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.kotlinx.coroutines.core)
 
     testImplementation(libs.androidx.test.core)
+    testImplementation(libs.androidx.test.core.ktx)
+    testImplementation(libs.androidx.test.ext.junit)
+    testImplementation(libs.androidx.work.testing)
+    testImplementation(libs.androidx.room.runtime)
+    testImplementation(libs.androidx.room.ktx)
     testImplementation(libs.robolectric)
 }

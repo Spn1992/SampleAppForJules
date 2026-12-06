@@ -1,0 +1,7 @@
+<resources>
+    <string name="mms_arch_title">Privacy-First SMS &amp; MMS Engine</string>
+    <string name="mms_arch_subtitle">Platform SmsManager IPC + Apache-2.0 AOSP PDU Codec</string>
+    <string name="request_sms_role_cta">Set as Default SMS App</string>
+    <string name="refresh_sim_limits_cta">Refresh SIM &amp; Carrier MMS Limits</string>
+    <string name="sweep_pdu_cache_cta">Sweep Staged PDU Cache</string>
+</resources>

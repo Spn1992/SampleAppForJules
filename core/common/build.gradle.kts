@@ -8,5 +8,7 @@ android {
 }
 
 dependencies {
+    lintChecks(project(":lint-checks"))
     api(project(":core:model"))
+    implementation(libs.kotlinx.coroutines.core)
 }

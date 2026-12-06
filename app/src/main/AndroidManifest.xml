@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Default SMS & MMS handler permissions (SPEC.md Section 4.1 & Section 7) -->
     <!-- Zero INTERNET or ACCESS_NETWORK_STATE permissions in :app (backup standard flavor only) -->
     <uses-feature
         android:name="android.hardware.telephony"
@@ -11,7 +13,19 @@
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <uses-permission android:name="android.permission.RECEIVE_MMS" />
     <uses-permission android:name="android.permission.RECEIVE_WAP_PUSH" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+
+    <!-- Guardrail: Never allow transitive AARs (e.g., WorkManager) to inject FOREGROUND_SERVICE or CHANGE_NETWORK_STATE -->
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.CHANGE_NETWORK_STATE"
+        tools:node="remove" />
 
     <application
         android:name=".PrivateSmsApplication"
@@ -23,6 +37,11 @@
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
+        <!-- Remove WorkManager foreground service since MySMSApp uses no persistent foreground service -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            tools:node="remove" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -33,9 +52,9 @@
             </intent-filter>
         </activity>
 
-        <!-- Required Default SMS Handler Activity (SPEC.md Section 4.1) -->
+        <!-- Default SMS/MMS compose activity required by RoleManager.ROLE_SMS -->
         <activity
-            android:name=".ComposeSmsEntryActivity"
+            android:name=".ComposeSmsActivity"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
@@ -48,6 +67,10 @@
                 <data android:scheme="mmsto" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".ComposeSmsEntryActivity"
+            android:exported="false" />
 
         <!-- Required Default SMS Handler SMS_DELIVER Receiver -->
         <receiver
@@ -70,6 +93,11 @@
             </intent-filter>
         </receiver>
 
+        <!-- Non-exported callback receiver for SmsManager send/download PendingIntents -->
+        <receiver
+            android:name="com.mysmsapp.privatesms.core.telephony.MmsTransferResultReceiver"
+            android:exported="false" />
+
         <!-- Required Default SMS Handler RESPOND_VIA_MESSAGE Service -->
         <service
             android:name="com.mysmsapp.privatesms.core.telephony.manifest.HeadlessSmsSendService"
@@ -84,6 +112,17 @@
                 <data android:scheme="mmsto" />
             </intent-filter>
         </service>
+
+        <!-- Scoped single-file FileProvider for private cache MMS PDU staging (SPEC.md Section 5.3) -->
+        <provider
+            android:name="com.mysmsapp.privatesms.core.telephony.MmsFileProvider"
+            android:authorities="${applicationId}.mmsprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/mms_file_provider_paths" />
+        </provider>
     </application>
 
 </manifest>

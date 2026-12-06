@@ -4,13 +4,14 @@
 **Application**: `MySMSApp` (`com.mysmsapp.privatesms` / `com.mysmsapp.privatesms.offline`)
 
 ## 1. Summary
-`MySMSApp` is an offline-first Default SMS/MMS application for Android. **We do not operate any backend servers, user accounts, analytics pipelines, advertising networks, or cloud AI services.** Your SMS/MMS messages, contacts, OTPs, reminders, and financial summaries remain on your device unless you explicitly export them or turn on end-to-end encrypted cloud backup to your own Google Drive account.
+`MySMSApp` is an offline-first Default SMS/MMS application for Android. **We do not operate any backend servers, user accounts, analytics pipelines, advertising networks, or cloud AI services.** Your SMS/MMS messages, attachments, contacts, OTPs, reminders, and financial summaries remain on your device unless you explicitly export them or turn on end-to-end encrypted cloud backup to your own Google Drive account.
 
 ## 2. Information Processed on Your Device
 When you grant permissions and set `MySMSApp` as your Default SMS App, the app processes the following data **exclusively on your phone**:
-- **SMS & MMS Messages**: Read, sent, received, Categorised (Personal, Transactions, Promotions, Spam), and indexed locally to display conversations, OTPs, bill/travel reminders, passbook summaries, and offers.
+- **SMS & MMS Messages**: Read, sent, received, categorised (Personal, Transactions, Promotions, Spam), and indexed locally to display conversations, multimedia attachments, OTPs, bill/travel reminders, passbook summaries, and offers.
+- **MMS Carrier Transport**: Sending or downloading MMS messages transmits multimedia payloads exclusively through your mobile carrier's MMSC via Android's built-in `SmsManager` telephony service over your carrier APN.
 - **Contacts (Optional)**: If you grant `READ_CONTACTS`, contact names and avatars are matched locally against phone numbers. Contacts are never uploaded or shared. If denied, phone numbers are displayed normally.
-- **Phone / SIM State**: Used locally to display active SIM slots on dual-SIM devices and route outgoing SMS via your chosen SIM.
+- **Phone / SIM State**: Used locally to display active SIM slots on dual-SIM devices, query carrier MMS size limits, and route outgoing SMS/MMS via your chosen SIM.
 - **Biometrics (Optional)**: Handled exclusively by Android's `BiometricPrompt` / Keystore APIs to unlock App Lock, Finance Passbook, or Private Conversations. Biometric templates are never accessible to the app.
 
 ## 3. Network Access & End-to-End Encrypted Backups
@@ -24,7 +25,7 @@ When you grant permissions and set `MySMSApp` as your Default SMS App, the app p
 - **External Intents Initiated by You**: Actions such as "Smart Assist" (opening an airline/IRCTC webpage), "Add to Calendar", "Share Bill", or "Report Spam to 1909" launch standard Android intents only when you explicitly tap them.
 
 ## 5. System SMS Store Notice
-Standard SMS and MMS messages reside in Android's built-in Telephony provider so your messages remain intact if you change default messaging apps. While `MySMSApp`'s private database is encrypted with SQLCipher (AES-256), Android's shared Telephony store is governed by Android OS file-based encryption and app permissions.
+Standard SMS and MMS messages reside in Android's built-in Telephony provider (`Telephony.Sms` / `Telephony.Mms`) so your messages remain intact if you change default messaging apps. While `MySMSApp`'s private metadata database (`PrivateSmsDatabase`) is encrypted with SQLCipher (AES-256), Android's shared Telephony store is governed by Android OS File-Based Encryption (FBE) and app permissions.
 
 ## 6. Retention & User Data Controls
 From **Settings → Data Management**, you can at any time:

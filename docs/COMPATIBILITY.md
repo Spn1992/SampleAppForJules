@@ -1,21 +1,21 @@
 # Android Version, Restricted Settings, OEM & Carrier Compatibility (`docs/COMPATIBILITY.md`)
 
-This document details how **MySMSApp** (`com.mysmsapp.privatesms`) handles Android OS versions (API 26–35), Android 13+ Enhanced Confirmation Mode (`Allow restricted settings`), OEM skins, and Indian telecom carriers.
+This document details how **MySMSApp** (`com.mysmsapp.privatesms`) handles Android OS versions (API 26–35), Android 13+ Enhanced Confirmation Mode (`Allow restricted settings`), OEM skins, and Indian & global telecom carriers across both `standard` and `offline` product flavors.
 
 ---
 
 ## 1. Supported Android API Matrix (`minSdk = 26` to `targetSdk = 35`)
 
-| Android Version | API | Default SMS & Restricted Settings (`ECM`) | Platform Differences & Compliant Handling in `MySMSApp` |
+| Android Version | API | Default SMS & Restricted Settings (`ECM`) | Dual-SIM `SmsManager` & Platform Handling in `MySMSApp` |
 |---|---|---|---|
-| **Android 8.0 / 8.1 (Oreo)** | 26–27 | `Telephony.Sms.Intents.ACTION_CHANGE_DEFAULT`; no ECM | Single-step default SMS prompt; notification channels (`NotificationChannelsContract`); Keystore uses hardware TEE. |
+| **Android 8.0 / 8.1 (Oreo)** | 26–27 | `Telephony.Sms.Intents.ACTION_CHANGE_DEFAULT`; no ECM | Single-step default SMS prompt; `SmsManager.getSmsManagerForSubscriptionId(subId)`; `MmsFileProvider` `cache-path` URI grant to `com.android.mms.service` / `com.android.phone`; Keystore TEE. |
 | **Android 9 (Pie)** | 28 | `ACTION_CHANGE_DEFAULT`; no ECM | StrongBox Keystore (`FEATURE_STRONGBOX_KEYSTORE`) probed when wrapping SQLCipher master key, falling back cleanly to TEE. |
-| **Android 10 (Q)** | 29 | `RoleManager.ROLE_SMS`; no ECM | Mandatory transition to `RoleManager.ROLE_SMS` **before** any runtime SMS permission prompt; Scoped Storage enforced (SAF for local backups). |
-| **Android 11 (R)** | 30 | `RoleManager.ROLE_SMS`; no ECM | Package visibility restrictions (`<queries>`); Smart Assist uses standard `ACTION_VIEW` HTTPS intents without broad package enumeration. |
-| **Android 12 / 12L (S)** | 31–32 | `RoleManager.ROLE_SMS`; no ECM | Material You Dynamic Colour; `SCHEDULE_EXACT_ALARM` introduced; explicit `PendingIntent.FLAG_IMMUTABLE` (`FLAG_MUTABLE` strictly for inline `RemoteInput`). |
-| **Android 13 (Tiramisu)** | 33 | `RoleManager.ROLE_SMS` + ECM active for `PACKAGE_SOURCE_LOCAL_FILE` (`3`) & `PACKAGE_SOURCE_DOWNLOADED_FILE` (`4`) | Guided 3-step unlock flow (`RoleTrigger` → `AppInfoUnlock` → `LifecycleResumeEffect` → `FinalGrant`) + runtime `POST_NOTIFICATIONS` + `ClipDescription.EXTRA_IS_SENSITIVE`. |
-| **Android 14 (Upside Down Cake)** *(Primary Test OS)* | 34 | `RoleManager.ROLE_SMS` + ECM active for local & downloaded APKs | Guided 3-step unlock flow + `POST_NOTIFICATIONS`; `SCHEDULE_EXACT_ALARM` denied by default on fresh installs (automatic inexact alarm + WorkManager fallback). |
-| **Android 15 (Vanilla Ice Cream)** *(Target SDK)* | 35 | `RoleManager.ROLE_SMS` (`EnhancedConfirmationService` guards `ROLE_SMS` + SMS permissions) | Guided 3-step unlock flow; `enableEdgeToEdge()`; 16 KB (`0x4000`) ELF page-size compatibility verified across `sqlcipher-android` `4.17.0`, `argon2kt` `1.6.0`, and `litert` `2.4.1`. |
+| **Android 10 (Q)** | 29 | `RoleManager.ROLE_SMS`; no ECM | Mandatory transition to `RoleManager.ROLE_SMS` **before** any runtime SMS permission prompt; Scoped Storage enforced (SAF for local backups); `MMS_ERROR_INVALID_SUBSCRIPTION_ID` / `MMS_ERROR_INACTIVE_SUBSCRIPTION`. |
+| **Android 11 (R)** | 30 | `RoleManager.ROLE_SMS`; no ECM | Package visibility independent via OS `SmsManager` binder IPC; Smart Assist uses standard `ACTION_VIEW` HTTPS intents without broad package enumeration. |
+| **Android 12 / 12L (S)** | 31–32 | `RoleManager.ROLE_SMS`; no ECM | Material You Dynamic Colour; `context.getSystemService(SmsManager::class.java).createForSubscriptionId(subId)`; `MMS_ERROR_MMS_DISABLED_BY_CARRIER`; `SCHEDULE_EXACT_ALARM` introduced. |
+| **Android 13 (Tiramisu)** | 33 | `RoleManager.ROLE_SMS` + ECM active for `PACKAGE_SOURCE_LOCAL_FILE` (`3`) & `PACKAGE_SOURCE_DOWNLOADED_FILE` (`4`) | Guided 3-step unlock flow (`RoleTrigger` → `AppInfoUnlock` → `LifecycleResumeEffect` → `FinalGrant`) + runtime `POST_NOTIFICATIONS` + `ClipDescription.EXTRA_IS_SENSITIVE` + `MMS_ERROR_TOO_LARGE_FOR_TRANSPORT`. |
+| **Android 14 (Upside Down Cake)** *(Primary Test OS)* | 34 | `RoleManager.ROLE_SMS` + ECM active for local & downloaded APKs | Guided 3-step unlock flow; strict `FLAG_MUTABLE` validation satisfied via explicit component `Intent(context, MmsTransferResultReceiver::class.java)`; automatic inexact alarm + WorkManager fallback when `SCHEDULE_EXACT_ALARM` is denied. |
+| **Android 15 (Vanilla Ice Cream)** *(Target SDK)* | 35 | `RoleManager.ROLE_SMS` (`EnhancedConfirmationService` guards `ROLE_SMS` + SMS permissions) | Guided 3-step unlock flow; `enableEdgeToEdge()`; 16 KB (`0x4000`) ELF page-size compatibility verified across `sqlcipher-android` `4.21.0`, `argon2kt` `1.6.0`, and `litert` `2.4.1`. |
 
 ### Why MySMSApp Triggers `RoleManager.ROLE_SMS` Before Opening App Info
 On Android 13+, AOSP `EnhancedConfirmationService` keeps the **Allow restricted settings** menu item hidden until a guarded permission or role request is attempted and blocked (`ECM_STATE_GUARDED_AND_ACKNOWLEDGED`). Therefore:
@@ -29,73 +29,49 @@ On Android 13+, AOSP `EnhancedConfirmationService` keeps the **Allow restricted 
 
 When MySMSApp opens **App Info** via `Settings.ACTION_APPLICATION_DETAILS_SETTINGS`, the exact placement of **Allow restricted settings** varies by OEM skin. Both `:feature:onboarding` and `:feature:settings` detect `Build.MANUFACTURER` automatically and allow switching skins inline:
 
-### Google Pixel (Stock Android 13, 14, 15)
-1. Tap **Open App Info** in MySMSApp.
-2. Tap the **3-dot overflow menu (`⋮`)** in the top-right corner of the **App info** screen.
-3. Tap **Allow restricted settings**.
-4. Authenticate with your fingerprint, face unlock, or screen PIN, then press **Back** to return to MySMSApp.
-
-### Samsung (One UI 5, 6, 7 — Android 13–15)
-1. Tap **Open App Info** in MySMSApp.
-2. In One UI **App info**, tap the **3-dot menu (`⋮`)** in the top-right corner.
-3. Tap **Allow restricted settings** and verify your PIN, pattern, or biometrics.
-4. **One UI 6+ Auto Blocker note:** If **Allow restricted settings** remains greyed out or APK sideloading is blocked, open **Settings → Security and privacy → Auto Blocker** and ensure **Maximum restrictions** is turned off while granting default SMS access.
-
-### Xiaomi / Redmi / POCO (MIUI 14 & HyperOS — Android 13–15)
-1. Tap **Open App Info** in MySMSApp.
-2. Scroll near the bottom of the **App info** page (or tap **More (`⋯`)** in the bottom action bar).
-3. Tap **Allow restricted settings**.
-4. Complete Xiaomi's **10-second security warning countdown** and confirm your lock-screen PIN/biometric.
-5. **Service SMS note (India / OTP & Bank SMS):** Under **App info → Other permissions**, also verify **Service SMS** (`Notify for service SMS`) is allowed so MIUI/HyperOS delivers transactional and OTP messages to third-party default SMS apps.
-
-### OnePlus / OPPO / Realme (OxygenOS 13–15 & ColorOS 13–15)
-1. Tap **Open App Info** in MySMSApp.
-2. Tap the **3-dot overflow icon (`⋮`)** in the top-right corner of **App info**.
-3. Tap **Allow restricted settings** and confirm your lock-screen passcode or fingerprint.
-4. Return to MySMSApp; `LifecycleResumeEffect` automatically prompts to finalize `RoleManager.ROLE_SMS`.
-
-### Vivo / iQOO (Funtouch OS 13–15 & OriginOS)
-1. Tap **Open App Info** in MySMSApp.
-2. Tap the **3-dot menu (`⋮`)** in the top-right corner of **App info**.
-3. Select **Allow restricted settings** and authenticate with your screen lock or fingerprint.
-4. Press **Back** to return to MySMSApp and confirm the default SMS prompt.
+- **Google Pixel (Stock Android 13–15):** Tap **Open App Info** → top-right **3-dot menu (`⋮`)** → **Allow restricted settings** → authenticate with biometrics/PIN → press **Back**.
+- **Samsung (One UI 5, 6, 7):** Tap **Open App Info** → top-right **3-dot menu (`⋮`)** → **Allow restricted settings**. *(One UI 6+ Auto Blocker note: ensure **Settings → Security and privacy → Auto Blocker → Maximum restrictions** is off while granting default SMS access.)*
+- **Xiaomi / Redmi / POCO (MIUI 14 & HyperOS):** Tap **Open App Info** → scroll near bottom (or tap **More `⋯`**) → **Allow restricted settings** → complete the 10-second security countdown. Also verify **App info → Other permissions → Service SMS** is allowed for Indian OTP & bank SMS.
+- **OnePlus / OPPO / Realme (OxygenOS & ColorOS 13–15):** Tap **Open App Info** → top-right **3-dot icon (`⋮`)** → **Allow restricted settings** → confirm passcode/fingerprint.
+- **Vivo / iQOO (Funtouch OS & OriginOS 13–15):** Tap **Open App Info** → top-right **3-dot menu (`⋮`)** → **Allow restricted settings** → authenticate and return to MySMSApp.
 
 ---
 
-## 3. OEM Background & Power Management Matrix (India Market)
+## 3. OEM Background, URI Grant & Dual-SIM Mitigations
 
-Many Android OEMs ship non-standard background killers that can delay reminders or scheduled SMS even when an app holds `ROLE_SMS`. Per `SPEC.md` Section 4.5, `MySMSApp` detects restricted battery states, shows a **one-time setup guide**, and never promises exact-second delivery where OEM firmware blocks alarms.
-
-| OEM / Skin | Known Quirks | Recommended User Whitelist Setting (Surfaced in One-Time Guide) |
+| OEM / Skin | Known Telephony & Background Quirks | Mitigation in `MySMSApp` & Recommended User Setting |
 |---|---|---|
-| **Xiaomi / Redmi / POCO** (HyperOS / MIUI) | Separate "Autostart" toggle + MIUI "Service SMS" interception toggle + aggressive background freeze. | Enable **Autostart**; set Battery Saver to **No restrictions**; allow **Service SMS** in Security / App info. |
-| **Samsung** (One UI) | "Deep sleeping apps" list suppresses `WorkManager` and alarms after multi-day inactivity. | App Info → Battery → **Unrestricted**; remove from *Sleeping / Deep sleeping apps*. |
-| **Realme / Oppo / OnePlus** (ColorOS / OxygenOS) | App Quick Freeze & "Allow background activity" off by default. | App Info → Battery usage → enable **Allow background activity** & **Allow auto-launch**. |
-| **Vivo / iQOO** (FuntouchOS / OriginOS) | Background high-power consumption block stops `BOOT_COMPLETED` and exact alarms unless whitelisted. | Battery → Background power consumption management → **Don't restrict background power usage** + Autostart. |
-| **Motorola** (Hello UI / MyUX) | Near-stock AOSP behaviour; Adaptive Battery rarely interferes with active `ROLE_SMS` handler. | Optional: App Info → App battery usage → **Unrestricted** for exact scheduled SMS. |
-| **Google Pixel** (Stock Android) | Reference `RoleManager`, `AlarmManager`, and StrongBox behaviour; Extreme Battery Saver pauses non-essential background work. | Add `MySMSApp` to **Essential apps** inside Extreme Battery Saver settings. |
+| **Xiaomi / Redmi / POCO** (HyperOS / MIUI) | Separate "Autostart" toggle + MIUI "Service SMS" interception + aggressive background freeze. | `WapPushDeliverReceiver` uses bounded `goAsync()` and immediately hands off MMS download to OS `com.android.mms.service`; `StalePduCleanupWorker` sweeps orphaned cache files. User guide recommends **Autostart** + **Service SMS**. |
+| **Samsung** (One UI) | "Deep sleeping apps" list suppresses alarms; secondary-SIM MMS requires "Allow MMS messages" / data switching enabled. | `SubscriptionSmsManagerFactory` checks `EXTRA_SUBSCRIPTION_INDEX` and slot extras; `MmsErrorMapper` guides users on `MMS_ERROR_NO_DATA_NETWORK`. Recommend **Battery → Unrestricted**. |
+| **Realme / Oppo / OnePlus** (ColorOS / OxygenOS) | App Quick Freeze & aggressive URI permission revocation. | `MmsStagingFileManager` grants temporary read/write URI permissions to both `com.android.mms.service` and `com.android.phone` and revokes them only after the `PendingIntent` callback arrives. |
+| **Vivo / iQOO** (FuntouchOS / OriginOS) | MediaTek dual-SIM builds may populate `slot` or `sub_id` instead of `EXTRA_SUBSCRIPTION_INDEX`; background power block stops `BOOT_COMPLETED`. | `SubscriptionSmsManagerFactory.extractSubscriptionIdFromIntent` inspects `EXTRA_SUBSCRIPTION_INDEX`, `subscription`, `sub_id`, and `slot`. |
+| **Motorola & Google Pixel** (Stock Android) | Reference AOSP `MmsService`, `RoleManager`, and StrongBox behaviour; strict Android 14+ check against implicit `FLAG_MUTABLE` `PendingIntent`s. | `PlatformMmsClient` constructs an explicit component `Intent(context, MmsTransferResultReceiver::class.java)` with cryptographic callback token. |
 
 ---
 
-## 4. Indian Telecom Carrier Compatibility (`Jio`, `Airtel`, `Vi`, `BSNL`)
+## 4. Indian & Global Telecom Carrier Compatibility (`Jio`, `Airtel`, `Vi`, `BSNL`)
 
-| Carrier | TRAI DLT Headers (`-P/-S/-T/-G`) | Multipart / Unicode SMS | Delivery Reports | MMS Behaviour & Caveats |
+`MmsCarrierConfigReader` queries `SmsManager.getCarrierConfigValues()` per SIM before compressing attachments, falling back to **300 KiB (`307,200` bytes)** and **640×480 px** if a carrier omits config keys.
+
+| Carrier | TRAI DLT Headers (`-P/-S/-T/-G`) | Multipart / Unicode SMS | Typical Max MMS Size & APN Behaviour | Known Limitations & Guidance |
 |---|---|---|---|---|
-| **Airtel** *(Primary Test Carrier)* | Full `XX-XXXXXX-T/S/P/G` support (e.g., `AD-AIRTEL-S`, `AX-HDFCBK-T`). | GSM-7 (160/153 chars) & UCS-2 Hindi/regional (70/67 chars) verified. | Reliable `SMS_RECEIVED` delivery status PDU when enabled. | Carrier MMS diminishing in India; requires active mobile data on the receiving Airtel SIM + valid MMSC APN (`airtelmms.com`). |
-| **Reliance Jio** | Full TRAI DLT suffix support (`JX-JIOINF-S`, `JM-...-T`). | VoLTE/IMS SMS transport; fast multipart assembly. | Supported via IMS SMS status report. | Jio MMS support varies by circle/plan; clear UI fallback error shown if MMSC rejects payload. |
-| **Vi (Vodafone Idea)** | Full TRAI DLT suffix support (`VM-...`, `VD-...`, `VK-...`). | Standard GSM/IMS multipart. | Supported; occasional delay on roaming circles. | Requires cellular data enabled on the Vi SIM slot during MMS download. |
-| **BSNL** | Legacy 6-char + newer `-G/-T/-S/-P` DLT headers (`BP-...`, `BS-...`). | Standard GSM-7 / UCS-2; higher latency on 2G/3G fallback cells. | Carrier delivery report may be delayed or unsupported on legacy circles (**never** fake "Delivered"). | MMSC frequently unconfigured by default; surface actionable APN check message. |
+| **Bharti Airtel** *(Primary Test Carrier)* | Full `XX-XXXXXX-T/S/P/G` support (`AD-AIRTEL-S`, `AX-HDFCBK-T`). | GSM-7 (160/153 chars) & UCS-2 Hindi/regional (70/67 chars). | 300 KiB (`307,200` B); `airtelmms` / `airtelgprs.com` MMSC. | Requires active mobile data / secondary-SIM MMS data switching on the Airtel SIM. |
+| **Reliance Jio** | Full TRAI DLT suffix support (`JX-JIOINF-S`, `JM-...-T`). | VoLTE/IMS SMS transport; fast multipart assembly. | 300 KiB – 1 MiB (plan/circle dependent); pure VoLTE/IP network (`jionet` + IMS/MMS APN). | Some prepaid circles disable MMSC (`MMS_ERROR_MMS_DISABLED_BY_CARRIER`); `MmsErrorMapper` surfaces clear carrier-plan guidance instead of infinite retries. |
+| **Vi (Vodafone Idea)** | Full TRAI DLT suffix support (`VM-...`, `VD-...`, `VK-...`). | Standard GSM/IMS multipart. | 300 KiB; `portalnmms` / `www` APN. | Missing MMSC proxy/port after manual APN edits triggers `MMS_ERROR_INVALID_APN` ("Reset APN to default"). |
+| **BSNL** | Legacy 6-char + newer `-G/-T/-S/-P` DLT headers (`BP-...`, `BS-...`). | Standard GSM-7 / UCS-2; higher latency on 2G/3G fallback cells. | 300 KiB; `bsnlmms` APN. | Never fake "Delivered" when delivery reports lag; high latency on 2G/EDGE returns retryable `MMS_ERROR_IO_ERROR` / `MMS_ERROR_RETRY`. |
+| **US / EU Carriers** (T-Mobile, AT&T, Verizon, Vodafone EU) | Standard short codes & E.164 numbers. | Full GSM-7 / UCS-2 multipart. | 600 KiB – 1.2 MiB; full group MMS (`MMS_MULTIPART_RELATED` with multiple `TO`/`CC` headers). | Images are automatically downscaled and JPEG-compressed to fit `KEY_MMS_MAX_MESSAGE_SIZE_INT`. |
 
 ---
 
-## 5. Developer & CI Sideload Reproduction (`adb install --package-source 4`) & Platform Limits
+## 5. VPN, Firewall, CI Sideload Reproduction (`adb install --package-source 4`) & Platform Limits
 
-Plain `adb install app-offline-debug.apk` whitelists restricted permissions in AOSP `PackageManagerShellCommand`, bypassing Enhanced Confirmation Mode. On Android 15+ (API 35+), `adb install --package-source 4` natively sets `PACKAGE_SOURCE_DOWNLOADED_FILE` (`4`); on Android 13–14 (API 33–34) where AOSP `pm install` predates `--package-source`, the verification script automatically falls back to guarding `ACCESS_RESTRICTED_SETTINGS` via `appops`:
+- **VPN & App-Firewall Isolation:** Because `MySMSApp` delegates all MMSC traffic to the OS radio/telephony process (`com.android.mms.service`) over the dedicated cellular `NET_CAPABILITY_MMS` network—and the `offline` APK holds zero `INTERNET` permission—app-level firewalls blocking `MySMSApp` do **not** break MMS.
+- **Developer & CI Sideload Reproduction:** Plain `adb install app-offline-debug.apk` whitelists restricted permissions in AOSP `PackageManagerShellCommand`, bypassing Enhanced Confirmation Mode. On Android 15+ (API 35+), `adb install --package-source 4` natively sets `PACKAGE_SOURCE_DOWNLOADED_FILE` (`4`); on Android 13–14 (API 33–34) where AOSP `pm install` predates `--package-source`, the verification script automatically falls back to guarding `ACCESS_RESTRICTED_SETTINGS` via `appops`:
 
 ```bash
 # Exercises both plain adb install and sideloaded PACKAGE_SOURCE_DOWNLOADED_FILE (4):
 ./scripts/ci/verify_restricted_onboarding.sh --mode both
 ```
 
-- **RCS / Jibe Chat**: Google/GSMA provide **no public Android API** for third-party default SMS apps to send/receive RCS messages. Users switching from Google Messages should **turn off RCS chats** in Google Messages before switching so contacts fall back to standard SMS/MMS (`docs/TROUBLESHOOTING.md`).
-- **Clipboard Auto-Clear on Android 13+**: Android 13+ automatically clears clipboard after ~1 hour and restricts background clipboard modification; our opt-in timer clears clipboard while foregrounded and relies on `EXTRA_IS_SENSITIVE` + OS auto-expiry in background.
+- **RCS / Jibe Chat Out of Scope:** Google/GSMA provide **no public Android API** for third-party default SMS apps to send/receive RCS messages. Users switching from Google Messages should **turn off RCS chats** in Google Messages before switching so contacts fall back to standard SMS/MMS (`docs/TROUBLESHOOTING.md`).
+- **Clipboard Auto-Clear on Android 13+:** Android 13+ automatically clears clipboard after ~1 hour and restricts background clipboard modification; our opt-in timer clears clipboard while foregrounded and relies on `EXTRA_IS_SENSITIVE` + OS auto-expiry in background.

@@ -6,18 +6,28 @@ plugins {
 android {
     namespace = "com.mysmsapp.privatesms.core.security"
 
+    lint {
+        abortOnError = true
+    }
+
     testOptions {
-        unitTests.all { test ->
-            test.maxHeapSize = "256m"
+        unitTests {
+            isIncludeAndroidResources = true
+            all { test ->
+                test.maxHeapSize = "256m"
+            }
         }
     }
 }
 
 dependencies {
+    lintChecks(project(":lint-checks"))
     implementation(project(":core:model"))
     implementation(project(":core:common"))
     implementation(project(":core:logging"))
     api(libs.google.tink.android)
     implementation(libs.argon2kt)
     implementation(libs.bouncycastle.bcprov)
+
+    testImplementation(libs.robolectric)
 }

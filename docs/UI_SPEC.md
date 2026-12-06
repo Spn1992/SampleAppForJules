@@ -3,7 +3,12 @@
 ## 1. UX & Design System Principles (`SPEC.md` Section 4.16)
 - **Theme Engine (`:core:designsystem`)**: Material 3 with **System**, **Light**, **Dark**, and **AMOLED** (pure `#000000` background/surface) modes, optional Android 12+ **Dynamic Colour**, accent palettes, configurable font scale, and list density.
 - **Accessibility**: Minimum `48dp × 48dp` interactive touch targets, complete TalkBack `contentDescription` / semantic merge trees, font scaling up to `200%` without clipped labels, RTL layout safety, and 100% string-resource externalisation (`English` baseline, `Hindi` i18n-ready).
-- **Zero Clutter & Zero Dead Controls**: Bottom navigation exposes exactly four primary hubs; **no placeholder screens and no dead buttons** may ship in any build (`SPEC.md` Section 4.16). During the current Phase 1/2 bootstrap, `:app` renders only a minimal factual bootstrap status card while feature routes are registered as typed descriptors for Phases 3–6.
+- **Zero Clutter & Zero Dead Controls**: Bottom navigation exposes exactly four primary hubs; **no placeholder screens and no dead buttons** may ship in any build (`SPEC.md` Section 4.16).
+- **Currently Implemented Foundation Screens (Phase 1–3 MMS & Onboarding Slice)**:
+  - **`MainActivity` (`MmsArchitectureDashboardScreen`)**: Displays bootstrap branding/module metadata, active build flavor (`offline` vs `standard`), `RoleManager.ROLE_SMS` default handler status and request trigger, active dual-SIM slot/subscription list, live per-SIM carrier MMS limits (`maxMessageSizeBytes`, image bounds, group MMS support), and manual staged PDU cache sweep action.
+  - **`OnboardingScreen` (`:feature:onboarding`) + `RestrictedSettingsUnlockGuide` (`:core:designsystem`)**: Guided Default SMS role onboarding state machine with OEM-aware Android 13–15 Restricted Settings unlock instructions.
+  - **`SettingsScreen` (`:feature:settings`)**: Default SMS role recovery card and settings status controls.
+  - **`ComposeSmsActivity` (`:core:telephony`)**: Handles system `ACTION_SEND` / `ACTION_SENDTO` for `sms:`, `smsto:`, `mms:`, and `mmsto:` URIs required for Default SMS handler eligibility.
 
 ---
 
@@ -60,10 +65,10 @@ Every screen implemented in Phases 3–6 must model explicit **Loading**, **Empt
 
 | Module | Route Coordinate | Primary Screens & Sheets | Security / Privacy UI Controls |
 |---|---|---|---|
-| `:feature:onboarding` | `onboarding` | Welcome, Offline/Privacy Promise, Default SMS Role explainer, Notification permission explainer, Skippable Contacts/AppLock/Backup steps | Never bundles permissions; every optional step has an explicit **Skip** button. |
+| `:feature:onboarding` | `onboarding` | Welcome, Offline/Privacy Promise, Restricted Settings Unlock Guide, Default SMS Role explainer, Notification permission explainer, Skippable Contacts/AppLock/Backup steps | Never bundles permissions; every optional step has an explicit **Skip** button; zero `@SystemApi` usage. |
 | `:feature:inbox` | `messages/inbox` | Tabbed Inbox, Chip Filter Bar, Recent OTPs Strip, Move-To / Sender-Rule Sheet, Recycle Bin, Lost-Role Banner | Banner appears immediately if app loses `ROLE_SMS`. |
-| `:feature:conversation` | `messages/conversation` | Message Timeline, SIM Selector, Multipart Segment Counter, Scam Warning Banner + "Why", Unknown-Sender URL Confirmation Dialog, "Why is this here?" Classification Sheet | `FLAG_SECURE` when viewing Private Conversations or OTP strip; link previews off by default. |
-| `:feature:compose` | `messages/compose` | Recipient Picker, Message Composer, Quick Replies/Signature, System Voice Typing trigger | Handles `sms:`/`smsto:`/`mms:`/`mmsto:` external intents with strict URI validation. |
+| `:feature:conversation` | `messages/conversation` | Message Timeline, MMS Media Attachments, SIM Selector, Multipart Segment Counter, Scam Warning Banner + "Why", Unknown-Sender URL Confirmation Dialog, "Why is this here?" Classification Sheet | `FLAG_SECURE` when viewing Private Conversations or OTP strip; link previews off by default. |
+| `:feature:compose` | `messages/compose` | Recipient Picker, SMS/MMS Composer, Attachment Compression Indicator, Quick Replies/Signature, System Voice Typing trigger | Handles `sms:`/`smsto:`/`mms:`/`mmsto:` external intents with strict URI validation. |
 | `:feature:reminders` | `reminders` | Upcoming & Suggested Cards, Create/Edit Reminder, Multi-Alert Schedule, Smart Assist Official Links, Share Bill | OEM battery-restriction warning card with one-tap settings deep link. |
 | `:feature:finance` | `finance` | Account Cards, Transaction History & Filters, Spend Charts, Edit/Override Transaction Sheet, CSV Export | Mandatory *"as per last SMS on `<date>`"* label, Hide Balances toggle, `FLAG_SECURE`, optional separate Biometric/PIN gate. |
 | `:feature:offers` | `offers` | Active Coupons Grid, Expiring Soon Filter, One-Tap Copy Code | Zero web offers or external tracking links. |

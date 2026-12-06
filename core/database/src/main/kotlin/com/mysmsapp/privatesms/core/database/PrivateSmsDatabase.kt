@@ -12,6 +12,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Upsert
 import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteOpenHelper
 import com.mysmsapp.privatesms.core.security.DatabaseKeyProvider
 import dagger.Module
 import dagger.Provides
@@ -59,12 +60,48 @@ object DatabaseMigrations {
 }
 
 @Database(
-    entities = [AppMetadataEntity::class],
+    entities = [
+        AppMetadataEntity::class,
+        MessageMetaEntity::class,
+        AttachmentMetaEntity::class,
+    ],
     version = 1,
     exportSchema = true,
 )
 abstract class PrivateSmsDatabase : RoomDatabase() {
     abstract fun appMetadataDao(): AppMetadataDao
+    abstract fun mmsMetadataDao(): MmsMetadataDao
+
+    companion object {
+        const val DATABASE_NAME = DatabaseMigrations.DATABASE_NAME
+
+        /**
+         * Builds the encrypted production Room database backed by SQLCipher 4 (`SupportOpenHelperFactory`).
+         * Never enables `fallbackToDestructiveMigration` per SPEC.md Section 6.
+         */
+        fun buildEncrypted(
+            context: Context,
+            keyProvider: DatabaseKeyProvider,
+            customHelperFactory: SupportSQLiteOpenHelper.Factory? = null,
+        ): PrivateSmsDatabase {
+            require(!keyProvider.policy.userAuthenticationRequired) {
+                "Refusing to open SQLCipher database with an authentication-bound master key."
+            }
+            val factory = customHelperFactory ?: run {
+                System.loadLibrary("sqlcipher")
+                val passphrase = keyProvider.getOrCreateDatabaseKey()
+                SupportOpenHelperFactory(passphrase)
+            }
+            return Room.databaseBuilder(
+                context.applicationContext,
+                PrivateSmsDatabase::class.java,
+                DATABASE_NAME,
+            )
+                .openHelperFactory(factory)
+                .addMigrations(*DatabaseMigrations.allMigrations)
+                .build()
+        }
+    }
 }
 
 @Module
@@ -75,23 +112,16 @@ object DatabaseModule {
     fun providePrivateSmsDatabase(
         @ApplicationContext context: Context,
         keyProvider: DatabaseKeyProvider,
-    ): PrivateSmsDatabase {
-        require(!keyProvider.policy.userAuthenticationRequired) {
-            "Refusing to open SQLCipher database with an authentication-bound master key."
-        }
-        System.loadLibrary("sqlcipher")
-        val rawKeyBytes = keyProvider.getOrCreateDatabaseKey()
-        val sqlCipherFactory = SupportOpenHelperFactory(rawKeyBytes)
-        return Room.databaseBuilder(
-            context,
-            PrivateSmsDatabase::class.java,
-            DatabaseMigrations.DATABASE_NAME,
-        )
-            .openHelperFactory(sqlCipherFactory)
-            .addMigrations(*DatabaseMigrations.allMigrations)
-            .build()
-    }
+    ): PrivateSmsDatabase = PrivateSmsDatabase.buildEncrypted(context, keyProvider)
 
     @Provides
     fun provideAppMetadataDao(database: PrivateSmsDatabase): AppMetadataDao = database.appMetadataDao()
+
+    @Provides
+    fun provideMmsMetadataDao(database: PrivateSmsDatabase): MmsMetadataDao = database.mmsMetadataDao()
+
+    @Provides
+    @Singleton
+    fun provideMmsMetadataSyncRepository(dao: MmsMetadataDao): MmsMetadataSyncRepository =
+        RoomMmsMetadataSyncRepository(dao)
 }
