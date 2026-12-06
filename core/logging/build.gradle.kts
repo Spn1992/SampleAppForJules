@@ -8,11 +8,13 @@ android {
 
     testOptions {
         unitTests.isIncludeAndroidResources = true
+        unitTests.isReturnDefaultValues = true
     }
 }
 
 dependencies {
     lintChecks(project(":lint-checks"))
+    implementation(project(":core:model"))
     implementation(libs.androidx.annotation)
     testImplementation(libs.robolectric)
 }

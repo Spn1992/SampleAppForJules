@@ -4,11 +4,11 @@
 
 1. **System SMS/MMS Store (Source of Truth for Standard Messages)**:
    - Android's `Telephony.Sms` / `Telephony.Mms` / `Telephony.MmsSms` `ContentProvider` (`content://sms`, `content://mms`, `content://mms/#/part`, and `content://mms/#/addr`) remains the canonical store for standard SMS and MMS messages so switching default SMS apps never strands or loses messages (`SPEC.md` Section 4.1 & Section 6).
-2. **App-Managed Encrypted Database (`privatesms_encrypted.db` in `:core:database`)**:
+2. **App-Managed Encrypted Databases (`privatesms_encrypted.db` & `SmsAppDatabase` in `:core:database`)**:
    - Powered by **Room 2.7.1 + SQLCipher (`net.zetetic:sqlcipher-android` `4.21.0`)** encrypted with a 256-bit `SecureRandom` key wrapped by Android Keystore AES-256-GCM (`userAuthenticationRequired = false` to prevent `KeyPermanentlyInvalidatedException` data loss).
-   - Stores derived metadata, MMS transfer retry states, SIM subscription mappings, part MIME/size summaries, classification results, user rules, smart cards (OTPs, reminders, financial transactions, offers), scheduled messages, search history, and private vault records.
+   - Stores derived metadata, MMS transfer retry states, SIM subscription mappings, part MIME/size summaries, classification audit records, scoped user `Move to` rules (with SHA-256 normalized template hashes), smart cards (OTPs, reminders, masked Passbook financial transactions, offers), scheduled messages, search history, and private vault records.
 3. **Plaintext Message Body Minimisation Audit (`SPEC.md` Section 6)**:
-   - Standard `message_meta` / `mms_message_meta` rows reference Telephony provider URIs (`provider_message_id` / `provider_mms_id`, `protocol`) + canonical `SHA-256` `restore_fingerprint` **without** duplicating raw media blobs or message bodies.
+   - Standard `message_meta` / `mms_message_meta`, `scoped_move_rules`, and `classification_audit_records` rows reference Telephony provider URIs (`provider_message_id` / `provider_mms_id`, `protocol`) + canonical `SHA-256` `restore_fingerprint` / `normalizedTemplateHash` **without** duplicating raw media blobs or message bodies.
    - Plaintext message text exists inside the **SQLCipher-encrypted** database in **only two explicitly justified tables**:
      1. `message_fts` (Room `@Fts4` index): Required for sub-50ms offline full-text search across 100k messages (`SPEC.md` Section 4.10); cleared/rebuilt on user request and excluded for locked Private Conversations.
      2. `private_messages` (Phase 6 Private Conversations vault): Required when a user moves a thread into the hidden Private Vault removed from the public system Telephony store (`SPEC.md` Section 4.15).
@@ -19,16 +19,18 @@
 ---
 
 ## 2. Currently Implemented Entities (`version = 1`) vs Target Phase 2–6 Schema
-- **Currently Implemented in `PrivateSmsDatabase` (`version = 1`)**:
+- **Implemented in `PrivateSmsDatabase` (`version = 1`)**:
   - `app_metadata` (`AppMetadataEntity`, `AppMetadataDao`)
   - `mms_message_meta` (`MessageMetaEntity`) and `mms_attachment_meta` (`AttachmentMetaEntity`, `MmsMetadataDao`, `RoomMmsMetadataSyncRepository`)
+- **Implemented in `SmsAppDatabase` (`version = 1`)**:
+  - `scoped_move_rules`, `single_message_overrides`, `classification_audit_records`, and `passbook_entries` backing deterministic TRAI + intent classification, scoped `Move to` rules, and Passbook ledger gating.
 - **Designed Full Schema (`version = 2+`)**: All 25 domain entities specified in `SPEC.md` Section 6 are defined below with primary keys, foreign keys, indexes, normalized `EpochMillis` timestamps, validation constraints, and retention policies.
 
 ---
 
 ## 3. Entity-Relationship Diagrams (Mermaid)
 
-### 3.1 Full Domain Entity-Relationship Diagram
+### 3.1 Core Messaging, Telephony Sync & Derived Intelligence Entities
 
 ```mermaid
 erDiagram
@@ -130,6 +132,74 @@ erDiagram
 ```
 
 Deleting or superseding an MMS (such as replacing an inbound `M-Notification.ind` row with the downloaded `M-Retrieve.conf` row) cascades cleanly to `mms_attachment_meta`.
+
+### 3.3 Scoped Move Rules, Classification Audit & Passbook Ledger Tables (`SmsAppDatabase`)
+
+```mermaid
+erDiagram
+    SCOPED_MOVE_RULES {
+        string ruleId PK
+        string normalizedSender
+        string displaySender
+        string scope
+        string targetCategory
+        string customFolderName
+        string normalizedTemplateHash
+        string scopedCompositeKey UK
+        string intentLabelsCsv
+        long createdAtEpochMs
+        long updatedAtEpochMs
+    }
+
+    SINGLE_MESSAGE_OVERRIDES {
+        string messageId PK
+        string targetCategory
+        string customFolderName
+        long updatedAtEpochMs
+    }
+
+    CLASSIFICATION_AUDIT_RECORDS {
+        string messageId PK
+        string category
+        string customFolderName
+        string labelsCsv
+        double transactionScore
+        double promotionScore
+        double confidence
+        string traiSuffix
+        double traiPriorWeight
+        string winningRuleId
+        string rulePackVersion
+        string normalizedTemplateHash
+        boolean phishingFlagged
+        boolean passbookEligible
+        boolean visibleInAllMessages
+        long evaluatedAtEpochMs
+    }
+
+    PASSBOOK_ENTRIES {
+        string entryId PK
+        string sourceMessageId UK
+        string deduplicationKey UK
+        string senderHeader
+        string direction
+        long amountPaise
+        string amountFormatted
+        string currency
+        string accountOrCardLast4
+        string merchantOrPayee
+        long availableBalancePaise
+        string referenceId
+        string ruleId
+        long timestampEpochMs
+    }
+```
+
+### 3.4 Privacy & Safety Invariants (`SmsAppDatabase`)
+1. **No Raw SMS Text in Audit or Rule Tables**: `scoped_move_rules` and `classification_audit_records` persist only rule IDs, numeric scores, intent label enums, and 64-character SHA-256 `normalizedTemplateHash` digests.
+2. **No Whole-Sender Blanket Overrides**: `scoped_move_rules.scope` only accepts `SIMILAR_MESSAGES` or `ALL_NON_OTP`, both enforced with a non-overridable transactional safety guard in `:intelligence:rules`.
+3. **Last-4 Account/Card Masking**: `passbook_entries.accountOrCardLast4` enforces `length <= 4`.
+4. **All Messages Reachability**: `visibleInAllMessages` remains `true` across all category scoring and scoped `Move to` rules.
 
 ---
 

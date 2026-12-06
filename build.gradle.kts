@@ -6,11 +6,13 @@ plugins {
     base
     alias(libs.plugins.android.application) apply false
     alias(libs.plugins.android.library) apply false
-    alias(libs.plugins.kotlin.android) apply false
     alias(libs.plugins.kotlin.jvm) apply false
+    alias(libs.plugins.kotlin.android) apply false
     alias(libs.plugins.kotlin.compose) apply false
+    alias(libs.plugins.kotlin.serialization) apply false
     alias(libs.plugins.ksp) apply false
     alias(libs.plugins.hilt) apply false
+    alias(libs.plugins.roborazzi) apply false
 }
 
 subprojects {
@@ -177,6 +179,7 @@ val approvedDependencyGroups = mapOf(
     "org.junit" to "EPL-2.0",
     "junit:junit" to "EPL-1.0",
     "org.robolectric" to "MIT",
+    "io.github.takahirom.roborazzi" to "Apache-2.0",
     "io.mockk" to "Apache-2.0",
     "app.cash.turbine" to "Apache-2.0",
     "javax.inject" to "Apache-2.0",

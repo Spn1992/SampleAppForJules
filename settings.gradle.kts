@@ -28,7 +28,6 @@ rootProject.name = "MySMSApp"
 // Custom Android Lint check module + 27 planned modules from SPEC.md Section 3
 include(":lint-checks")
 include(":app")
-
 include(
     ":core:model",
     ":core:common",
