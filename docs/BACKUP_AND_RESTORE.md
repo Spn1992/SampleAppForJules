@@ -1,10 +1,8 @@
-# Backup and Restore Specification
+# End-to-End Encrypted Backup, Restore & Migration (`docs/BACKUP_AND_RESTORE.md`)
 
-**MySMSApp** encrypts all backup archives **end-to-end on the device** before writing a single byte to Storage Access Framework (SAF) local files or Google Drive (`appDataFolder`) (`SPEC.md` Section 4.11 & Section 5.1). Neither Google nor any storage provider ever receives plaintext messages, MMS attachments, categories, rules, reminders, financial records, or encryption keys.
+## 1. Security Invariant & Architecture Overview
 
----
-
-## 1. Security & Encryption Architecture Overview
+`MySMSApp` (`com.mysmsapp.privatesms`) encrypts all backup archives **end-to-end on the device** before writing a single byte to Storage Access Framework (SAF) local files or Google Drive (`appDataFolder`) (`SPEC.md` Section 4.11 & Section 5.1). Transport-layer HTTPS is **not** end-to-end encryption: neither Google Drive nor any storage provider ever receives plaintext messages, MMS attachments, categories, rules, reminders, financial records, encryption keys, or passphrases.
 
 1. **Streaming Payload Encryption (`AES256_GCM_HKDF_1MB`)**:
    - Every backup generates a fresh cryptographically random 256-bit Data Encryption Key (DEK) using Google Tink `PredefinedStreamingAeadParameters.AES256_GCM_HKDF_1MB` (`StreamingAeadConfig.register()`).
@@ -75,8 +73,8 @@ Immediately after `headerMacTag`, Tink `StreamingAead` writes:
 
 | Build Flavor | Local SAF (`LOCAL_SAF`) | Google Drive `appDataFolder` (`GOOGLE_DRIVE_APPDATA`) | Network Permissions in Manifest |
 |---|---|---|---|
-| **`standard`** | Supported | Supported (`https://www.googleapis.com/auth/drive.appdata` only) | `INTERNET`, `ACCESS_NETWORK_STATE` (scoped to `:feature:backup`) |
-| **`offline`** | Supported | Disabled (`BuildConfig.ALLOW_CLOUD_BACKUP == false`; throws `CloudBackupDisabledException`) | **None** |
+| **`standard`** | Supported (`ACTION_CREATE_DOCUMENT` / `ACTION_OPEN_DOCUMENT` / folder URI) | Supported (`https://www.googleapis.com/auth/drive.appdata` only) | `INTERNET`, `ACCESS_NETWORK_STATE` (scoped strictly to `:feature:backup`) |
+| **`offline`** | Supported (USB OTG, SD card, Nextcloud, Syncthing) | Disabled (`BuildConfig.ALLOW_CLOUD_BACKUP == false`; throws `CloudBackupDisabledException`) | **None** (`tools:node="remove"`) |
 
 ---
 
@@ -93,11 +91,11 @@ A naive `hash(address + timestamp + body)` rule breaks on Android's dual SMS/MMS
 
 ---
 
-## 5. Canonical Restore Fingerprint Formulas (`v1`)
+## 5. Canonical Protocol-Aware Restore Fingerprints (`v1`)
 
 All restore fingerprints are 64-character lowercase hexadecimal `SHA-256` digests computed over a bijective, domain-separated, length-prefixed UTF-8 byte stream (`CanonicalFrameDigester` in `:feature:backup`).
 
-### 5.1 Canonical Field Framing
+### 5.1 Canonical Field Framing (`CanonicalFrameDigester`)
 
 Every field $F$ (beginning with the protocol domain tag) is encoded in UTF-8 bytes $B = \text{UTF8}(F)$ and framed as:
 
@@ -111,7 +109,7 @@ Before hashing SMS addresses or `Telephony.Mms.Addr` participant addresses:
 1. Normalize text to **Unicode NFC** and strip invisible Unicode bidi/zero-width formatting controls (`U+200B`–`U+200F`, `U+202A`–`U+202E`, `U+2066`–`U+2069`, `U+FEFF`).
 2. **Email addresses** (containing `@`): trim and lowercase in `Locale.ROOT`.
 3. **Alphanumeric / TRAI sender headers** (containing any letter, e.g., `VM-HDFCBK-T`, `jd-zomato-s`, `insert-address-token`): trim, collapse internal whitespace runs to a single ASCII space, and uppercase in `Locale.ROOT`.
-4. **Phone numbers & short codes:**
+4. **Phone numbers & short codes**:
    - Strip visual separators (` `, `\t`, `U+00A0`, `-`, `(`, `)`, `.`, `/`).
    - Explicit `+` international numbers (`1..15` digits): preserve canonical E.164 `+<digits>`.
    - `00`-prefixed international numbers (`> 6` total digits): replace leading `00` with `+`.
@@ -124,6 +122,7 @@ Before hashing SMS addresses or `Telephony.Mms.Addr` participant addresses:
 
 SMS rows preserve full millisecond precision from `Telephony.Sms.DATE`:
 
+
 $$\begin{aligned}
 \text{Fingerprint}_{\text{SMS}} = \text{SHA256}\Big(
   &\text{frame}(\text{"restore-fingerprint:v1:sms"}) \\
@@ -133,29 +132,29 @@ $$\begin{aligned}
 \Big)
 \end{aligned}$$
 
-- **Sub-second sensitivity:** Distinct SMS messages arriving within the same second (e.g., `1796485331120` vs `1796485331890`) retain distinct fingerprints.
-- **Unicode equivalence:** Decomposed (`NFD`) and composed (`NFC`) SMS bodies produce identical digests.
+- **Sub-second sensitivity**: Distinct SMS messages arriving within the same second (e.g., `1796485331120` vs `1796485331890`) retain distinct fingerprints.
+- **Unicode equivalence**: Decomposed (`NFD`) and composed (`NFC`) SMS bodies produce identical digests.
 
 ---
 
 ### 5.4 Formula B: MMS Restore Fingerprint (`restore-fingerprint:v1:mms`)
 
-MMS rows align timestamps to whole seconds (`timestampSeconds = epochMillis.value / 1000L`) and incorporate message identifiers, sorted participant roles, and ordered attachment digests:
+MMS rows align timestamps to whole seconds (`timestampSeconds = epochMillis.toMmsProviderSeconds()`) and incorporate message identifiers, sorted participant roles, and ordered attachment digests (`RestoreFingerprinter.fingerprintMms`):
 
-1. **Canonical Message Identifier (`canonicalMessageId`):**
+1. **Canonical Message Identifier (`canonicalMessageId`)**:
    - Use trimmed `NFC(Telephony.Mms.MESSAGE_ID)` when non-blank.
    - Otherwise, use trimmed `NFC(Telephony.Mms.TRANSACTION_ID)` when non-blank.
    - When both `MESSAGE_ID` and `TRANSACTION_ID` are `null` or blank, emit `""` so deduplication falls back deterministically to `timestampSeconds`, participant roles, and attachment digests.
-2. **Whole-Second Timestamp (`timestampSeconds`):**
+2. **Whole-Second Timestamp (`timestampSeconds`)**:
    - `epochMillis.toMmsProviderSeconds()` (`epochMillis.value / 1000L`), ensuring pre-provider millisecond backups (`...456` ms) match post-provider rows stored in whole seconds (`...000` ms).
-3. **Sorted Participant Roles (`Telephony.Mms.Addr`):**
+3. **Sorted Participant Roles (`Telephony.Mms.Addr`)**:
    - Query `content://mms/<id>/addr` for `(TYPE, ADDRESS)` (e.g., `137 = FROM`, `151 = TO`, `130 = CC`, `129 = BCC`).
    - Normalize each non-blank address via `SenderAddressNormalizer`, deduplicate identical `(type, normalizedAddress)` pairs, and sort ascending by `(type ASC, normalizedAddress ASC)`.
-4. **Ordered Part Digests (`Telephony.Mms.Part`):**
+4. **Ordered Part Digests (`Telephony.Mms.Part`)**:
    - Query `content://mms/<id>/part` ordered by `SEQ ASC, _ID ASC`.
    - Normalize `CONTENT_TYPE` by trimming and lowercasing in `Locale.ROOT` (defaulting to `"application/octet-stream"` if absent).
    - Compute `payloadSha256Hex`:
-     - Stream binary payloads from `ContentResolver.openInputStream(content://mms/part/<partId>)` in 8 KiB chunks directly into `SHA-256` (`PartPayloadHasher`).
+     - Stream binary payloads from `ContentResolver.openInputStream(content://mms/part/<partId>)` in `8 KiB` chunks directly into `SHA-256` (`PartPayloadHasher`), preventing false duplicate drops when multiple photo-only MMS messages arrive within the same second.
      - When `_data` is `NULL` (inline AOSP `text/plain` or `application/smil` parts where `openInputStream` throws `FileNotFoundException` or returns `null`), hash `UTF8(NFC(Part.TEXT))` with `SHA-256`.
 
 $$\begin{aligned}
@@ -175,10 +174,12 @@ $$\begin{aligned}
 ## 6. Telephony Provider Write-Back & Manual Recovery Procedure
 
 ### 6.1 Writing Restored Messages to Telephony Provider
-- **SMS (`content://sms`):** Write `EpochMillis.value` directly to `Telephony.Sms.DATE` and `Telephony.Sms.DATE_SENT`.
-- **MMS (`content://mms`):** Convert `EpochMillis` via `toMmsProviderSeconds()` (`value / 1000L`) using `ContentValues.putMmsDate` / `MmsTimestampStore.buildMmsContentValues` so `content://mms` stores whole seconds matching `MmsProvider.java:L479`. Preserve `0L` when `DATE_SENT` is absent.
+1. **Pre-Restore Integrity Gate**: Entire `.psmsbak` archive is authenticated and verified across all `1 MiB` `StreamingAead` segments **before** modifying any local database row or Telephony provider record.
+2. **SMS (`content://sms`)**: Write `EpochMillis.value` directly to `Telephony.Sms.DATE` and `Telephony.Sms.DATE_SENT`.
+3. **MMS (`content://mms`)**: Convert `EpochMillis` via `toMmsProviderSeconds()` (`value / 1000L`) using `ContentValues.putMmsDate` / `MmsTimestampStore.buildMmsContentValues` so `content://mms` stores whole seconds matching `MmsProvider.java:L479`. Preserve `0L` when `DATE_SENT` is absent.
+4. **Non-Destructive Deduplication**: `RestoreDeduplicator` skips any archive message whose canonical SMS or MMS `RestoreFingerprint` already exists on the device and **never** overwrites existing messages, user rules, or reminders without explicit user confirmation.
 
-### 6.2 Manual Recovery Procedure on a New Phone
+### 6.2 Step-by-Step Manual Recovery Procedure on a New Phone
 
 When setting up backup encryption, the user creates a passphrase and receives a **printable 256-bit recovery key** formatted as 13 groups of 4 Crockford Base32 characters:
 
@@ -188,13 +189,22 @@ XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX
 
 *(Input is case-insensitive, ignores spaces/hyphens, and normalizes `O` → `0` and `I`/`L` → `1` to prevent transcription mistakes from printed paper.)*
 
-1. Install **MySMSApp** (`standard` or `offline` APK) on the new Android phone and grant the **Default SMS App** role (`RoleManager.ROLE_SMS`) during onboarding so Android permits writing restored SMS/MMS rows into the system Telephony provider.
-2. Open **Settings → Backup & Restore → Restore Backup** (or select **Restore from Backup** during onboarding).
+1. Install `MySMSApp` (`standard` or `offline` APK matching your preference) on the new Android phone and grant the **Default SMS App** role (`RoleManager.ROLE_SMS`) during onboarding so Android permits writing restored SMS/MMS rows into the system Telephony provider.
+2. Open **Settings -> Backup & Restore -> Restore Backup** (or select **Restore from Backup** during onboarding).
 3. Choose the backup source:
    - **Local file (works completely offline)**: Tap **Choose Backup File (SAF)** and select the `.psmsbak` file from USB OTG, SD card, or Downloads.
-   - **Google Drive (`standard` flavor only)**: Sign in to authorize `drive.appdata` access and select the latest `.psmsbak` snapshot from `appDataFolder`.
+   - **Google Drive (`standard` flavor only)**: Sign in to authorize `drive.appdata` access and select the `.psmsbak` snapshot from `appDataFolder`.
 4. Choose unlock method:
    - **Unlock with Passphrase** (Slot 1 — Argon2id), **or**
    - **Forgot Passphrase? Use Recovery Key** (Slot 2 — HKDF-SHA256) and enter the 52-character recovery key from your printed recovery sheet.
 5. Wait for **Integrity Verification** (`100%` streaming `AES256_GCM_HKDF_1MB` authentication + `HMAC_SHA256_256BITTAG` header key commitment + `SHA-256` digest check). If the file was truncated or corrupted in transit, restore stops safely without modifying any messages.
 6. Confirm merge options: `RestoreDeduplicator` skips any archive message whose canonical SMS or MMS `RestoreFingerprint` already exists on the device and inserts only missing messages, attachments, categories, rules, reminders, and passbook records—never overwriting existing messages without explicit confirmation.
+
+---
+
+## 7. Third-Party Import, Export & SMS Organizer Migration
+- **Migrating from Microsoft SMS Organizer**:
+  - Standard SMS/MMS messages already live in Android's system Telephony store, so when you switch your Default SMS App on the **same phone** from SMS Organizer to `MySMSApp`, **100% of your messages appear immediately** and `MySMSApp` re-classifies history and rebuilds OTP/Reminder/Passbook cards in the background.
+  - SMS Organizer's proprietary Google Drive `.bak` format is undocumented; we intentionally do not attempt fragile reverse-engineered imports (`SPEC.md` Section 4.11). If moving from an old phone running SMS Organizer, first restore SMS Organizer on the new phone (or transfer SMS via Android Switch / *SMS Backup & Restore* XML) so messages populate Android's SMS store, then set `MySMSApp` as Default SMS App.
+- **Import**: Supports *SMS Backup & Restore* `.xml` format in addition to `.psmsbak`.
+- **Plaintext Exports (PDF / TXT / CSV / JSON)**: Require an explicit unencrypted-data confirmation dialog and automatically redact all detected OTP codes as `••••••`.

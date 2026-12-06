@@ -1,51 +1,36 @@
-import org.jetbrains.kotlin.gradle.dsl.JvmTarget
-
 plugins {
-    alias(libs.plugins.android.library)
-    alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.privatesms.android.feature)
 }
 
-val appPackageId = providers.gradleProperty("app.packageId").get()
-val appCompileSdk = providers.gradleProperty("app.compileSdk").get().toInt()
-val appMinSdk = providers.gradleProperty("app.minSdk").get().toInt()
-
 android {
-    namespace = "$appPackageId.feature.backup"
-    compileSdk = appCompileSdk
-
-    defaultConfig {
-        minSdk = appMinSdk
-        consumerProguardFiles("consumer-rules.pro")
-    }
+    namespace = "com.mysmsapp.privatesms.feature.backup"
 
     buildFeatures {
         buildConfig = true
     }
 
-    flavorDimensions += "distribution"
     productFlavors {
-        create("standard") {
-            dimension = "distribution"
+        named("standard") {
             buildConfigField("boolean", "ALLOW_CLOUD_BACKUP", "true")
         }
-        create("offline") {
-            dimension = "distribution"
+        named("offline") {
             buildConfigField("boolean", "ALLOW_CLOUD_BACKUP", "false")
         }
-    }
-
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
     }
 
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
             all { test ->
-                test.useJUnitPlatform()
                 test.maxHeapSize = "256m"
                 test.forkEvery = 1L
+                test.systemProperty(
+                    "robolectric.dependency.repo.url",
+                    System.getProperty(
+                        "robolectric.dependency.repo.url",
+                        "https://maven-central.storage-download.googleapis.com/maven2",
+                    ),
+                )
                 test.jvmArgs(
                     "--add-opens=java.base/java.io=ALL-UNNAMED",
                     "--add-opens=java.base/java.lang=ALL-UNNAMED",
@@ -61,26 +46,14 @@ android {
     }
 }
 
-kotlin {
-    compilerOptions {
-        jvmTarget.set(JvmTarget.JVM_17)
-    }
-}
-
 dependencies {
-    api(project(":core:security"))
     api(project(":core:telephony"))
+    api(project(":core:security"))
+    implementation(project(":core:logging"))
     implementation(libs.kotlinx.coroutines.core)
+    // Network client restricted strictly to :feature:backup on standard flavor ONLY (SPEC Section 5.2)
+    add("standardImplementation", libs.okhttp)
 
-    testImplementation(platform(libs.junit.bom))
-    testImplementation(libs.junit.jupiter)
-    testImplementation(libs.junit.jupiter.api)
-    testImplementation(libs.junit.jupiter.params)
-    testRuntimeOnly(libs.junit.jupiter.engine)
-    testImplementation(libs.junit4)
-    testRuntimeOnly(libs.junit.vintage.engine)
-    testRuntimeOnly(libs.junit.platform.launcher)
-    testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
 }
