@@ -1,18 +1,29 @@
 package com.mysmsapp.privatesms.core.designsystem
 
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+
+enum class ThemePreference {
+    SYSTEM,
+    LIGHT,
+    DARK,
+    AMOLED,
+}
 
 /**
  * Extended palette tokens derived from the approved Stitch design (`0e20fc6b46954d77b442ac4857ad4ac1`).
@@ -97,7 +108,12 @@ private val DarkColorScheme = darkColorScheme(
     outline = Color(0xFF889390),
 )
 
-private val PrivateSmsTypography = Typography(
+private val AmoledColorScheme = DarkColorScheme.copy(
+    background = Color.Black,
+    surface = Color.Black,
+)
+
+val PrivateSmsTypography = Typography(
     headlineMedium = TextStyle(
         fontSize = 20.sp,
         lineHeight = 28.sp,
@@ -141,11 +157,29 @@ private val PrivateSmsTypography = Typography(
 
 @Composable
 fun PrivateSmsTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean? = null,
+    themePreference: ThemePreference = ThemePreference.SYSTEM,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
-    val extended = if (darkTheme) DarkExtendedColors else LightExtendedColors
+    val systemDark = isSystemInDarkTheme()
+    val useDark = darkTheme ?: when (themePreference) {
+        ThemePreference.SYSTEM -> systemDark
+        ThemePreference.LIGHT -> false
+        ThemePreference.DARK, ThemePreference.AMOLED -> true
+    }
+
+    val context = LocalContext.current
+    val colorScheme = when {
+        themePreference == ThemePreference.AMOLED && darkTheme != false -> AmoledColorScheme
+        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+            if (useDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        }
+        useDark -> DarkColorScheme
+        else -> LightColorScheme
+    }
+    val extended = if (useDark) DarkExtendedColors else LightExtendedColors
+
     CompositionLocalProvider(LocalPrivateSmsExtendedColors provides extended) {
         MaterialTheme(
             colorScheme = colorScheme,

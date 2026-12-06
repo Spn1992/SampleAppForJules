@@ -1,70 +1,67 @@
-# MySMSApp (`com.MySMSApp.privatesms`)
+# MySMSApp (`com.mysmsapp.privatesms`)
 
-Privacy-first, offline-first Android default SMS/MMS application built with Kotlin, Jetpack Compose (Material 3), Hilt, SQLCipher, and Google Tink `StreamingAead`.
+Privacy-first, offline-first Smart SMS/MMS Android application designed as a long-term replacement for Microsoft SMS Organizer.
 
-> Note: This repository also preserves the baseline `.NET` Calculator solution (`CalculatorApp.slnx`) alongside the multi-module Android Gradle project.
-
-## Highlights Implemented
-
-- **Guided Android 13–15 Sideload Onboarding (`:feature:onboarding`, `:core:designsystem`, `:core:telephony`)**:
-  - Automatically detects `PACKAGE_SOURCE_LOCAL_FILE` and `PACKAGE_SOURCE_DOWNLOADED_FILE` via `PackageManager.getInstallSourceInfo()`, triggers an initial `RoleManager.ROLE_SMS` prompt to unlock Android's hidden `Allow restricted settings` option (`ECM_STATE_GUARDED_AND_ACKNOWLEDGED`), deep-links to `Settings.ACTION_APPLICATION_DETAILS_SETTINGS` with visual instructions for Pixel, Samsung, Xiaomi, OnePlus, and Vivo, and auto-resumes via `LifecycleResumeEffect`.
-  - Enforces strict `TelephonyAccessGuard` so zero Telephony provider reads/writes occur while onboarding is incomplete, and pauses background sorting immediately if `ROLE_SMS` is lost (`LostDefaultSmsBanner`).
-- **Explicit Storage Ownership State Machine (`:core:model`, `:core:database`, `:core:telephony`)**:
+## Highlights
+- **27-Module Clean Architecture & Flavor Isolation (`standard` vs `offline`):** Built with Kotlin `2.1.20`, Jetpack Compose (Material 3), Hilt, Room + SQLCipher (`net.zetetic:sqlcipher-android` `4.17.0`, 16 KB ELF aligned), and Tink `StreamingAead` + Argon2id E2E backup cryptography.
+- **Guided Android 13–15 Sideload Onboarding (`:feature:onboarding`):** Automatically detects `PACKAGE_SOURCE_LOCAL_FILE` and `PACKAGE_SOURCE_DOWNLOADED_FILE` via `PackageManager.getInstallSourceInfo()`, triggers an initial `RoleManager.ROLE_SMS` prompt to unlock Android's hidden `Allow restricted settings` option (`ECM_STATE_GUARDED_AND_ACKNOWLEDGED`), deep-links to `Settings.ACTION_APPLICATION_DETAILS_SETTINGS` with visual instructions for Pixel, Samsung, Xiaomi, OnePlus, and Vivo, and auto-resumes via `LifecycleResumeEffect`.
+- **Explicit Storage Ownership State Machine (`:core:model`, `:core:database`, `:core:telephony`):**
   - `PROVIDER_BACKED`: Active inbox messages whose source of truth remains Android's `TelephonyProvider` (`content://sms` and `content://mms`).
   - `VAULT_OWNED`: Private Conversations removed from `TelephonyProvider`, stored exclusively inside SQLCipher + Tink `StreamingAead` (`AES256_GCM_HKDF_1MB`) encrypted attachment files in `filesDir/vault_attachments/`.
   - `TRASH_OWNED`: 30-day Recycle Bin items removed from `TelephonyProvider`, stored exclusively inside SQLCipher + Tink `StreamingAead`, and automatically purged after 30 days via `WorkManager` (`TrashPurgeWorker`).
-- **Write-Ahead Crash & Data-Loss Safety**:
-  - Snapshots complete SMS columns and MMS `pdu`, group `addr` (`FROM`/`TO`/`CC`/`BCC`), and SMIL/text/media `part` rows before touching `TelephonyProvider`.
-  - Streams each MMS `_data` attachment through Tink `StreamingAead`, forces `FileDescriptor.sync()`, and verifies SHA-256 checksums via decrypt read-back before committing SQLCipher state + `SuppressionTombstone` and deleting cleartext provider rows.
-- **Biometric-Independent Key Management (`:core:security`)**:
-  - SQLCipher 256-bit passphrase and Tink `StreamingAead` master keysets are wrapped by Android Keystore AES-256-GCM keys with `setUserAuthenticationRequired(false)` so new fingerprint enrollments never trigger `KeyPermanentlyInvalidatedException`.
-  - Biometric / PBKDF2-HMAC-SHA256 PIN verification operates as an application-layer session gate (`VaultAuthSessionManager`), paired with `FLAG_SECURE` on Private Vault screens.
-- **End-to-End Encrypted Backups (`:feature:backup`)**:
-  - Streaming Tink `StreamingAead` + Argon2id / PBKDF2-HMAC-SHA256 E2EE backups for SAF local files and Google Drive `appDataFolder`, packaging `PROVIDER_BACKED`, `VAULT_OWNED`, and `TRASH_OWNED` envelopes and MMS media with post-backup decrypt + SHA-256 verification and protocol-aware deduplication (`RestoreFingerprinter`).
-- **Jetpack Compose `Vault & Recycle Bin` Hub, Settings Recovery & Guided Offboarding (`:feature:settings`, `:feature:inbox`)**:
-  - Material 3 Settings & recovery flow, `Vault & Recycle Bin` management hub, biometric-gated `Private Vault`, `Recycle Bin`, `DefaultSmsRoleBanner`, and guided *"Restore hidden messages before switching default SMS app"* offboarding flow.
-- **Zero-Network `offline` Flavor & 16 KB Native Page Alignment**:
-  - `standard` flavor scopes `INTERNET` strictly to `:feature:backup`; `offline` flavor omits `INTERNET` and `ACCESS_NETWORK_STATE` completely. All native AARs (`sqlcipher-android`, `argon2kt`, `litert`) are verified for `0x4000` (16 KB) ELF alignment via `./gradlew verifyNative16KbAlignment`.
+- **Write-Ahead Crash Safety & Biometric-Independent Key Management (`:core:security`):**
+  - Snapshots complete SMS columns and MMS `pdu`, group `addr` (`FROM`/`TO`/`CC`/`BCC`), and SMIL/text/media `part` rows, streams each `_data` attachment through Tink `StreamingAead` with `FileDescriptor.sync()` and SHA-256 decrypt read-back, and commits `SuppressionTombstoneEntity` before deleting cleartext provider rows.
+  - SQLCipher 256-bit passphrase and Tink `StreamingAead` master keysets use Android Keystore AES-256-GCM keys with `setUserAuthenticationRequired(false)` so fingerprint changes never trigger `KeyPermanentlyInvalidatedException`; biometric/PIN acts as a UI session gate (`VaultAuthSessionManager`) paired with `FLAG_SECURE`.
+- **Vault & Recycle Bin Hub, Lost-Role Recovery & E2E Streaming Backups (`:feature:settings`, `:feature:backup`):**
+  - Material 3 `Vault & Recycle Bin` hub, biometric-gated `Private Vault`, `Recycle Bin`, `LostDefaultSmsBanner`, `DefaultSmsRoleBanner`, guided *"Restore hidden messages before switching default SMS app"* offboarding flow, and Argon2id + Tink `StreamingAead` E2E backups including `VAULT_OWNED` and `TRASH_OWNED` envelopes.
 
-## Module Structure
+## Legacy `.NET 8` Baseline Archive
+Following repository owner sign-off recorded per [`SPEC.md`](SPEC.md) Section 12, the original `.NET 8` Minimal API calculator (`CalculatorApp.slnx`, `Calculator.Api`, `Calculator.Tests` — all 12 files with passing `dotnet test` history at commit `0f87f2869deb1eb6961e539f46e6e9107a020acd`) is preserved on branch `legacy/dotnet-calculator` (tag `legacy/dotnet-calculator-v1`). See [`scripts/archive-legacy-dotnet.sh`](scripts/archive-legacy-dotnet.sh) to publish or verify the remote archive ref.
 
-| Module | Responsibility |
-|---|---|
-| `:app` | Default SMS app components (`SMS_DELIVER`, `WAP_PUSH_DELIVER`, `RESPOND_VIA_MESSAGE`, `SENDTO`), Hilt `@HiltAndroidApp`, `standard` & `offline` flavors, navigation host (`Onboarding`, `Inbox`, `Settings`, `Vault & Recycle Bin`) |
-| `:core:model` | `InstallSourceClassification`, `OemSkin`, `InboxSortingState`, `MessageStorageState`, `VaultTrashTransition` (8 transitions), `SmsEnvelope`, `MmsEnvelope`, inventory models |
-| `:core:security` | Biometric-independent Keystore key wrapping, `SqlCipherPassphraseManager`, `TinkStreamingAttachmentCrypto`, Argon2id `DualSlotEnvelopeManager` / `RecoveryKey`, `VaultAuthSessionManager`, `FlagSecureEffect` |
-| `:core:database` | SQLCipher Room database (`PrivateSmsDatabase`), `MessageMetaEntity`, archived SMS/MMS tables, `SuppressionTombstoneEntity`, `MessageSearchFtsEntity`, migrations |
-| `:core:telephony` | `InstallSourceDetector`, `SmsRoleController`, `OnboardingStateStore`, `TelephonyAccessGuard`, `BackgroundInboxSorter`, `EpochMillis` MMS normalization, `TelephonyProviderGateway`, `VaultTrashStateMachine`, `TelephonySyncReconciler`, `TrashPurgeWorker` |
-| `:core:notifications` | `MessageNotificationPrivacyFilter` excluding `VAULT_OWNED` and `TRASH_OWNED` items from notifications |
-| `:core:designsystem` | Material 3 themes (`MySmsTheme`, `PrivateSmsTheme`) and reusable `RestrictedSettingsUnlockGuide` |
-| `:feature:onboarding` | Guided SMS onboarding state machine (`Explanation -> RoleTrigger -> AppInfoUnlock -> FinalGrant -> Notifications -> Completed`) |
-| `:feature:backup` | End-to-end encrypted SAF & Google Drive (`appDataFolder`) streaming backup, verification, and canonical deduplicating restore |
-| `:feature:inbox` | `InboxMessagesRepository` (`PROVIDER_BACKED` only) and `DefaultSmsRoleBanner` |
-| `:feature:search` | Offline FTS4 search (`MessageSearchRepository`) strictly scoped to `PROVIDER_BACKED` messages |
-| `:feature:settings` | Default SMS status & lost-role recovery (`SettingsScreen`), `VaultAndRecycleBinScreen`, `PrivateVaultScreen`, `RecycleBinScreen`, `DefaultSmsOffboardingScreen` |
+## Single-Source Branding & Identity Coordinates
+All branding and SDK coordinates are centralized in [`gradle.properties`](gradle.properties) and [`gradle/libs.versions.toml`](gradle/libs.versions.toml) and propagated via `build-logic/` convention plugins:
+- `appName=MySMSApp` (injected as `@string/app_name`, `BuildConfig.APP_NAME`, and `BuildConfig.BRAND_APP_NAME`)
+- `applicationId=com.mysmsapp.privatesms` (lowercase permanent Android application ID — **never change after initial release**)
+- `compileSdk = 35`, `targetSdk = 35`, `minSdk = 26`
 
-## Building & Running Tests
+## Product Flavors & Network Isolation
+| Flavor | Application ID (Release) | Network Permissions | Backup Transports |
+|---|---|---|---|
+| `standard` | `com.mysmsapp.privatesms` | `INTERNET` + `ACCESS_NETWORK_STATE` (contributed **exclusively** by `:feature:backup`) | Local SAF + optional E2E-encrypted Google Drive `appDataFolder` |
+| `offline` | `com.mysmsapp.privatesms.offline` | **Zero** (`INTERNET` & `ACCESS_NETWORK_STATE` stripped via manifest merger and verified statically) | Local SAF file backup only |
 
+## Module Layout (27 Gradle Modules)
+- **Application**: `:app`
+- **Domain**: `:domain`
+- **Core (8)**: `:core:model`, `:core:common`, `:core:database` (Room + SQLCipher), `:core:telephony` (`InstallSourceDetector`, `SmsRoleController`, `TelephonyAccessGuard`, `MmsTimestampMapper`), `:core:security` (Keystore AES-256-GCM wrapping, non-biometric master key, Tink + Argon2id backup envelope), `:core:notifications`, `:core:designsystem` (`MySmsTheme`, `RestrictedSettingsUnlockGuide`), `:core:logging`
+- **Intelligence (4)**: `:intelligence:rules`, `:intelligence:classifier`, `:intelligence:extractors`, `:intelligence:scam`
+- **Feature (13)**: `:feature:onboarding`, `:feature:inbox`, `:feature:conversation`, `:feature:compose`, `:feature:reminders`, `:feature:finance`, `:feature:offers`, `:feature:search`, `:feature:scheduler`, `:feature:blocking`, `:feature:backup`, `:feature:settings`, `:feature:applock`
+
+## Build & Verification Commands
 ```bash
-# Run Android unit, Robolectric, Compose UI tests, 16 KB ELF alignment, Android Lint, and build both flavors
-./gradlew verifyNative16KbAlignment :core:model:test testDebugUnitTest lintDebug :app:lintStandardDebug :app:lintOfflineDebug :feature:backup:lintStandardDebug :feature:backup:lintOfflineDebug :feature:settings:lintStandardDebug :feature:settings:lintOfflineDebug assembleStandardDebug assembleOfflineDebug assembleStandardDebugAndroidTest
+# Assemble both flavors and run unit, Robolectric Compose UI, Vault/Trash state machine, streaming backup, and architecture verification tests
+./gradlew verifyNetworkIsolation verifyNative16KbAlignment assembleStandardDebug assembleOfflineDebug assembleOfflineDebugAndroidTest verifyOfflineManifestNoInternet test lintStandardDebug lintOfflineDebug
 
-# Self-test CI restricted-settings adb orchestration script
+# Verify CI restricted-settings script (plain adb install + adb install --package-source 4 + API 33-34 appops fallback)
 ./scripts/ci/verify_restricted_onboarding.sh --self-test
-
-# Run baseline .NET tests
-dotnet test CalculatorApp.slnx
 ```
 
-## Documentation Index
-
-- [Architecture](docs/ARCHITECTURE.md)
-- [Database Schema & Mermaid ER Diagram](docs/DATABASE_SCHEMA.md)
-- [Security & Threat Model](SECURITY.md)
-- [Privacy Architecture](docs/PRIVACY.md) & [Privacy Policy](docs/PRIVACY_POLICY.md)
-- [Permissions Matrix](docs/PERMISSIONS.md)
-- [Backup & Restore Specification](docs/BACKUP_AND_RESTORE.md)
-- [Dependencies & Licenses](docs/DEPENDENCIES.md)
-- [Compatibility Notes](docs/COMPATIBILITY.md)
-- [Development Status](docs/DEVELOPMENT_STATUS.md) & [Roadmap](docs/DEVELOPMENT_ROADMAP.md)
-- [Feature Matrix](docs/FEATURE_MATRIX.md), [UI Spec](docs/UI_SPEC.md), [Test Plan](docs/TEST_PLAN.md), [Release Guide](docs/RELEASE_GUIDE.md), [Troubleshooting](docs/TROUBLESHOOTING.md)
+## Documentation Index (Section 13)
+- [`SPEC.md`](SPEC.md) — Finalized Product & Engineering Specification
+- [`SECURITY.md`](SECURITY.md) — Security Architecture & Threat Model
+- [`CHANGELOG.md`](CHANGELOG.md) — Release & Bootstrap History
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — Multi-Module Clean Architecture, ADRs & Vault/Trash State Machine
+- [`docs/DATABASE_SCHEMA.md`](docs/DATABASE_SCHEMA.md) — SQLCipher Room Schema & Mermaid ER Diagram
+- [`docs/PRIVACY.md`](docs/PRIVACY.md) — Technical Privacy Guarantees & System SMS Provider Disclosure
+- [`docs/PRIVACY_POLICY.md`](docs/PRIVACY_POLICY.md) — User-Facing & Play-Compliant Privacy Policy
+- [`docs/PERMISSIONS.md`](docs/PERMISSIONS.md) — Android Permission Matrix & Role-First Onboarding Policy
+- [`docs/FEATURE_MATRIX.md`](docs/FEATURE_MATRIX.md) — Feature Status & SMS Organizer Parity Table
+- [`docs/DEVELOPMENT_ROADMAP.md`](docs/DEVELOPMENT_ROADMAP.md) — Phase 1–8 Delivery Plan, Risks & Official Android Findings
+- [`docs/DEVELOPMENT_STATUS.md`](docs/DEVELOPMENT_STATUS.md) — Per-Feature Implementation & Verification Tracker
+- [`docs/TEST_PLAN.md`](docs/TEST_PLAN.md) — Automated, Golden-File, Security & Manual Device Test Checklists
+- [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md) — Android API 26–35, Restricted Settings, OEM Battery & Indian Carrier Matrix
+- [`docs/BACKUP_AND_RESTORE.md`](docs/BACKUP_AND_RESTORE.md) — E2E Encrypted Backup Format & New-Phone Recovery Guide
+- [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md) — Audited Dependency, Licence & 16 KB ELF Alignment Inventory
+- [`docs/UI_SPEC.md`](docs/UI_SPEC.md) — Material 3 Screen Inventory & Mermaid Navigation Graph
+- [`docs/RELEASE_GUIDE.md`](docs/RELEASE_GUIDE.md) — Signing, R8 Hardening, Checksums & Play/Sideload Release Guide
+- [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) — Build, Role, OEM Power & SQLCipher Diagnostics Guide

@@ -1,13 +1,36 @@
 # Feature Matrix & SMS Organizer Parity (`docs/FEATURE_MATRIX.md`)
 
-| Capability | SMS Organizer (Legacy) | MySMSApp Target | Current Status in Repo |
+> **Accuracy Rule (`SPEC.md` Section 13)**: The **Current Status** column reflects what actually exists in the repository right now, never conflating planned work with completed features.
+
+## 1. SMS Organizer Parity & Improvements Table
+
+| Capability | Microsoft SMS Organizer (Legacy) | `MySMSApp` (`com.mysmsapp.privatesms`) Design | Key Advantage in `MySMSApp` | Current Status | Target Phase |
+|---|---|---|---|---|---|
+| **Default SMS & MMS Handler** | SMS, MMS, dual SIM, delivery status | Full `RoleManager.ROLE_SMS` handler, multipart Unicode (Indian scripts), truthful carrier delivery reports, dual-SIM per-thread defaults, 30-day Recycle Bin | Truthful delivery state + 30-day Recycle Bin with undo | Role onboarding, manifest receivers, MMS timestamps & 30-day Recycle Bin **Tested** (`:core:telephony`, `:feature:onboarding`) | Phase 3 |
+| **Private / Hidden Conversations & 30-Day Recycle Bin** | Not supported / cleartext left in system DB | Zero-cleartext `VAULT_OWNED` & `TRASH_OWNED` in SQLCipher + Tink `StreamingAead` (`AES256_GCM_HKDF_1MB`), suppression tombstones, 30-day `TrashPurgeWorker` | Byte-identical SMS & Group MMS media preservation with zero cleartext left in `TelephonyProvider` | **Tested** (`:core:database`, `:core:security`, `:core:telephony`, `:feature:settings`) | Phase 3 / 6 |
+| **Guided Default-SMS Offboarding Restore** | None | Selective or full re-materialization of hidden/trashed threads into `TelephonyProvider` before switching default SMS apps | Prevents stranded private messages when changing SMS apps | **Tested** (`DefaultSmsOffboardingScreen` in `:feature:settings`) | Phase 6 |
+| **Smart Inbox Tabs & Chips** | Personal, Transactions, Promotions, Starred, Blocked | Primary tabs (Personal, Transactions, Promotions, Starred) + chips/drawer (All Messages, OTP, Spam, Blocked, Archived, Recycle Bin, Custom Folders) | Chronological **All Messages** safety net guarantees zero hidden/lost messages | Models & `PROVIDER_BACKED` repository scaffolded (`:core:model`, `:feature:inbox`) | Phase 4 |
+| **Offline Full-Text Search (`@Fts4`)** | Yes | Room `@Fts4` (`MessageSearchFtsEntity`) scoped strictly to `PROVIDER_BACKED` messages | Excludes `VAULT_OWNED` and `TRASH_OWNED` items automatically | **Tested** (`:feature:search`) | Phase 4 |
+| **TRAI Sender Suffixes (`-P/-S/-T/-G`)** | Legacy 6-char headers only (abandoned Sept 2024 before May 2025 TRAI mandate) | First-class TRAI `-P` (Promotional), `-S` (Service), `-T` (Transactional), `-G` (Government) suffix parser + versioned JSON rule packs | Native compliance with India's mandatory TRAI DLT header suffixes | Suffix model tested (`:core:model`) | Phase 4 |
+| **Explainable Classification & Rules** | Opaque ML sorting; limited Move-To overrides | 5-layer deterministic pipeline + "Why is this here?" sheet + editable/exportable sender/keyword rules | Explainable rule trace + portable rules in backups | Boundary scaffolded (`:intelligence:*`) | Phase 4 |
+| **OTP Manager** | Notification Copy + auto-delete | 4–8 char numeric/alphanumeric OTP extraction, Copy & Copy+Delete, `EXTRA_IS_SENSITIVE` clipboard protection, lock-screen code hiding, never auto-copied | Sensitive clipboard protection + zero OTP leakage in exports/logs | Redactor implemented (`:core:logging`) | Phase 4 |
+| **Scam & Phishing Protection** | Basic spam folder; no phishing heuristics | Red scam warning banner + "Why" for 10-digit bank/KYC impersonation, `-P` header mismatch, shortened/IP/punycode/`http://`/`.apk` URLs, urgency threats, 1909 reporting | Proactive anti-smishing protection tailored to Indian KYC/electricity/UPI scams | Boundary scaffolded (`:intelligence:scam`) | Phase 4 |
+| **Smart Reminders & Smart Assist** | Trains (PNR), flights, bills, movies, Smart Assist links, bill delegation | 20+ reminder categories, high-confidence auto-cards vs uncertain user-confirmed suggestions, multi-alert offsets, official web Smart Assist (no scraping), plain SMS bill sharing | Uncertain extractions ask confirmation instead of creating noisy false alarms | Boundary scaffolded (`:feature:reminders`) | Phase 5 |
+| **Finance ("Passbook")** | Bank/card/wallet balances & expense lists, fingerprint lock | UPI/IMPS/NEFT/RTGS/card/wallet extraction, amount vs balance vs limit disambiguation, failed/refund/duplicate handling, last-4-only storage, "as per last SMS on `<date>`" disclosure, separate biometric lock | Deduplicates twin Bank + UPI app SMS alerts; strict last-4 digit storage constraint | Boundary scaffolded (`:feature:finance`) | Phase 5 |
+| **Offers Hub** | Offline promo coupon mining + web offers in some builds | Purely offline coupon/discount/expiry extraction from user's own Promotional SMS; **zero web offers or affiliate links** | Zero affiliate tracking or promotional bloat | Boundary scaffolded (`:feature:offers`) | Phase 5 |
+| **Message Scheduler** | Basic scheduled SMS | Persistent UUID state machine (`Scheduled → Sending → Sent / Failed / Needs attention`) written before `SmsManager` call | **Strict idempotency**: never sends a duplicate SMS after crash or reboot | Boundary scaffolded (`:feature:scheduler`) | Phase 5 |
+| **Cloud & Local Backups** | Google Drive backup **without** user E2E passphrase; categories/reminders trapped | Client-side **AES-256-GCM E2E encryption** (Argon2id/PBKDF2 + recovery key) to **both** Local SAF files and Google Drive `appDataFolder`, including Vault/Trash envelopes & attachments without cleartext provider writes | Full E2E zero-knowledge encryption + works completely without Google accounts | Streaming engine, Vault/Trash E2E round-trip & flavor split **Tested** (`:feature:backup`) | Phase 6 |
+| **Verifiable Offline Edition** | Single Play Store APK with `INTERNET` permission | Dedicated **`offline` build flavor** with **zero `INTERNET` permission** in merged manifest and zero HTTP client code | Cryptographically & OS-sandbox verifiable air-gapped SMS app | **Implemented & Tested** (`offline` flavor) | Phase 1/2 |
+| **App Lock & Private Conversations** | Finance lock only | App-wide biometric/PIN lock + separate Finance lock + separate Private Conversations vault (`BiometricPrompt` / PBKDF2 PIN + `FLAG_SECURE`) | Granular three-tier local privacy locks without risking DB master key invalidation | Private Vault session lock, `FLAG_SECURE` & key policy **Tested** (`:core:security`, `:feature:settings`) | Phase 6 |
+
+---
+
+## 2. Core Platform Infrastructure Matrix
+
+| Platform Component | Module(s) | Current Status | Notes |
 |---|---|---|---|
-| Default SMS/MMS role & manifest receivers | Yes | Yes (`RoleManager.ROLE_SMS` + receivers/service) | Implemented (`:app`, `:core:telephony`) |
-| Private / Hidden Conversations | Not supported (cleartext left in system DB) | Zero-cleartext `VAULT_OWNED` in SQLCipher + Tink `StreamingAead` | **Tested** (`:core:database`, `:core:security`, `:core:telephony`, `:feature:settings`) |
-| 30-Day Recycle Bin with MMS Media Preservation | Partial / cleartext | Zero-cleartext `TRASH_OWNED` + 30-day `TrashPurgeWorker` | **Tested** |
-| Guided Default-SMS Offboarding Restore | None | Selective/full re-materialization into `TelephonyProvider` before role switch | **Tested** (`DefaultSmsOffboardingScreen`) |
-| End-to-End Passphrase-Encrypted Backups (SAF + Drive) | Unencrypted Google Drive JSON | PBKDF2-HMAC-SHA256 (600k) + AES-256-GCM (`.psmsbak` v1) | **Tested** (`:feature:backup`) |
-| Verifiable Zero-Internet `offline` Build Flavor | No | Dedicated `offline` flavor without `INTERNET` permission | **Tested** (`:app`) |
-| Offline FTS4 Search (excluding hidden/trashed items) | Yes | Yes (`MessageSearchFtsEntity` scoped to `PROVIDER_BACKED`) | **Tested** (`:feature:search`) |
-| On-device TRAI `-P/-S/-T/-G` Smart Classification | Legacy headers only | Versioned rule packs + TRAI suffix support | Planned (Phase 4) |
-| Smart OTP, Reminders, Finance Passbook & Offers | Yes | 100% offline extractors & UI hubs | Planned (Phases 4–5) |
+| Centralized Branding & SDK (`android-35`, `minSdk 26`) | `gradle.properties`, `libs.versions.toml`, `build-logic` | **Tested** | Single-source `appName=MySMSApp`, `applicationId=com.mysmsapp.privatesms`. |
+| SQLCipher Encrypted Room Database + Tink `StreamingAead` | `:core:database`, `:core:security` | **Tested** | `net.zetetic:sqlcipher-android` 4.17.0 + Tink 1.24.0 + Keystore AES-256-GCM (`userAuthenticationRequired = false`). |
+| Privacy-Safe Redacting Logger | `:core:logging` | **Tested** | Scrubs OTPs, phone numbers, amounts, and emails; R8 strips debug logs in release. |
+| Material 3 Adaptive Theme (Light/Dark/AMOLED/Dynamic + Stitch Palette) | `:core:designsystem` | **Tested** | Compose Material 3 theme powering Onboarding and `Vault & Recycle Bin` screens. |
+| Static Network, 16 KB ELF & Manifest Isolation Checks | Root `build.gradle.kts`, `:app` tests | **Tested** | `verifyNetworkIsolation`, `verifyNative16KbAlignment`, and `verifyOfflineManifestNoInternet` pass on CI. |

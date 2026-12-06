@@ -108,7 +108,7 @@ internal class NoOpReadOnlyProviderGuardGateway : TelephonyProviderGateway {
     ) = forbidden()
 }
 
-data class DefaultSmsRoleState(
+data class DefaultSmsRoleSnapshot(
     val isDefaultSmsApp: Boolean,
     val currentDefaultPackage: String?,
     val ourPackageName: String,
@@ -120,15 +120,23 @@ data class DefaultSmsRoleState(
  */
 class DefaultSmsRoleController(
     private val context: Context,
-) {
+) : SmsRoleStatusContract {
     private val _roleState = MutableStateFlow(queryRoleState())
-    val roleState: StateFlow<DefaultSmsRoleState> = _roleState.asStateFlow()
+    val roleState: StateFlow<DefaultSmsRoleSnapshot> = _roleState.asStateFlow()
 
-    fun refreshRoleState(): DefaultSmsRoleState {
+    override fun currentRoleState(): DefaultSmsRoleState {
+        return if (refreshRoleState().isDefaultSmsApp) {
+            DefaultSmsRoleState.HELD
+        } else {
+            DefaultSmsRoleState.NOT_REQUESTED
+        }
+    }
+
+    fun refreshRoleState(): DefaultSmsRoleSnapshot {
         return queryRoleState().also { _roleState.value = it }
     }
 
-    private fun queryRoleState(): DefaultSmsRoleState {
+    private fun queryRoleState(): DefaultSmsRoleSnapshot {
         val pkg = context.packageName
         val defaultPkg = runCatching { Telephony.Sms.getDefaultSmsPackage(context) }.getOrNull()
         val holdsRole = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -137,7 +145,7 @@ class DefaultSmsRoleController(
         } else {
             defaultPkg == pkg
         }
-        return DefaultSmsRoleState(
+        return DefaultSmsRoleSnapshot(
             isDefaultSmsApp = holdsRole,
             currentDefaultPackage = defaultPkg,
             ourPackageName = pkg,

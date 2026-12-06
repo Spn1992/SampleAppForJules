@@ -1,13 +1,7 @@
 plugins {
-    alias(libs.plugins.kotlin.jvm)
-}
-
-kotlin {
-    jvmToolchain(21)
+    alias(libs.plugins.privatesms.jvm.library)
 }
 
 dependencies {
     api(libs.kotlinx.coroutines.core)
-    testImplementation(libs.junit4)
-    testImplementation(libs.kotlinx.coroutines.test)
 }

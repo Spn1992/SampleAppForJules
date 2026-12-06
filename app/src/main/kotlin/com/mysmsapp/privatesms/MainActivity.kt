@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -41,7 +42,6 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
-import com.mysmsapp.privatesms.core.database.SqlCipherDatabaseFactory
 import com.mysmsapp.privatesms.core.designsystem.PrivateSmsTheme
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -55,6 +55,7 @@ import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
+import com.mysmsapp.privatesms.domain.GetBootstrapMetadataUseCase
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingRoute
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingViewModel
 import com.mysmsapp.privatesms.feature.settings.LostDefaultSmsBanner
@@ -75,6 +76,9 @@ object AppRoutes {
 class MainActivity : ComponentActivity() {
 
     @Inject
+    lateinit var getBootstrapMetadataUseCase: GetBootstrapMetadataUseCase
+
+    @Inject
     lateinit var onboardingStateStore: OnboardingStateStore
 
     @Inject
@@ -83,19 +87,14 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var backgroundInboxSorter: BackgroundInboxSorter
 
-    private var database: PrivateSmsDatabase? = null
-
-    private fun getOrCreateEncryptedDatabase(): PrivateSmsDatabase {
-        val existing = database
-        if (existing != null) return existing
-        val keyWrapper = AndroidKeystoreMasterKeyWrapper()
-        return SqlCipherDatabaseFactory.createEncryptedDatabase(applicationContext, keyWrapper).also {
-            database = it
-        }
-    }
+    @Inject
+    lateinit var encryptedDatabase: PrivateSmsDatabase
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val bootstrapMetadata = getBootstrapMetadataUseCase()
+
         setContent {
             MySmsTheme {
                 val navController = rememberNavController()
@@ -135,7 +134,7 @@ class MainActivity : ComponentActivity() {
                         }
 
                         InboxHomeScreen(
-                            appName = BuildConfig.BRAND_APP_NAME,
+                            appName = bootstrapMetadata.appName,
                             isSmsRoleHeld = isRoleHeld,
                             sortingState = sortState,
                             onOpenSettingsClick = {
@@ -160,7 +159,7 @@ class MainActivity : ComponentActivity() {
 
                     composable(AppRoutes.VAULT_AND_RECYCLE_BIN) {
                         val vaultDeps = remember {
-                            val db = getOrCreateEncryptedDatabase()
+                            val db = encryptedDatabase
                             val keyWrapper = AndroidKeystoreMasterKeyWrapper()
                             val attachmentCrypto = TinkStreamingAttachmentCrypto(applicationContext.filesDir, keyWrapper)
                             val providerGateway = AndroidTelephonyProviderGateway(applicationContext)
@@ -202,12 +201,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-    }
-
-    override fun onDestroy() {
-        database?.close()
-        database = null
-        super.onDestroy()
     }
 }
 

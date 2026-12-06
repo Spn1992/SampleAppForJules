@@ -1,36 +1,51 @@
-# Permissions & Default SMS Role Policy (`docs/PERMISSIONS.md`)
+# Android Permissions & Default SMS Role Policy (`docs/PERMISSIONS.md`)
 
-MySMSApp (`com.MySMSApp.privatesms`) requests strictly the minimum permissions required to operate as an Android Default SMS/MMS handler with biometric vault locking and optional end-to-end encrypted Google Drive backup (`standard` flavor only). No location, camera, microphone, call log, broad external storage, or `@SystemApi` `MANAGE_ENHANCED_CONFIRMATION_STATES` permissions exist.
+Per `SPEC.md` Section 4.1 and Section 7, `MySMSApp` (`com.mysmsapp.privatesms`) follows strict least-privilege permission hygiene and role-first onboarding. **No additional permission may be added to any manifest without explicit owner approval.**
 
 ---
 
-## 1. Role-First Onboarding Sequence (`SPEC.md` Section 4.1)
+## 1. Role-First Onboarding & Network Isolation Policy
 
 1. **Explanation before any prompt:** Onboarding explains offline processing and why default SMS ownership is required before triggering any OS dialog.
-2. **`RoleManager.ROLE_SMS` before runtime SMS permissions:** On Android 10+ (API 29+), granting `RoleManager.ROLE_SMS` confers the default SMS role without separate runtime SMS permission popups. MySMSApp never prompts for `READ_SMS`/`RECEIVE_SMS` before requesting `RoleManager.ROLE_SMS`.
+2. **`RoleManager.ROLE_SMS` before runtime SMS permissions:** On Android 10+ (API 29+), granting `RoleManager.ROLE_SMS` confers the default SMS role without separate runtime SMS permission popups. `MySMSApp` never prompts for `READ_SMS` or `RECEIVE_SMS` before requesting `RoleManager.ROLE_SMS`.
 3. **Android 13+ Restricted Settings (`Allow restricted settings`):**
    - Detected strictly via public `PackageManager.getInstallSourceInfo(packageName).packageSource` (`PACKAGE_SOURCE_LOCAL_FILE = 3` or `PACKAGE_SOURCE_DOWNLOADED_FILE = 4` on API 33+).
    - Triggers `RoleManager.createRequestRoleIntent(RoleManager.ROLE_SMS)` first so Android records `ECM_STATE_GUARDED_AND_ACKNOWLEDGED`, then guides the user through `Settings.ACTION_APPLICATION_DETAILS_SETTINGS` and resumes via `LifecycleResumeEffect`.
 4. **Zero Telephony Provider Access While Incomplete:** `TelephonyAccessGuard` blocks reading, modifying, or deleting any system Telephony provider rows until onboarding completes **and** `RoleManager.ROLE_SMS` is held.
+5. **Flavor-Level Network Isolation:**
+   - **`offline` flavor (`com.mysmsapp.privatesms.offline`):** Contains **zero** `INTERNET` or `ACCESS_NETWORK_STATE` permissions in merged manifests (`verifyOfflineManifestNoInternet` + `SecurityAndManifestGuardrailsTest`).
+   - **`standard` flavor (`com.mysmsapp.privatesms`):** `INTERNET` and `ACCESS_NETWORK_STATE` are contributed **exclusively** by `:feature:backup/src/standard/AndroidManifest.xml` for optional E2E-encrypted Google Drive `appDataFolder` sync (`verifyNetworkIsolation`).
 
 ---
 
-## 2. Declared Manifest Permissions Matrix
+## 2. Allowed Permission Matrix (`SPEC.md` Section 7)
 
-| Permission / Role | Flavor | Why Needed | When Requested | Behavior If Denied / Revoked |
-|---|---|---|---|---|
-| `RoleManager.ROLE_SMS` (role) | Both | Required by Android to act as the default SMS/MMS handler and write/delete `TelephonyProvider` rows during Vault/Trash moves | Step 4 of onboarding (`RoleTrigger` / `FinalGrant`), and in `:feature:settings` if lost | App stops reading/sorting SMS (`PausedDefaultSmsRoleLost`), shows `LostDefaultSmsBanner` / `DefaultSmsRoleBanner`, and offers guided recovery |
-| `android.permission.READ_SMS` | Both | Read `PROVIDER_BACKED` SMS/MMS rows from `TelephonyProvider` and snapshot envelopes into SQLCipher during Vault/Trash moves | Conferred with `RoleManager.ROLE_SMS` | Inbox sorting & sync blocked by `TelephonyAccessGuard`; existing `Private Vault` items in SQLCipher remain viewable |
-| `android.permission.SEND_SMS` | Both | Send outgoing SMS messages and `RESPOND_VIA_MESSAGE` quick replies | Conferred with `RoleManager.ROLE_SMS` | Outgoing SMS sending disabled |
-| `android.permission.RECEIVE_SMS` | Both | Receive incoming `SMS_DELIVER` broadcasts as default SMS handler | Conferred with `RoleManager.ROLE_SMS` | OS routes incoming SMS to current default SMS app |
-| `android.permission.RECEIVE_MMS` | Both | Receive incoming MMS notifications | Conferred with `RoleManager.ROLE_SMS` | Incoming MMS unavailable |
-| `android.permission.RECEIVE_WAP_PUSH` | Both | Receive `WAP_PUSH_DELIVER` (`application/vnd.wap.mms-message`) PDUs | Conferred with `RoleManager.ROLE_SMS` | Incoming MMS PDUs unavailable |
-| `android.permission.READ_CONTACTS` | Both | Resolve contact display names and avatars locally (optional) | On-demand after explanation | App works normally showing raw phone numbers / sender IDs |
-| `android.permission.READ_PHONE_STATE` | Both | Dual-SIM subscription discovery and per-SIM badges | On-demand when selecting SIM | Falls back to system default subscription ID |
-| `android.permission.POST_NOTIFICATIONS` | Both | Display incoming message notifications (API 33+) | Step 5 of onboarding (after `ROLE_SMS` is granted); skippable | App works silently without status-bar notifications |
-| `android.permission.SCHEDULE_EXACT_ALARM` | Both | Exact delivery for user-scheduled SMS and time-critical reminders | On-demand with inexact fallback | Falls back to inexact scheduling with warning |
-| `android.permission.RECEIVE_BOOT_COMPLETED` | Both | Reschedule periodic maintenance and recovery jobs after device reboot | Install-time normal permission | WorkManager jobs run on next app launch |
-| `android.permission.VIBRATE` | Both | Notification and biometric feedback | Install-time normal permission | Silent haptics |
-| `android.permission.USE_BIOMETRIC` | Both | Unlock `Private Vault` via `BiometricPrompt` | Install-time normal permission | Falls back to salted PBKDF2 Vault PIN |
-| `android.permission.INTERNET` | `standard` only | Upload/download E2E-encrypted `.psmsbak` archives to Google Drive `appDataFolder` inside `:feature:backup` | Install-time (`standard` flavor only; strictly absent in `offline` flavor) | Local SAF `.psmsbak` file backups work completely offline |
-| `android.permission.ACCESS_NETWORK_STATE` | `standard` only | Check Wi-Fi / unmetered connectivity before scheduled Drive backup | Install-time (`standard` flavor only; strictly absent in `offline` flavor) | Local SAF backups unaffected |
+| Permission / Role | Flavor Scope | Module | Why Needed | When Requested / Active | Behaviour if Denied / Revoked |
+|---|---|---|---|---|---|
+| `RoleManager.ROLE_SMS` (role) | Both *(Implemented)* | `:core:telephony` / `:feature:onboarding` / `:feature:settings` | Required by Android to act as the default SMS/MMS app, receive `SMS_DELIVER` / `WAP_PUSH_DELIVER` broadcasts, and write/delete `TelephonyProvider` rows during Vault/Trash transitions. | Step 4 of onboarding (`RoleTrigger` / `FinalGrant`), and in `:feature:settings` if lost. | App immediately stops reading/sorting/mutating `TelephonyProvider` (`PausedDefaultSmsRoleLost`), displays `LostDefaultSmsBanner` / `DefaultSmsRoleBanner`, and offers guided recovery in Settings. |
+| `android.permission.READ_SMS` | Both *(Declared in `:app`)* | `:app` / `:core:telephony` | Required for `ROLE_SMS` candidate eligibility, post-onboarding local inbox sync, and snapshotting `PROVIDER_BACKED` rows during Vault/Trash moves. | Granted automatically via `ROLE_SMS`; **never** requested before `ROLE_SMS`. | Inbox sorting and history sync remain blocked by `TelephonyAccessGuard`; existing `Private Vault` items in SQLCipher remain viewable. |
+| `android.permission.SEND_SMS` | Both *(Declared in `:app`)* | `:app` / `:core:telephony` | Required for `ROLE_SMS` eligibility and user-initiated SMS / `RESPOND_VIA_MESSAGE` / confirmed 1909 spam reports. | Active only while holding `ROLE_SMS`. | Outgoing SMS disabled with clear UI state until default SMS role is restored. |
+| `android.permission.RECEIVE_SMS` | Both *(Declared in `:app`)* | `:app` / `:core:telephony` | Required for `ROLE_SMS` eligibility to receive `SMS_DELIVER` broadcasts. | Active only while holding `ROLE_SMS`. | Incoming SMS routed to whichever app holds `ROLE_SMS`. |
+| `android.permission.RECEIVE_MMS` | Both *(Declared in `:app`)* | `:app` / `:core:telephony` | Required for `ROLE_SMS` eligibility to receive MMS messages. | Active only while holding `ROLE_SMS`. | MMS reception handled by active Default SMS App. |
+| `android.permission.RECEIVE_WAP_PUSH` | Both *(Declared in `:app`)* | `:app` / `:core:telephony` | Required for `ROLE_SMS` eligibility to receive `WAP_PUSH_DELIVER` (`application/vnd.wap.mms-message`) broadcasts. | Active only while holding `ROLE_SMS`. | MMS push notifications paused until `ROLE_SMS` is held. |
+| `android.permission.POST_NOTIFICATIONS` | Both *(Declared in `:app`, API 33+)* | `:app` / `:feature:onboarding` / `:core:notifications` | Alerts the user to incoming personal chats, OTP copy actions, reminders, and scheduled-send alerts on Android 13+. | Step 5 of onboarding (after `ROLE_SMS` is granted); skippable. | App continues organizing SMS offline in degraded silent mode; can be enabled anytime in Settings / App Info. |
+| `android.permission.READ_CONTACTS` | Both *(Declared in `:app`, Optional)* | `:core:telephony` / `:feature:inbox` | Resolve sender phone numbers to saved contact names, photos, and Personal-category heuristics. | Optional onboarding/Contacts step **after** an explanation card. | **App remains 100% functional**; raw phone numbers / sender IDs are shown instead of contact names. |
+| `android.permission.READ_PHONE_STATE` *(+ `READ_PHONE_NUMBERS` only if needed)* | Both *(Declared in `:app`)* | `:core:telephony` | Enumerate active dual-SIM `SubscriptionInfo` slots, show SIM badges, and select outgoing SIM. | Requested on dual-SIM setup or first SIM selector interaction with explanation. | Falls back to system default outgoing `SmsManager` subscription without per-SIM labels. |
+| `android.permission.SCHEDULE_EXACT_ALARM` | Both *(Declared in `:app`, API 31+)* | `:feature:reminders` / `:feature:scheduler` | Fire time-critical travel/appointment reminders and scheduled SMS at exact user-chosen minute. | Only when user creates a time-exact reminder or scheduled SMS on Android 12+. | Automatic **inexact alarm + WorkManager fallback** with clear UI indicator warning of OS windowing delay. |
+| `android.permission.RECEIVE_BOOT_COMPLETED` | Both *(Declared in `:app`)* | `:feature:reminders` / `:feature:scheduler` | Reschedule active reminders and recover stuck scheduled SMS (`NEEDS_ATTENTION`) after device reboot. | Install-time normal permission. | Reminders/scheduled SMS reconcile upon next app launch. |
+| `android.permission.VIBRATE` | Both *(Declared in `:app`)* | `:core:notifications` | Haptic feedback and per-category notification vibration patterns. | Install-time normal permission. | Silent/audio-only notifications without vibration. |
+| `android.permission.USE_BIOMETRIC` | Both *(Declared in `:app`)* | `:core:security` / `:feature:settings` / `:feature:applock` / `:feature:finance` | Authenticate Private Vault (`BiometricPrompt`), App Lock, and Finance Passbook lock. | Install-time normal permission; prompt shown only if user enables lock. | Falls back to salted PBKDF2 Vault/App PIN or device lock-screen credential. |
+| `android.permission.INTERNET` | **`standard` ONLY** *(Implemented)* | `:feature:backup` | Upload/download E2E AES-256-GCM encrypted `.psmsbak` backup archives to Google Drive `appDataFolder`. | Install-time (`standard` flavor only); **completely absent in `offline` flavor**. | In `offline` flavor (or airplane mode), local SAF file backup/restore remains fully operational. |
+| `android.permission.ACCESS_NETWORK_STATE` | **`standard` ONLY** *(Implemented)* | `:feature:backup` | Check Wi-Fi / unmetered connectivity before running scheduled Drive backups. | Install-time (`standard` flavor only); **completely absent in `offline` flavor**. | Scheduled Drive backup skipped or deferred until manual trigger. |
+| `android.permission.FOREGROUND_SERVICE` *(+ appropriate service type)* | Both *(Phase 3, Conditional)* | `:core:telephony` | Used **only if** long-running carrier MMS multimedia transfer requires a short foreground job on restricted OEMs; no persistent foreground service allowed. | Evaluated in Phase 3 MMS testing; omitted unless strictly required. | Standard `SmsManager` system multimedia transfer API handles transfer in background. |
+
+---
+
+## 3. Strictly Forbidden Permissions
+`MySMSApp` **never** declares or requests:
+- `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION` / `ACCESS_BACKGROUND_LOCATION`
+- `CAMERA`
+- `RECORD_AUDIO` (voice typing uses system keyboard / speech intent without app microphone permission)
+- `READ_CALL_LOG` / `WRITE_CALL_LOG` / `PROCESS_OUTGOING_CALLS`
+- `READ_EXTERNAL_STORAGE` / `WRITE_EXTERNAL_STORAGE` / `MANAGE_EXTERNAL_STORAGE` (all file imports/exports use Android Storage Access Framework `Intent.ACTION_OPEN_DOCUMENT` / `Intent.ACTION_CREATE_DOCUMENT`)
+- `SYSTEM_ALERT_WINDOW` / `BIND_ACCESSIBILITY_SERVICE` / `MANAGE_ENHANCED_CONFIRMATION_STATES`
