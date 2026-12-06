@@ -1,10 +1,40 @@
-# AGENTS.md — Engineering Rules & Architectural Guardrails
+# AGENTS.md — Project Memory, Engineering Rules & Architectural Guardrails
 
-1. **Single-Source Branding:** App name (`MySMSApp`) and application ID (`com.MySMSApp.privatesms`) are defined in `gradle.properties` and exposed via Gradle `resValue`/`BuildConfig`. Never hardcode divergent package IDs across modules.
-2. **Zero Network Outside `:feature:backup`:** Never add OkHttp, Retrofit, Ktor client, `HttpURLConnection`, or `org.apache.http.legacy` to `:core:telephony` or any module other than `:feature:backup`. Both `:lint-checks` (`ForbiddenHttpClientDetector`) and `./gradlew verifyHttpClientIsolation` enforce this at build time.
-3. **MMS Architecture:** All outbound MMSC uploads and inbound downloads MUST go through `android.telephony.SmsManager` (`sendMultimediaMessage` / `downloadMultimediaMessage`) paired with the adapted Apache-2.0 AOSP binary PDU codec (`com.android.messaging.mmslib.pdu`). Never introduce `MmsHttpClient`, `MmsNetworkManager`, `HttpUtils`, or `TransactionService`.
-4. **Restricted Settings Guardrail:** Never call `@SystemApi` `EnhancedConfirmationManager`, `MANAGE_ENHANCED_CONFIRMATION_STATES`, or reflection. Always detect sideloaded installs on API 33+ via `PackageManager.getInstallSourceInfo().packageSource` (`PACKAGE_SOURCE_LOCAL_FILE = 3` or `PACKAGE_SOURCE_DOWNLOADED_FILE = 4`) and trigger `RoleManager.createRequestRoleIntent(RoleManager.ROLE_SMS)` **before** opening `Settings.ACTION_APPLICATION_DETAILS_SETTINGS`.
-5. **Offline Flavor & Telephony Data Safety:** `offline` flavor APKs must never declare `INTERNET` or `ACCESS_NETWORK_STATE`. Never add `CHANGE_NETWORK_STATE` or `FOREGROUND_SERVICE` to any manifest or `docs/PERMISSIONS.md` (`./gradlew verifyMergedManifestPermissions`). Never read, modify, or delete Telephony provider rows while onboarding is incomplete or when `RoleManager.ROLE_SMS` is not held (`TelephonyAccessGuard`).
-6. **Legal & License Compliance:** Never copy GPL-3.0 code (e.g., QKSMS, Fossify Messages) or unlicensed `FossifyOrg/mmslib` packages. Record every dependency in `docs/DEPENDENCIES.md` and keep `NOTICE` accurate (`./gradlew verifyLicenseCompliance`).
-7. **Privacy-Safe Logging & Hostile Intents:** Validate all `WAP_PUSH_DELIVER` and `SMS_DELIVER` extras defensively without crashing. Never log phone numbers, OTPs, attachment names, content URIs, or message bodies; use `PrivacySafeLogger`.
-8. **Database Key Safety & Accessibility:** Never bind the SQLCipher master wrapping key to biometric enrollment (`setUserAuthenticationRequired(false)`), never enable `fallbackToDestructiveMigration` in release builds, and maintain at least `48.dp` touch target height/size, heading semantics, and polite live-region announcements across Compose UI.
+## 1. Baseline Transition & Owner Sign-Off Record (Spec Section 12)
+- **Approved Transition**: Repository owner signed off on archiving the legacy `.NET 8` calculator (`CalculatorApp.slnx`, `Calculator.Api/`, `Calculator.Tests/`) from commit `0f87f2869deb1eb6961e539f46e6e9107a020acd` (7/7 passing `dotnet test` assertions) onto branch `legacy/dotnet-calculator` (tag `legacy/dotnet-calculator-v1`) and bootstrapping the privacy-first Android SMS replacement at the repository root.
+- **Note on Remote Archive Branch**: Commit `0f87f2869deb1eb6961e539f46e6e9107a020acd` is preserved in Git history and locally on `legacy/dotnet-calculator` (`legacy/dotnet-calculator-v1`). Because automated bot credentials are branch-scoped, run `./scripts/archive-legacy-dotnet.sh` (or trigger `.github/workflows/archive-legacy-dotnet.yml`) with repository maintainer permissions if `origin/legacy/dotnet-calculator` has not yet been published.
+
+## 2. Single-Source Identity & SDK Coordinates
+- **Branding Source of Truth**: `gradle.properties` (`appName=MySMSApp`, `applicationId=com.mysmsapp.privatesms`, `companyName=MySMSApp`), mirrored as centralized defaults in `gradle/libs.versions.toml` and `AppBrandConfig`, and wired through `build-logic` convention plugins (`resValue` + `BuildConfig`). Never hardcode divergent package IDs across modules.
+- **Immutability Rule**: `applicationId` (`com.mysmsapp.privatesms`) is strictly lowercase and MUST NEVER change after the first signed APK or Play release.
+- **SDK Levels**: `compileSdk = 35`, `targetSdk = 35`, `minSdk = 26`.
+
+## 3. Non-Negotiable Security, Privacy, MMS, Restricted-Settings & Licensing Guardrails
+1. **Database Master Key**: `:core:database` uses Room + SQLCipher (`net.zetetic:sqlcipher-android`) encrypted with a 256-bit random key wrapped by Android Keystore AES-256-GCM in `:core:security`. **NEVER** bind the SQLCipher master key to biometric enrollment or user authentication (`setUserAuthenticationRequired(false)` is mandatory to prevent `KeyPermanentlyInvalidatedException` data loss). Never enable `fallbackToDestructiveMigration` in release builds.
+2. **Network & Flavor Isolation**:
+   - `offline` product flavor MUST contain **zero** `android.permission.INTERNET` or `ACCESS_NETWORK_STATE` entries in merged manifests.
+   - `standard` product flavor restricts `INTERNET`, `ACCESS_NETWORK_STATE`, and HTTP client libraries exclusively to `:feature:backup` (for optional E2E-encrypted Google Drive `appDataFolder` sync). Never add OkHttp, Retrofit, Ktor client, `HttpURLConnection`, or `org.apache.http.legacy` to `:app`, `:core:telephony`, `:feature:onboarding`, or `:feature:settings`.
+   - Never add `CHANGE_NETWORK_STATE` or `FOREGROUND_SERVICE` to any manifest or allowed permission rows in `docs/PERMISSIONS.md`.
+   - Enforced by `:lint-checks` (`ForbiddenHttpClientDetector`), `./gradlew checkArchitectureGates verifyNetworkIsolation verifyOfflineManifestNoInternet :app:verifyMergedManifestPermissions`, and `SecurityAndManifestGuardrailsTest`.
+3. **MMS Architecture (`:core:telephony`)**:
+   - All outbound MMSC uploads and inbound downloads MUST go through `android.telephony.SmsManager` (`sendMultimediaMessage` / `downloadMultimediaMessage`) paired with the adapted Apache-2.0 AOSP binary PDU codec (`com.android.messaging.mmslib.pdu`).
+   - Never introduce `MmsHttpClient`, `MmsNetworkManager`, `HttpUtils`, or `TransactionService`.
+4. **Restricted Settings & Telephony Provider Isolation**:
+   - Never call `@SystemApi` `EnhancedConfirmationManager`, `MANAGE_ENHANCED_CONFIRMATION_STATES`, or reflection. Always detect sideloaded installs on API 33+ via public `PackageManager.getInstallSourceInfo().packageSource` (`PACKAGE_SOURCE_LOCAL_FILE = 3` or `PACKAGE_SOURCE_DOWNLOADED_FILE = 4`) and trigger `RoleManager.createRequestRoleIntent(RoleManager.ROLE_SMS)` **before** opening `Settings.ACTION_APPLICATION_DETAILS_SETTINGS`.
+   - Never read, modify, or delete Telephony provider rows while onboarding is incomplete or when `RoleManager.ROLE_SMS` is not held (`TelephonyAccessGuard`).
+5. **Legal & Zero-Telemetry Compliance**:
+   - Never add analytics SDKs, ad libraries, crash-reporting trackers, cloud AI clients, or GPL-3.0 / AGPL-3.0 code (e.g., QKSMS, Fossify Messages, or unlicensed `FossifyOrg/mmslib`). Every dependency addition requires licence, 16 KB ELF alignment, and CVE verification in `docs/DEPENDENCIES.md` plus `NOTICE` accuracy (`./gradlew verifyLicenseCompliance`).
+6. **Privacy-Safe Logging & Hostile Intents**:
+   - Validate all `WAP_PUSH_DELIVER` and `SMS_DELIVER` extras defensively without crashing. Never log SMS/MMS bodies, OTPs, phone numbers, sender names, attachment names, content URIs, financial amounts, account digits, or search queries (`:core:logging` enforces redaction via `PrivacySafeLogger` and `SensitiveDataRedactor`).
+7. **Accessibility & Golden Message Safety**:
+   - All interactive Compose elements must maintain at least `48.dp` touch target height/size, heading semantics, and polite live-region announcements for state transitions. Never silently drop, hide, or auto-delete messages due to classification or spam heuristics.
+
+## 4. Build & Verification Commands
+- Run architecture gates, assemble both flavors, build AndroidTest APKs, and run all unit/Compose/Lint checks:
+  ```bash
+  ./gradlew checkArchitectureGates verifyNetworkIsolation assembleStandardDebug assembleOfflineDebug assembleOfflineDebugAndroidTest verifyOfflineManifestNoInternet :app:verifyMergedManifestPermissions :lint-checks:test :domain:test :core:model:test testStandardDebugUnitTest testOfflineDebugUnitTest lintStandardDebug lintOfflineDebug
+  ```
+- Verify CI restricted-settings orchestration script:
+  ```bash
+  ./scripts/ci/verify_restricted_onboarding.sh --self-test
+  ```

@@ -1,13 +1,87 @@
-# Release Guide
+# Release & Signing Guide (`docs/RELEASE_GUIDE.md`)
 
-## Building Debug & Release Artifacts
+## 1. Immutability Warning (`applicationId`)
+Per the official [Android Guide for App Modules](https://developer.android.com/build/configure-app-module) and `SPEC.md` Section 0:
+- `applicationId` in [`gradle.properties`](../gradle.properties) is `com.mysmsapp.privatesms` (`com.mysmsapp.privatesms.offline` for the `offline` flavor).
+- If you want a custom reverse-DNS package identifier or custom `appName`, edit **`gradle.properties` BEFORE signing and installing your first production release**.
+- **NEVER change `applicationId` after the first signed release**, or Android / Google Play will treat updates as an unrelated app, breaking upgrades and stranding your encrypted SQLCipher database.
 
-- **Offline Flavor (No `INTERNET` permission — recommended for sideloading):**
+---
+
+## 2. Building Debug & Release Artifacts
+
+- **Offline Flavor (No `INTERNET` permission — recommended for sideloading)**:
   - Debug APK: `./gradlew assembleOfflineDebug`
-  - Release APK (R8 full mode + debug log stripping): `./gradlew assembleOfflineRelease`
-- **Standard Flavor (Includes `:feature:backup` Drive capability):**
+  - Release APK (R8 shrinking + debug log stripping): `./gradlew assembleOfflineRelease`
+- **Standard Flavor (Includes `:feature:backup` Drive capability)**:
   - Debug APK: `./gradlew assembleStandardDebug`
-  - Release APK: `./gradlew assembleStandardRelease`
+  - Release APK / Bundle: `./gradlew assembleStandardRelease` / `./gradlew bundleStandardRelease`
 
-## Pre-Release Verification Gate
-Always run `./gradlew checkArchitectureGates verifyMergedManifestPermissions` and the full unit/Robolectric + Android Lint suite prior to signing any release APK or AAB. Never commit `.jks` or `.keystore` files to git.
+---
+
+## 3. Production Keystore Setup (Outside Version Control)
+**Never commit `.jks`, `.keystore`, or `keystore.properties` files** (all are blocked in `.gitignore`).
+
+1. Generate a 4096-bit RSA or ECDSA P-256 signing keystore stored in an encrypted password manager / hardware token backup:
+   ```bash
+   keytool -genkeypair -v \
+     -keystore ~/secrets/privatesms-release.jks \
+     -keyalg RSA -keysize 4096 -validity 10000 \
+     -alias privatesms_upload
+   ```
+2. Record the SHA-256 signing certificate fingerprint so sideload users can verify APK authenticity:
+   ```bash
+   keytool -list -v -keystore ~/secrets/privatesms-release.jks -alias privatesms_upload | grep "SHA256:"
+   ```
+3. Supply signing credentials at release build time via environment variables (`ORG_GRADLE_PROJECT_RELEASE_STORE_FILE`, `..._STORE_PASSWORD`, `..._KEY_ALIAS`, `..._KEY_PASSWORD`) or an untracked `signing.properties` file wired in Phase 8.
+
+---
+
+## 4. Release Hardening & Pre-Release Verification Checklist
+Before producing any release APK or AAB:
+
+1. **Run Full Static, Gate, Lint & Unit Verification**:
+   ```bash
+   ./gradlew \
+     checkArchitectureGates \
+     verifyNetworkIsolation \
+     assembleStandardDebug \
+     assembleOfflineDebug \
+     verifyOfflineManifestNoInternet \
+     :app:verifyMergedManifestPermissions \
+     :lint-checks:test \
+     :domain:test \
+     :core:model:test \
+     testStandardDebugUnitTest \
+     testOfflineDebugUnitTest \
+     lintStandardDebug \
+     lintOfflineDebug
+   ```
+2. **Verify Release R8 Shrinking & Debug Log Stripping**:
+   - `isMinifyEnabled = true` and `isShrinkResources = true` are active on `release` buildTypes in `AndroidApplicationConventionPlugin`.
+   - `app/proguard-rules.pro` strips `android.util.Log.d` and `Log.v` via `-assumenosideeffects` while preserving SQLCipher JNI bindings and AOSP PDU constructors.
+3. **Verify `offline` Release APK Contains Zero Network Permissions**:
+   ```bash
+   $ANDROID_HOME/build-tools/35.0.0/aapt2 dump permissions app/build/outputs/apk/offline/release/app-offline-release*.apk
+   ```
+   Confirm `android.permission.INTERNET`, `ACCESS_NETWORK_STATE`, `CHANGE_NETWORK_STATE`, and `FOREGROUND_SERVICE` do **not** appear.
+4. **Verify APK Signature v2/v3**:
+   ```bash
+   $ANDROID_HOME/build-tools/35.0.0/apksigner verify --verbose --print-certs app-standard-release.apk
+   ```
+
+---
+
+## 5. Distribution Paths
+
+### Path A: Personal Sideload (Primary Mode in `SPEC.md` Section 0)
+1. Copy the verified `app-standard-release.apk` (or `app-offline-release.apk` if you only want local SAF backups) to your Android 14 phone.
+2. Install via `adb install app-offline-release.apk` or your file manager.
+3. Note on Android 13–15 Restricted Settings for sideloaded APKs:
+   - If Android greys out special permissions on a sideloaded APK, `MySMSApp` displays OEM-tailored step-by-step instructions to open **System Settings → Apps → MySMSApp → top-right `⋮` menu → Allow restricted settings**, authenticate with your device lock screen, and then grant Default SMS Role (`ROLE_SMS`) during onboarding.
+
+### Path B: Optional Google Play Publishing (`SPEC.md` Section 5.5)
+If publishing to Google Play in Phase 8:
+1. Upload a signed Android App Bundle (`./gradlew bundleStandardRelease`).
+2. Complete the **Play Console Permissions Declaration Form** selecting *Default SMS handler* as core functionality (demonstrating `RoleManager.ROLE_SMS` onboarding, full SMS/MMS conversation support, and immediate cessation of SMS reads when no longer default).
+3. Complete the **Data Safety Form** matching [`docs/PRIVACY_POLICY.md`](PRIVACY_POLICY.md) (zero developer server collection, zero third-party sharing, client-side AES-256-GCM E2E encrypted user Drive backup).

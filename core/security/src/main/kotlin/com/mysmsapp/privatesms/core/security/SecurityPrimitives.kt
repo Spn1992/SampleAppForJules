@@ -19,10 +19,6 @@ import javax.crypto.spec.GCMParameterSpec
  * Per Spec Section 5.1(2), the master key is NEVER bound to biometric enrollment (`setUserAuthenticationRequired(false)`)
  * to prevent `KeyPermanentlyInvalidatedException` and permanent user database loss.
  */
-interface DatabaseKeyProvider {
-    fun getOrCreatePassphrase(): ByteArray
-}
-
 class KeystoreDatabaseKeyProvider(
     private val context: Context,
     private val logger: PrivacySafeLogger = PrivacySafeLogger()

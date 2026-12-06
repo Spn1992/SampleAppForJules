@@ -1,22 +1,58 @@
 package com.mysmsapp.privatesms.core.logging
 
 import android.util.Log
+import dagger.Binds
+import dagger.Module
+import dagger.hilt.InstallIn
+import dagger.hilt.components.SingletonComponent
 import java.util.concurrent.CopyOnWriteArrayList
+import javax.inject.Inject
+import javax.inject.Singleton
 
 /**
- * Privacy-safe structured logger enforcing Spec Section 3 & Task Guardrail 4:
+ * Scrubs OTPs, phone numbers, currency amounts, emails, and account digits before any diagnostic output.
+ * Per SPEC.md Sections 3, 4.4, and 5.1: message bodies, OTPs, phone numbers, amounts, and search terms
+ * MUST NEVER appear in logs.
+ */
+object SensitiveDataRedactor {
+    private val emailRegex = Regex("[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}")
+    private val currencyRegex = Regex("(?i)(?:rs\\.?|inr|₹|\\$)\\s*[0-9,]+(?:\\.[0-9]{1,2})?")
+    private val phoneOrLongDigitsRegex = Regex("(?:\\+?\\d[\\d\\s\\-]{7,}\\d)")
+    private val otpNumericRegex = Regex("\\b\\d{4,8}\\b")
+
+    fun redact(raw: String): String =
+        raw
+            .replace(emailRegex, "[REDACTED_EMAIL]")
+            .replace(currencyRegex, "[REDACTED_AMOUNT]")
+            .replace(phoneOrLongDigitsRegex, "[REDACTED_NUMBER]")
+            .replace(otpNumericRegex, "[REDACTED_CODE]")
+}
+
+interface AppLogger {
+    fun info(tag: String, event: String)
+    fun warn(tag: String, event: String)
+    fun error(tag: String, event: String, throwableClass: String? = null)
+}
+
+/**
+ * Privacy-safe structured logger enforcing SPEC.md Sections 3, 4.4, and 5.1:
  * Diagnostic logs MUST NEVER emit phone numbers, OTPs, attachment names, content URIs,
  * or message bodies. Only allowlisted diagnostic keys and scrubbed scalar metadata are permitted.
  */
+@Singleton
 class PrivacySafeLogger(
-    private val emitToLogcat: Boolean = true
-) {
+    private val emitToLogcat: Boolean,
+) : AppLogger {
+
+    @Inject
+    constructor() : this(emitToLogcat = true)
+
     data class LogEntry(
         val level: Level,
         val tag: String,
         val event: String,
         val attributes: Map<String, String>,
-        val throwableClass: String? = null
+        val throwableClass: String? = null,
     ) {
         fun formattedMessage(): String {
             val attrs = if (attributes.isEmpty()) {
@@ -35,6 +71,31 @@ class PrivacySafeLogger(
 
     private val recordedEntries = CopyOnWriteArrayList<LogEntry>()
 
+    override fun info(tag: String, event: String) {
+        val scrubbed = SensitiveDataRedactor.redact(event)
+        record(Level.INFO, sanitizeTag(tag), scrubbed, emptyMap(), null)
+    }
+
+    override fun warn(tag: String, event: String) {
+        val scrubbed = SensitiveDataRedactor.redact(event)
+        record(Level.WARN, sanitizeTag(tag), scrubbed, emptyMap(), null)
+    }
+
+    override fun error(tag: String, event: String, throwableClass: String?) {
+        val scrubbed = SensitiveDataRedactor.redact(event)
+        val entry = LogEntry(
+            level = Level.ERROR,
+            tag = sanitizeTag(tag),
+            event = sanitizeValue("event", scrubbed),
+            attributes = emptyMap(),
+            throwableClass = throwableClass,
+        )
+        appendEntry(entry)
+        if (emitToLogcat) {
+            Log.e(entry.tag, entry.formattedMessage())
+        }
+    }
+
     fun d(tag: String, event: String, attributes: Map<String, Any?> = emptyMap()) {
         record(Level.DEBUG, tag, event, attributes, null)
     }
@@ -47,7 +108,7 @@ class PrivacySafeLogger(
         tag: String,
         event: String,
         attributes: Map<String, Any?> = emptyMap(),
-        throwable: Throwable? = null
+        throwable: Throwable? = null,
     ) {
         record(Level.WARN, tag, event, attributes, throwable)
     }
@@ -56,7 +117,7 @@ class PrivacySafeLogger(
         tag: String,
         event: String,
         attributes: Map<String, Any?> = emptyMap(),
-        throwable: Throwable? = null
+        throwable: Throwable? = null,
     ) {
         record(Level.ERROR, tag, event, attributes, throwable)
     }
@@ -67,12 +128,21 @@ class PrivacySafeLogger(
         recordedEntries.clear()
     }
 
+    private fun sanitizeTag(tag: String): String = tag.take(23)
+
+    private fun appendEntry(entry: LogEntry) {
+        if (recordedEntries.size >= MAX_RING_BUFFER) {
+            recordedEntries.removeAt(0)
+        }
+        recordedEntries.add(entry)
+    }
+
     private fun record(
         level: Level,
         tag: String,
         event: String,
         rawAttributes: Map<String, Any?>,
-        throwable: Throwable?
+        throwable: Throwable?,
     ) {
         val safeEvent = sanitizeValue("event", event)
         val safeAttributes = LinkedHashMap<String, String>()
@@ -89,12 +159,9 @@ class PrivacySafeLogger(
             tag = tag,
             event = safeEvent,
             attributes = safeAttributes,
-            throwableClass = throwable?.javaClass?.simpleName
+            throwableClass = throwable?.javaClass?.simpleName,
         )
-        if (recordedEntries.size >= MAX_RING_BUFFER) {
-            recordedEntries.removeAt(0)
-        }
-        recordedEntries.add(entry)
+        appendEntry(entry)
 
         if (emitToLogcat) {
             val formatted = entry.formattedMessage()
@@ -127,7 +194,7 @@ class PrivacySafeLogger(
             "otp",
             "uri",
             "path",
-            "locationurl"
+            "locationurl",
         )
 
         // Matches international or domestic 7-15 digit phone-like sequences
@@ -150,7 +217,7 @@ class PrivacySafeLogger(
             "providerMmsId",
             "threadId",
             "pduType",
-            "sdkInt"
+            "sdkInt",
         )
 
         fun isProhibitedKey(key: String): Boolean {
@@ -170,4 +237,12 @@ class PrivacySafeLogger(
             return scrubbed
         }
     }
+}
+
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class LoggingModule {
+    @Binds
+    @Singleton
+    abstract fun bindAppLogger(impl: PrivacySafeLogger): AppLogger
 }

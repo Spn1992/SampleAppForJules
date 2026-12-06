@@ -8,6 +8,7 @@ import android.provider.Telephony
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -65,6 +66,7 @@ import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.MmsEngineLocator
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.domain.GetBootstrapMetadataUseCase
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingRoute
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingViewModel
 import com.mysmsapp.privatesms.feature.settings.LostDefaultSmsBanner
@@ -84,6 +86,9 @@ object AppRoutes {
 class MainActivity : ComponentActivity() {
 
     @Inject
+    lateinit var getBootstrapMetadataUseCase: GetBootstrapMetadataUseCase
+
+    @Inject
     lateinit var onboardingStateStore: OnboardingStateStore
 
     @Inject
@@ -94,7 +99,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         val container = MmsEngineLocator.get(this)
+        val bootstrapMetadata = getBootstrapMetadataUseCase()
 
         setContent {
             MySmsTheme {
@@ -135,7 +142,7 @@ class MainActivity : ComponentActivity() {
                         }
 
                         InboxHomeScreen(
-                            appName = BuildConfig.BRAND_APP_NAME,
+                            appName = bootstrapMetadata.appName,
                             isSmsRoleHeld = isRoleHeld,
                             sortingState = sortState,
                             onOpenSettingsClick = {

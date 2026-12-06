@@ -3,7 +3,6 @@ package com.mysmsapp.privatesms.core.database
 import android.content.Context
 import androidx.room.ColumnInfo
 import androidx.room.Dao
-import androidx.room.Database
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -12,9 +11,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
-import androidx.room.RoomDatabase
 import androidx.room.Transaction
-import androidx.sqlite.db.SupportSQLiteOpenHelper
 import com.mysmsapp.privatesms.core.model.MmsAttachmentMetadata
 import com.mysmsapp.privatesms.core.model.MmsDirection
 import com.mysmsapp.privatesms.core.model.MmsFailureReason
@@ -22,7 +19,6 @@ import com.mysmsapp.privatesms.core.model.MmsMessageMetadata
 import com.mysmsapp.privatesms.core.model.MmsTransferState
 import com.mysmsapp.privatesms.core.security.DatabaseKeyProvider
 import kotlinx.coroutines.flow.Flow
-import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
 @Entity(
     tableName = "mms_message_meta",
@@ -131,42 +127,6 @@ interface MmsMetadataDao {
         deleteAttachmentsForMessage(message.providerMmsId)
         if (attachments.isNotEmpty()) {
             upsertAttachmentMeta(attachments)
-        }
-    }
-}
-
-@Database(
-    entities = [MessageMetaEntity::class, AttachmentMetaEntity::class],
-    version = 1,
-    exportSchema = false
-)
-abstract class PrivateSmsDatabase : RoomDatabase() {
-    abstract fun mmsMetadataDao(): MmsMetadataDao
-
-    companion object {
-        const val DATABASE_NAME = "mysmsapp_encrypted.db"
-
-        /**
-         * Builds the encrypted production Room database backed by SQLCipher 4 (`SupportOpenHelperFactory`).
-         * Never enables `fallbackToDestructiveMigration` per Spec Section 6.
-         */
-        fun buildEncrypted(
-            context: Context,
-            keyProvider: DatabaseKeyProvider,
-            customHelperFactory: SupportSQLiteOpenHelper.Factory? = null
-        ): PrivateSmsDatabase {
-            val factory = customHelperFactory ?: run {
-                System.loadLibrary("sqlcipher")
-                val passphrase = keyProvider.getOrCreatePassphrase()
-                SupportOpenHelperFactory(passphrase)
-            }
-            return Room.databaseBuilder(
-                context.applicationContext,
-                PrivateSmsDatabase::class.java,
-                DATABASE_NAME
-            )
-                .openHelperFactory(factory)
-                .build()
         }
     }
 }

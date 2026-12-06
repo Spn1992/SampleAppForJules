@@ -1,86 +1,31 @@
 import javax.xml.parsers.DocumentBuilderFactory
 
 plugins {
-    alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
-    alias(libs.plugins.kotlin.compose)
-    alias(libs.plugins.hilt)
-    alias(libs.plugins.ksp)
+    alias(libs.plugins.privatesms.android.application)
+    alias(libs.plugins.privatesms.android.compose)
+    alias(libs.plugins.privatesms.android.hilt)
 }
-
-val appNameVal = providers.gradleProperty("mysms.appName").get()
-val appIdVal = providers.gradleProperty("mysms.applicationId").get()
-val compileSdkVal = providers.gradleProperty("mysms.compileSdk").get().toInt()
-val minSdkVal = providers.gradleProperty("mysms.minSdk").get().toInt()
-val targetSdkVal = providers.gradleProperty("mysms.targetSdk").get().toInt()
 
 android {
     namespace = "com.mysmsapp.privatesms"
-    compileSdk = compileSdkVal
-
-    defaultConfig {
-        applicationId = appIdVal
-        minSdk = minSdkVal
-        targetSdk = targetSdkVal
-        versionCode = providers.gradleProperty("app.versionCode").get().toInt()
-        versionName = providers.gradleProperty("app.versionName").get()
-
-        resValue("string", "app_name", appNameVal)
-        buildConfigField("String", "COMPANY_NAME", "\"${property("app.companyName")}\"")
-        buildConfigField("String", "BRAND_APP_NAME", "\"$appNameVal\"")
-        buildConfigField("String", "BRAND_PACKAGE_ID", "\"$appIdVal\"")
-
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    }
-
-    flavorDimensions += "connectivity"
-    productFlavors {
-        create("standard") {
-            dimension = "connectivity"
-            buildConfigField("Boolean", "IS_OFFLINE_FLAVOR", "false")
-        }
-        create("offline") {
-            dimension = "connectivity"
-            applicationIdSuffix = ".offline"
-            versionNameSuffix = "-offline"
-            resValue("string", "app_name", "$appNameVal Offline")
-            buildConfigField("Boolean", "IS_OFFLINE_FLAVOR", "true")
-        }
-    }
-
-    buildTypes {
-        debug {
-            isMinifyEnabled = false
-        }
-        release {
-            isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro",
-            )
-        }
-    }
-
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
-    buildFeatures {
-        compose = true
-        buildConfig = true
-    }
 
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
-            all {
-                it.systemProperty("robolectric.graphicsMode", "NATIVE")
+            all { test ->
+                test.systemProperty("robolectric.graphicsMode", "NATIVE")
+                test.systemProperty(
+                    "robolectric.dependency.repo.url",
+                    System.getProperty(
+                        "robolectric.dependency.repo.url",
+                        "https://maven-central.storage-download.googleapis.com/maven2",
+                    ),
+                )
+                test.jvmArgs(
+                    "--add-opens=java.base/java.io=ALL-UNNAMED",
+                    "--add-opens=java.base/java.lang=ALL-UNNAMED",
+                    "--add-opens=java.base/java.util=ALL-UNNAMED",
+                )
             }
         }
     }
@@ -93,7 +38,7 @@ android {
 
     packaging {
         resources {
-            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += "/META-INF/versions/9/OSGI-INF/MANIFEST.MF"
         }
     }
 }
@@ -101,18 +46,36 @@ android {
 dependencies {
     lintChecks(project(":lint-checks"))
 
+    implementation(project(":domain"))
+
     implementation(project(":core:model"))
     implementation(project(":core:common"))
-    implementation(project(":core:logging"))
-    implementation(project(":core:designsystem"))
-    implementation(project(":core:security"))
     implementation(project(":core:database"))
     implementation(project(":core:telephony"))
-    implementation(project(":feature:onboarding"))
-    implementation(project(":feature:settings"))
-    implementation(project(":feature:backup"))
+    implementation(project(":core:security"))
+    implementation(project(":core:notifications"))
+    implementation(project(":core:designsystem"))
+    implementation(project(":core:logging"))
 
-    implementation(libs.androidx.core.ktx)
+    implementation(project(":intelligence:rules"))
+    implementation(project(":intelligence:classifier"))
+    implementation(project(":intelligence:extractors"))
+    implementation(project(":intelligence:scam"))
+
+    implementation(project(":feature:onboarding"))
+    implementation(project(":feature:inbox"))
+    implementation(project(":feature:conversation"))
+    implementation(project(":feature:compose"))
+    implementation(project(":feature:reminders"))
+    implementation(project(":feature:finance"))
+    implementation(project(":feature:offers"))
+    implementation(project(":feature:search"))
+    implementation(project(":feature:scheduler"))
+    implementation(project(":feature:blocking"))
+    implementation(project(":feature:backup"))
+    implementation(project(":feature:settings"))
+    implementation(project(":feature:applock"))
+
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
@@ -126,15 +89,10 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
 
-    implementation(libs.hilt.android)
-    ksp(libs.hilt.compiler)
-
-    testImplementation(libs.junit4)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.core.ktx)
     testImplementation(libs.androidx.test.ext.junit)
     testImplementation(libs.robolectric)
-    testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.androidx.compose.ui.test.junit4)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 
@@ -155,7 +113,7 @@ dependencies {
 tasks.register("verifyMergedManifestPermissions") {
     group = "verification"
     description = "Verifies merged AndroidManifest.xml permissions for offline and standard flavors."
-    dependsOn("processOfflineDebugMainManifest", "processStandardDebugMainManifest")
+    dependsOn("processOfflineDebugManifest", "processStandardDebugManifest")
 
     doLast {
         fun extractPermissions(manifestFile: File): Set<String> {

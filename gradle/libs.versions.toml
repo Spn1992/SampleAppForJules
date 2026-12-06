@@ -1,39 +1,50 @@
 [versions]
-agp = "8.5.2"
-lint = "31.5.2"
-kotlin = "2.0.21"
-ksp = "2.0.21-1.0.28"
-hilt = "2.52"
+appName = "MySMSApp"
+applicationId = "com.mysmsapp.privatesms"
 compileSdk = "36"
+targetSdk = "35"
 minSdk = "26"
-coroutines = "1.9.0"
-coreKtx = "1.15.0"
+
+agp = "8.8.2"
+lint = "31.8.2"
+kotlin = "2.1.20"
+ksp = "2.1.20-1.0.32"
+coroutines = "1.10.2"
+
+coreKtx = "1.16.0"
 androidxCollection = "1.4.4"
 androidxAnnotation = "1.8.2"
-activityCompose = "1.9.3"
-lifecycle = "2.8.7"
-navigationCompose = "2.8.4"
-hiltNavigationCompose = "1.2.0"
+activityCompose = "1.10.1"
+lifecycle = "2.9.0"
+navigationCompose = "2.9.0"
+composeBom = "2025.05.01"
 datastore = "1.1.1"
 androidxWork = "2.9.1"
-composeBom = "2024.10.01"
-room = "2.6.1"
-sqlite = "2.4.0"
+
+hilt = "2.56.2"
+hiltNavigationCompose = "1.2.0"
+
+room = "2.7.1"
+sqlite = "2.5.1"
 sqlcipher = "4.21.0"
+
 tink = "1.24.0"
 argon2kt = "1.6.0"
 bouncycastle = "1.87"
 litert = "2.4.1"
-junitBom = "5.11.4"
-junitJupiter = "5.11.4"
+okhttp = "4.12.0"
+javaxInject = "1"
+
 junit4 = "4.13.2"
+junit5 = "5.13.4"
+junitPlatform = "1.13.4"
+mockk = "1.14.2"
+turbine = "1.2.1"
+robolectric = "4.14.1"
 androidxTestCore = "1.6.1"
 androidxTestExtJunit = "1.2.1"
 androidxTestRunner = "1.6.2"
 uiautomator = "2.3.0"
-robolectric = "4.14.1"
-mockk = "1.13.13"
-turbine = "1.2.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -63,17 +74,23 @@ androidx-compose-ui-test-manifest = { group = "androidx.compose.ui", name = "ui-
 androidx-room-runtime = { group = "androidx.room", name = "room-runtime", version.ref = "room" }
 androidx-room-ktx = { group = "androidx.room", name = "room-ktx", version.ref = "room" }
 androidx-room-compiler = { group = "androidx.room", name = "room-compiler", version.ref = "room" }
+androidx-room-testing = { group = "androidx.room", name = "room-testing", version.ref = "room" }
 androidx-sqlite-ktx = { group = "androidx.sqlite", name = "sqlite-ktx", version.ref = "sqlite" }
 androidx-sqlite-framework = { group = "androidx.sqlite", name = "sqlite-framework", version.ref = "sqlite" }
-sqlcipher-android = { module = "net.zetetic:sqlcipher-android", version.ref = "sqlcipher" }
+sqlcipher-android = { group = "net.zetetic", name = "sqlcipher-android", version.ref = "sqlcipher" }
 
 hilt-android = { group = "com.google.dagger", name = "hilt-android", version.ref = "hilt" }
-hilt-compiler = { group = "com.google.dagger", name = "hilt-android-compiler", version.ref = "hilt" }
+hilt-compiler = { group = "com.google.dagger", name = "hilt-compiler", version.ref = "hilt" }
 
-tink-android = { module = "com.google.crypto.tink:tink-android", version.ref = "tink" }
-argon2kt = { module = "com.lambdapioneer.argon2kt:argon2kt", version.ref = "argon2kt" }
-bouncycastle-bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
-litert = { module = "com.google.ai.edge.litert:litert", version.ref = "litert" }
+google-tink-android = { group = "com.google.crypto.tink", name = "tink-android", version.ref = "tink" }
+tink-android = { group = "com.google.crypto.tink", name = "tink-android", version.ref = "tink" }
+argon2kt = { group = "com.lambdapioneer.argon2kt", name = "argon2kt", version.ref = "argon2kt" }
+bouncycastle-bcprov = { group = "org.bouncycastle", name = "bcprov-jdk18on", version.ref = "bouncycastle" }
+litert = { group = "com.google.ai.edge.litert", name = "litert", version.ref = "litert" }
+# Restricted strictly to :feature:backup (standard flavor) via verifyNetworkIsolation
+okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
+
+javax-inject = { group = "javax.inject", name = "javax.inject", version.ref = "javaxInject" }
 
 kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "coroutines" }
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
@@ -84,22 +101,28 @@ android-lint-checks = { group = "com.android.tools.lint", name = "lint-checks", 
 android-lint-tests = { group = "com.android.tools.lint", name = "lint-tests", version.ref = "lint" }
 android-lint-cli = { group = "com.android.tools.lint", name = "lint", version.ref = "lint" }
 
-junit-bom = { module = "org.junit:junit-bom", version.ref = "junitBom" }
-junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
-junit-jupiter-api = { group = "org.junit.jupiter", name = "junit-jupiter-api", version.ref = "junitJupiter" }
-junit-jupiter-params = { group = "org.junit.jupiter", name = "junit-jupiter-params", version.ref = "junitJupiter" }
-junit-jupiter-engine = { group = "org.junit.jupiter", name = "junit-jupiter-engine", version.ref = "junitJupiter" }
-junit-vintage-engine = { group = "org.junit.vintage", name = "junit-vintage-engine", version.ref = "junitJupiter" }
-junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
 junit4 = { group = "junit", name = "junit", version.ref = "junit4" }
+junit-bom = { group = "org.junit", name = "junit-bom", version.ref = "junit5" }
+junit-jupiter = { group = "org.junit.jupiter", name = "junit-jupiter", version.ref = "junit5" }
+junit-jupiter-api = { group = "org.junit.jupiter", name = "junit-jupiter-api", version.ref = "junit5" }
+junit-jupiter-params = { group = "org.junit.jupiter", name = "junit-jupiter-params", version.ref = "junit5" }
+junit-jupiter-engine = { group = "org.junit.jupiter", name = "junit-jupiter-engine", version.ref = "junit5" }
+junit-vintage-engine = { group = "org.junit.vintage", name = "junit-vintage-engine", version.ref = "junit5" }
+junit-platform-launcher = { group = "org.junit.platform", name = "junit-platform-launcher", version.ref = "junitPlatform" }
+mockk = { group = "io.mockk", name = "mockk", version.ref = "mockk" }
+turbine = { group = "app.cash.turbine", name = "turbine", version.ref = "turbine" }
+robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
 androidx-test-core = { group = "androidx.test", name = "core-ktx", version.ref = "androidxTestCore" }
 androidx-test-core-ktx = { group = "androidx.test", name = "core-ktx", version.ref = "androidxTestCore" }
 androidx-test-ext-junit = { group = "androidx.test.ext", name = "junit-ktx", version.ref = "androidxTestExtJunit" }
 androidx-test-runner = { group = "androidx.test", name = "runner", version.ref = "androidxTestRunner" }
 androidx-test-uiautomator = { group = "androidx.test.uiautomator", name = "uiautomator", version.ref = "uiautomator" }
-robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
-mockk = { group = "io.mockk", name = "mockk", version.ref = "mockk" }
-turbine = { group = "app.cash.turbine", name = "turbine", version.ref = "turbine" }
+
+# Build-logic convention plugin dependencies
+android-gradlePlugin = { group = "com.android.tools.build", name = "gradle", version.ref = "agp" }
+kotlin-gradlePlugin = { group = "org.jetbrains.kotlin", name = "kotlin-gradle-plugin", version.ref = "kotlin" }
+compose-gradlePlugin = { group = "org.jetbrains.kotlin", name = "compose-compiler-gradle-plugin", version.ref = "kotlin" }
+ksp-gradlePlugin = { group = "com.google.devtools.ksp", name = "symbol-processing-gradle-plugin", version.ref = "ksp" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
@@ -107,5 +130,14 @@ android-library = { id = "com.android.library", version.ref = "agp" }
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
-hilt = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
+hilt = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }
+
+# Project convention plugins
+privatesms-android-application = { id = "privatesms.android.application", version = "unspecified" }
+privatesms-android-library = { id = "privatesms.android.library", version = "unspecified" }
+privatesms-android-compose = { id = "privatesms.android.compose", version = "unspecified" }
+privatesms-android-hilt = { id = "privatesms.android.hilt", version = "unspecified" }
+privatesms-android-room = { id = "privatesms.android.room", version = "unspecified" }
+privatesms-android-feature = { id = "privatesms.android.feature", version = "unspecified" }
+privatesms-jvm-library = { id = "privatesms.jvm.library", version = "unspecified" }

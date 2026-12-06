@@ -23,7 +23,7 @@ import org.robolectric.annotation.Config
 class SecurityAndManifestGuardrailsTest {
 
     @Test
-    fun `merged AndroidManifest has zero network permissions and disables allowBackup`() {
+    fun `merged AndroidManifest enforces flavor network isolation and disables allowBackup`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val pkgInfo = context.packageManager.getPackageInfo(
             context.packageName,
@@ -31,14 +31,20 @@ class SecurityAndManifestGuardrailsTest {
         )
         val requestedPermissions = pkgInfo.requestedPermissions?.toSet().orEmpty()
 
-        if (BuildConfig.IS_OFFLINE_FLAVOR) {
+        if (BuildConfig.OFFLINE_ONLY) {
             assertFalse(
-                "INTERNET permission is strictly forbidden in offline flavor (Constraint 2)",
+                "INTERNET permission is strictly forbidden in offline flavor",
                 Manifest.permission.INTERNET in requestedPermissions,
             )
             assertFalse(
-                "ACCESS_NETWORK_STATE permission is strictly forbidden in offline flavor (Constraint 2)",
+                "ACCESS_NETWORK_STATE permission is strictly forbidden in offline flavor",
                 Manifest.permission.ACCESS_NETWORK_STATE in requestedPermissions,
+            )
+        } else {
+            // In standard flavor, network permissions are contributed solely by :feature:backup (Drive E2E sync)
+            assertTrue(
+                "Standard flavor expects INTERNET permission solely from :feature:backup",
+                Manifest.permission.INTERNET in requestedPermissions,
             )
         }
         assertFalse(
@@ -53,9 +59,9 @@ class SecurityAndManifestGuardrailsTest {
         val allowBackup = (context.applicationInfo.flags and ApplicationInfo.FLAG_ALLOW_BACKUP) != 0
         assertFalse("android:allowBackup must be false (SPEC.md Section 5.3)", allowBackup)
 
-        // Verify single-source branding config
+        // Verify single-source lowercase branding config
         assertEquals("MySMSApp", BuildConfig.BRAND_APP_NAME)
-        assertEquals("com.MySMSApp.privatesms", BuildConfig.BRAND_PACKAGE_ID)
+        assertEquals("com.mysmsapp.privatesms", BuildConfig.BRAND_PACKAGE_ID)
     }
 
     @Test
@@ -98,16 +104,15 @@ class SecurityAndManifestGuardrailsTest {
             .firstOrNull { File(it, "settings.gradle.kts").exists() }
             ?: error("Could not locate repository root")
 
-        val moduleMainDirs = listOf(
-            "app/src/main",
-            "core/model/src/main",
-            "core/designsystem/src/main",
-            "core/security/src/main",
-            "core/telephony/src/main",
-            "feature/onboarding/src/main",
-            "feature/settings/src/main",
-            "feature/backup/src/main",
-        ).map { File(repoRoot, it) }.filter { it.exists() }
+        val moduleMainDirs = listOf("app", "domain", "core", "intelligence", "feature")
+            .map { File(repoRoot, it) }
+            .filter { it.exists() }
+            .flatMap { top ->
+                top.walkTopDown()
+                    .onEnter { it.name != "build" }
+                    .filter { it.isDirectory && it.invariantSeparatorsPath.endsWith("/src/main") }
+                    .toList()
+            }
 
         assertTrue("Expected non-empty production source directories", moduleMainDirs.isNotEmpty())
 
@@ -124,7 +129,6 @@ class SecurityAndManifestGuardrailsTest {
             dir.walkTopDown()
                 .filter { it.isFile && it.extension == "kt" }
                 .forEach { file ->
-                    // Strip block and line comments before scanning code tokens
                     val codeOnly = file.readText()
                         .replace(Regex("/\\*[\\s\\S]*?\\*/"), "")
                         .lines()
