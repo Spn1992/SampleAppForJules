@@ -15,6 +15,9 @@
    - Because AES-GCM is not key-committing across distinct keys, a domain-separated `256`-bit HMAC key is derived from the DEK via HKDF-SHA256 and used with `PredefinedMacParameters.HMAC_SHA256_256BITTAG` to authenticate the entire canonical header prefix (including both Slot 1 and Slot 2).
    - Unwrapping via **either** slot verifies the `HMAC_SHA256_256BITTAG` tag before returning `StreamingAead`, preventing split-view envelopes and detecting tampering in the inactive slot.
    - The full serialized header (including the HMAC tag) is passed as `associatedData` to `StreamingAead.newEncryptingStream` / `newDecryptingStream`.
+4. **Non-Destructive Idempotent Restore**:
+   - Integrity and AEAD authentication tags across 100% of ciphertext chunks are verified **before** any database or Telephony provider write.
+   - Existing messages are **never overwritten** without explicit user confirmation; incoming records are merged idempotently via protocol-aware **Restore Fingerprints** (`RestoreFingerprinter` & `RestoreDeduplicator`).
 
 ---
 
@@ -53,7 +56,7 @@ Immediately after `headerMacTag`, Tink `StreamingAead` writes:
 
 ---
 
-## 3. Verification and Atomic Restore Workflows
+## 3. Streaming Verification, Atomic Restore & Storage Transports
 
 ### 3.1 Mandatory Post-Backup Verification
 `StreamingBackupEngine.createAndVerifyBackup`:
@@ -66,9 +69,7 @@ Immediately after `headerMacTag`, Tink `StreamingAead` writes:
 2. Only **after** `newDecryptingStream` returns `-1` (proving every segment and the final `isLastSegment = 1` tag authenticated cleanly) does `BackupArchiveRestorer.applyVerifiedArchive` run to merge messages and metadata into Room/Telephony without duplicates.
 3. If credentials are wrong, any header/slot byte is altered, any ciphertext bit is flipped, or the file is truncated at any offset, `newDecryptingStream` fails **before any database rows are written**, and the temporary staging file is zero-wiped and deleted in `finally`.
 
----
-
-## 4. Storage Destinations & Build Flavors
+### 3.3 Storage Destinations & Build Flavors
 
 | Build Flavor | Local SAF (`LOCAL_SAF`) | Google Drive `appDataFolder` (`GOOGLE_DRIVE_APPDATA`) | Network Permissions in Manifest |
 |---|---|---|---|
@@ -77,13 +78,26 @@ Immediately after `headerMacTag`, Tink `StreamingAead` writes:
 
 ---
 
+## 4. Why Protocol-Aware Restore Fingerprints Are Required
+
+A naive `hash(address + timestamp + body)` rule breaks on Android's dual SMS/MMS provider architecture for three root reasons:
+
+1. **Epoch-second truncation in `MmsProvider`:**
+   AOSP `SmsProvider.java:L783` stores `Telephony.Sms.DATE` in **milliseconds**, whereas `MmsProvider.java:L476-L480` divides timestamps by `1000L` and stores `Telephony.Mms.DATE` in **whole seconds**. An MMS backed up with millisecond precision (e.g., `1796485331456` ms) and written to `content://mms` is persisted as `1796485331` s (`1796485331000` ms when normalized). Hashing raw millisecond timestamps on MMS causes a sub-second mismatch (`456 ms` delta), duplicating every restored MMS.
+2. **Child-table schema in `Telephony.Mms`:**
+   `Telephony.BaseMmsColumns` defines neither a top-level `address` column nor a `body` column. Participant roles (`FROM`, `TO`, `CC`, `BCC`) live in `content://mms/<id>/addr` (`Telephony.Mms.Addr`), and text/media attachments live in `content://mms/<id>/part` (`Telephony.Mms.Part`).
+3. **Media-only MMS burst collisions:**
+   Two distinct image-only or video-only MMS messages received from the same sender within the same second have empty text bodies (`""`). Without hashing ordered `Telephony.Mms.Part` binary payload digests (and MMS message identifiers), both messages collapse to the same hash and the second attachment is silently dropped—violating the Golden Rule (`SPEC.md` Section 4).
+
+---
+
 ## 5. Canonical Protocol-Aware Restore Fingerprints (`v1`)
 
-Android's Telephony provider stores **SMS** timestamps in **milliseconds** (`content://sms`) and **MMS** timestamps in **whole seconds** (`content://mms`, per AOSP `MmsProvider.java:L479`), while carrier MMS `m_id` / `tr_id` headers can be absent or rewritten across devices, and media-only MMS messages often have empty text bodies. `:feature:backup` therefore computes protocol-aware, collision-resistant SHA-256 restore fingerprints (`RestoreFingerprinter`) before merging archives.
+All restore fingerprints are 64-character lowercase hexadecimal `SHA-256` digests computed over a bijective, domain-separated, length-prefixed UTF-8 byte stream (`CanonicalFrameDigester` in `:feature:backup`).
 
 ### 5.1 Canonical Field Framing (`CanonicalFrameDigester`)
 
-Every variable-length UTF-8 byte sequence $B$ is length-prefixed before feeding `SHA-256`:
+Every field $F$ (beginning with the protocol domain tag) is encoded in UTF-8 bytes $B = \text{UTF8}(F)$ and framed as:
 
 $$\text{frame}(F) = \text{ASCII}(\text{len}(B)) \;\|\; \text{":"} \;\|\; B \;\|\; \text{"\textbackslash n"}$$
 
@@ -102,7 +116,12 @@ Before hashing SMS addresses or `Telephony.Mms.Addr` participant addresses:
    - Short codes (`1..6` digits without `+`, e.g., `1909`, `121`): preserve exact digits without prepending a country code.
    - 10-digit national subscriber numbers and `0`-prefixed 11-digit trunk numbers: normalize to `+<defaultCountryCallingCode><10digits>` (default `"91"` per `SPEC.md` Section 0).
 
+---
+
 ### 5.3 Formula A: SMS Restore Fingerprint (`restore-fingerprint:v1:sms`)
+
+SMS rows preserve full millisecond precision from `Telephony.Sms.DATE`:
+
 
 $$\begin{aligned}
 \text{Fingerprint}_{\text{SMS}} = \text{SHA256}\Big(
@@ -116,21 +135,39 @@ $$\begin{aligned}
 - **Sub-second sensitivity**: Distinct SMS messages arriving within the same second (e.g., `1796485331120` vs `1796485331890`) retain distinct fingerprints.
 - **Unicode equivalence**: Decomposed (`NFD`) and composed (`NFC`) SMS bodies produce identical digests.
 
+---
+
 ### 5.4 Formula B: MMS Restore Fingerprint (`restore-fingerprint:v1:mms`)
+
+MMS rows align timestamps to whole seconds (`timestampSeconds = epochMillis.toMmsProviderSeconds()`) and incorporate message identifiers, sorted participant roles, and ordered attachment digests (`RestoreFingerprinter.fingerprintMms`):
+
+1. **Canonical Message Identifier (`canonicalMessageId`)**:
+   - Use trimmed `NFC(Telephony.Mms.MESSAGE_ID)` when non-blank.
+   - Otherwise, use trimmed `NFC(Telephony.Mms.TRANSACTION_ID)` when non-blank.
+   - When both `MESSAGE_ID` and `TRANSACTION_ID` are `null` or blank, emit `""` so deduplication falls back deterministically to `timestampSeconds`, participant roles, and attachment digests.
+2. **Whole-Second Timestamp (`timestampSeconds`)**:
+   - `epochMillis.toMmsProviderSeconds()` (`epochMillis.value / 1000L`), ensuring pre-provider millisecond backups (`...456` ms) match post-provider rows stored in whole seconds (`...000` ms).
+3. **Sorted Participant Roles (`Telephony.Mms.Addr`)**:
+   - Query `content://mms/<id>/addr` for `(TYPE, ADDRESS)` (e.g., `137 = FROM`, `151 = TO`, `130 = CC`, `129 = BCC`).
+   - Normalize each non-blank address via `SenderAddressNormalizer`, deduplicate identical `(type, normalizedAddress)` pairs, and sort ascending by `(type ASC, normalizedAddress ASC)`.
+4. **Ordered Part Digests (`Telephony.Mms.Part`)**:
+   - Query `content://mms/<id>/part` ordered by `SEQ ASC, _ID ASC`.
+   - Normalize `CONTENT_TYPE` by trimming and lowercasing in `Locale.ROOT` (defaulting to `"application/octet-stream"` if absent).
+   - Compute `payloadSha256Hex`:
+     - Stream binary payloads from `ContentResolver.openInputStream(content://mms/part/<partId>)` in `8 KiB` chunks directly into `SHA-256` (`PartPayloadHasher`), preventing false duplicate drops when multiple photo-only MMS messages arrive within the same second.
+     - When `_data` is `NULL` (inline AOSP `text/plain` or `application/smil` parts where `openInputStream` throws `FileNotFoundException` or returns `null`), hash `UTF8(NFC(Part.TEXT))` with `SHA-256`.
 
 $$\begin{aligned}
 \text{Fingerprint}_{\text{MMS}} = \text{SHA256}\Big(
   &\text{frame}(\text{"restore-fingerprint:v1:mms"}) \\
-  &\;\|\; \text{frame}(\text{decimalString}(\text{epochMillis.toMmsProviderSeconds()})) \\
-  &\;\|\; \text{frame}(\text{decimalString}(\text{msgBox})) \\
-  &\;\|\; \text{frame}(\text{NFC}(\text{messageId})) \;\|\; \text{frame}(\text{NFC}(\text{transactionId})) \;\|\; \text{frame}(\text{NFC}(\text{subject})) \\
-  &\;\|\; \text{frame}(\text{sortedNormalizedParticipantRoles}(\text{participants})) \\
-  &\;\|\; \text{frame}(\text{orderedPartDigests}(\text{parts}))
+  &\;\|\; \text{frame}(\text{canonicalMessageId}) \\
+  &\;\|\; \text{frame}(\text{decimalString}(\text{epochMillis.value} / 1000)) \\
+  &\;\|\; \text{frame}(\text{decimalString}(|\text{addrs}|)) \\
+  &\;\|\; \big\|_{i=1}^{|\text{addrs}|} \big(\text{frame}(\text{decimalString}(\text{type}_i)) \;\|\; \text{frame}(\text{normalizedAddress}_i)\big) \\
+  &\;\|\; \text{frame}(\text{decimalString}(|\text{parts}|)) \\
+  &\;\|\; \big\|_{j=1}^{|\text{parts}|} \big(\text{frame}(\text{contentType}_j) \;\|\; \text{frame}(\text{payloadSha256Hex}_j)\big)
 \Big)
 \end{aligned}$$
-
-- **Timestamp canonicalization**: Uses `epochMillis.toMmsProviderSeconds()` (`value / 1000L`) so sub-second backup timestamps match `content://mms` whole-second storage after restore.
-- **Media-burst collision resistance**: Each MMS part contributes `(contentType, name/cl/fn, byteSize, payloadSha256)` streamed in `8 KiB` chunks via `PartPayloadHasher` (`ContentResolver.openInputStream(content://mms/part/<id>)`), preventing false duplicate drops when multiple photo-only MMS messages arrive within the same second.
 
 ---
 
@@ -150,18 +187,18 @@ When setting up backup encryption, the user creates a passphrase and receives a 
 XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX
 ```
 
-*(Input is case-insensitive, ignores spaces/hyphens, and normalizes `O` -> `0` and `I`/`L` -> `1` to prevent transcription mistakes from printed paper.)*
+*(Input is case-insensitive, ignores spaces/hyphens, and normalizes `O` → `0` and `I`/`L` → `1` to prevent transcription mistakes from printed paper.)*
 
-1. Install `MySMSApp` (`standard` or `offline` APK matching your preference) on the new Android phone and grant the Default SMS App role (`RoleManager.ROLE_SMS`) during onboarding.
+1. Install `MySMSApp` (`standard` or `offline` APK matching your preference) on the new Android phone and grant the **Default SMS App** role (`RoleManager.ROLE_SMS`) during onboarding so Android permits writing restored SMS/MMS rows into the system Telephony provider.
 2. Open **Settings -> Backup & Restore -> Restore Backup** (or select **Restore from Backup** during onboarding).
 3. Choose the backup source:
    - **Local file (works completely offline)**: Tap **Choose Backup File (SAF)** and select the `.psmsbak` file from USB OTG, SD card, or Downloads.
    - **Google Drive (`standard` flavor only)**: Sign in to authorize `drive.appdata` access and select the `.psmsbak` snapshot from `appDataFolder`.
 4. Choose unlock method:
-   - **Unlock with Passphrase** (Slot 1), **or**
-   - **Forgot Passphrase? Use Recovery Key** (Slot 2) and enter the 52-character recovery key from your printed recovery sheet.
-5. Wait for **Integrity Verification** (`100%` streaming `AES256_GCM_HKDF_1MB` authentication + `SHA-256` check). If the file was truncated or corrupted in transit, restore stops safely without modifying any messages.
-6. Confirm merge options (existing SMS/MMS on the phone are merged without duplicates and are never overwritten without explicit confirmation).
+   - **Unlock with Passphrase** (Slot 1 — Argon2id), **or**
+   - **Forgot Passphrase? Use Recovery Key** (Slot 2 — HKDF-SHA256) and enter the 52-character recovery key from your printed recovery sheet.
+5. Wait for **Integrity Verification** (`100%` streaming `AES256_GCM_HKDF_1MB` authentication + `HMAC_SHA256_256BITTAG` header key commitment + `SHA-256` digest check). If the file was truncated or corrupted in transit, restore stops safely without modifying any messages.
+6. Confirm merge options: `RestoreDeduplicator` skips any archive message whose canonical SMS or MMS `RestoreFingerprint` already exists on the device and inserts only missing messages, attachments, categories, rules, reminders, and passbook records—never overwriting existing messages without explicit confirmation.
 
 ---
 

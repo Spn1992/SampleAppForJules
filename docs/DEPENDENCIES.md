@@ -38,9 +38,9 @@ Per `SPEC.md` Section 3 and Section 15:
 
 | Artifact Coordinate | Version | Scope | Licence | Purpose |
 |---|---|---|---|---|
-| `org.junit.jupiter:junit-jupiter-*` & `junit-platform-launcher` | `5.13.4` / `1.13.4` | `testImplementation` / `testRuntimeOnly` | EPL-2.0 | JUnit 5 unit, security, & parameterised testing across all 27 modules (`test` scope only, never packaged in APK). |
+| `org.junit:junit-bom` / `org.junit.jupiter:junit-jupiter-*` & `junit-platform-launcher` | `5.13.4` / `1.13.4` | `testImplementation` / `testRuntimeOnly` | EPL-2.0 | JUnit 5 unit, `-Xmx256m` security/streaming, & parameterised testing across all 27 modules (`test` scope only, never packaged in APK). |
 | `junit:junit` & `org.junit.vintage:junit-vintage-engine` | `4.13.2` / `5.13.4` | `testImplementation` / `testRuntimeOnly` | EPL-1.0 / EPL-2.0 | Executes JUnit 4 & `@RunWith(RobolectricTestRunner::class)` tests alongside JUnit 5 on JUnit Platform. |
-| `org.robolectric:robolectric` | `4.14.1` | `testImplementation` | MIT / Apache-2.0 | Multi-API (28, 33, 34, 35) Android framework, `Telephony.Mms` provider, & native-graphics Compose UI testing. |
+| `org.robolectric:robolectric` | `4.14.1` | `testImplementation` | MIT / Apache-2.0 | Multi-API (28, 33, 34, 35) Android framework, `Telephony.Mms` provider, streaming `Part` file descriptors, & native-graphics Compose UI testing. |
 | `androidx.compose.ui:ui-test-junit4` / `ui-test-manifest` | `2025.05.01` (BOM) | `testImplementation` / `androidTestImplementation` | Apache-2.0 | Compose UI semantics, touch-target (`>= 48.dp`), and screenshot verification tests. |
 | `androidx.test:core-ktx` / `ext:junit-ktx` / `runner` | `1.6.1` / `1.2.1` / `1.6.2` | `testImplementation` / `androidTestImplementation` | Apache-2.0 | AndroidX test application context and instrumentation runner. |
 | `androidx.test.uiautomator:uiautomator` | `2.3.0` | `androidTestImplementation` | Apache-2.0 | End-to-end emulator instrumentation testing for Android 13–15 restricted settings (`RestrictedSettingsInstrumentationTest`). |
