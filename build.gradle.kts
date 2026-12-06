@@ -9,6 +9,7 @@ plugins {
     alias(libs.plugins.kotlin.android) apply false
     alias(libs.plugins.kotlin.jvm) apply false
     alias(libs.plugins.kotlin.compose) apply false
+    alias(libs.plugins.kotlin.serialization) apply false
     alias(libs.plugins.ksp) apply false
     alias(libs.plugins.hilt) apply false
 }
@@ -350,4 +351,15 @@ val verifyOfflineManifestNoInternet by tasks.registering {
 
 tasks.named("check") {
     dependsOn(verifyNative16KbAlignment, verifyNetworkIsolation)
+}
+
+subprojects {
+    tasks.withType<Test>().configureEach {
+        if (systemProperties["robolectric.dependency.repo.url"] == null) {
+            systemProperty(
+                "robolectric.dependency.repo.url",
+                "https://maven-central.storage-download.googleapis.com/maven2",
+            )
+        }
+    }
 }
