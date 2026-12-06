@@ -39,7 +39,7 @@ Every SMS and MMS handled by `MySMSApp` (`com.mysmsapp.privatesms`) may contain 
 
 ### 1.3 OS Auto-Backup Disabled, Network Isolation & 16 KB Native Hardening
 - **OS Auto-Backup & Cleartext Disabled (`:app`)**:
-  - `android:allowBackup="false"` with `data_extraction_rules.xml` and `backup_rules.xml` excluding `database`, `no_backup`, `sharedpref`, and `file` domains from cloud auto-backup and device-to-device unencrypted transfer.
+  - `android:allowBackup="false"` with `data_extraction_rules.xml` and `backup_rules.xml` excluding `database`, `sharedpref`, `file`, `root`, and `external` domains from cloud auto-backup and device-to-device unencrypted transfer.
   - `network_security_config.xml` enforces `cleartextTrafficPermitted="false"` and trusts only system root CAs.
 - **Strict Network & Flavor Isolation**:
   - `offline` build flavor strips `android.permission.INTERNET` and `android.permission.ACCESS_NETWORK_STATE` via manifest merger (`tools:node="remove"`), sets `BuildConfig.ALLOW_CLOUD_BACKUP = false`, and omits `okhttp`.
@@ -47,8 +47,8 @@ Every SMS and MMS handled by `MySMSApp` (`com.mysmsapp.privatesms`) may contain 
   - Enforced via `./gradlew verifyNetworkIsolation verifyOfflineManifestNoInternet` and `ArchitectureBootstrapVerificationTest`.
 - **Android 15+ 16 KB Page-Size Native Hardening**:
   - Native dependencies (`net.zetetic:sqlcipher-android:4.17.0`, `com.lambdapioneer.argon2kt:argon2kt:1.6.0`, and `com.google.ai.edge.litert:litert:2.4.1`) are pinned in `gradle/libs.versions.toml` and verified by `./gradlew verifyNative16KbAlignment` (wired into `check`) to ensure every ELF `PT_LOAD` segment across `arm64-v8a` and `x86_64` has `0x4000` (`16,384`-byte) alignment.
-- **Privacy-Safe Structured Logging (`:core:logging`)**:
-  - `SensitiveDataRedactor` strips OTP codes, phone numbers, currency amounts, and email addresses prior to `android.util.Log` calls; `RecoveryKey.toString()` returns `RecoveryKey(REDACTED)`; R8 `proguard-rules.pro` strips `Log.d` and `Log.v` in release builds.
+- **Privacy-Safe Structured Logging & Classification Audit (`:core:logging`, `:core:database`)**:
+  - `SensitiveDataRedactor` strips OTP codes, phone numbers, currency amounts, and email addresses prior to `android.util.Log` calls; `ClassificationAuditLogEntry` records only rule IDs, numeric scores, and SHA-256 `normalizedTemplateHash` digests; `RecoveryKey.toString()` returns `RecoveryKey(REDACTED)`; R8 `proguard-rules.pro` strips `Log.d` and `Log.v` in release builds.
 
 ---
 

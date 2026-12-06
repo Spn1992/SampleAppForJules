@@ -1,0 +1,231 @@
+package com.mysmsapp.privatesms.feature.inbox
+
+import android.content.Context
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
+import com.github.takahirom.roborazzi.RoborazziOptions
+import com.github.takahirom.roborazzi.RoborazziTaskType
+import com.github.takahirom.roborazzi.captureRoboImage
+import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
+import com.mysmsapp.privatesms.core.database.SmsAppDatabase
+import com.mysmsapp.privatesms.core.designsystem.PrivateSmsTheme
+import com.mysmsapp.privatesms.core.model.IncomingSms
+import com.mysmsapp.privatesms.core.model.SmsCategory
+import java.io.File
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
+class ConversationMoveRuleScreenTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private lateinit var db: SmsAppDatabase
+    private lateinit var repository: ScopedInboxRepository
+
+    private val threadMessages = listOf(
+        IncomingSms(
+            messageId = "msg-debit-1",
+            sender = "AX-HDFCBK-S",
+            body = "HDFC Bank Credit Card XX4821 used for INR 18,450.00 at AMAZON. To check EMI eligibility log on hdfcbk.io/emi T&C Apply",
+            timestampEpochMs = 1_764_920_040_000L,
+            formattedTime = "10:14 AM"
+        ),
+        IncomingSms(
+            messageId = "msg-loan-2",
+            sender = "AX-HDFCBK-S",
+            body = "Dear Customer, Pre-approved Personal Loan of Rs. 5,00,000 on A/c XX1902. Check eligibility: hdfcbk.io/pl",
+            timestampEpochMs = 1_764_925_320_000L,
+            formattedTime = "11:42 AM"
+        )
+    )
+
+    @Before
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        db = SmsAppDatabase.buildInMemoryForTest(context)
+        repository = ScopedInboxRepository(db)
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    @Test
+    fun `move sheet defaults to Only similar messages, captures Stitch screenshot, and supports Why is this here edit flow`() {
+        val controller = InboxMoveRuleController(
+            repository = repository,
+            senderHeader = "AX-HDFCBK-S",
+            initialMessages = threadMessages,
+            initialSelectedMessageId = "msg-loan-2",
+            initialSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE
+        )
+        runBlocking { controller.refresh() }
+
+        composeRule.setContent {
+            val state by controller.uiState.collectAsState()
+            PrivateSmsTheme {
+                Box(
+                    modifier = Modifier
+                        .width(390.dp)
+                        .height(844.dp)
+                ) {
+                    ConversationMoveRuleScreen(
+                        state = state,
+                        onSelectMessage = controller::selectMessageForMove,
+                        onSelectDestination = controller::selectDestination,
+                        onSelectScope = controller::selectScope,
+                        onApplyScopedMove = { runBlocking { controller.applyScopedMove() } },
+                        onJustThisMessageClick = { runBlocking { controller.applyJustThisMessageMove() } },
+                        onOpenWhyIsThisHere = controller::openWhyIsThisHere,
+                        onEditRuleFromWhySheet = controller::openEditRuleSheet,
+                        onDeleteActiveRule = { id -> runBlocking { controller.removeRule(id) } },
+                        onDismissSheet = controller::dismissSheet
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+
+        // Verify header, Why card, default Promotions chip, and default Only similar messages radio card
+        composeRule.onNodeWithText("AX-HDFCBK-S").assertIsDisplayed()
+        composeRule.onNodeWithText("Service (-S)").assertIsDisplayed()
+        composeRule.onNodeWithText("Move message & set rule").assertIsDisplayed()
+        composeRule.onNodeWithText(
+            "Matched TRAI -S header, overridden by Loan offer intent (not added to Passbook)"
+        ).assertIsDisplayed()
+
+        composeRule.onNodeWithTag("dest_chip_PROMOTIONS").assertIsSelected()
+        composeRule.onNodeWithTag("radio_card_similar").assertIsSelected()
+        composeRule.onNodeWithTag("radio_card_all_non_otp").assertIsNotSelected()
+        composeRule.onNodeWithText("Move to Promotions").assertIsDisplayed()
+        composeRule.onNodeWithText("Just this message").assertIsDisplayed()
+
+        // Capture screenshot 1: Move message & set rule sheet (matching Stitch mockup)
+        val moveSheetPng = File("/tmp/move_message_sheet.png")
+        saveRootScreenshot(moveSheetPng)
+        assertTrue(moveSheetPng.exists() && moveSheetPng.length() > 0)
+
+        // Apply the scoped rule, then re-open Why is this here? to verify TRAI suffix + winning user rule + Edit action
+        composeRule.onNodeWithTag("primary_move_cta").performClick()
+        composeRule.waitForIdle()
+
+        // Re-select loan message and open Why is this here? sheet
+        composeRule.onNodeWithTag("sms_bubble_msg-loan-2").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("why_is_this_here_card").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("why_is_this_here_sheet").assertIsDisplayed()
+        composeRule.onNodeWithText(
+            "AX-HDFCBK-S • TRAI -S (Service) prior (+0.15)"
+        ).assertIsDisplayed()
+        composeRule.onNodeWithText(
+            "Scoped rule: Only similar messages from AX-HDFCBK-S"
+        ).assertIsDisplayed()
+        composeRule.onNodeWithTag("why_edit_rule_button").assertIsDisplayed()
+
+        // Capture screenshot 2: Why is this here? sheet with TRAI signal + winning scoped rule + Edit action
+        val whySheetPng = File("/tmp/why_is_this_here_sheet.png")
+        saveRootScreenshot(whySheetPng)
+        assertTrue(whySheetPng.exists() && whySheetPng.length() > 0)
+
+        // Clicking Edit rule navigates back to the Move message & set rule editor
+        composeRule.onNodeWithTag("why_edit_rule_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("move_message_bottom_sheet").assertIsDisplayed()
+
+        // Subsequent OTP received on AX-HDFCBK-S remains in Transactions
+        runBlocking {
+            controller.receiveNewSms(
+                IncomingSms(
+                    messageId = "msg-otp-3",
+                    sender = "AX-HDFCBK-S",
+                    body = "382910 is your OTP for NetBanking login. Do not share.",
+                    timestampEpochMs = 1_764_927_000_000L,
+                    formattedTime = "12:10 PM"
+                )
+            )
+        }
+        val otpEvaluated = controller.uiState.value.messages.first { it.sms.messageId == "msg-otp-3" }
+        assertEquals(SmsCategory.TRANSACTIONS, otpEvaluated.decision.category)
+    }
+
+    @Test
+    fun `displays phishing warning banner when OTP or debit text arrives on Promotional -P sender`() {
+        val phishingMessages = listOf(
+            IncomingSms(
+                messageId = "p-phish-1",
+                sender = "VK-FAKEBK-P",
+                body = "URGENT: 492817 is your OTP to reactivate suspended account. Rs. 49,999 debited from A/c XX1234. Verify at bit.ly/kyc-fix",
+                timestampEpochMs = 1_764_928_000_000L,
+                formattedTime = "12:30 PM"
+            )
+        )
+        val controller = InboxMoveRuleController(
+            repository = repository,
+            senderHeader = "VK-FAKEBK-P",
+            initialMessages = phishingMessages,
+            initialSheetMode = ActiveSheetMode.NONE
+        )
+        runBlocking { controller.refresh() }
+
+        composeRule.setContent {
+            val state by controller.uiState.collectAsState()
+            PrivateSmsTheme {
+                Box(
+                    modifier = Modifier
+                        .width(390.dp)
+                        .height(844.dp)
+                ) {
+                    ConversationMoveRuleScreen(state = state)
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Promotional (-P)").assertIsDisplayed()
+        composeRule.onNodeWithTag("phishing_warning_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("Promotions").assertIsDisplayed()
+
+        val phishingPng = File("/tmp/phishing_banner_conversation.png")
+        saveRootScreenshot(phishingPng)
+        assertTrue(phishingPng.exists() && phishingPng.length() > 0)
+    }
+
+    @OptIn(ExperimentalRoborazziApi::class)
+    private fun saveRootScreenshot(file: File) {
+        composeRule.onNode(androidx.compose.ui.test.isRoot()).captureRoboImage(
+            file = file,
+            roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record)
+        )
+    }
+}
