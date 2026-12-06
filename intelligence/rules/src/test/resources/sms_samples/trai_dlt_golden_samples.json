@@ -1,0 +1,407 @@
+[
+  {
+    "id": "s_loan_01",
+    "sender": "AX-HDFCBK-S",
+    "body": "Dear Customer, Pre-approved Personal Loan of Rs. 5,00,000 on A/c XX1902. Check eligibility: hdfcbk.io/pl",
+    "expectedCategory": "PROMOTIONS",
+    "expectedLabels": ["LOAN", "OFFER"],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  },
+  {
+    "id": "s_loan_02",
+    "sender": "VM-ICICIB-S",
+    "body": "Congrats! Pre-approved Personal Loan up to INR 7,50,000 for A/c XX4410 at 10.75% p.a. Zero processing fee. Apply: icici.co/pl",
+    "expectedCategory": "PROMOTIONS",
+    "expectedLabels": ["LOAN", "OFFER"],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  },
+  {
+    "id": "s_loan_03",
+    "sender": "AD-SBIBNK-S",
+    "body": "Dear Customer, Top-up Personal Loan of Rs. 3,00,000 is available on your A/c XX8821. Disbursal in 10 mins. Visit sbi.co.in/topup",
+    "expectedCategory": "PROMOTIONS",
+    "expectedLabels": ["LOAN", "OFFER"],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  },
+  {
+    "id": "s_loan_04",
+    "sender": "JD-AXISBK-S",
+    "body": "Special Offer: Free Credit Limit increase up to Rs. 4,50,000 on Card XX4821. Check eligibility now at axisb.in/cli T&C Apply",
+    "expectedCategory": "PROMOTIONS",
+    "expectedLabels": ["LOAN", "OFFER"],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  },
+  {
+    "id": "s_loan_05",
+    "sender": "BK-KOTAKB-S",
+    "body": "Need urgent funds? Encash Rs. 1,50,000 from your Credit Card XX3309 into A/c XX9912 at low EMI. Click kotak.in/encash",
+    "expectedCategory": "PROMOTIONS",
+    "expectedLabels": ["LOAN", "OFFER"],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  },
+  {
+    "id": "s_loan_06",
+    "sender": "CP-BAJAJF-S",
+    "body": "Dear Customer, Insta Cash Loan of INR 2,25,000 approved in principle for Card XX7741. Avail online: bfl.io/insta",
+    "expectedCategory": "PROMOTIONS",
+    "expectedLabels": ["LOAN", "OFFER"],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  },
+  {
+    "id": "s_loan_07",
+    "sender": "TM-IDFCFB-S",
+    "body": "Unlock Jumbo Loan of Rs. 6,00,000 on your Card XX5518 with zero foreclosure charges. Check loan eligibility: idfc.in/jl",
+    "expectedCategory": "PROMOTIONS",
+    "expectedLabels": ["LOAN", "OFFER"],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  },
+  {
+    "id": "s_loan_08",
+    "sender": "AX-YESBNK-S",
+    "body": "Boost your Credit Limit to INR 3,20,000 on Credit Card XX6190 at zero cost. Offer valid till 31-Dec-2026: yesb.in/limit",
+    "expectedCategory": "PROMOTIONS",
+    "expectedLabels": ["LOAN", "OFFER"],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  },
+  {
+    "id": "s_loan_09",
+    "sender": "VM-INDUSB-S",
+    "body": "Exclusive EMI on Call offer: Get Rs. 1,80,000 on Card XX2045 repayable in 24 months. Apply at indus.in/emi",
+    "expectedCategory": "PROMOTIONS",
+    "expectedLabels": ["LOAN", "OFFER"],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  },
+  {
+    "id": "s_loan_10",
+    "sender": "AD-PNBSMS-S",
+    "body": "Festive Home Loan of up to Rs. 25,00,000 linked to A/c XX3104. Check eligibility on pnbindia.in/hl",
+    "expectedCategory": "PROMOTIONS",
+    "expectedLabels": ["LOAN", "OFFER"],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  },
+  {
+    "id": "s_loan_11",
+    "sender": "JD-BOBSMS-S",
+    "body": "Overdraft facility of Rs. 2,00,000 on A/c XX6623 is ready to activate. Avail instant credit line at bob.in/od",
+    "expectedCategory": "PROMOTIONS",
+    "expectedLabels": ["LOAN", "OFFER"],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  },
+  {
+    "id": "s_loan_12",
+    "sender": "VK-RBLBNK-S",
+    "body": "Card Upgrade Offer! Upgrade Card XX8412 to Platinum with Rs. 3,50,000 limit. Apply now: rbl.io/upg",
+    "expectedCategory": "PROMOTIONS",
+    "expectedLabels": ["LOAN", "OFFER"],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  },
+  {
+    "id": "tx_debit_emi_01",
+    "sender": "AX-HDFCBK-S",
+    "body": "HDFC Bank Credit Card XX4821 used for INR 18,450.00 at AMAZON. To check EMI eligibility log on hdfcbk.io/emi T&C Apply",
+    "expectedCategory": "TRANSACTIONS",
+    "expectedLabels": ["DEBIT", "FINANCIAL_TRANSACTION"],
+    "expectedPassbook": true,
+    "expectedPhishing": false
+  },
+  {
+    "id": "tx_debit_emi_02",
+    "sender": "VM-HDFCBK-T",
+    "body": "INR 42,999.00 spent on Credit Card XX4821 at CROMA on 05-12-2026. Avl Limit: INR 1,57,001.00. Convert to EMI @ Rs 3,850/m hdfcbk.io/emi *T&C",
+    "expectedCategory": "TRANSACTIONS",
+    "expectedLabels": ["DEBIT", "FINANCIAL_TRANSACTION"],
+    "expectedPassbook": true,
+    "expectedPhishing": false
+  },
+  {
+    "id": "tx_debit_emi_03",
+    "sender": "AD-ICICIB-T",
+    "body": "Txn of INR 12,400.00 on Credit Card XX9012 at FLIPKART on 05-Dec-26. Convert to EMI via iMobile app. T&C Apply.",
+    "expectedCategory": "TRANSACTIONS",
+    "expectedLabels": ["DEBIT", "FINANCIAL_TRANSACTION"],
+    "expectedPassbook": true,
+    "expectedPhishing": false
+  },
+  {
+    "id": "tx_debit_upi_04",
+    "sender": "JD-SBIBNK-S",
+    "body": "Dear UPI user A/C X1902 debited by Rs. 650.00 on date 05Dec26 trf to SWIGGY Refno 634019283746. Avl Bal Rs. 24,110.50.",
+    "expectedCategory": "TRANSACTIONS",
+    "expectedLabels": ["DEBIT", "FINANCIAL_TRANSACTION"],
+    "expectedPassbook": true,
+    "expectedPhishing": false
+  },
+  {
+    "id": "tx_debit_upi_05",
+    "sender": "BK-KOTAKB-T",
+    "body": "Sent Rs. 1,250.00 from Bank AC X4421 to grocerystore@okaxis on 05-12-26. UPI Ref 634098761234.",
+    "expectedCategory": "TRANSACTIONS",
+    "expectedLabels": ["DEBIT", "FINANCIAL_TRANSACTION"],
+    "expectedPassbook": true,
+    "expectedPhishing": false
+  },
+  {
+    "id": "tx_debit_atm_06",
+    "sender": "VM-AXISBK-T",
+    "body": "INR 5,000.00 withdrawn from A/c no. XX7712 at ATM BLR09 on 05-12-2026 14:20. Avl Bal: INR 31,400.00.",
+    "expectedCategory": "TRANSACTIONS",
+    "expectedLabels": ["DEBIT", "FINANCIAL_TRANSACTION"],
+    "expectedPassbook": true,
+    "expectedPhishing": false
+  },
+  {
+    "id": "tx_credit_salary_07",
+    "sender": "AX-HDFCBK-T",
+    "body": "Update! INR 95,400.00 deposited in Bank A/c XX1902 on 01-DEC-26 for NEFT Cr-ACMECORP. Avl bal INR 1,37,510.50.",
+    "expectedCategory": "TRANSACTIONS",
+    "expectedLabels": ["CREDIT", "FINANCIAL_TRANSACTION"],
+    "expectedPassbook": true,
+    "expectedPhishing": false
+  },
+  {
+    "id": "tx_credit_upi_08",
+    "sender": "AD-ICICIB-S",
+    "body": "Acct XX4410 is credited with Rs 2,500.00 on 05-Dec-26 from rahul@upi. UPI:634011223344. T&C Apply",
+    "expectedCategory": "TRANSACTIONS",
+    "expectedLabels": ["CREDIT", "FINANCIAL_TRANSACTION"],
+    "expectedPassbook": true,
+    "expectedPhishing": false
+  },
+  {
+    "id": "tx_refund_09",
+    "sender": "VM-AXISBK-S",
+    "body": "Refund of INR 1,499.00 from MYNTRA has been credited to Credit Card XX4821 on 05-12-2026.",
+    "expectedCategory": "TRANSACTIONS",
+    "expectedLabels": ["REFUND", "FINANCIAL_TRANSACTION"],
+    "expectedPassbook": true,
+    "expectedPhishing": false
+  },
+  {
+    "id": "tx_otp_10",
+    "sender": "AX-HDFCBK-S",
+    "body": "849201 is your OTP for NetBanking login on 05-Dec-2026. Do not share this code with anyone.",
+    "expectedCategory": "TRANSACTIONS",
+    "expectedLabels": ["OTP"],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  },
+  {
+    "id": "tx_otp_11",
+    "sender": "VM-ICICIB-T",
+    "body": "OTP for online purchase of INR 3,299.00 on Card XX9012 is 553910. Valid for 5 mins. Do not share.",
+    "expectedCategory": "TRANSACTIONS",
+    "expectedLabels": ["OTP"],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  },
+  {
+    "id": "tx_pnr_12",
+    "sender": "AD-IRCTCi-T",
+    "body": "PNR:2849104821 Train:12627 SBC-NDLS DOJ:12-12-26 Coach S4, Berth 32 Booking confirmed. T&C Apply",
+    "expectedCategory": "TRANSACTIONS",
+    "expectedLabels": ["TRAVEL"],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  },
+  {
+    "id": "tx_flight_13",
+    "sender": "JD-INDIGO-S",
+    "body": "Your flight 6E-512 BLR to DEL on 15-Dec-2026 is confirmed. PNR K8M2QP. Web check-in open at goindigo.in",
+    "expectedCategory": "TRANSACTIONS",
+    "expectedLabels": ["TRAVEL"],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  },
+  {
+    "id": "tx_delivery_14",
+    "sender": "VM-AMZINB-S",
+    "body": "Your package #402-99102 is out for delivery today with AWB 8839201928. Keep OTP 4412 ready at doorstep.",
+    "expectedCategory": "TRANSACTIONS",
+    "expectedLabels": [],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  },
+  {
+    "id": "tx_mandate_15",
+    "sender": "AX-HDFCBK-S",
+    "body": "Auto-debit mandate of Rs. 649.00 for NETFLIX on A/c XX1902 will be executed on 08-Dec-2026. Maintain balance.",
+    "expectedCategory": "TRANSACTIONS",
+    "expectedLabels": ["MANDATE"],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  },
+  {
+    "id": "tx_mandate_16",
+    "sender": "AD-SBIBNK-T",
+    "body": "UPI AutoPay mandate for Rs. 199.00 towards SPOTIFY created successfully on A/c XX8821.",
+    "expectedCategory": "TRANSACTIONS",
+    "expectedLabels": ["MANDATE"],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  },
+  {
+    "id": "tx_security_17",
+    "sender": "AX-HDFCBK-S",
+    "body": "Security Alert: New device login detected on your NetBanking profile on 05-Dec-2026 at 11:50 AM.",
+    "expectedCategory": "TRANSACTIONS",
+    "expectedLabels": ["SECURITY_ALERT"],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  },
+  {
+    "id": "tx_balance_18",
+    "sender": "AX-HDFCBK-S",
+    "body": "Available balance in your A/c XX1902 as on 05-Dec-2026 is INR 42,100.50.",
+    "expectedCategory": "TRANSACTIONS",
+    "expectedLabels": ["BALANCE_UPDATE"],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  },
+  {
+    "id": "tx_failed_19",
+    "sender": "VM-HDFCBK-T",
+    "body": "Txn of INR 4,500.00 on Card XX4821 at SWIGGY declined due to incorrect PIN. Avl Limit INR 1,81,550.00.",
+    "expectedCategory": "TRANSACTIONS",
+    "expectedLabels": ["SECURITY_ALERT"],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  },
+  {
+    "id": "gov_01",
+    "sender": "AD-ITDEPT-G",
+    "body": "ITR for AY 2026-27 processed under Sec 143(1). Intimation sent to registered email.",
+    "expectedCategory": "TRANSACTIONS",
+    "expectedLabels": ["GOVERNMENT"],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  },
+  {
+    "id": "gov_02",
+    "sender": "AX-UIDAIG-G",
+    "body": "Your Aadhaar demographic update request SRN 092837461928 has been processed successfully.",
+    "expectedCategory": "TRANSACTIONS",
+    "expectedLabels": ["GOVERNMENT"],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  },
+  {
+    "id": "gov_03",
+    "sender": "VM-EPFOHO-G",
+    "body": "Dear Member, EPF passbook interest for FY 2025-26 updated against UAN XX9102.",
+    "expectedCategory": "TRANSACTIONS",
+    "expectedLabels": ["GOVERNMENT"],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  },
+  {
+    "id": "gov_04",
+    "sender": "JD-VAAHAN-G",
+    "body": "Citizen notice: PUC certificate for vehicle KA01XX1234 expires on 20-Dec-2026. Renew on parivahan.gov.in",
+    "expectedCategory": "TRANSACTIONS",
+    "expectedLabels": ["GOVERNMENT"],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  },
+  {
+    "id": "promo_p_01",
+    "sender": "GJ-MEESHO-P",
+    "body": "Mega Blockbuster Flash Sale! Flat 60% off on winter fashion. Use code WINTER60 at meesho.com *T&C",
+    "expectedCategory": "PROMOTIONS",
+    "expectedLabels": ["MARKETING", "OFFER"],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  },
+  {
+    "id": "promo_p_02",
+    "sender": "VM-ZOMATO-P",
+    "body": "Craving biryani? Get Flat Rs 150 off on orders above Rs 399. Use promo code FEAST150. T&C Apply",
+    "expectedCategory": "PROMOTIONS",
+    "expectedLabels": ["MARKETING", "OFFER"],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  },
+  {
+    "id": "promo_p_03",
+    "sender": "AD-MYNTRA-P",
+    "body": "Buy 1 Get 1 free on top sportswear brands today only! Shop now on myntra.com",
+    "expectedCategory": "PROMOTIONS",
+    "expectedLabels": ["MARKETING", "OFFER"],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  },
+  {
+    "id": "promo_p_04",
+    "sender": "1408829102",
+    "body": "Get 25% discount on annual health checkup packages. Book today! Opt out SMS STOP.",
+    "expectedCategory": "PROMOTIONS",
+    "expectedLabels": ["MARKETING", "OFFER"],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  },
+  {
+    "id": "promo_s_conditional_05",
+    "sender": "AX-HDFCBK-S",
+    "body": "Spend Rs. 5,000 on your Card XX4821 this weekend and get Rs. 500 dining voucher! Use code DINE500. T&C Apply",
+    "expectedCategory": "PROMOTIONS",
+    "expectedLabels": ["MARKETING", "OFFER"],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  },
+  {
+    "id": "promo_p_phishing_otp_06",
+    "sender": "VK-FAKEBK-P",
+    "body": "URGENT: 492817 is your OTP to reactivate suspended bank account. Verify immediately at bit.ly/kyc-fix",
+    "expectedCategory": "PROMOTIONS",
+    "expectedLabels": ["MARKETING"],
+    "expectedPassbook": false,
+    "expectedPhishing": true
+  },
+  {
+    "id": "promo_p_phishing_debit_07",
+    "sender": "AD-ALERTS-P",
+    "body": "Rs. 49,999.00 debited from A/c XX1234. If not done by you click http://tiny.cc/stop-txn immediately.",
+    "expectedCategory": "PROMOTIONS",
+    "expectedLabels": ["MARKETING"],
+    "expectedPassbook": false,
+    "expectedPhishing": true
+  },
+  {
+    "id": "promo_p_phishing_kyc_08",
+    "sender": "JD-KYCUPD-P",
+    "body": "Dear user, your KYC expired today and account will be blocked tonight. Update PAN at fast-kyc.co/in",
+    "expectedCategory": "PROMOTIONS",
+    "expectedLabels": ["MARKETING"],
+    "expectedPassbook": false,
+    "expectedPhishing": true
+  },
+  {
+    "id": "personal_01",
+    "sender": "+91 98765 43210",
+    "body": "Hey, are we still meeting at Indiranagar metro station at 6:30 PM?",
+    "expectedCategory": "PERSONAL",
+    "expectedLabels": [],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  },
+  {
+    "id": "personal_02",
+    "sender": "9845012345",
+    "body": "Reached home safely. Call me once your meeting wraps up!",
+    "expectedCategory": "PERSONAL",
+    "expectedLabels": [],
+    "expectedPassbook": false,
+    "expectedPhishing": false
+  }
+]
