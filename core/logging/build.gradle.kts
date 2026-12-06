@@ -5,4 +5,12 @@ plugins {
 
 android {
     namespace = "com.mysmsapp.privatesms.core.logging"
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
+}
+
+dependencies {
+    implementation(project(":core:model"))
 }

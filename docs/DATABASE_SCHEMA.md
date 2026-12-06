@@ -3,12 +3,14 @@
 ## 1. Source-of-Truth, Encryption Boundary & Plaintext Body Minimization Audit (`SPEC.md` Sections 5.1 & 6)
 
 1. **System SMS/MMS Store (Source of Truth for Active `PROVIDER_BACKED` Messages)**:
-   - Android's `TelephonyProvider` (`content://sms` and `content://mms`) remains the canonical store for active inbox SMS and MMS messages so switching default SMS apps never strands or loses standard messages.
-2. **App-Managed Encrypted Database (`privatesms_encrypted.db` in `:core:database`, Room Schema `version = 2`)**:
+   - Android's `TelephonyProvider` (`content://sms` and `content://mms`) remains the canonical store for active inbox SMS and MMS messages so switching default SMS apps never strands or loses standard messages (`SPEC.md` Section 4.1 & Section 6).
+2. **App-Managed Encrypted Databases (`privatesms_encrypted.db` & `private_sms_intelligence.db` in `:core:database`)**:
    - Powered by **Room `2.7.1` + SQLCipher (`net.zetetic:sqlcipher-android` `4.17.0`)** encrypted with a 256-bit `SecureRandom` key wrapped by Android Keystore AES-256-GCM (`userAuthenticationRequired = false` to prevent `KeyPermanentlyInvalidatedException` data loss).
-   - Stores bootstrap metadata (`app_metadata`), message ownership metadata (`message_meta`), archived Private Vault and Recycle Bin SMS/MMS envelopes (`archived_sms_envelope`, `archived_mms_pdu`, `archived_mms_addr`, `archived_mms_part`), provider suppression tombstones (`suppression_tombstone`), vaulted-thread rules (`vaulted_thread_rule`), and the FTS4 search index (`message_search_fts`).
+   - `PrivateSmsDatabase` (`version = 2`): Stores bootstrap metadata (`app_metadata`), message ownership metadata (`message_meta`), archived Private Vault and Recycle Bin SMS/MMS envelopes (`archived_sms_envelope`, `archived_mms_pdu`, `archived_mms_addr`, `archived_mms_part`), provider suppression tombstones (`suppression_tombstone`), vaulted-thread rules (`vaulted_thread_rule`), and the FTS4 search index (`message_search_fts`).
+   - `SmsAppDatabase` (`version = 1`): Stores scoped user `Move to` rules (`scoped_move_rules` with SHA-256 `normalizedTemplateHash`), single-message overrides (`single_message_overrides`), classification audit records (`classification_audit_records`), and masked Passbook ledger entries (`passbook_entries`).
 3. **Plaintext Message Body Minimisation Audit (`SPEC.md` Section 6)**:
-   - Inside the **SQLCipher-encrypted** database, message text exists in **only three explicitly justified locations**:
+   - `scoped_move_rules` and `classification_audit_records` reference message IDs, rule IDs, numeric scores, and `SHA-256` `normalizedTemplateHash` digests **without** duplicating raw message bodies.
+   - Inside **SQLCipher-encrypted** databases, message text exists in **only three explicitly justified locations**:
      1. `message_meta.preview_summary`: Truncated snippet for conversation list rendering without N+1 provider queries.
      2. `archived_sms_envelope.body` & `archived_mms_part.text_content`: Full text/SMIL layout stored **only** while an item is `VAULT_OWNED` or `TRASH_OWNED` (removed from `TelephonyProvider`) so it can be byte-for-byte re-materialized on unvault/restore; deleted immediately when transitioning back to `PROVIDER_BACKED` or purged.
      3. `message_search_fts.searchable_body` (Room `@Fts4` index): Populated **exclusively** for `PROVIDER_BACKED` inbox messages; atomically deleted whenever a message transitions to `VAULT_OWNED` or `TRASH_OWNED`.
@@ -19,7 +21,9 @@
 
 ---
 
-## 2. Implemented Room v2 Entity-Relationship Diagram (Mermaid)
+## 2. Implemented Room Entity-Relationship Diagrams (Mermaid)
+
+### 2.1 Vault, Recycle Bin, Telephony Sync & FTS Tables (`PrivateSmsDatabase` `version = 2`)
 
 ```mermaid
 erDiagram
@@ -149,6 +153,74 @@ erDiagram
         string searchable_body
     }
 ```
+
+### 2.2 Scoped Move Rules, Classification Audit & Passbook Ledger Tables (`SmsAppDatabase`)
+
+```mermaid
+erDiagram
+    SCOPED_MOVE_RULES {
+        string ruleId PK
+        string normalizedSender
+        string displaySender
+        string scope
+        string targetCategory
+        string customFolderName
+        string normalizedTemplateHash
+        string scopedCompositeKey UK
+        string intentLabelsCsv
+        long createdAtEpochMs
+        long updatedAtEpochMs
+    }
+
+    SINGLE_MESSAGE_OVERRIDES {
+        string messageId PK
+        string targetCategory
+        string customFolderName
+        long updatedAtEpochMs
+    }
+
+    CLASSIFICATION_AUDIT_RECORDS {
+        string messageId PK
+        string category
+        string customFolderName
+        string labelsCsv
+        double transactionScore
+        double promotionScore
+        double confidence
+        string traiSuffix
+        double traiPriorWeight
+        string winningRuleId
+        string rulePackVersion
+        string normalizedTemplateHash
+        boolean phishingFlagged
+        boolean passbookEligible
+        boolean visibleInAllMessages
+        long evaluatedAtEpochMs
+    }
+
+    PASSBOOK_ENTRIES {
+        string entryId PK
+        string sourceMessageId UK
+        string deduplicationKey UK
+        string senderHeader
+        string direction
+        long amountPaise
+        string amountFormatted
+        string currency
+        string accountOrCardLast4
+        string merchantOrPayee
+        long availableBalancePaise
+        string referenceId
+        string ruleId
+        long timestampEpochMs
+    }
+```
+
+### 2.3 Privacy & Safety Invariants (`SmsAppDatabase`)
+1. **No Raw SMS Text in Audit or Rule Tables**: `scoped_move_rules` and `classification_audit_records` persist only rule IDs, numeric scores, intent label enums, and 64-character SHA-256 `normalizedTemplateHash` digests.
+2. **No Whole-Sender Blanket Overrides**: `scoped_move_rules.scope` only accepts `SIMILAR_MESSAGES` or `ALL_NON_OTP`, both enforced with a non-overridable transactional safety guard in `:intelligence:rules`.
+3. **Last-4 Account/Card Masking**: `passbook_entries.accountOrCardLast4` enforces `length <= 4`.
+4. **All Messages Reachability**: `visibleInAllMessages` remains `true` across all category scoring and scoped `Move to` rules.
 
 ---
 

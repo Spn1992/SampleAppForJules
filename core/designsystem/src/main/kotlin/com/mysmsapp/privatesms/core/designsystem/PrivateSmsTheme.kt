@@ -15,6 +15,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
@@ -23,6 +24,42 @@ enum class ThemePreference {
     LIGHT,
     DARK,
     AMOLED,
+}
+
+/**
+ * Approved Stitch Teal & Soft-Slate Material 3 design tokens
+ * (`4ad8edad544e48678085d389db61edc0` & `0e20fc6b46954d77b442ac4857ad4ac1`).
+ */
+object SmsDesignTokens {
+    val Primary = Color(0xFF005C55)
+    val OnPrimary = Color(0xFFFFFFFF)
+    val PrimaryContainer = Color(0xFF0F766E)
+    val OnPrimaryContainer = Color(0xFFA3FAEF)
+
+    val Secondary = Color(0xFF006A61)
+    val OnSecondary = Color(0xFFFFFFFF)
+    val SecondaryContainer = Color(0xFF86F2E4)
+    val OnSecondaryContainer = Color(0xFF006F66)
+
+    val Tertiary = Color(0xFF7F4025)
+    val TertiaryContainer = Color(0xFF9C573A)
+
+    val Surface = Color(0xFFF8F9FF)
+    val SurfaceContainerLowest = Color(0xFFFFFFFF)
+    val SurfaceContainerLow = Color(0xFFEFF4FF)
+    val SurfaceContainer = Color(0xFFE6EEFF)
+    val SurfaceContainerHigh = Color(0xFFDCE9FF)
+    val SurfaceVariant = Color(0xFFD5E3FC)
+
+    val OnSurface = Color(0xFF0D1C2E)
+    val OnSurfaceVariant = Color(0xFF3E4947)
+    val Outline = Color(0xFF6E7977)
+    val OutlineVariant = Color(0xFFBDC9C6)
+
+    val Error = Color(0xFFBA1A1A)
+    val OnError = Color(0xFFFFFFFF)
+    val ErrorContainer = Color(0xFFFFDAD6)
+    val OnErrorContainer = Color(0xFF93000A)
 }
 
 /**
@@ -70,24 +107,31 @@ val LocalPrivateSmsExtendedColors = staticCompositionLocalOf { LightExtendedColo
 private val LightColorScheme = lightColorScheme(
     primary = Color(0xFF005C55),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFF9CF2E8),
-    onPrimaryContainer = Color(0xFF00201D),
+    primaryContainer = SmsDesignTokens.PrimaryContainer,
+    onPrimaryContainer = SmsDesignTokens.OnPrimaryContainer,
     secondary = Color(0xFF9B4500),
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFFFDBCA),
-    onSecondaryContainer = Color(0xFF331200),
+    secondaryContainer = SmsDesignTokens.SecondaryContainer,
+    onSecondaryContainer = SmsDesignTokens.OnSecondaryContainer,
     tertiary = Color(0xFF7F4025),
     onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = SmsDesignTokens.TertiaryContainer,
     background = Color(0xFFFAF9F5),
     onBackground = Color(0xFF1B1C1A),
     surface = Color(0xFFFAF9F5),
     onSurface = Color(0xFF1B1C1A),
     surfaceVariant = Color(0xFFE3E2DF),
     onSurfaceVariant = Color(0xFF3E4947),
+    surfaceContainerLowest = SmsDesignTokens.SurfaceContainerLowest,
+    surfaceContainerLow = Color(0xFFF5F4F0),
+    surfaceContainer = SmsDesignTokens.SurfaceContainer,
+    surfaceContainerHigh = SmsDesignTokens.SurfaceContainerHigh,
     outline = Color(0xFF6E7977),
     outlineVariant = Color(0xFFBDC9C6),
     error = Color(0xFFBA1A1A),
     onError = Color(0xFFFFFFFF),
+    errorContainer = SmsDesignTokens.ErrorContainer,
+    onErrorContainer = SmsDesignTokens.OnErrorContainer,
 )
 
 private val DarkColorScheme = darkColorScheme(
@@ -115,43 +159,74 @@ private val AmoledColorScheme = DarkColorScheme.copy(
 
 val PrivateSmsTypography = Typography(
     headlineMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
         fontSize = 20.sp,
         lineHeight = 28.sp,
         fontWeight = FontWeight.SemiBold,
         letterSpacing = (-0.2).sp,
     ),
     headlineSmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
         fontSize = 18.sp,
         lineHeight = 24.sp,
         fontWeight = FontWeight.SemiBold,
     ),
-    bodyLarge = TextStyle(
+    titleLarge = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 21.sp,
+        lineHeight = 27.sp,
+    ),
+    titleMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 16.sp,
         lineHeight = 24.sp,
-        fontWeight = FontWeight.Normal,
     ),
-    bodyMedium = TextStyle(
+    titleSmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp,
         lineHeight = 20.sp,
+    ),
+    bodyLarge = TextStyle(
+        fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
+        fontSize = 16.sp,
+        lineHeight = 24.sp,
+    ),
+    bodyMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Normal,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
     ),
     bodySmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
         lineHeight = 16.sp,
-        fontWeight = FontWeight.Normal,
         letterSpacing = 0.1.sp,
     ),
     labelLarge = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp,
         lineHeight = 20.sp,
-        fontWeight = FontWeight.SemiBold,
         letterSpacing = 0.1.sp,
     ),
     labelMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 12.sp,
         lineHeight = 16.sp,
-        fontWeight = FontWeight.SemiBold,
         letterSpacing = 0.2.sp,
+    ),
+    labelSmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Medium,
+        fontSize = 11.sp,
+        lineHeight = 16.sp,
     ),
 )
 

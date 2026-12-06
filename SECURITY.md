@@ -29,8 +29,8 @@ Every SMS and MMS handled by `MySMSApp` (`com.mysmsapp.privatesms`) may contain 
   - `offline` build flavor strips `android.permission.INTERNET` and `android.permission.ACCESS_NETWORK_STATE` via manifest merger (`tools:node="remove"`), sets `BuildConfig.ALLOW_CLOUD_BACKUP = false`, and omits `okhttp`.
   - `standard` build flavor scopes `INTERNET`, `ACCESS_NETWORK_STATE`, and TLS-only `OkHttpClient` (`ConnectionSpec.MODERN_TLS`) exclusively to `:feature:backup`.
   - Enforced via `./gradlew verifyNetworkIsolation verifyOfflineManifestNoInternet`, `ArchitectureBootstrapVerificationTest`, `PrivacySearchNotificationAndArchitectureTest`, and `SecurityAndManifestGuardrailsTest`.
-- **Privacy-Safe Structured Logging (`:core:logging`)**:
-  - `SensitiveDataRedactor` strips OTP codes, phone numbers, currency amounts, and email addresses prior to `android.util.Log` calls; `RecoveryKey.toString()` returns `RecoveryKey(REDACTED)`; R8 `proguard-rules.pro` strips `Log.d` and `Log.v` in release builds.
+- **Privacy-Safe Structured Logging & Classification Audit (`:core:logging`, `:core:database`)**:
+  - `SensitiveDataRedactor` strips OTP codes, phone numbers, currency amounts, and email addresses prior to `android.util.Log` calls; `ClassificationAuditLogEntry` records only rule IDs, numeric scores, and SHA-256 `normalizedTemplateHash` digests; `RecoveryKey.toString()` returns `RecoveryKey(REDACTED)`; R8 `proguard-rules.pro` strips `Log.d` and `Log.v` in release builds.
 
 ---
 
