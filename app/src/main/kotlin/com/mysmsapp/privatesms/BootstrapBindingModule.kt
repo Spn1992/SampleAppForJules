@@ -1,0 +1,37 @@
+package com.mysmsapp.privatesms
+
+import com.mysmsapp.privatesms.core.model.DistributionFlavor
+import com.mysmsapp.privatesms.domain.BootstrapMetadata
+import com.mysmsapp.privatesms.domain.BootstrapRepository
+import com.mysmsapp.privatesms.feature.backup.BackupTransportPolicy
+import dagger.Binds
+import dagger.Module
+import dagger.hilt.InstallIn
+import dagger.hilt.components.SingletonComponent
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class AppBootstrapRepository @Inject constructor(
+    private val backupTransportPolicy: BackupTransportPolicy,
+) : BootstrapRepository {
+    override fun readBootstrapMetadata(): BootstrapMetadata =
+        BootstrapMetadata(
+            appName = BuildConfig.APP_NAME,
+            applicationId = "com.mysmsapp.privatesms",
+            flavor = if (BuildConfig.OFFLINE_ONLY || !backupTransportPolicy.requiresNetworkPermission) {
+                DistributionFlavor.OFFLINE
+            } else {
+                DistributionFlavor.STANDARD
+            },
+            databaseEncryptedWithSqlCipher = true,
+        )
+}
+
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class BootstrapBindingModule {
+    @Binds
+    @Singleton
+    abstract fun bindBootstrapRepository(impl: AppBootstrapRepository): BootstrapRepository
+}

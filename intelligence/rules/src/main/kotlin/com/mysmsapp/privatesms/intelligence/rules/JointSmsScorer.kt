@@ -25,6 +25,16 @@ class JointSmsScorer(
     private val diagnosticLogger: DiagnosticLogger? = null
 ) {
 
+    init {
+        TraiHeaderParser.parse("AX-WARMUP-S")
+        SmsTemplateNormalizer.computeTemplateHash("warmup 1234 Rs. 10.00")
+        SmsCategory.entries
+        MessageLabel.entries
+        VerifiedAnchorType.entries
+        RuleScope.entries
+        PhishingBanner(ruleId = "init", title = "", description = "")
+    }
+
     fun classify(
         sms: IncomingSms,
         scopedRules: List<ScopedMoveRule> = emptyList(),

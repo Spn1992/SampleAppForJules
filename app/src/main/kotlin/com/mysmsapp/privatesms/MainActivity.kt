@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -52,6 +53,7 @@ import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.domain.GetBootstrapMetadataUseCase
 import com.mysmsapp.privatesms.feature.inbox.ActiveSheetMode
 import com.mysmsapp.privatesms.feature.inbox.ConversationMoveRuleScreen
 import com.mysmsapp.privatesms.feature.inbox.ConversationMoveUiState
@@ -77,6 +79,9 @@ object AppRoutes {
 class MainActivity : ComponentActivity() {
 
     @Inject
+    lateinit var getBootstrapMetadataUseCase: GetBootstrapMetadataUseCase
+
+    @Inject
     lateinit var onboardingStateStore: OnboardingStateStore
 
     @Inject
@@ -87,6 +92,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val bootstrapMetadata = getBootstrapMetadataUseCase()
+
         setContent {
             MySmsTheme {
                 val navController = rememberNavController()
@@ -126,7 +134,7 @@ class MainActivity : ComponentActivity() {
                         }
 
                         InboxHomeScreen(
-                            appName = BuildConfig.BRAND_APP_NAME,
+                            appName = bootstrapMetadata.appName,
                             isSmsRoleHeld = isRoleHeld,
                             sortingState = sortState,
                             onOpenSettingsClick = {

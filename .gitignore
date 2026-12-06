@@ -1,34 +1,57 @@
-# Android / Gradle
+# Android & Gradle build outputs
 .gradle/
-.kotlin/
 build/
 **/build/
+!gradle/wrapper/gradle-wrapper.jar
 local.properties
+.kotlin/
+.cxx/
+.externalNativeBuild/
+captures/
+output-metadata.json
+
 *.apk
 *.aab
 *.ap_
 *.dex
-captures/
-.externalNativeBuild/
-.cxx/
-*.keystore
-*.jks
-!gradle/wrapper/gradle-wrapper.jar
 
-# IDE & OS
+# Android Studio & IntelliJ IDEA
 .idea/
 *.iml
-.vscode/
-.vs/
-.DS_Store
-Thumbs.db
+*.iws
+*.ipr
+out/
 
-# .NET
-**/bin/
-**/obj/
-TestResults/
-*.nupkg
-*.snupkg
+# Signing keys, keystores, and local secrets (NEVER commit)
+*.jks
+*.keystore
+keystore.properties
+signing.properties
+google-services.json
+.env
+.env.*
+*.pem
+*.p12
+*.pfx
 
-# Private SMS samples (never commit real SMS)
+# Private anonymised SMS test samples (NEVER commit real or private SMS)
 sms_samples/private/
+**/sms_samples/private/
+
+# Test & coverage reports
+jacoco.exec
+*.ec
+*.hprof
+
+# OS & editor temporary files
+.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db
+ehthumbs.db
+*~
+*.swp
+*.swo
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json

@@ -1,19 +1,16 @@
 plugins {
-    alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.privatesms.android.library)
+    alias(libs.plugins.privatesms.android.hilt)
 }
 
-java {
-    sourceCompatibility = JavaVersion.VERSION_17
-    targetCompatibility = JavaVersion.VERSION_17
-}
+android {
+    namespace = "com.mysmsapp.privatesms.core.logging"
 
-kotlin {
-    compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    testOptions {
+        unitTests.isReturnDefaultValues = true
     }
 }
 
 dependencies {
     implementation(project(":core:model"))
-    testImplementation(libs.junit4)
 }
