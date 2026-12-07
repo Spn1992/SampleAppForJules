@@ -1,6 +1,8 @@
 package com.mysmsapp.privatesms.convention
 
 import com.android.build.api.dsl.CommonExtension
+import com.android.build.api.variant.AndroidComponentsExtension
+import com.android.build.api.variant.HasUnitTestBuilder
 import org.gradle.api.JavaVersion
 import org.gradle.api.Project
 import org.gradle.api.artifacts.VersionCatalog
@@ -81,6 +83,12 @@ internal fun Project.configureKotlinAndroid(
             unitTests.all { testTask ->
                 testTask.useJUnitPlatform()
             }
+        }
+    }
+
+    extensions.findByType(AndroidComponentsExtension::class.java)?.apply {
+        beforeVariants(selector().withBuildType("release")) { variantBuilder ->
+            (variantBuilder as? HasUnitTestBuilder)?.enableUnitTest = false
         }
     }
 
