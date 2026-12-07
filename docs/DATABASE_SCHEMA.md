@@ -20,7 +20,9 @@
 
 ## 2. Implemented & Target Schema Overview
 - **Implemented in `:core:database`**:
-  - `PrivateSmsDatabase` (`version = 1`): `app_metadata` (`AppMetadataEntity`, `AppMetadataDao`) verifying end-to-end Room + KSP + SQLCipher wiring.
+  - `PrivateSmsDatabase` (`version = 2`, migrated via explicit `DatabaseMigrations.MIGRATION_1_2`):
+    - `app_metadata` (`AppMetadataEntity`, `AppMetadataDao`) verifying end-to-end Room + KSP + SQLCipher wiring.
+    - `settled_financial_accounts` (`SettledAccountRefEntity`), `settled_financial_transactions` (`SettledFinancialTransactionEntity`), and `passbook_tag_rules` (`PassbookTagRuleEntity`, `SettledPassbookDao`, `SettledPassbookRepository`) persisting verified settled-RRN ledger transactions, `"as per last SMS on <date>"` account/card snapshots, and reusable PAN-masked VPA / `last4` transfer & RuPay card rules.
   - `SmsAppDatabase` (`version = 1`): `scoped_move_rules`, `single_message_overrides`, `classification_audit_records`, and `passbook_entries` backing deterministic TRAI + intent classification, scoped `Move to` rules, and Passbook ledger gating.
 - **Designed Schema for All 25 Domain Entities (`SPEC.md` Section 6)**: Defined below with primary keys, foreign keys, indexes, normalized `EpochMillis` timestamps, validation constraints, and retention policies.
 
@@ -257,8 +259,11 @@ When inserting or restoring messages into the system Telephony provider:
 
 ---
 
-## 5. Multi-State Passbook Ledger Persistence (`:core:database`)
+## 5. Settled RRN & Multi-State Passbook Ledger Persistence (`:core:database`)
 
+- **`SettledAccountRefEntity` (`settled_financial_accounts`, `PrivateSmsDatabase` v2)**: Separates `BANK_ACCOUNT`, `RUPAY_CREDIT_CARD` (liability with `availableCreditLimitPaise` and `cycleCardSpendPaise`), and `WALLET`, enforcing strictly 4-digit masked `last4` (`SettledMaskGuard`) and `lastSmsEpochMillis` for `"as per last SMS on <date>"` disclosures.
+- **`SettledFinancialTransactionEntity` (`settled_financial_transactions`, `PrivateSmsDatabase` v2)**: Stores only verified past-tense settled records carrying a settled reference (`UPI Ref No` / `RRN` / `UTR` / `Txn ID`), `SettledLedgerClassification` (`SETTLED_EXPENSE`, `RUPAY_CARD_SPEND`, `SELF_TRANSFER`, `CARD_REPAYMENT_RECEIPT`), `PassbookReviewStatus` (`CONFIRMED`, `NEEDS_REVIEW`), `PassbookReviewCandidateKind` (`NONE`, `TRANSFER_VPA`, `RUPAY_CARD_LINK`), PAN-scrubbed `vpaHandle`, and `sourceSmsId`. Mandate caps and 24-hour pre-debit notices are dropped at extraction time and never create rows.
+- **`PassbookTagRuleEntity` (`passbook_tag_rules`, `PrivateSmsDatabase` v2)**: Persists reusable user confirmations (`MARK_AS_TRANSFER`, `LINK_RUPAY_CARD`, `KEEP_AS_EXPENSE`) keyed by normalized VPA handle (`vpa:<handle@psp>`) or masked card `last4` (`last4:<4digits>`) so future settlements auto-classify offline without prompts.
 - **`FinancialAccountEntity` (`financial_accounts`)**: Separates `BANK_ACCOUNT`, `RUPAY_CREDIT_CARD` (liability with `availableCreditLimitPaise` and `cycleUpiSpendPaise`), and `WALLET`, storing strictly masked `last4` digits and `lastSmsTimestampMillis` for `"as per last SMS on <date>"` disclosures.
 - **`FinancialTransactionEntity` (`financial_transactions`)**: Persists the 5-state `FinancialTransactionState` (`POSTED_EXPENSE`, `UPCOMING_MANDATE`, `MANDATE_REGISTRATION`, `CREDIT_CARD_UPI_SPEND`, `INTERNAL_TRANSFER`), `MandateLifecycleStatus` (`NONE`, `OPEN`, `SUPERSEDED`, `EXPIRED`), `supersededByTransactionId`, `matchedMandateId`, `umnOrMandateRef`, 12-digit `rrn`, `merchantNormalized`, `pairedSourceSmsId`, and `sourceSmsId` foreign key to `sms_message_meta`.
 - **`UserTransactionOverrideEntity` (`user_transaction_overrides`)**: Stores local state reclassifications and merchant display overrides without mutating the underlying extracted SMS record.

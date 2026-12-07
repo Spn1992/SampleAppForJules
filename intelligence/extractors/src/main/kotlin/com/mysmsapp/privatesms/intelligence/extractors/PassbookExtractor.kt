@@ -42,7 +42,9 @@ class PassbookExtractor(
             else -> return null
         }
 
-        if (FAILED_TXN_REGEX.containsMatchIn(sms.body)) {
+        if (FAILED_TXN_REGEX.containsMatchIn(sms.body) ||
+            PRE_DEBIT_OR_MANDATE_CAP_REGEX.containsMatchIn(sms.body)
+        ) {
             return null
         }
 
@@ -169,6 +171,11 @@ class PassbookExtractor(
 
         private val FAILED_TXN_REGEX = Regex(
             "\\b(?:failed|declined|unsuccessful|could\\s+not\\s+be\\s+processed|not\\s+processed|rejected)\\b",
+            REGEX_OPTS
+        )
+
+        private val PRE_DEBIT_OR_MANDATE_CAP_REGEX = Regex(
+            "\\b(?:will\\s+be\\s+debited|shall\\s+be\\s+debited|scheduled\\s+to\\s+be\\s+debited|pre-?debit\\s+notice|pre-?debit\\s+notification|mandate\\s+registered|mandate\\s+created|e-?mandate\\s+created|autopay\\s+setup|max(?:imum)?\\s+amount|amt\\s+not\\s+debited)\\b",
             REGEX_OPTS
         )
 

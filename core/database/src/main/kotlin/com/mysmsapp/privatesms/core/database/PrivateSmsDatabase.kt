@@ -12,6 +12,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Upsert
 import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.mysmsapp.privatesms.core.security.DatabaseKeyProvider
 import dagger.Module
 import dagger.Provides
@@ -55,16 +56,122 @@ object DatabaseMigrations {
     const val DATABASE_NAME = "privatesms_encrypted.db"
     const val ALLOW_DESTRUCTIVE_MIGRATION = false
 
-    val allMigrations: Array<Migration> = emptyArray()
+    val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `settled_financial_accounts` (
+                    `account_id` TEXT NOT NULL,
+                    `institution` TEXT NOT NULL,
+                    `display_name` TEXT NOT NULL,
+                    `account_kind` TEXT NOT NULL,
+                    `last4` TEXT NOT NULL,
+                    `reported_balance_paise` INTEGER,
+                    `available_credit_limit_paise` INTEGER,
+                    `cycle_card_spend_paise` INTEGER NOT NULL,
+                    `last_sms_epoch_millis` INTEGER NOT NULL,
+                    `last_sms_id` TEXT NOT NULL,
+                    `created_at_epoch_millis` INTEGER NOT NULL,
+                    `updated_at_epoch_millis` INTEGER NOT NULL,
+                    PRIMARY KEY(`account_id`)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                """
+                CREATE UNIQUE INDEX IF NOT EXISTS `index_settled_financial_accounts_institution_account_kind_last4`
+                ON `settled_financial_accounts` (`institution`, `account_kind`, `last4`)
+                """.trimIndent(),
+            )
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `settled_financial_transactions` (
+                    `id` TEXT NOT NULL,
+                    `source_sms_id` TEXT NOT NULL,
+                    `paired_source_sms_id` TEXT,
+                    `account_id` TEXT NOT NULL,
+                    `institution` TEXT NOT NULL,
+                    `account_kind` TEXT NOT NULL,
+                    `last4` TEXT NOT NULL,
+                    `counterparty_last4` TEXT,
+                    `vpa_handle` TEXT,
+                    `merchant_display_name` TEXT NOT NULL,
+                    `merchant_normalized` TEXT NOT NULL,
+                    `amount_paise` INTEGER NOT NULL,
+                    `settled_reference_id` TEXT NOT NULL,
+                    `settled_reference_kind` TEXT NOT NULL,
+                    `classification` TEXT NOT NULL,
+                    `review_status` TEXT NOT NULL,
+                    `review_candidate_kind` TEXT NOT NULL,
+                    `applied_rule_key` TEXT,
+                    `reported_balance_after_paise` INTEGER,
+                    `available_limit_after_paise` INTEGER,
+                    `occurred_at_epoch_millis` INTEGER NOT NULL,
+                    `created_at_epoch_millis` INTEGER NOT NULL,
+                    `updated_at_epoch_millis` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                """
+                CREATE UNIQUE INDEX IF NOT EXISTS `index_settled_financial_transactions_source_sms_id`
+                ON `settled_financial_transactions` (`source_sms_id`)
+                """.trimIndent(),
+            )
+            db.execSQL(
+                """
+                CREATE INDEX IF NOT EXISTS `index_settled_financial_transactions_settled_reference_id`
+                ON `settled_financial_transactions` (`settled_reference_id`)
+                """.trimIndent(),
+            )
+            db.execSQL(
+                """
+                CREATE INDEX IF NOT EXISTS `index_settled_financial_transactions_review_status_occurred_at_epoch_millis`
+                ON `settled_financial_transactions` (`review_status`, `occurred_at_epoch_millis`)
+                """.trimIndent(),
+            )
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `passbook_tag_rules` (
+                    `rule_key` TEXT NOT NULL,
+                    `match_type` TEXT NOT NULL,
+                    `normalized_pattern` TEXT NOT NULL,
+                    `action` TEXT NOT NULL,
+                    `target_institution_label` TEXT,
+                    `created_at_epoch_millis` INTEGER NOT NULL,
+                    `updated_at_epoch_millis` INTEGER NOT NULL,
+                    PRIMARY KEY(`rule_key`)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                """
+                CREATE UNIQUE INDEX IF NOT EXISTS `index_passbook_tag_rules_match_type_normalized_pattern`
+                ON `passbook_tag_rules` (`match_type`, `normalized_pattern`)
+                """.trimIndent(),
+            )
+        }
+    }
+
+    val allMigrations: Array<Migration> = arrayOf(MIGRATION_1_2)
 }
 
 @Database(
-    entities = [AppMetadataEntity::class],
-    version = 1,
+    entities = [
+        AppMetadataEntity::class,
+        SettledAccountRefEntity::class,
+        SettledFinancialTransactionEntity::class,
+        PassbookTagRuleEntity::class,
+    ],
+    version = 2,
     exportSchema = true,
 )
 abstract class PrivateSmsDatabase : RoomDatabase() {
     abstract fun appMetadataDao(): AppMetadataDao
+    abstract fun settledPassbookDao(): SettledPassbookDao
 }
 
 @Module
@@ -94,4 +201,12 @@ object DatabaseModule {
 
     @Provides
     fun provideAppMetadataDao(database: PrivateSmsDatabase): AppMetadataDao = database.appMetadataDao()
+
+    @Provides
+    fun provideSettledPassbookDao(database: PrivateSmsDatabase): SettledPassbookDao = database.settledPassbookDao()
+
+    @Provides
+    @Singleton
+    fun provideSettledPassbookRepository(dao: SettledPassbookDao): SettledPassbookRepository =
+        SettledPassbookRepository(dao)
 }

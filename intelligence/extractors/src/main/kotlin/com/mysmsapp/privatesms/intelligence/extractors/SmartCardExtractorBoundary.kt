@@ -6,6 +6,7 @@ package com.mysmsapp.privatesms.intelligence.extractors
  */
 enum class ExtractorKind {
     BOOTSTRAP_READY,
+    SETTLED_RRN_PASSBOOK_READY,
 }
 
 interface SmartCardExtractorBoundary {

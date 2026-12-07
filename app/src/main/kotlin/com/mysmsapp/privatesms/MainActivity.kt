@@ -59,6 +59,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.work.WorkManager
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.database.SettledPassbookRepository
 import com.mysmsapp.privatesms.core.designsystem.PrivateSmsTheme
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -81,6 +82,10 @@ import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import com.mysmsapp.privatesms.feature.backup.worker.BackupScheduler
 import com.mysmsapp.privatesms.feature.backup.worker.SharedPrefsBackupConfigRepository
+import com.mysmsapp.privatesms.feature.finance.SettledLedgerFilter
+import com.mysmsapp.privatesms.feature.finance.SettledRrnPassbookScreen
+import com.mysmsapp.privatesms.feature.finance.SettledRrnPassbookUiState
+import com.mysmsapp.privatesms.feature.finance.SettledRrnPassbookViewModel
 import com.mysmsapp.privatesms.feature.inbox.ActiveSheetMode
 import com.mysmsapp.privatesms.feature.inbox.ConversationMoveRuleScreen
 import com.mysmsapp.privatesms.feature.inbox.ConversationMoveUiState
@@ -93,11 +98,12 @@ import com.mysmsapp.privatesms.intelligence.extractors.PassbookExtractor
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import com.rupeevault.privatesms.core.designsystem.PassbookColors
-import com.rupeevault.privatesms.feature.finance.PassbookScreen
-import com.rupeevault.privatesms.feature.finance.PassbookUiState
+import com.rupeevault.privatesms.core.model.SmartReminderItem
+import com.rupeevault.privatesms.core.model.SmsMessageRecord
 import com.rupeevault.privatesms.feature.finance.PassbookViewModel
 import com.rupeevault.privatesms.feature.inbox.AllMessagesScreen
 import com.rupeevault.privatesms.feature.reminders.RemindersScreen
+import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -130,6 +136,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var backgroundInboxSorter: BackgroundInboxSorter
+
+    @Inject
+    lateinit var settledPassbookRepositoryLazy: Lazy<SettledPassbookRepository>
 
     private val backupViewModel: BackupSettingsViewModel by lazy {
         val logger = RedactingPrivacySafeLogger()
@@ -167,8 +176,6 @@ class MainActivity : ComponentActivity() {
         setContent {
             MySmsTheme {
                 val navController = rememberNavController()
-                val passbookViewModel = remember { PassbookViewModel() }
-                val passbookState by passbookViewModel.uiState.collectAsState()
                 val isCompleted by onboardingStateStore.isOnboardingCompleted.collectAsStateWithLifecycle()
                 val startDestination = remember {
                     if (onboardingStateStore.isOnboardingCompletedSync()) {
@@ -195,6 +202,14 @@ class MainActivity : ComponentActivity() {
                     }
 
                     composable(AppRoutes.INBOX) {
+                        val settledPassbookViewModel = remember {
+                            SettledRrnPassbookViewModel(
+                                repositoryProvider = { settledPassbookRepositoryLazy.get() },
+                            )
+                        }
+                        val settledPassbookState by settledPassbookViewModel.uiState.collectAsState()
+                        val remindersViewModel = remember { PassbookViewModel() }
+                        val remindersState by remindersViewModel.uiState.collectAsState()
                         val sortState by backgroundInboxSorter.sortingState.collectAsStateWithLifecycle()
                         var isRoleHeld by remember { mutableStateOf(smsRoleController.isSmsRoleHeld()) }
                         var activeSection by remember { mutableStateOf(PrimarySectionTab.MESSAGES) }
@@ -222,12 +237,15 @@ class MainActivity : ComponentActivity() {
                             sortingState = sortState,
                             activeSection = activeSection,
                             onSelectSection = { activeSection = it },
-                            passbookState = passbookState,
-                            onToggleHideBalances = passbookViewModel::toggleHideBalances,
-                            onToggleFinanceLock = passbookViewModel::toggleFinanceLock,
-                            onSelectTransaction = passbookViewModel::selectTransaction,
-                            onApplyOverride = passbookViewModel::applyTransactionOverride,
-                            onHighlightSms = passbookViewModel::highlightSourceSms,
+                            passbookState = settledPassbookState,
+                            syncedReminders = remindersState.summary.syncedReminders,
+                            onToggleHideBalances = settledPassbookViewModel::toggleHideBalances,
+                            onToggleFilterBar = settledPassbookViewModel::toggleFilterBar,
+                            onSelectFilter = settledPassbookViewModel::selectFilter,
+                            onMarkAsTransfer = settledPassbookViewModel::markAsTransfer,
+                            onLinkRuPayCard = settledPassbookViewModel::linkRuPayCard,
+                            onKeepAsExpense = settledPassbookViewModel::keepAsExpense,
+                            onHighlightSms = settledPassbookViewModel::highlightSourceSms,
                             onOpenSettingsClick = {
                                 navController.navigate(AppRoutes.SETTINGS)
                             },
@@ -338,11 +356,14 @@ private fun MainWorkspaceShell(
     sortingState: InboxSortingState,
     activeSection: PrimarySectionTab,
     onSelectSection: (PrimarySectionTab) -> Unit,
-    passbookState: PassbookUiState,
+    passbookState: SettledRrnPassbookUiState,
+    syncedReminders: List<SmartReminderItem>,
     onToggleHideBalances: () -> Unit,
-    onToggleFinanceLock: () -> Unit,
-    onSelectTransaction: (String?) -> Unit,
-    onApplyOverride: (String, com.rupeevault.privatesms.core.model.FinancialTransactionState, String?) -> Unit,
+    onToggleFilterBar: () -> Unit,
+    onSelectFilter: (SettledLedgerFilter) -> Unit,
+    onMarkAsTransfer: (String) -> Unit,
+    onLinkRuPayCard: (String) -> Unit,
+    onKeepAsExpense: (String) -> Unit,
     onHighlightSms: (String?) -> Unit,
     onOpenSettingsClick: () -> Unit,
     onOpenSampleConversationClick: () -> Unit = {},
@@ -386,7 +407,7 @@ private fun MainWorkspaceShell(
                                 )
                             }
                             AllMessagesScreen(
-                                messages = passbookState.messages,
+                                messages = passbookState.viewerMessages,
                                 highlightedSmsId = passbookState.highlightedSmsId,
                             )
                         }
@@ -395,18 +416,21 @@ private fun MainWorkspaceShell(
                             appName = appName,
                             isSmsRoleHeld = isSmsRoleHeld,
                             sortingState = sortingState,
+                            allMessages = passbookState.viewerMessages,
                             onOpenSettingsClick = onOpenSettingsClick,
                             onOpenSampleConversationClick = onOpenSampleConversationClick,
                         )
                     }
                 }
 
-                PrimarySectionTab.FINANCE -> PassbookScreen(
+                PrimarySectionTab.FINANCE -> SettledRrnPassbookScreen(
                     state = passbookState,
                     onToggleHideBalances = onToggleHideBalances,
-                    onToggleFinanceLock = onToggleFinanceLock,
-                    onSelectTransaction = onSelectTransaction,
-                    onApplyOverride = onApplyOverride,
+                    onToggleFilterBar = onToggleFilterBar,
+                    onSelectFilter = onSelectFilter,
+                    onMarkAsTransfer = onMarkAsTransfer,
+                    onLinkRuPayCard = onLinkRuPayCard,
+                    onKeepAsExpense = onKeepAsExpense,
                     onOpenSourceSms = { smsId ->
                         onHighlightSms(smsId)
                         onSelectSection(PrimarySectionTab.MESSAGES)
@@ -414,7 +438,7 @@ private fun MainWorkspaceShell(
                 )
 
                 PrimarySectionTab.REMINDERS -> RemindersScreen(
-                    reminders = passbookState.summary.syncedReminders,
+                    reminders = syncedReminders,
                     onOpenSourceSms = { smsId ->
                         onHighlightSms(smsId)
                         onSelectSection(PrimarySectionTab.MESSAGES)
@@ -442,6 +466,7 @@ fun InboxHomeScreen(
     sortingState: InboxSortingState,
     onOpenSettingsClick: () -> Unit,
     onOpenSampleConversationClick: () -> Unit = {},
+    allMessages: List<SmsMessageRecord> = emptyList(),
     modifier: Modifier = Modifier,
 ) {
     var selectedTab by remember { mutableStateOf("Personal") }
@@ -513,35 +538,42 @@ fun InboxHomeScreen(
                 }
             }
 
-            InboxSortingStatusCard(sortingState = sortingState)
+            if (selectedTab == "Transactions" && allMessages.isNotEmpty()) {
+                AllMessagesScreen(
+                    messages = allMessages,
+                    highlightedSmsId = null,
+                )
+            } else {
+                InboxSortingStatusCard(sortingState = sortingState)
 
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 64.dp)
-                    .clickable(
-                        role = Role.Button,
-                        onClickLabel = "Open AX-HDFCBK-S conversation",
-                        onClick = onOpenSampleConversationClick,
-                    )
-                    .testTag("inbox_sample_trai_thread_card"),
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 64.dp)
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = "Open AX-HDFCBK-S conversation",
+                            onClick = onOpenSampleConversationClick,
+                        )
+                        .testTag("inbox_sample_trai_thread_card"),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                 ) {
-                    Text(
-                        text = "AX-HDFCBK-S · Service (-S)",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = "Inspect joint TRAI header + intent classification & scoped Move rules",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "AX-HDFCBK-S · Service (-S)",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Inspect joint TRAI header + intent classification & scoped Move rules",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
@@ -550,16 +582,16 @@ fun InboxHomeScreen(
 
 @Composable
 private fun OfflineSearchTab(
-    state: PassbookUiState,
+    state: SettledRrnPassbookUiState,
     query: String,
     onQueryChange: (String) -> Unit,
     onOpenSourceSms: (String) -> Unit,
 ) {
-    val filtered = remember(state.messages, query) {
+    val filtered = remember(state.viewerMessages, query) {
         if (query.isBlank()) {
-            state.messages
+            state.viewerMessages
         } else {
-            state.messages.filter {
+            state.viewerMessages.filter {
                 it.body.contains(query, ignoreCase = true) ||
                     it.senderAddress.contains(query, ignoreCase = true) ||
                     it.smsId.contains(query, ignoreCase = true)
