@@ -20,7 +20,12 @@
 
 ## 2. Implemented & Target Schema Overview
 - **Implemented in `:core:database`**:
-  - `PrivateSmsDatabase` (`version = 1`): `app_metadata` (`AppMetadataEntity`, `AppMetadataDao`) verifying end-to-end Room + KSP + SQLCipher wiring.
+  - `PrivateSmsDatabase` (`version = 2`, `DatabaseMigrations.MIGRATION_1_2`):
+    - `app_metadata` (`AppMetadataEntity`, `AppMetadataDao`) verifying end-to-end Room + KSP + SQLCipher wiring.
+    - `inbound_pdu_journal` (`InboundPduJournalEntity`, `InboundPduJournalDao`) encrypted write-ahead PDU journal for `SMS_DELIVER` and `WAP_PUSH_DELIVER` broadcasts (`raw_pdu_blob` purged to `NULL` immediately upon `TelephonyProvider` commit).
+    - `outbound_queue` (`OutboundQueueEntity`, `OutboundQueueDao`) durable outbound SMS queue (`QUEUED` -> `SENDING` -> `SENT` / `FAILED`) backing `HeadlessSmsSendService` (`ACTION_RESPOND_VIA_MESSAGE`) and in-app sends.
+    - `thread_summaries` (`ThreadSummaryEntity`, `ThreadSummaryDao`) synchronized Smart Inbox index reconciled from `Telephony.Sms` and `Telephony.Mms` with TRAI header suffix (`-T`, `-S`, `-P`, `-G`), category, OTP flag, and inline MMS download/retry state.
+    - `compose_drafts` (`ComposeDraftEntity`, `ComposeDraftDao`) Room-backed drafts persisted from `sms:`, `smsto:`, `mms:`, `mmsto:`, `Intent.EXTRA_TEXT`, and `sms_body` intents.
   - `SmsAppDatabase` (`version = 1`): `scoped_move_rules`, `single_message_overrides`, `classification_audit_records`, and `passbook_entries` backing deterministic TRAI + intent classification, scoped `Move to` rules, and Passbook ledger gating.
 - **Designed Schema for All 25 Domain Entities (`SPEC.md` Section 6)**: Defined below with primary keys, foreign keys, indexes, normalized `EpochMillis` timestamps, validation constraints, and retention policies.
 

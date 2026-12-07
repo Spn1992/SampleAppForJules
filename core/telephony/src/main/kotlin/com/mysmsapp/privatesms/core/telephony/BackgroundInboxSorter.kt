@@ -27,9 +27,23 @@ class TelephonyAccessGuard @Inject constructor(
     private val onboardingStateStore: OnboardingStateStore,
     private val smsRoleController: SmsRoleController,
 ) {
+    /**
+     * Governs bulk reading and reconciliation of pre-existing `TelephonyProvider` history.
+     * Requires both completed onboarding and active `RoleManager.ROLE_SMS`.
+     */
     fun canAccessTelephonyProvider(): Boolean {
         return onboardingStateStore.isOnboardingCompletedSync() &&
             smsRoleController.isSmsRoleHeld()
+    }
+
+    /**
+     * Governs inbound carrier broadcasts (`SMS_DELIVER`, `WAP_PUSH_DELIVER`) and
+     * `ACTION_RESPOND_VIA_MESSAGE` custody. Once Android grants `RoleManager.ROLE_SMS`
+     * (even before onboarding step 5 finishes or while DataStore is cold-loading),
+     * OS auto-writes are off and `isSmsRoleHeld()` governs intake.
+     */
+    fun canAcceptInboundCarrierCustody(): Boolean {
+        return smsRoleController.isSmsRoleHeld()
     }
 }
 

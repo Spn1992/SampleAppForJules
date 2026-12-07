@@ -1,15 +1,25 @@
 package com.mysmsapp.privatesms.core.telephony.di
 
 import com.mysmsapp.privatesms.core.telephony.AndroidInstallSourceDetector
+import com.mysmsapp.privatesms.core.telephony.AndroidOutboundSmsSenderGateway
+import com.mysmsapp.privatesms.core.telephony.AndroidSmsManagerMmsDownloadGateway
 import com.mysmsapp.privatesms.core.telephony.AndroidSmsRoleController
+import com.mysmsapp.privatesms.core.telephony.AndroidTelephonyThreadSyncManager
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ContentResolverTelephonyInboxCounter
+import com.mysmsapp.privatesms.core.telephony.ContentResolverTelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.DataStoreOnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.DefaultBackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.InstallSourceDetector
+import com.mysmsapp.privatesms.core.telephony.MmsDownloadGateway
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
+import com.mysmsapp.privatesms.core.telephony.OutboundSmsSenderGateway
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyInboxCounter
+import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
+import com.mysmsapp.privatesms.core.telephony.TelephonyThreadSyncManager
+import com.mysmsapp.privatesms.core.telephony.WorkManagerSchedulerGateway
+import com.mysmsapp.privatesms.core.telephony.WorkSchedulerGateway
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -49,4 +59,34 @@ abstract class TelephonyModule {
     abstract fun bindBackgroundInboxSorter(
         impl: DefaultBackgroundInboxSorter,
     ): BackgroundInboxSorter
+
+    @Binds
+    @Singleton
+    abstract fun bindTelephonyProviderGateway(
+        impl: ContentResolverTelephonyProviderGateway,
+    ): TelephonyProviderGateway
+
+    @Binds
+    @Singleton
+    abstract fun bindMmsDownloadGateway(
+        impl: AndroidSmsManagerMmsDownloadGateway,
+    ): MmsDownloadGateway
+
+    @Binds
+    @Singleton
+    abstract fun bindOutboundSmsSenderGateway(
+        impl: AndroidOutboundSmsSenderGateway,
+    ): OutboundSmsSenderGateway
+
+    @Binds
+    @Singleton
+    abstract fun bindWorkSchedulerGateway(
+        impl: WorkManagerSchedulerGateway,
+    ): WorkSchedulerGateway
+
+    @Binds
+    @Singleton
+    abstract fun bindTelephonyThreadSyncManager(
+        impl: AndroidTelephonyThreadSyncManager,
+    ): TelephonyThreadSyncManager
 }

@@ -12,6 +12,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Upsert
 import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
 import com.mysmsapp.privatesms.core.security.DatabaseKeyProvider
 import dagger.Module
 import dagger.Provides
@@ -55,43 +57,187 @@ object DatabaseMigrations {
     const val DATABASE_NAME = "privatesms_encrypted.db"
     const val ALLOW_DESTRUCTIVE_MIGRATION = false
 
-    val allMigrations: Array<Migration> = emptyArray()
+    val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `inbound_pdu_journal` (
+                    `journal_id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `transport` TEXT NOT NULL,
+                    `subscription_id` INTEGER NOT NULL,
+                    `pdu_format` TEXT,
+                    `raw_pdu_blob` BLOB,
+                    `status` TEXT NOT NULL,
+                    `provider_uri` TEXT,
+                    `attempt_count` INTEGER NOT NULL,
+                    `last_error_type` TEXT,
+                    `created_at_epoch_millis` INTEGER NOT NULL,
+                    `updated_at_epoch_millis` INTEGER NOT NULL
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_inbound_pdu_journal_status_created_at_epoch_millis` ON `inbound_pdu_journal` (`status`, `created_at_epoch_millis`)",
+            )
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `outbound_queue` (
+                    `queue_id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `destination_address` TEXT NOT NULL,
+                    `message_body` TEXT NOT NULL,
+                    `subscription_id` INTEGER NOT NULL,
+                    `source_action` TEXT NOT NULL,
+                    `delivery_state` TEXT NOT NULL,
+                    `provider_uri` TEXT,
+                    `attempt_count` INTEGER NOT NULL,
+                    `last_error_code` INTEGER,
+                    `created_at_epoch_millis` INTEGER NOT NULL,
+                    `updated_at_epoch_millis` INTEGER NOT NULL
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_outbound_queue_delivery_state_created_at_epoch_millis` ON `outbound_queue` (`delivery_state`, `created_at_epoch_millis`)",
+            )
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `thread_summaries` (
+                    `thread_id` INTEGER NOT NULL,
+                    `sender_address` TEXT NOT NULL,
+                    `display_title` TEXT NOT NULL,
+                    `snippet` TEXT NOT NULL,
+                    `last_message_epoch_millis` INTEGER NOT NULL,
+                    `unread_count` INTEGER NOT NULL,
+                    `message_count` INTEGER NOT NULL,
+                    `transport` TEXT NOT NULL,
+                    `subscription_id` INTEGER NOT NULL,
+                    `category` TEXT NOT NULL,
+                    `trai_suffix` TEXT,
+                    `labels_csv` TEXT NOT NULL,
+                    `is_otp` INTEGER NOT NULL,
+                    `is_starred` INTEGER NOT NULL,
+                    `mms_download_state` TEXT NOT NULL,
+                    `pending_mms_id` INTEGER,
+                    `pending_mms_content_location` TEXT,
+                    `pending_mms_size_bytes` INTEGER NOT NULL,
+                    `created_at_epoch_millis` INTEGER NOT NULL,
+                    `updated_at_epoch_millis` INTEGER NOT NULL,
+                    PRIMARY KEY(`thread_id`)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_thread_summaries_last_message_epoch_millis` ON `thread_summaries` (`last_message_epoch_millis`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_thread_summaries_category_last_message_epoch_millis` ON `thread_summaries` (`category`, `last_message_epoch_millis`)",
+            )
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `compose_drafts` (
+                    `draft_id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `recipient_key` TEXT NOT NULL,
+                    `recipients_raw` TEXT NOT NULL,
+                    `body_text` TEXT NOT NULL,
+                    `scheme` TEXT NOT NULL,
+                    `subscription_id` INTEGER NOT NULL,
+                    `created_at_epoch_millis` INTEGER NOT NULL,
+                    `updated_at_epoch_millis` INTEGER NOT NULL
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS `index_compose_drafts_recipient_key` ON `compose_drafts` (`recipient_key`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_compose_drafts_updated_at_epoch_millis` ON `compose_drafts` (`updated_at_epoch_millis`)",
+            )
+        }
+    }
+
+    val allMigrations: Array<Migration> = arrayOf(MIGRATION_1_2)
 }
 
 @Database(
-    entities = [AppMetadataEntity::class],
-    version = 1,
+    entities = [
+        AppMetadataEntity::class,
+        InboundPduJournalEntity::class,
+        OutboundQueueEntity::class,
+        ThreadSummaryEntity::class,
+        ComposeDraftEntity::class,
+    ],
+    version = 2,
     exportSchema = true,
 )
 abstract class PrivateSmsDatabase : RoomDatabase() {
     abstract fun appMetadataDao(): AppMetadataDao
+    abstract fun inboundPduJournalDao(): InboundPduJournalDao
+    abstract fun outboundQueueDao(): OutboundQueueDao
+    abstract fun threadSummaryDao(): ThreadSummaryDao
+    abstract fun composeDraftDao(): ComposeDraftDao
 }
 
 @Module
 @InstallIn(SingletonComponent::class)
 object DatabaseModule {
+    internal fun isAndroidArtRuntime(): Boolean =
+        System.getProperty("java.vm.name").orEmpty().equals("Dalvik", ignoreCase = true)
+
+    fun buildDatabase(
+        context: Context,
+        keyProvider: DatabaseKeyProvider,
+        databaseName: String = DatabaseMigrations.DATABASE_NAME,
+        openHelperFactoryOverride: SupportSQLiteOpenHelper.Factory? = null,
+    ): PrivateSmsDatabase {
+        require(!keyProvider.policy.userAuthenticationRequired) {
+            "Refusing to open SQLCipher database with an authentication-bound master key."
+        }
+        val builder = Room.databaseBuilder(
+            context,
+            PrivateSmsDatabase::class.java,
+            databaseName,
+        ).addMigrations(*DatabaseMigrations.allMigrations)
+
+        when {
+            openHelperFactoryOverride != null -> {
+                builder.openHelperFactory(openHelperFactoryOverride)
+            }
+            isAndroidArtRuntime() -> {
+                System.loadLibrary("sqlcipher")
+                val rawKeyBytes = keyProvider.getOrCreateDatabaseKey()
+                val sqlCipherFactory = SupportOpenHelperFactory(rawKeyBytes)
+                builder.openHelperFactory(sqlCipherFactory)
+            }
+        }
+        return builder.build()
+    }
+
     @Provides
     @Singleton
     fun providePrivateSmsDatabase(
         @ApplicationContext context: Context,
         keyProvider: DatabaseKeyProvider,
-    ): PrivateSmsDatabase {
-        require(!keyProvider.policy.userAuthenticationRequired) {
-            "Refusing to open SQLCipher database with an authentication-bound master key."
-        }
-        System.loadLibrary("sqlcipher")
-        val rawKeyBytes = keyProvider.getOrCreateDatabaseKey()
-        val sqlCipherFactory = SupportOpenHelperFactory(rawKeyBytes)
-        return Room.databaseBuilder(
-            context,
-            PrivateSmsDatabase::class.java,
-            DatabaseMigrations.DATABASE_NAME,
-        )
-            .openHelperFactory(sqlCipherFactory)
-            .addMigrations(*DatabaseMigrations.allMigrations)
-            .build()
-    }
+    ): PrivateSmsDatabase = buildDatabase(context = context, keyProvider = keyProvider)
 
     @Provides
     fun provideAppMetadataDao(database: PrivateSmsDatabase): AppMetadataDao = database.appMetadataDao()
+
+    @Provides
+    fun provideInboundPduJournalDao(database: PrivateSmsDatabase): InboundPduJournalDao =
+        database.inboundPduJournalDao()
+
+    @Provides
+    fun provideOutboundQueueDao(database: PrivateSmsDatabase): OutboundQueueDao =
+        database.outboundQueueDao()
+
+    @Provides
+    fun provideThreadSummaryDao(database: PrivateSmsDatabase): ThreadSummaryDao =
+        database.threadSummaryDao()
+
+    @Provides
+    fun provideComposeDraftDao(database: PrivateSmsDatabase): ComposeDraftDao =
+        database.composeDraftDao()
 }
