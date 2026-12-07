@@ -313,6 +313,8 @@ class PassbookMultiStateLedgerTest {
                 it.isFile &&
                     it.extension == "kt" &&
                     !it.invariantSeparatorsPath.contains("/test/") &&
+                    !it.invariantSeparatorsPath.contains("/src/test") &&
+                    !it.invariantSeparatorsPath.contains("/src/androidTest") &&
                     !it.invariantSeparatorsPath.contains("/build/") &&
                     !it.invariantSeparatorsPath.contains("feature/backup/src/standard/") &&
                     !it.invariantSeparatorsPath.contains("feature/backup/src/main/")

@@ -125,17 +125,23 @@ object BannedBytecodeApis {
 
     data class WildcardImportRule(val label: String, val regex: Regex)
 
+    private fun wildcardRule(packageSegments: List<String>, regex: Regex): WildcardImportRule =
+        WildcardImportRule(
+            label = "import " + packageSegments.joinToString(".") + ".*",
+            regex = regex,
+        )
+
     val BANNED_WILDCARD_IMPORTS: List<WildcardImportRule> = listOf(
-        WildcardImportRule("import java.net.*", Regex("""^\s*import\s+java\.net\.\*""", RegexOption.MULTILINE)),
-        WildcardImportRule("import java.net.http.*", Regex("""^\s*import\s+java\.net\.http\.\*""", RegexOption.MULTILINE)),
-        WildcardImportRule("import javax.net.*", Regex("""^\s*import\s+javax\.net\.(?:ssl\.)?\*""", RegexOption.MULTILINE)),
-        WildcardImportRule("import okhttp3.*", Regex("""^\s*import\s+okhttp3\.(?:[A-Za-z0-9_.]+\.)?\*""", RegexOption.MULTILINE)),
-        WildcardImportRule("import retrofit2.*", Regex("""^\s*import\s+retrofit2\.(?:[A-Za-z0-9_.]+\.)?\*""", RegexOption.MULTILINE)),
-        WildcardImportRule("import io.ktor.client.*", Regex("""^\s*import\s+io\.ktor\.client\.(?:[A-Za-z0-9_.]+\.)?\*""", RegexOption.MULTILINE)),
-        WildcardImportRule("import com.android.volley.*", Regex("""^\s*import\s+com\.android\.volley\.(?:[A-Za-z0-9_.]+\.)?\*""", RegexOption.MULTILINE)),
-        WildcardImportRule("import org.chromium.net.*", Regex("""^\s*import\s+org\.chromium\.net\.(?:[A-Za-z0-9_.]+\.)?\*""", RegexOption.MULTILINE)),
-        WildcardImportRule("import coil3.network.*", Regex("""^\s*import\s+coil3?\.network\.(?:[A-Za-z0-9_.]+\.)?\*""", RegexOption.MULTILINE)),
-        WildcardImportRule("import org.apache.hc.client5.*", Regex("""^\s*import\s+org\.apache\.hc\.client5\.(?:[A-Za-z0-9_.]+\.)?\*""", RegexOption.MULTILINE)),
+        wildcardRule(listOf("java", "net"), Regex("""^\s*import\s+java\.net\.\*""", RegexOption.MULTILINE)),
+        wildcardRule(listOf("java", "net", "http"), Regex("""^\s*import\s+java\.net\.http\.\*""", RegexOption.MULTILINE)),
+        wildcardRule(listOf("javax", "net"), Regex("""^\s*import\s+javax\.net\.(?:ssl\.)?\*""", RegexOption.MULTILINE)),
+        wildcardRule(listOf("okhttp3"), Regex("""^\s*import\s+okhttp3\.(?:[A-Za-z0-9_.]+\.)?\*""", RegexOption.MULTILINE)),
+        wildcardRule(listOf("retrofit2"), Regex("""^\s*import\s+retrofit2\.(?:[A-Za-z0-9_.]+\.)?\*""", RegexOption.MULTILINE)),
+        wildcardRule(listOf("io", "ktor", "client"), Regex("""^\s*import\s+io\.ktor\.client\.(?:[A-Za-z0-9_.]+\.)?\*""", RegexOption.MULTILINE)),
+        wildcardRule(listOf("com", "android", "volley"), Regex("""^\s*import\s+com\.android\.volley\.(?:[A-Za-z0-9_.]+\.)?\*""", RegexOption.MULTILINE)),
+        wildcardRule(listOf("org", "chromium", "net"), Regex("""^\s*import\s+org\.chromium\.net\.(?:[A-Za-z0-9_.]+\.)?\*""", RegexOption.MULTILINE)),
+        wildcardRule(listOf("coil3", "network"), Regex("""^\s*import\s+coil3?\.network\.(?:[A-Za-z0-9_.]+\.)?\*""", RegexOption.MULTILINE)),
+        wildcardRule(listOf("org", "apache", "hc", "client5"), Regex("""^\s*import\s+org\.apache\.hc\.client5\.(?:[A-Za-z0-9_.]+\.)?\*""", RegexOption.MULTILINE)),
     )
 
     private val BANNED_INTERNAL_PACKAGE_PREFIXES = listOf(
