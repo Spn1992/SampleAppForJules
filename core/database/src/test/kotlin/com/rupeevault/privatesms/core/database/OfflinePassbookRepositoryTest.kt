@@ -1,0 +1,157 @@
+package com.rupeevault.privatesms.core.database
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.rupeevault.privatesms.core.model.AccountKind
+import com.rupeevault.privatesms.core.model.FinancialAccountRef
+import com.rupeevault.privatesms.core.model.FinancialTransaction
+import com.rupeevault.privatesms.core.model.FinancialTransactionState
+import com.rupeevault.privatesms.core.model.MandateLifecycleStatus
+import com.rupeevault.privatesms.core.model.MonthlyPassbookSummary
+import com.rupeevault.privatesms.core.model.PaymentRail
+import com.rupeevault.privatesms.core.model.ReminderLifecycleState
+import com.rupeevault.privatesms.core.model.SmartReminderItem
+import com.rupeevault.privatesms.core.model.SmsMessageRecord
+import com.rupeevault.privatesms.core.model.TransactionDirection
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+@RunWith(RobolectricTestRunner::class)
+class OfflinePassbookRepositoryTest {
+
+    private lateinit var database: PrivateSmsDatabase
+    private lateinit var repository: OfflinePassbookRepository
+
+    @Before
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        database = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        repository = OfflinePassbookRepository(database.passbookDao())
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+    }
+
+    @Test
+    fun `persists messages, multi-state transactions, reminders, and local overrides cleanly`() = runTest {
+        val sms = SmsMessageRecord(
+            smsId = "SMS-06",
+            senderAddress = "AD-HDFCBK-T",
+            body = "Pre-debit notice: INR 1,499.00 will be debited on 15 Nov 2026 from HDFC Bank A/c XX1234",
+            timestampEpochMillis = 1_763_100_000_000L
+        )
+        val account = FinancialAccountRef(
+            accountId = "bank_hdfc_1234",
+            institution = "HDFC Bank",
+            displayName = "HDFC Bank ··1234",
+            accountKind = AccountKind.BANK_ACCOUNT,
+            last4 = "1234",
+            reportedBalancePaise = 4_085_100L,
+            availableCreditLimitPaise = null,
+            lastSmsTimestampMillis = 1_763_100_000_000L,
+            lastSmsId = "SMS-06"
+        )
+        val txn = FinancialTransaction(
+            id = "txn_SMS-06",
+            sourceSmsId = "SMS-06",
+            accountId = "bank_hdfc_1234",
+            institution = "HDFC Bank",
+            accountKind = AccountKind.BANK_ACCOUNT,
+            last4 = "1234",
+            state = FinancialTransactionState.UPCOMING_MANDATE,
+            mandateStatus = MandateLifecycleStatus.OPEN,
+            umnOrMandateRef = "UMN5544",
+            merchantRaw = "Annual Gym Plan",
+            merchantNormalized = "annualgymplan",
+            merchantDisplayName = "Annual Gym Plan",
+            amountPaise = 149_900L,
+            scheduledDebitEpochMillis = 1_763_186_400_000L,
+            occurredAtEpochMillis = 1_763_100_000_000L,
+            paymentRail = PaymentRail.UPI_AUTOPAY,
+            direction = TransactionDirection.NOTICE
+        )
+        val reminder = SmartReminderItem(
+            reminderId = "rem_txn_SMS-06",
+            sourceSmsId = "SMS-06",
+            linkedTransactionId = "txn_SMS-06",
+            title = "Annual Gym Plan AutoPay",
+            provider = "HDFC Bank ··1234",
+            amountPaise = 149_900L,
+            dueAtEpochMillis = 1_763_186_400_000L,
+            umnOrMandateRef = "UMN5544",
+            accountLast4 = "1234",
+            state = ReminderLifecycleState.ACTIVE
+        )
+
+        val summary = MonthlyPassbookSummary(
+            monthLabel = "Nov 2026",
+            netSpendPaise = 0L,
+            settledExpenseCount = 0,
+            excludedInternalTransferPaise = 0L,
+            excludedMandateCapPaise = 0L,
+            expiredOptOutMandatePaise = 0L,
+            supersededNoticeCount = 0,
+            expiredNoticeCount = 0,
+            accounts = listOf(account),
+            openUpcomingMandates = listOf(txn),
+            expiredMandates = emptyList(),
+            mandateRegistrations = emptyList(),
+            settledActivity = emptyList(),
+            allTransactions = listOf(txn),
+            syncedReminders = listOf(reminder),
+            spendChartBuckets = emptyList()
+        )
+
+        repository.persistComputedLedger(listOf(sms), summary, nowMillis = 1_763_100_000_000L)
+        repository.saveUserOverride(
+            transactionId = "txn_SMS-06",
+            newState = FinancialTransactionState.MANDATE_REGISTRATION,
+            newMerchantName = "CultFit Gym",
+            nowMillis = 1_763_100_100_000L
+        )
+
+        val storedMessages = repository.observeAllMessages().first()
+        val storedOverrides = repository.observeUserOverrides().first()
+        val storedTxns = database.passbookDao().getTransactionsSnapshot()
+
+        assertEquals(1, storedMessages.size)
+        assertEquals("SMS-06", storedMessages.single().smsId)
+        assertEquals(1, storedTxns.size)
+        assertEquals(FinancialTransactionState.UPCOMING_MANDATE, storedTxns.single().state)
+        assertEquals(
+            FinancialTransactionState.MANDATE_REGISTRATION,
+            storedOverrides["txn_SMS-06"]?.overriddenState
+        )
+        assertEquals("CultFit Gym", storedOverrides["txn_SMS-06"]?.overriddenMerchantName)
+
+        // Ensure unmasked PAN throws immediately at entity boundary
+        assertThrows(IllegalArgumentException::class.java) {
+            FinancialAccountEntity(
+                accountId = "bad",
+                institution = "SBI",
+                displayName = "SBI",
+                accountKind = AccountKind.RUPAY_CREDIT_CARD,
+                last4 = "4321876509879012",
+                reportedBalancePaise = null,
+                availableCreditLimitPaise = 94_000_00L,
+                cycleUpiSpendPaise = 0L,
+                lastSmsTimestampMillis = 0L,
+                lastSmsId = "SMS-08",
+                createdAt = 0L,
+                updatedAt = 0L
+            )
+        }
+    }
+}
