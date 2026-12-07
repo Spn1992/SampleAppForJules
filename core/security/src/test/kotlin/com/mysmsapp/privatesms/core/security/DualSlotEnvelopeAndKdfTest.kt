@@ -88,31 +88,237 @@ class DualSlotEnvelopeAndKdfTest {
     }
 
     @Test
-    fun `Slot 1 KDF falls back to 600k-iteration PBKDF2-HMAC-SHA256 when Argon2id is unavailable`() {
-        val failingArgon2 = Argon2idEngine { _, _, _, _ ->
-            throw IllegalStateException("Argon2id unavailable in restricted runtime")
+    fun `Simulated OutOfMemoryError in BouncyCastleArgon2Engine fails closed with Argon2DerivationFailedException and writes zero PBKDF2 bytes`() {
+        val missingJniEngine = Argon2idEngine { _, _, _, _ ->
+            throw UnsatisfiedLinkError("Simulated missing libargon2jni.so")
+        }
+        val oomBouncyCastleEngine = Argon2idEngine { _, _, _, _ ->
+            throw OutOfMemoryError("Simulated 64 MiB Argon2id heap exhaustion")
         }
         val kdf = BackupKeyDerivation(
-            nativeArgon2Engine = failingArgon2,
-            jvmArgon2Engine = failingArgon2,
+            nativeArgon2Engine = missingJniEngine,
+            jvmArgon2Engine = oomBouncyCastleEngine,
             pbkdf2Iterations = 600_000,
         )
         val manager = DualSlotEnvelopeManager(keyDerivation = kdf)
-        val passphrase = "fallback-passphrase-नमस्ते".toCharArray()
+        val passphrase = "fail-closed-passphrase-नमस्ते".toCharArray()
         val recoveryKey = RecoveryKey.generate()
+        val outputBuffer = ByteArrayOutputStream()
 
-        val created = manager.createEnvelope(
-            passphrase = passphrase,
-            recoveryKey = recoveryKey,
-            argon2Config = fastTestArgon2Config,
+        val thrown = assertThrows(Argon2DerivationFailedException::class.java) {
+            val created = manager.createEnvelope(
+                passphrase = passphrase,
+                recoveryKey = recoveryKey,
+                argon2Config = fastTestArgon2Config,
+            )
+            outputBuffer.write(created.header.rawHeaderBytes)
+        }
+        assertTrue(thrown.cause is OutOfMemoryError, "Expected OutOfMemoryError cause on fail-closed Argon2id")
+        assertTrue(
+            thrown.cause!!.suppressed.any { it is LinkageError },
+            "Expected suppressed LinkageError from native JNI attempt",
         )
-        assertEquals(Slot1KdfAlgorithm.PBKDF2_HMAC_SHA256, created.header.slot1KdfSpec.algorithm)
-        assertEquals(600_000, created.header.slot1KdfSpec.iterations)
-        assertEquals(DerivedSlot1Kek.Backend.PBKDF2_HMAC_SHA256, created.slot1BackendUsed)
+        assertEquals(0, outputBuffer.size(), "Zero PBKDF2_HMAC_SHA256 header bytes may be written when Argon2id OOMs")
 
-        val opened = manager.unwrapWithPassphrase(created.header, passphrase)
-        assertEquals(UnlockSlot.PASSPHRASE_SLOT_1, opened.unlockedSlot)
+        // Non-LinkageError on nativeArgon2Engine must also fail closed without falling through to PBKDF2 or JVM fallback.
+        var jvmFallbackInvoked = false
+        val runtimeFailureNativeKdf = BackupKeyDerivation(
+            nativeArgon2Engine = Argon2idEngine { _, _, _, _ ->
+                throw IllegalStateException("Unexpected native runtime error")
+            },
+            jvmArgon2Engine = Argon2idEngine { _, _, _, _ ->
+                jvmFallbackInvoked = true
+                ByteArray(32) { 1 }
+            },
+        )
+        assertThrows(Argon2DerivationFailedException::class.java) {
+            runtimeFailureNativeKdf.deriveNewSlot1PassphraseKek(
+                passphrase = passphrase,
+                salt = ByteArray(16) { 3 },
+                argon2Config = fastTestArgon2Config,
+            )
+        }
+        assertFalse(jvmFallbackInvoked, "Only LinkageError on Argon2KtNativeEngine may fall back to BouncyCastle")
         SecretMemory.zeroize(passphrase)
+    }
+
+    @Test
+    fun `deriveSlot1KekFromHeader and DualSlotEnvelopeManager retain read-only PBKDF2_HMAC_SHA256 unlocking for legacy backups`() {
+        val kdf = BackupKeyDerivation()
+        val passphrase = "legacy-pbkdf2-backup-passphrase".toCharArray()
+        val recoveryKey = RecoveryKey.generate()
+        val backupId = UUID.randomUUID()
+        val createdAtEpochMillis = 1_765_000_000_000L
+        val slot1Salt = ByteArray(16) { (it + 11).toByte() }
+        val slot2Salt = ByteArray(16) { (it + 41).toByte() }
+        val legacySpec = Slot1KdfSpec(
+            algorithm = Slot1KdfAlgorithm.PBKDF2_HMAC_SHA256,
+            memoryKiB = 0,
+            iterations = 600_000,
+            parallelism = 1,
+        )
+
+        // Assemble a canonical legacy PSMSBK01 header whose Slot 1 was wrapped with 600k PBKDF2_HMAC_SHA256.
+        TinkInitializer.ensureRegistered()
+        val dekKeysetHandle = com.google.crypto.tink.KeysetHandle.newBuilder()
+            .addEntry(
+                com.google.crypto.tink.KeysetHandle.generateEntryFromParameters(
+                    com.google.crypto.tink.streamingaead.PredefinedStreamingAeadParameters.AES256_GCM_HKDF_1MB
+                ).withRandomId().makePrimary()
+            )
+            .build()
+
+        val legacySlot1Kek = kdf.deriveSlot1KekFromHeader(passphrase, slot1Salt, legacySpec)
+        val slot2Kek = kdf.deriveSlot2RecoveryKek(recoveryKey, slot2Salt, backupId)
+        try {
+            val slot1AeadKey = com.google.crypto.tink.aead.AesGcmKey.builder()
+                .setParameters(com.google.crypto.tink.aead.PredefinedAeadParameters.AES256_GCM)
+                .setKeyBytes(
+                    com.google.crypto.tink.util.SecretBytes.copyFrom(
+                        legacySlot1Kek,
+                        com.google.crypto.tink.InsecureSecretKeyAccess.get(),
+                    )
+                )
+                .setIdRequirement(UnlockSlot.PASSPHRASE_SLOT_1.slotNumber)
+                .build()
+            val slot1Aead = com.google.crypto.tink.KeysetHandle.newBuilder()
+                .addEntry(
+                    com.google.crypto.tink.KeysetHandle.importKey(slot1AeadKey)
+                        .withFixedId(UnlockSlot.PASSPHRASE_SLOT_1.slotNumber)
+                        .makePrimary()
+                )
+                .build()
+                .getPrimitive(com.google.crypto.tink.RegistryConfiguration.get(), com.google.crypto.tink.Aead::class.java)
+
+            val slot1Aad = ByteBuffer.allocate(13 + 1 + 1 + 16 + 8 + 16 + 13)
+                .order(java.nio.ByteOrder.BIG_ENDIAN)
+                .put("PSMSBK01-SLOT".toByteArray(StandardCharsets.US_ASCII))
+                .put(BackupEnvelopeHeader.CURRENT_FORMAT_VERSION.toByte())
+                .put(UnlockSlot.PASSPHRASE_SLOT_1.slotNumber.toByte())
+                .putLong(backupId.mostSignificantBits)
+                .putLong(backupId.leastSignificantBits)
+                .putLong(createdAtEpochMillis)
+                .put(slot1Salt)
+                .put(legacySpec.algorithm.id)
+                .putInt(legacySpec.memoryKiB)
+                .putInt(legacySpec.iterations)
+                .putInt(legacySpec.parallelism)
+                .array()
+
+            val slot1Wrapped = com.google.crypto.tink.TinkProtoKeysetFormat.serializeEncryptedKeyset(
+                dekKeysetHandle,
+                slot1Aead,
+                slot1Aad,
+                com.google.crypto.tink.RegistryConfiguration.get(),
+            )
+
+            val slot2AeadKey = com.google.crypto.tink.aead.AesGcmKey.builder()
+                .setParameters(com.google.crypto.tink.aead.PredefinedAeadParameters.AES256_GCM)
+                .setKeyBytes(
+                    com.google.crypto.tink.util.SecretBytes.copyFrom(
+                        slot2Kek,
+                        com.google.crypto.tink.InsecureSecretKeyAccess.get(),
+                    )
+                )
+                .setIdRequirement(UnlockSlot.RECOVERY_KEY_SLOT_2.slotNumber)
+                .build()
+            val slot2Aead = com.google.crypto.tink.KeysetHandle.newBuilder()
+                .addEntry(
+                    com.google.crypto.tink.KeysetHandle.importKey(slot2AeadKey)
+                        .withFixedId(UnlockSlot.RECOVERY_KEY_SLOT_2.slotNumber)
+                        .makePrimary()
+                )
+                .build()
+                .getPrimitive(com.google.crypto.tink.RegistryConfiguration.get(), com.google.crypto.tink.Aead::class.java)
+
+            val slot2Aad = ByteBuffer.allocate(13 + 1 + 1 + 16 + 8 + 16)
+                .order(java.nio.ByteOrder.BIG_ENDIAN)
+                .put("PSMSBK01-SLOT".toByteArray(StandardCharsets.US_ASCII))
+                .put(BackupEnvelopeHeader.CURRENT_FORMAT_VERSION.toByte())
+                .put(UnlockSlot.RECOVERY_KEY_SLOT_2.slotNumber.toByte())
+                .putLong(backupId.mostSignificantBits)
+                .putLong(backupId.leastSignificantBits)
+                .putLong(createdAtEpochMillis)
+                .put(slot2Salt)
+                .array()
+
+            val slot2Wrapped = com.google.crypto.tink.TinkProtoKeysetFormat.serializeEncryptedKeyset(
+                dekKeysetHandle,
+                slot2Aead,
+                slot2Aad,
+                com.google.crypto.tink.RegistryConfiguration.get(),
+            )
+
+            val dekPrimary = dekKeysetHandle.primary.key as com.google.crypto.tink.streamingaead.AesGcmHkdfStreamingKey
+            val dekRaw = dekPrimary.initialKeyMaterial.toByteArray(com.google.crypto.tink.InsecureSecretKeyAccess.get())
+            val backupIdSalt = ByteBuffer.allocate(16)
+                .order(java.nio.ByteOrder.BIG_ENDIAN)
+                .putLong(backupId.mostSignificantBits)
+                .putLong(backupId.leastSignificantBits)
+                .array()
+            val macKeyBytes = com.google.crypto.tink.subtle.Hkdf.computeHkdf(
+                "HMACSHA256",
+                dekRaw,
+                backupIdSalt,
+                "privatesms-backup-v1-header-commitment-hmac-sha256".toByteArray(StandardCharsets.UTF_8),
+                32,
+            )
+            SecretMemory.zeroize(dekRaw)
+            val hmacKey = com.google.crypto.tink.mac.HmacKey.builder()
+                .setParameters(com.google.crypto.tink.mac.PredefinedMacParameters.HMAC_SHA256_256BITTAG)
+                .setKeyBytes(
+                    com.google.crypto.tink.util.SecretBytes.copyFrom(
+                        macKeyBytes,
+                        com.google.crypto.tink.InsecureSecretKeyAccess.get(),
+                    )
+                )
+                .setIdRequirement(100)
+                .build()
+            SecretMemory.zeroize(macKeyBytes)
+            val headerMac = com.google.crypto.tink.KeysetHandle.newBuilder()
+                .addEntry(com.google.crypto.tink.KeysetHandle.importKey(hmacKey).withFixedId(100).makePrimary())
+                .build()
+                .getPrimitive(com.google.crypto.tink.RegistryConfiguration.get(), com.google.crypto.tink.Mac::class.java)
+
+            val legacyHeader = BackupEnvelopeHeader.assemble(
+                backupId = backupId,
+                createdAtEpochMillis = createdAtEpochMillis,
+                slot1KdfSpec = legacySpec,
+                slot1Salt = slot1Salt,
+                slot1WrappedKeyset = slot1Wrapped,
+                slot2KdfAlgorithm = Slot2KdfAlgorithm.HKDF_SHA256,
+                slot2Salt = slot2Salt,
+                slot2WrappedKeyset = slot2Wrapped,
+                expectedMacTagLength = com.google.crypto.tink.mac.PredefinedMacParameters.HMAC_SHA256_256BITTAG.totalTagSizeBytes,
+                computeHeaderMac = { prefix -> headerMac.computeMac(prefix) },
+            )
+
+            val legacyPlaintext = "Legacy PBKDF2 archive SMS payload".toByteArray(StandardCharsets.UTF_8)
+            val legacyArchiveOut = ByteArrayOutputStream()
+            legacyArchiveOut.write(legacyHeader.rawHeaderBytes)
+            dekKeysetHandle.getPrimitive(
+                com.google.crypto.tink.RegistryConfiguration.get(),
+                com.google.crypto.tink.StreamingAead::class.java,
+            ).newEncryptingStream(legacyArchiveOut, legacyHeader.rawHeaderBytes).use {
+                it.write(legacyPlaintext)
+            }
+
+            val manager = DualSlotEnvelopeManager(keyDerivation = kdf)
+            ByteArrayInputStream(legacyArchiveOut.toByteArray()).use { input ->
+                val parsed = BackupEnvelopeHeader.readFrom(input)
+                assertEquals(Slot1KdfAlgorithm.PBKDF2_HMAC_SHA256, parsed.slot1KdfSpec.algorithm)
+                val opened = manager.unwrapWithPassphrase(parsed, passphrase)
+                assertEquals(UnlockSlot.PASSPHRASE_SLOT_1, opened.unlockedSlot)
+                val restoredBytes = opened.streamingAead.newDecryptingStream(input, opened.associatedData).use {
+                    it.readBytes()
+                }
+                assertArrayEquals(legacyPlaintext, restoredBytes)
+            }
+        } finally {
+            SecretMemory.zeroize(legacySlot1Kek)
+            SecretMemory.zeroize(slot2Kek)
+            SecretMemory.zeroize(passphrase)
+        }
     }
 
     @Test

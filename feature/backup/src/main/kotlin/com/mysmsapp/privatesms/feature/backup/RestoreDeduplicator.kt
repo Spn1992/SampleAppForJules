@@ -1,5 +1,8 @@
 package com.mysmsapp.privatesms.feature.backup
 
+import javax.inject.Inject
+import javax.inject.Singleton
+
 /**
  * Outcome of planning a non-destructive restore merge (`SPEC.md` Section 4.11:
  * merge without duplicates and never overwrite existing messages without explicit confirmation).
@@ -13,9 +16,11 @@ data class RestoreMergePlan<out T>(
  * Deduplicates incoming SMS and MMS backup entries against existing device [RestoreFingerprint]s
  * as well as intra-archive duplicates.
  */
-class RestoreDeduplicator(
-    private val fingerprinter: RestoreFingerprinter = RestoreFingerprinter(),
+@Singleton
+class RestoreDeduplicator @Inject constructor(
+    private val fingerprinter: RestoreFingerprinter,
 ) {
+    constructor() : this(RestoreFingerprinter())
 
     fun <T> planMerge(
         existingFingerprints: Set<RestoreFingerprint>,

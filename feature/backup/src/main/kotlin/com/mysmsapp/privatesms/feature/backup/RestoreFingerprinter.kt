@@ -12,6 +12,8 @@ import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.text.Normalizer
 import java.util.Locale
+import javax.inject.Inject
+import javax.inject.Singleton
 
 /**
  * Computes deterministic, domain-separated, length-prefixed `SHA-256` [RestoreFingerprint] digests
@@ -26,9 +28,11 @@ import java.util.Locale
  *   sorted deduplicated `Telephony.Mms.Addr` `(type, normalizedAddress)` roles, and ordered
  *   `Telephony.Mms.Part` `(contentType, sha256(payload))` digests.
  */
-class RestoreFingerprinter(
-    private val addressNormalizer: SenderAddressNormalizer = SenderAddressNormalizer(),
+@Singleton
+class RestoreFingerprinter @Inject constructor(
+    private val addressNormalizer: SenderAddressNormalizer,
 ) {
+    constructor() : this(SenderAddressNormalizer())
 
     fun fingerprintSms(
         address: String,

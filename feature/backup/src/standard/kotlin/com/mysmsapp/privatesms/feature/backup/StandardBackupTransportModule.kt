@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.backup
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
+import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import java.util.concurrent.TimeUnit
@@ -19,6 +20,13 @@ class StandardBackupTransportPolicy @Inject constructor() : BackupTransportPolic
     override val encryptionCipher: String = "AES-256-GCM"
 }
 
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+interface StandardBackupHiltEntryPoint {
+    @DriveBackupHttpClient
+    fun driveBackupHttpClient(): OkHttpClient
+}
+
 @Module
 @InstallIn(SingletonComponent::class)
 abstract class StandardBackupTransportModule {
@@ -28,7 +36,12 @@ abstract class StandardBackupTransportModule {
 
     companion object {
         @Provides
+        @AllowCloudBackup
+        fun provideAllowCloudBackup(): Boolean = true
+
+        @Provides
         @Singleton
+        @DriveBackupHttpClient
         fun provideDriveBackupHttpClient(): OkHttpClient =
             OkHttpClient.Builder()
                 // HTTPS TLS only; cleartext traffic strictly forbidden (SPEC Section 5.3)

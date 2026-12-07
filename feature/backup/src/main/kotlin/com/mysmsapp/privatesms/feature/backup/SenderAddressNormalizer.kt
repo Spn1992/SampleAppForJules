@@ -2,6 +2,8 @@ package com.mysmsapp.privatesms.feature.backup
 
 import java.text.Normalizer
 import java.util.Locale
+import javax.inject.Inject
+import javax.inject.Singleton
 
 /**
  * Canonicalizes SMS/MMS participant addresses into deterministic strings for restore fingerprinting:
@@ -12,9 +14,12 @@ import java.util.Locale
  *   NFC, whitespace-collapsed, and uppercased in `Locale.ROOT`.
  * - Email addresses (`user@domain`) are normalized to NFC and lowercased in `Locale.ROOT`.
  */
+@Singleton
 class SenderAddressNormalizer(
     private val defaultCountryCallingCode: String = DEFAULT_COUNTRY_CALLING_CODE,
 ) {
+    @Inject
+    constructor() : this(DEFAULT_COUNTRY_CALLING_CODE)
     init {
         require(defaultCountryCallingCode.isNotEmpty() && defaultCountryCallingCode.all { it.isDigit() }) {
             "defaultCountryCallingCode must consist of ASCII digits"

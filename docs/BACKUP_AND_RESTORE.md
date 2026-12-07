@@ -54,13 +54,13 @@ Every `.psmsbak` archive is encrypted locally on-device **before** writing to SA
 For bounded-memory streaming of multi-hundred-megabyte MMS archives (`260 MiB+` inside `-Xmx256m`):
 1. **Binary Header Layout (`PSMSBK01`) & Key Commitment (`HMAC_SHA256_256BITTAG`)**:
    - Magic `"PSMSBK01"` (`8` B), `formatVersion = 1` (`uint16`), `headerTotalLength` (`int32`, enforced `128..16,384`), `backupId` (`UUID`), `createdAtEpochMillis` (`int64`).
-   - Wraps the DEK keyset via `TinkProtoKeysetFormat.serializeEncryptedKeyset` into Slot 1 (Argon2id v1.3 via `argon2kt` JNI / BouncyCastle fallback / PBKDF2 `>= 600,000`) and Slot 2 (256-bit Crockford Base32 recovery key via `HKDF-SHA256`).
+   - Wraps the DEK keyset via `TinkProtoKeysetFormat.serializeEncryptedKeyset` into Slot 1 (fail-closed Argon2id v1.3 via `argon2kt` JNI with `LinkageError`-only BouncyCastle fallback, throwing `Argon2DerivationFailedException` if Argon2id fails; legacy PBKDF2 `>= 600,000` headers remain restorable read-only) and Slot 2 (256-bit Crockford Base32 recovery key via `HKDF-SHA256`).
    - Authenticates the entire canonical header prefix with `PredefinedMacParameters.HMAC_SHA256_256BITTAG` derived from the DEK and binds the full header as `associatedData`.
 2. **Streaming Payload Encryption (`AES256_GCM_HKDF_1MB`)**:
-   - Generates a fresh 256-bit DEK using Tink `PredefinedStreamingAeadParameters.AES256_GCM_HKDF_1MB` and streams `1 MiB` (`1,048,576`-byte) authenticated segments with truncation-resistant `isLastSegment` (`0x01`) tags.
-3. **Mandatory Post-Backup Verification & Atomic Pre-Verified Restore**:
-   - `StreamingBackupEngine.createAndVerifyBackup` re-reads the destination stream through `newDecryptingStream` and verifies constant-time `SHA-256` and byte-count equality.
-   - `StreamingBackupEngine.restoreBackup` authenticates 100% of segments into an app-private staging file (`verified-restore-<uuid>.tmp`) before invoking `BackupArchiveRestorer.applyVerifiedArchive`, zero-wiping and deleting staging files in `finally`.
+   - Generates a fresh 256-bit DEK using Tink `PredefinedStreamingAeadParameters.AES256_GCM_HKDF_1MB` and streams `1 MiB` (`1,048,576`-byte) authenticated segments with truncation-resistant `isLastSegment` (`0x01`) tags (sealed only on clean source EOF).
+3. **Transactional Backup Staging, Verification & Ephemeral Encrypted Pre-Verified Restore**:
+   - `StreamingBackupEngine.createAndVerifyBackup` stages candidate archives (`LocalFileBackupStore` sibling `.part-<uuid>` + `fd.sync()` + atomic rename; `SafDocumentBackupStore` staging + rollback in `noBackupFilesDir` + mode `"wt"`, `Os.ftruncate`, `Os.fsync`, and post-commit URI re-verification) so failed or shorter writes never corrupt prior `.psmsbak` archives.
+   - `StreamingBackupEngine.restoreBackup` authenticates 100% of segments while re-encrypting under an ephemeral RAM-only `AES256_GCM_HKDF_1MB` `StreamingAead` key into `noBackupFilesDir/verified-restore-<uuid>.enc.tmp` before stream-decrypting into `BackupArchiveRestorer.applyVerifiedArchive`, zero-wiping staging files in `finally` and sweeping orphaned `verified-restore-*` and `*.part-*` files asynchronously on `PrivateSmsApplication` startup.
 
 ---
 

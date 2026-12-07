@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.backup
 
 import dagger.Binds
 import dagger.Module
+import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Inject
@@ -21,4 +22,10 @@ abstract class OfflineBackupTransportModule {
     @Binds
     @Singleton
     abstract fun bindBackupTransportPolicy(impl: OfflineBackupTransportPolicy): BackupTransportPolicy
+
+    companion object {
+        @Provides
+        @AllowCloudBackup
+        fun provideAllowCloudBackup(): Boolean = false
+    }
 }

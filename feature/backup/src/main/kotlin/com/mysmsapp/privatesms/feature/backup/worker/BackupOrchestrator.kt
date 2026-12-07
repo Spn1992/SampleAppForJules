@@ -9,6 +9,7 @@ import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.KdfSpec
 import com.mysmsapp.privatesms.core.security.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
+import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
@@ -55,23 +56,32 @@ class BackupOrchestrator(
 
         val payload = configRepository.collectCurrentPayload(nowEpochMs)
         val passphrase = configRepository.getPassphraseChars()
+        val encryptPassphraseCopy = passphrase.copyOf()
+        val verifyPassphraseCopy = passphrase.copyOf()
         val recoveryKey = configRepository.getPrintableRecoveryKey()
         val schedule = configRepository.getScheduleConfig()
 
-        val archiveBytes = PsmsbakArchiveCodec.encryptArchive(
-            payload = payload,
-            passphrase = passphrase,
-            printableRecoveryKey = recoveryKey,
-            kdfSpec = kdfSpec,
-        )
+        val (archiveBytes, safResult) = try {
+            val encryptedBytes = PsmsbakArchiveCodec.encryptArchive(
+                payload = payload,
+                passphrase = encryptPassphraseCopy,
+                printableRecoveryKey = recoveryKey,
+                kdfSpec = kdfSpec,
+            )
 
-        val safResult = safStorage.writeVerifyAndRotate(
-            treeUri = safConfig.treeUri,
-            archiveBytes = archiveBytes,
-            verificationCredential = BackupUnlockCredential.Passphrase(passphrase),
-            keepLastN = schedule.keepLastN,
-            nowEpochMs = nowEpochMs,
-        )
+            val writtenAndVerified = safStorage.writeVerifyAndRotate(
+                treeUri = safConfig.treeUri,
+                archiveBytes = encryptedBytes,
+                verificationCredential = BackupUnlockCredential.Passphrase(verifyPassphraseCopy),
+                keepLastN = schedule.keepLastN,
+                nowEpochMs = nowEpochMs,
+            )
+            encryptedBytes to writtenAndVerified
+        } finally {
+            SecretMemory.zeroize(encryptPassphraseCopy)
+            SecretMemory.zeroize(verifyPassphraseCopy)
+            SecretMemory.zeroize(passphrase)
+        }
 
         configRepository.updateSafFolderConfig(
             safConfig.copy(

@@ -12,6 +12,13 @@ import java.security.GeneralSecurityException
 import java.util.UUID
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
+import javax.inject.Inject
+import javax.inject.Singleton
+
+class Argon2DerivationFailedException(
+    message: String,
+    cause: Throwable? = null,
+) : GeneralSecurityException(message, cause)
 
 enum class Slot1KdfAlgorithm(val id: Byte) {
     ARGON2ID_V13(1),
@@ -180,16 +187,27 @@ object BouncyCastleArgon2Engine : Argon2idEngine {
 
 /**
  * Derives 256-bit Key Encryption Keys (KEKs) for both backup envelope slots:
- * - Slot 1: User passphrase + 16-byte random salt via native `Argon2Kt` (RFC 9106 Argon2id v1.3),
- *   falling back transparently to pure-JVM BouncyCastle `Argon2BytesGenerator`, or to
- *   600,000-iteration `PBKDF2WithHmacSHA256` if Argon2id is unavailable.
+ * - Slot 1 (new backups): User passphrase + 16-byte random salt via native `Argon2Kt`
+ *   (RFC 9106 Argon2id v1.3), falling back on [LinkageError] only to pure-JVM BouncyCastle
+ *   `Argon2BytesGenerator`, and failing closed with [Argon2DerivationFailedException] if
+ *   Argon2id cannot execute (never silently downgrading new backups to PBKDF2).
+ * - Slot 1 (legacy read-only unlock): Unlocks existing `ARGON2ID_V13` or legacy
+ *   600,000+-iteration `PBKDF2_HMAC_SHA256` backup headers.
  * - Slot 2: Printable 256-bit [RecoveryKey] + 16-byte random salt via `HKDF-SHA256`.
  */
+@Singleton
 class BackupKeyDerivation(
     private val nativeArgon2Engine: Argon2idEngine = Argon2KtNativeEngine,
     private val jvmArgon2Engine: Argon2idEngine = BouncyCastleArgon2Engine,
     private val pbkdf2Iterations: Int = PBKDF2_DEFAULT_ITERATIONS,
 ) {
+    @Inject
+    constructor() : this(
+        nativeArgon2Engine = Argon2KtNativeEngine,
+        jvmArgon2Engine = BouncyCastleArgon2Engine,
+        pbkdf2Iterations = PBKDF2_DEFAULT_ITERATIONS,
+    )
+
     init {
         require(pbkdf2Iterations in PBKDF2_MIN_ITERATIONS..PBKDF2_MAX_ITERATIONS) {
             "PBKDF2 iterations must be in [$PBKDF2_MIN_ITERATIONS..$PBKDF2_MAX_ITERATIONS]"
@@ -201,14 +219,20 @@ class BackupKeyDerivation(
         salt: ByteArray,
         argon2Config: Argon2idConfig = Argon2idConfig(),
     ): DerivedSlot1Kek {
-        validatePassphraseAndSalt(passphrase, salt)
-        argon2Config.validateOrThrow()
-
-        val passwordUtf8 = SecretMemory.charArrayToUtf8Bytes(passphrase)
+        val passphraseCopy = passphrase.copyOf()
+        var passwordUtf8: ByteArray? = null
         try {
-            // Tier 1: Native Android JNI Argon2Kt (16 KB ELF aligned)
+            validatePassphraseAndSalt(passphraseCopy, salt)
+            argon2Config.validateOrThrow()
+
+            val encodedUtf8 = SecretMemory.charArrayToUtf8Bytes(passphraseCopy)
+            passwordUtf8 = encodedUtf8
+
+            // Tier 1: Native Android JNI Argon2Kt (16 KB ELF aligned).
+            // Catch ONLY LinkageError to fall through to pure-JVM BouncyCastle Argon2id.
+            val nativeLinkageError: LinkageError
             try {
-                val kek = nativeArgon2Engine.derive(passwordUtf8, salt, argon2Config, KEK_LENGTH_BYTES)
+                val kek = nativeArgon2Engine.derive(encodedUtf8, salt, argon2Config, KEK_LENGTH_BYTES)
                 return DerivedSlot1Kek(
                     kekBytes = kek,
                     kdfSpec = Slot1KdfSpec(
@@ -219,15 +243,22 @@ class BackupKeyDerivation(
                     ),
                     backendUsed = DerivedSlot1Kek.Backend.ARGON2KT_NATIVE,
                 )
-            } catch (_: LinkageError) {
+            } catch (e: LinkageError) {
                 // Expected on non-Android host JVMs or devices where native JNI fails to load.
-            } catch (_: Exception) {
-                // Fall through to pure-JVM RFC 9106 Argon2id implementation.
+                nativeLinkageError = e
+            } catch (e: Argon2DerivationFailedException) {
+                throw e
+            } catch (t: Throwable) {
+                throw Argon2DerivationFailedException(
+                    "Native Argon2id Slot 1 key derivation failed; refusing silent PBKDF2 downgrade",
+                    t,
+                )
             }
 
-            // Tier 2: Pure-JVM BouncyCastle Argon2BytesGenerator (RFC 9106 byte-identical to Argon2Kt)
+            // Tier 2: Pure-JVM BouncyCastle Argon2BytesGenerator (RFC 9106 byte-identical to Argon2Kt).
+            // Fail closed with Argon2DerivationFailedException if Argon2id fails (e.g. OutOfMemoryError).
             try {
-                val kek = jvmArgon2Engine.derive(passwordUtf8, salt, argon2Config, KEK_LENGTH_BYTES)
+                val kek = jvmArgon2Engine.derive(encodedUtf8, salt, argon2Config, KEK_LENGTH_BYTES)
                 return DerivedSlot1Kek(
                     kekBytes = kek,
                     kdfSpec = Slot1KdfSpec(
@@ -238,24 +269,20 @@ class BackupKeyDerivation(
                     ),
                     backendUsed = DerivedSlot1Kek.Backend.BOUNCYCASTLE_ARGON2ID,
                 )
-            } catch (_: Throwable) {
-                // Fall through to 600,000-iteration PBKDF2-HMAC-SHA256 fallback.
+            } catch (e: Argon2DerivationFailedException) {
+                throw e
+            } catch (t: Throwable) {
+                if (t !== nativeLinkageError) {
+                    t.addSuppressed(nativeLinkageError)
+                }
+                throw Argon2DerivationFailedException(
+                    "Argon2id Slot 1 key derivation failed in pure-JVM engine; refusing silent PBKDF2 downgrade",
+                    t,
+                )
             }
-
-            // Tier 3: 600,000-iteration PBKDF2-HMAC-SHA256 last-resort fallback
-            val kek = derivePbkdf2HmacSha256(passphrase, salt, pbkdf2Iterations)
-            return DerivedSlot1Kek(
-                kekBytes = kek,
-                kdfSpec = Slot1KdfSpec(
-                    algorithm = Slot1KdfAlgorithm.PBKDF2_HMAC_SHA256,
-                    memoryKiB = 0,
-                    iterations = pbkdf2Iterations,
-                    parallelism = 1,
-                ),
-                backendUsed = DerivedSlot1Kek.Backend.PBKDF2_HMAC_SHA256,
-            )
         } finally {
             SecretMemory.zeroize(passwordUtf8)
+            SecretMemory.zeroize(passphraseCopy)
         }
     }
 
@@ -264,37 +291,57 @@ class BackupKeyDerivation(
         salt: ByteArray,
         spec: Slot1KdfSpec,
     ): ByteArray {
-        validatePassphraseAndSalt(passphrase, salt)
-        spec.validateOrThrow()
+        val passphraseCopy = passphrase.copyOf()
+        try {
+            validatePassphraseAndSalt(passphraseCopy, salt)
+            spec.validateOrThrow()
 
-        return when (spec.algorithm) {
-            Slot1KdfAlgorithm.ARGON2ID_V13 -> {
-                val config = Argon2idConfig(
-                    memoryKiB = spec.memoryKiB,
-                    iterations = spec.iterations,
-                    parallelism = spec.parallelism,
-                )
-                val passwordUtf8 = SecretMemory.charArrayToUtf8Bytes(passphrase)
-                try {
+            return when (spec.algorithm) {
+                Slot1KdfAlgorithm.ARGON2ID_V13 -> {
+                    val config = Argon2idConfig(
+                        memoryKiB = spec.memoryKiB,
+                        iterations = spec.iterations,
+                        parallelism = spec.parallelism,
+                    )
+                    val passwordUtf8 = SecretMemory.charArrayToUtf8Bytes(passphraseCopy)
                     try {
-                        nativeArgon2Engine.derive(passwordUtf8, salt, config, KEK_LENGTH_BYTES)
-                    } catch (_: Throwable) {
+                        val nativeLinkageError: LinkageError
+                        try {
+                            return nativeArgon2Engine.derive(passwordUtf8, salt, config, KEK_LENGTH_BYTES)
+                        } catch (e: LinkageError) {
+                            nativeLinkageError = e
+                        } catch (e: Argon2DerivationFailedException) {
+                            throw e
+                        } catch (t: Throwable) {
+                            throw Argon2DerivationFailedException(
+                                "Failed to derive Argon2id Slot 1 KEK via native provider",
+                                t,
+                            )
+                        }
+
                         try {
                             jvmArgon2Engine.derive(passwordUtf8, salt, config, KEK_LENGTH_BYTES)
+                        } catch (e: Argon2DerivationFailedException) {
+                            throw e
                         } catch (fallbackError: Throwable) {
-                            throw GeneralSecurityException(
+                            if (fallbackError !== nativeLinkageError) {
+                                fallbackError.addSuppressed(nativeLinkageError)
+                            }
+                            throw Argon2DerivationFailedException(
                                 "Failed to derive Argon2id Slot 1 KEK across native and JVM providers",
                                 fallbackError,
                             )
                         }
+                    } finally {
+                        SecretMemory.zeroize(passwordUtf8)
                     }
-                } finally {
-                    SecretMemory.zeroize(passwordUtf8)
+                }
+                Slot1KdfAlgorithm.PBKDF2_HMAC_SHA256 -> {
+                    derivePbkdf2HmacSha256(passphraseCopy, salt, spec.iterations)
                 }
             }
-            Slot1KdfAlgorithm.PBKDF2_HMAC_SHA256 -> {
-                derivePbkdf2HmacSha256(passphrase, salt, spec.iterations)
-            }
+        } finally {
+            SecretMemory.zeroize(passphraseCopy)
         }
     }
 
@@ -346,8 +393,8 @@ class BackupKeyDerivation(
     }
 
     private fun validatePassphraseAndSalt(passphrase: CharArray, salt: ByteArray) {
-        if (passphrase.isEmpty()) {
-            throw GeneralSecurityException("Backup passphrase must not be empty")
+        if (passphrase.isEmpty() || passphrase.all { it == '\u0000' }) {
+            throw GeneralSecurityException("Backup passphrase must not be empty or zeroized")
         }
         if (salt.size != SALT_LENGTH_BYTES) {
             throw GeneralSecurityException("Slot 1 salt must be $SALT_LENGTH_BYTES bytes, got ${salt.size}")
