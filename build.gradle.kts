@@ -179,6 +179,7 @@ val approvedDependencyGroups = mapOf(
     "org.junit" to "EPL-2.0",
     "junit:junit" to "EPL-1.0",
     "org.robolectric" to "MIT",
+    "org.json" to "JSON",
     "io.github.takahirom.roborazzi" to "Apache-2.0",
     "io.mockk" to "Apache-2.0",
     "app.cash.turbine" to "Apache-2.0",

@@ -6,6 +6,7 @@ plugins {
 
 android {
     namespace = "com.mysmsapp.privatesms.core.database"
+
     testOptions {
         unitTests {
             isIncludeAndroidResources = true

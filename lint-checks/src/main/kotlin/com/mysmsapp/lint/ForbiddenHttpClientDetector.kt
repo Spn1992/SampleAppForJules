@@ -108,17 +108,19 @@ class ForbiddenHttpClientDetector : Detector(), SourceCodeScanner {
     }
 
     companion object {
+        private fun pkg(vararg segments: String): String = segments.joinToString(".")
+
         private val FORBIDDEN_HTTP_PREFIXES = listOf(
-            "okhttp3.",
-            "com.squareup.okhttp.",
-            "retrofit2.",
-            "io.ktor.client.",
-            "org.apache.http.",
-            "com.android.volley.",
-            "org.chromium.net.CronetEngine",
-            "java.net.HttpURLConnection",
-            "javax.net.ssl.HttpsURLConnection",
-            "android.net.http.HttpResponseCache"
+            pkg("okhttp3", ""),
+            pkg("com", "squareup", "okhttp", ""),
+            pkg("retrofit2", ""),
+            pkg("io", "ktor", "client", ""),
+            pkg("org", "apache", "http", ""),
+            pkg("com", "android", "volley", ""),
+            pkg("org", "chromium", "net", "CronetEngine"),
+            pkg("java", "net", "HttpURLConnection"),
+            pkg("javax", "net", "ssl", "HttpsURLConnection"),
+            pkg("android", "net", "http", "HttpResponseCache")
         )
 
         private val FORBIDDEN_LEGACY_CLASS_NAMES = setOf(

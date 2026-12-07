@@ -13,7 +13,7 @@
 1. **Database Master Key**: `:core:database` uses Room + SQLCipher (`net.zetetic:sqlcipher-android`) encrypted with a 256-bit random key wrapped by Android Keystore AES-256-GCM in `:core:security`. **NEVER** bind the SQLCipher master key to biometric enrollment or user authentication (`setUserAuthenticationRequired(false)` is mandatory to prevent `KeyPermanentlyInvalidatedException` data loss). Never enable `fallbackToDestructiveMigration` in release builds.
 2. **Network & Flavor Isolation**:
    - `offline` product flavor MUST contain **zero** `android.permission.INTERNET` or `ACCESS_NETWORK_STATE` entries in merged manifests.
-   - `standard` product flavor restricts `INTERNET`, `ACCESS_NETWORK_STATE`, and HTTP client libraries exclusively to `:feature:backup` (for optional E2E-encrypted Google Drive `appDataFolder` sync). Never add OkHttp, Retrofit, Ktor client, `HttpURLConnection`, or `org.apache.http.legacy` to `:app`, `:core:telephony`, `:feature:onboarding`, or `:feature:settings`.
+   - `standard` product flavor restricts `INTERNET`, `ACCESS_NETWORK_STATE`, and HTTP client libraries exclusively to `:feature:backup` (for optional E2E-encrypted Google Drive sync). Never add OkHttp, Retrofit, Ktor client, `HttpURLConnection`, or `org.apache.http.legacy` to `:app`, `:core:telephony`, `:feature:onboarding`, `:feature:finance`, or `:feature:settings`.
    - Never add `CHANGE_NETWORK_STATE` or `FOREGROUND_SERVICE` to any manifest or allowed permission rows in `docs/PERMISSIONS.md`.
    - Enforced by `:lint-checks` (`ForbiddenHttpClientDetector`), `./gradlew checkArchitectureGates verifyNetworkIsolation verifyOfflineManifestNoInternet :app:verifyMergedManifestPermissions`, and `SecurityAndManifestGuardrailsTest`.
 3. **MMS Architecture (`:core:telephony`)**:
@@ -25,14 +25,25 @@
 5. **Legal & Zero-Telemetry Compliance**:
    - Never add analytics SDKs, ad libraries, crash-reporting trackers, cloud AI clients, or GPL-3.0 / AGPL-3.0 code (e.g., QKSMS, Fossify Messages, or unlicensed `FossifyOrg/mmslib`). Every dependency addition requires licence, 16 KB ELF alignment, and CVE verification in `docs/DEPENDENCIES.md` plus `NOTICE` accuracy (`./gradlew verifyLicenseCompliance`).
 6. **Privacy-Safe Logging & Hostile Intents**:
-   - Validate all `WAP_PUSH_DELIVER` and `SMS_DELIVER` extras defensively without crashing. Never log SMS/MMS bodies, OTPs, phone numbers, sender names, attachment names, content URIs, financial amounts, account digits, or search queries (`:core:logging` enforces redaction via `PrivacySafeLogger` and `SensitiveDataRedactor`).
+   - Validate all `WAP_PUSH_DELIVER` and `SMS_DELIVER` extras defensively without crashing. Never log SMS/MMS bodies, OTPs, phone numbers, sender names, attachment names, content URIs, financial amounts, account digits, or search queries (`:core:logging` and `SafeLogger` enforce redaction via `PrivacySafeLogger` and `SensitiveDataRedactor`).
 7. **Accessibility & Golden Message Safety**:
-   - All interactive Compose elements must maintain at least `48.dp` touch target height/size, heading semantics, and polite live-region announcements for state transitions. Never silently drop, hide, or auto-delete messages due to classification or spam heuristics.
+   - All interactive Compose elements must maintain at least `48.dp` touch target height/size, heading semantics, and polite live-region announcements for state transitions. Never silently drop, hide, or auto-delete messages due to classification or spam heuristics; `fallbackToDestructiveMigration` is strictly forbidden.
 
-## 4. Build & Verification Commands
+## 4. Multi-State Passbook Ledger Rules (`:core:model`, `:intelligence:extractors`, `:feature:finance`)
+1. `FinancialTransactionState` models five explicit states:
+   - `POSTED_EXPENSE`: Settled bank or prepaid wallet debits counted in net spend.
+   - `UPCOMING_MANDATE`: Future-tense 24h RBI pre-debit alerts (`"will be debited"`), surfaced in `"Upcoming AutoPay"` and synced to `:feature:reminders` (`OPEN` -> `SUPERSEDED` within 48h when a 12-digit `RRN` debit matches `(last4, normalizedMerchant, amount)`, or `EXPIRED` 48h after scheduled debit date).
+   - `MANDATE_REGISTRATION`: `UMN` / `Mandate Ref` alerts with `"mandate registered"` or `"max amount"` (including the `15,000 INR` AFA cap), adding `0 INR` to spend and bank debits.
+   - `CREDIT_CARD_UPI_SPEND`: UPI alerts referencing `"RuPay Credit Card"` or `"Avl Limit"`, tracked under card liability (`Available Limit`) without changing bank balances.
+   - `INTERNAL_TRANSFER`: Credit card bill settlements (issuer VPAs or paired `RRN` receipts) and bank-to-wallet loads, updating account balances/card limits while excluded from net spend totals.
+2. **Passbook Privacy & Source-SMS Invariants**:
+   - Store strictly masked `last4` digits (`AccountMaskValidator`); never store full card/account numbers.
+   - Every Passbook row preserves `sourceSmsId` linking back to `All Messages`.
+
+## 5. Build & Verification Commands
 - Run architecture gates, assemble both flavors, build AndroidTest APKs, and run all unit/Compose/Lint checks:
   ```bash
-  ./gradlew checkArchitectureGates verifyNetworkIsolation assembleStandardDebug assembleOfflineDebug assembleOfflineDebugAndroidTest verifyOfflineManifestNoInternet :app:verifyMergedManifestPermissions :lint-checks:test :domain:test :core:model:test testStandardDebugUnitTest testOfflineDebugUnitTest lintStandardDebug lintOfflineDebug
+  ./gradlew checkArchitectureGates verifyNetworkIsolation verifyNative16KbAlignment :app:assembleStandardDebug :app:assembleOfflineDebug :app:assembleOfflineDebugAndroidTest verifyOfflineManifestNoInternet :app:verifyMergedManifestPermissions :lint-checks:test :domain:test :core:model:test testStandardDebugUnitTest testOfflineDebugUnitTest lintStandardDebug lintOfflineDebug
   ```
 - Verify CI restricted-settings orchestration script:
   ```bash

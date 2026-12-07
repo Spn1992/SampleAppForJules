@@ -5,13 +5,16 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.provider.Telephony
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,12 +23,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -35,10 +44,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +58,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -98,6 +112,12 @@ import com.mysmsapp.privatesms.feature.settings.SettingsViewModel
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookExtractor
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
+import com.rupeevault.privatesms.core.designsystem.PassbookColors
+import com.rupeevault.privatesms.feature.finance.PassbookScreen
+import com.rupeevault.privatesms.feature.finance.PassbookUiState
+import com.rupeevault.privatesms.feature.finance.PassbookViewModel
+import com.rupeevault.privatesms.feature.inbox.AllMessagesScreen
+import com.rupeevault.privatesms.feature.reminders.RemindersScreen
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -108,6 +128,13 @@ object AppRoutes {
     const val SETTINGS = "settings"
     const val MMS_DIAGNOSTICS = "mms_diagnostics"
     const val BACKUP = "backup"
+}
+
+enum class PrimarySectionTab(val label: String) {
+    MESSAGES("Messages"),
+    REMINDERS("Reminders"),
+    FINANCE("Finance"),
+    SEARCH("Search"),
 }
 
 @AndroidEntryPoint
@@ -162,6 +189,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             MySmsTheme {
                 val navController = rememberNavController()
+                val passbookViewModel = remember { PassbookViewModel() }
+                val passbookState by passbookViewModel.uiState.collectAsState()
                 val isCompleted by onboardingStateStore.isOnboardingCompleted.collectAsStateWithLifecycle()
                 val startDestination = remember {
                     if (onboardingStateStore.isOnboardingCompletedSync()) {
@@ -190,6 +219,18 @@ class MainActivity : ComponentActivity() {
                     composable(AppRoutes.INBOX) {
                         val sortState by backgroundInboxSorter.sortingState.collectAsStateWithLifecycle()
                         var isRoleHeld by remember { mutableStateOf(smsRoleController.isSmsRoleHeld()) }
+                        var activeSection by remember { mutableStateOf(PrimarySectionTab.MESSAGES) }
+
+                        DisposableEffect(activeSection) {
+                            if (activeSection == PrimarySectionTab.FINANCE) {
+                                window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                            } else {
+                                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                            }
+                            onDispose {
+                                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                            }
+                        }
 
                         LifecycleResumeEffect(isCompleted) {
                             isRoleHeld = smsRoleController.isSmsRoleHeld()
@@ -197,10 +238,18 @@ class MainActivity : ComponentActivity() {
                             onPauseOrDispose { }
                         }
 
-                        InboxHomeScreen(
+                        MainWorkspaceShell(
                             appName = bootstrapMetadata.appName,
                             isSmsRoleHeld = isRoleHeld,
                             sortingState = sortState,
+                            activeSection = activeSection,
+                            onSelectSection = { activeSection = it },
+                            passbookState = passbookState,
+                            onToggleHideBalances = passbookViewModel::toggleHideBalances,
+                            onToggleFinanceLock = passbookViewModel::toggleFinanceLock,
+                            onSelectTransaction = passbookViewModel::selectTransaction,
+                            onApplyOverride = passbookViewModel::applyTransactionOverride,
+                            onHighlightSms = passbookViewModel::highlightSourceSms,
                             onOpenSettingsClick = {
                                 navController.navigate(AppRoutes.SETTINGS)
                             },
@@ -367,6 +416,112 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
+private fun MainWorkspaceShell(
+    appName: String,
+    isSmsRoleHeld: Boolean,
+    sortingState: InboxSortingState,
+    activeSection: PrimarySectionTab,
+    onSelectSection: (PrimarySectionTab) -> Unit,
+    passbookState: PassbookUiState,
+    onToggleHideBalances: () -> Unit,
+    onToggleFinanceLock: () -> Unit,
+    onSelectTransaction: (String?) -> Unit,
+    onApplyOverride: (String, com.rupeevault.privatesms.core.model.FinancialTransactionState, String?) -> Unit,
+    onHighlightSms: (String?) -> Unit,
+    onOpenSettingsClick: () -> Unit,
+    onOpenMmsDiagnosticsClick: () -> Unit = {},
+    onOpenSampleConversationClick: () -> Unit = {},
+) {
+    var searchQuery by remember { mutableStateOf("") }
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.surface,
+        bottomBar = {
+            PrimaryBottomNavigation(
+                currentTab = activeSection,
+                onSelectTab = onSelectSection,
+            )
+        },
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        ) {
+            when (activeSection) {
+                PrimarySectionTab.MESSAGES -> {
+                    if (passbookState.highlightedSmsId != null) {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "All Messages",
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                                FilterChip(
+                                    selected = false,
+                                    onClick = { onHighlightSms(null) },
+                                    label = { Text("Back to Inbox") },
+                                )
+                            }
+                            AllMessagesScreen(
+                                messages = passbookState.messages,
+                                highlightedSmsId = passbookState.highlightedSmsId,
+                            )
+                        }
+                    } else {
+                        InboxHomeScreen(
+                            appName = appName,
+                            isSmsRoleHeld = isSmsRoleHeld,
+                            sortingState = sortingState,
+                            onOpenSettingsClick = onOpenSettingsClick,
+                            onOpenMmsDiagnosticsClick = onOpenMmsDiagnosticsClick,
+                            onOpenSampleConversationClick = onOpenSampleConversationClick,
+                        )
+                    }
+                }
+
+                PrimarySectionTab.FINANCE -> PassbookScreen(
+                    state = passbookState,
+                    onToggleHideBalances = onToggleHideBalances,
+                    onToggleFinanceLock = onToggleFinanceLock,
+                    onSelectTransaction = onSelectTransaction,
+                    onApplyOverride = onApplyOverride,
+                    onOpenSourceSms = { smsId ->
+                        onHighlightSms(smsId)
+                        onSelectSection(PrimarySectionTab.MESSAGES)
+                    },
+                )
+
+                PrimarySectionTab.REMINDERS -> RemindersScreen(
+                    reminders = passbookState.summary.syncedReminders,
+                    onOpenSourceSms = { smsId ->
+                        onHighlightSms(smsId)
+                        onSelectSection(PrimarySectionTab.MESSAGES)
+                    },
+                )
+
+                PrimarySectionTab.SEARCH -> OfflineSearchTab(
+                    state = passbookState,
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    onOpenSourceSms = { smsId ->
+                        onHighlightSms(smsId)
+                        onSelectSection(PrimarySectionTab.MESSAGES)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun InboxHomeScreen(
     appName: String,
     isSmsRoleHeld: Boolean,
@@ -487,6 +642,130 @@ fun InboxHomeScreen(
                 Text(text = "SIM & MMS Carrier Configuration")
             }
         }
+    }
+}
+
+@Composable
+private fun OfflineSearchTab(
+    state: PassbookUiState,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onOpenSourceSms: (String) -> Unit,
+) {
+    val filtered = remember(state.messages, query) {
+        if (query.isBlank()) {
+            state.messages
+        } else {
+            state.messages.filter {
+                it.body.contains(query, ignoreCase = true) ||
+                    it.senderAddress.contains(query, ignoreCase = true) ||
+                    it.smsId.contains(query, ignoreCase = true)
+            }
+        }
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            label = { Text("Offline Search (RRN, UMN, Merchant, Sender)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        AllMessagesScreen(
+            messages = filtered,
+            highlightedSmsId = state.highlightedSmsId,
+            modifier = Modifier.clickable { filtered.firstOrNull()?.let { onOpenSourceSms(it.smsId) } },
+        )
+    }
+}
+
+@Composable
+private fun PrimaryBottomNavigation(
+    currentTab: PrimarySectionTab,
+    onSelectTab: (PrimarySectionTab) -> Unit,
+) {
+    Surface(
+        color = PassbookColors.SurfaceContainerLowest,
+        shadowElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceAround,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BottomNavPill(
+                tab = PrimarySectionTab.MESSAGES,
+                icon = Icons.Outlined.Sms,
+                selected = currentTab == PrimarySectionTab.MESSAGES,
+                onClick = { onSelectTab(PrimarySectionTab.MESSAGES) },
+            )
+            BottomNavPill(
+                tab = PrimarySectionTab.REMINDERS,
+                icon = Icons.Outlined.NotificationsActive,
+                selected = currentTab == PrimarySectionTab.REMINDERS,
+                onClick = { onSelectTab(PrimarySectionTab.REMINDERS) },
+            )
+            BottomNavPill(
+                tab = PrimarySectionTab.FINANCE,
+                icon = if (currentTab == PrimarySectionTab.FINANCE) {
+                    Icons.Filled.AccountBalanceWallet
+                } else {
+                    Icons.Outlined.AccountBalanceWallet
+                },
+                selected = currentTab == PrimarySectionTab.FINANCE,
+                onClick = { onSelectTab(PrimarySectionTab.FINANCE) },
+            )
+            BottomNavPill(
+                tab = PrimarySectionTab.SEARCH,
+                icon = Icons.Outlined.Search,
+                selected = currentTab == PrimarySectionTab.SEARCH,
+                onClick = { onSelectTab(PrimarySectionTab.SEARCH) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun BottomNavPill(
+    tab: PrimarySectionTab,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val bgColor = if (selected) PassbookColors.PrimaryContainer else Color.Transparent
+    val fgColor = if (selected) PassbookColors.OnPrimaryContainer else PassbookColors.OnSurfaceVariant
+
+    Column(
+        modifier = Modifier
+            .sizeIn(minWidth = 64.dp, minHeight = 48.dp)
+            .background(bgColor, RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .testTag("nav_tab_${tab.name}"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = tab.label,
+            tint = fgColor,
+            modifier = Modifier.size(22.dp),
+        )
+        Text(
+            text = tab.label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            ),
+            color = fgColor,
+        )
     }
 }
 
