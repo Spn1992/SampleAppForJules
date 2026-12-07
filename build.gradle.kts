@@ -353,3 +353,14 @@ val verifyOfflineManifestNoInternet by tasks.registering {
 tasks.named("check") {
     dependsOn(verifyNative16KbAlignment, verifyNetworkIsolation)
 }
+
+subprojects {
+    tasks.withType<Test>().configureEach {
+        if (systemProperties["robolectric.dependency.repo.url"] == null) {
+            systemProperty(
+                "robolectric.dependency.repo.url",
+                "https://maven-central.storage-download.googleapis.com/maven2",
+            )
+        }
+    }
+}
