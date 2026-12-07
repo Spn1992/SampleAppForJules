@@ -267,12 +267,13 @@ val verifyNetworkIsolation by tasks.registering {
             }
 
             val srcRoot = sub.file("src")
+            val testSourceSetRegex = Regex("^src/(test|androidTest)[A-Za-z0-9_]*/")
             if (srcRoot.exists()) {
                 srcRoot.walkTopDown()
                     .filter { it.isFile }
                     .forEach { sourceFile ->
                         val rel = sourceFile.relativeTo(sub.projectDir).invariantSeparatorsPath
-                        val isTestSource = rel.startsWith("src/test/") || rel.startsWith("src/androidTest/")
+                        val isTestSource = testSourceSetRegex.containsMatchIn(rel)
                         val isOfflineSource = rel.startsWith("src/offline/")
                         val text = sourceFile.readText()
 
