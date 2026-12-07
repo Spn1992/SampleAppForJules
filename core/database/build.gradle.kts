@@ -16,6 +16,7 @@ dependencies {
     implementation(project(":core:logging"))
     implementation(project(":intelligence:rules"))
     implementation(project(":intelligence:extractors"))
+    implementation(libs.kotlinx.coroutines.core)
 
     testImplementation(libs.androidx.test.core.ktx)
     testImplementation(libs.androidx.test.ext.junit.ktx)

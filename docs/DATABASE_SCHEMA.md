@@ -6,15 +6,15 @@
    - Android's `Telephony.Sms` / `Telephony.Mms` / `Telephony.MmsSms` `ContentProvider` (`content://sms` and `content://mms`) remains the canonical store for standard SMS and MMS messages so switching default SMS apps never strands or loses messages (`SPEC.md` Section 4.1 & Section 6).
 2. **App-Managed Encrypted Databases (`privatesms_encrypted.db` & `SmsAppDatabase` in `:core:database`)**:
    - Powered by **Room 2.7.1 + SQLCipher (`net.zetetic:sqlcipher-android` 4.17.0)** encrypted with a 256-bit `SecureRandom` key wrapped by Android Keystore AES-256-GCM (`userAuthenticationRequired = false` to prevent `KeyPermanentlyInvalidatedException` data loss).
-   - Stores derived metadata, classification audit records, scoped user `Move to` rules (with SHA-256 normalized template hashes), smart cards (OTPs, reminders, masked Passbook financial transactions, offers), scheduled messages, search history, and private vault records.
-3. **Plaintext Message Body Minimisation Audit (`SPEC.md` Section 6)**:
-   - Standard `message_meta`, `scoped_move_rules`, and `classification_audit_records` rows reference message/provider IDs + canonical `SHA-256` `restore_fingerprint` / `normalizedTemplateHash` **without** duplicating raw message bodies.
-   - Plaintext message text exists inside the **SQLCipher-encrypted** database in **only two explicitly justified tables**:
-     1. `message_fts` (Room `@Fts4` index): Required for sub-50ms offline full-text search across 100k messages (`SPEC.md` Section 4.10); cleared/rebuilt on user request and excluded for locked Private Conversations.
-     2. `private_messages` (Phase 6 Private Conversations vault): Required when a user moves a thread into the hidden Private Vault removed from the public system Telephony store (`SPEC.md` Section 4.15).
-4. **Migration Safety Invariant**:
+   - Stores derived metadata, classification audit records, scoped user `Move to` rules (with SHA-256 normalized template hashes), smart cards (OTPs, reminders, multi-state Passbook financial transactions & local overrides, offers), scheduled messages, search history, and private vault records.
+3. **Strict `last4` Masking Invariant**:
+   - `FinancialAccountEntity`, `FinancialTransactionEntity`, `SmartReminderEntity`, and `PassbookEntryEntity` validate `last4` (`^\d{4}$` / `length <= 4`) on construction; full 12–16 digit PANs or bank account numbers are never stored.
+4. **Plaintext Message Body Minimisation Audit (`SPEC.md` Section 6)**:
+   - Standard `message_meta`, `scoped_move_rules`, and `classification_audit_records` rows reference Telephony provider/message IDs + canonical `SHA-256` `restore_fingerprint` / `normalizedTemplateHash` **without** duplicating raw message bodies across audit or analytics tables.
+   - Plaintext message text exists inside the **SQLCipher-encrypted** database only where explicitly justified (`message_fts` `@Fts4` index for sub-50ms offline search, source-SMS preview reference in `sms_message_meta`, and Phase 6 `private_messages` vault).
+5. **Migration Safety Invariant**:
    - `exportSchema = true` exports versioned JSON schemas into `core/database/schemas/`.
-   - `fallbackToDestructiveMigration` is **strictly forbidden** (`DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION = false`). Every schema version bump requires an explicit `Migration(n, n+1)` verified by `MigrationTestHelper`.
+   - `fallbackToDestructiveMigration` is **strictly forbidden** (`DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION = false`). Every schema version bump ships an explicit `Migration(n, n+1)` (such as `MIGRATION_1_2` adding `pairedSourceSmsId`) verified by unit/migration tests.
 
 ---
 
@@ -52,6 +52,8 @@ erDiagram
     REMINDER ||--o{ REMINDER_SCHEDULE : "fires_at"
     FINANCIAL_ACCOUNT_REF ||--o{ FINANCIAL_TRANSACTION : "records"
     MESSAGE_META ||--o| FINANCIAL_TRANSACTION : "extracts_txn"
+    FINANCIAL_TRANSACTION ||--o| USER_TRANSACTION_OVERRIDE : "overridden_by"
+    FINANCIAL_TRANSACTION ||--o| REMINDER : "autopay_synced"
     MESSAGE_META ||--o| OFFER : "extracts_offer"
     CONVERSATION ||--o{ SCHEDULED_MESSAGE : "queues"
 
@@ -94,6 +96,46 @@ erDiagram
         string payload_sha256 "64-hex SHA-256 of streamed part"
         long byte_size
         long created_at_epoch_millis "EpochMillis (INTEGER ms)"
+    }
+
+    FINANCIAL_ACCOUNT_REF {
+        string account_id PK
+        string institution
+        string display_name
+        string account_kind "BANK_ACCOUNT | RUPAY_CREDIT_CARD | WALLET"
+        string last4 "Strictly 4 digits"
+        long reported_balance_paise
+        long available_credit_limit_paise
+        long cycle_upi_spend_paise
+        long last_sms_timestamp_millis "EpochMillis (INTEGER ms)"
+        string last_sms_id
+    }
+
+    FINANCIAL_TRANSACTION {
+        string id PK
+        string source_sms_id FK
+        string paired_source_sms_id
+        string account_id FK
+        string last4 "Strictly 4 digits"
+        string state "POSTED_EXPENSE | UPCOMING_MANDATE | MANDATE_REGISTRATION | CREDIT_CARD_UPI_SPEND | INTERNAL_TRANSFER"
+        string mandate_status "NONE | OPEN | SUPERSEDED | EXPIRED"
+        string superseded_by_transaction_id
+        string matched_mandate_id
+        string umn_or_mandate_ref
+        string rrn "12-digit UPI RRN"
+        string merchant_normalized
+        long amount_paise
+        long max_mandate_cap_paise
+        long scheduled_debit_epoch_millis "EpochMillis (INTEGER ms)"
+        long occurred_at_epoch_millis "EpochMillis (INTEGER ms)"
+        boolean user_overridden
+    }
+
+    USER_TRANSACTION_OVERRIDE {
+        string transaction_id PK, FK
+        string overridden_state
+        string overridden_merchant_name
+        long updated_at_epoch_millis "EpochMillis (INTEGER ms)"
     }
 ```
 
@@ -211,11 +253,20 @@ When inserting or restoring messages into the system Telephony provider:
    - OTP auto-delete (`1 / 3 / 7 / 30` days) and Promotions/Blocked/Spam cleanup (`7 / 30 / 365` days) compute `cutoffMillis = RetentionPolicy.computeCutoff(now, windowMillis).value` and enforce `WHERE is_starred = 0 AND received_at > 0 AND received_at <= :cutoffMillis`.
    - When also deleting expired MMS rows from `content://mms`, selection arguments use `RetentionPolicy.computeMmsProviderCutoffSeconds(now, windowMillis)` (`cutoffMillis / 1000L`).
 4. **Restore deduplication lookup (`SPEC.md` Section 4.11):**
-   - `INDEX index_message_meta_restore_fingerprint ON message_meta(restore_fingerprint)` indexes cached canonical `RestoreFingerprint` values (`restore-fingerprint:v1:sms` and `restore-fingerprint:v1:mms`) to accelerate 100k-message restore merges.
+   - `INDEX index_message_meta_restore_fingerprint ON message_meta(restore_fingerprint)` indexes cached canonical `RestoreFingerprint` values (`restore-fingerprint:v2:sms` and `restore-fingerprint:v2:mms`) to accelerate 100k-message restore merges.
 
 ---
 
-## 5. Entity Specifications (All 25 Section 6 Entities + Bootstrap Metadata)
+## 5. Multi-State Passbook Ledger Persistence (`:core:database`)
+
+- **`FinancialAccountEntity` (`financial_accounts`)**: Separates `BANK_ACCOUNT`, `RUPAY_CREDIT_CARD` (liability with `availableCreditLimitPaise` and `cycleUpiSpendPaise`), and `WALLET`, storing strictly masked `last4` digits and `lastSmsTimestampMillis` for `"as per last SMS on <date>"` disclosures.
+- **`FinancialTransactionEntity` (`financial_transactions`)**: Persists the 5-state `FinancialTransactionState` (`POSTED_EXPENSE`, `UPCOMING_MANDATE`, `MANDATE_REGISTRATION`, `CREDIT_CARD_UPI_SPEND`, `INTERNAL_TRANSFER`), `MandateLifecycleStatus` (`NONE`, `OPEN`, `SUPERSEDED`, `EXPIRED`), `supersededByTransactionId`, `matchedMandateId`, `umnOrMandateRef`, 12-digit `rrn`, `merchantNormalized`, `pairedSourceSmsId`, and `sourceSmsId` foreign key to `sms_message_meta`.
+- **`UserTransactionOverrideEntity` (`user_transaction_overrides`)**: Stores local state reclassifications and merchant display overrides without mutating the underlying extracted SMS record.
+- **`SmartReminderEntity` (`smart_reminders`)**: Syncs open 24-hour RBI AutoPay `UPCOMING_MANDATE` alerts into `:feature:reminders` and transitions them to `COMPLETED` or `EXPIRED`.
+
+---
+
+## 6. Entity Specifications (All 25 Section 6 Entities + Bootstrap Metadata)
 
 Every table includes `created_at_epoch_millis INTEGER NOT NULL` and `updated_at_epoch_millis INTEGER NOT NULL`.
 
@@ -223,7 +274,7 @@ Every table includes `created_at_epoch_millis INTEGER NOT NULL` and `updated_at_
 |---|---|---|---|---|---|
 | 0 | `app_metadata` (`AppMetadataEntity`) *(Implemented)* | `metadata_key TEXT` | `metadata_value TEXT` | `idx_app_metadata_updated` | Non-sensitive schema/sync watermarks; retained until app reset. |
 | 1 | `conversations` (`Conversation`) | `conversation_id INTEGER` | `system_thread_id INTEGER`, `primary_sender_id FK`, `folder_id FK?`, `default_sub_id INTEGER?`, `last_message_at INTEGER`, `is_pinned`, `is_archived`, `is_muted`, `is_private`, `deleted_at_epoch_millis?` | `UNIQUE(system_thread_id)`, `idx_conv_archived_pinned`, `idx_conv_deleted` | Recycle Bin rows (`deleted_at != null`) purged after 30 days; starred threads exempt from auto-cleanup. |
-| 2 | `senders` (`Sender`) | `sender_id INTEGER` | `normalized_address TEXT`, `trai_prefix TEXT?`, `trai_principal TEXT?`, `trai_suffix CHAR(1)?`, `contact_ref_id FK?`, `is_favorite` | `UNIQUE(normalized_address)`, `idx_sender_trai_principal` | Non-empty normalized E.164, short code, or alphanumeric TRAI sender ID; retained while referenced. |
+| 2 | `senders` (`Sender`) | `sender_id INTEGER` | `normalized_address TEXT`, `trai_prefix TEXT?`, `trai_principal TEXT?`, `trai_suffix CHAR(1)?`, `contact_ref_id FK?`, `is_favorite` | `UNIQUE(normalized_address)`, `idx_sender_trai_principal` | Non-empty normalized ITU-T E.164 (`+91...`, including `1800`/`1860` toll-free), verbatim short code (`<= 6` digits or `7`–`8`-digit Indian `5`-series), or uppercase alphanumeric TRAI sender ID; retained while referenced. |
 | 3 | `contact_refs` (`ContactRef`) | `contact_ref_id INTEGER` | `system_lookup_key TEXT`, `display_name TEXT`, `photo_uri TEXT?` | `UNIQUE(system_lookup_key)` | Cached only when `READ_CONTACTS` granted; wiped immediately if permission revoked or user clears cache. |
 | 4 | `message_meta` (`MessageMeta`) | `message_id INTEGER` | `protocol TEXT` (`SMS`/`MMS`/`PRIVATE`), `provider_message_id INTEGER?`, `conversation_id FK`, `sender_id FK`, `sub_id INTEGER?`, `received_at INTEGER`, `sent_at INTEGER`, `delivery_state TEXT`, `is_read`, `is_starred`, `restore_fingerprint TEXT`, `deleted_at_epoch_millis INTEGER` | `UNIQUE(protocol, provider_message_id)`, `index_message_meta_conversation_received_at`, `index_message_meta_received_at`, `index_message_meta_retention`, `index_message_meta_restore_fingerprint` | `delivery_state` = `DELIVERED` only upon carrier delivery report; normalized millisecond `EpochMillis`; Recycle Bin 30-day retention; starred never auto-deleted. |
 | 5 | `attachment_meta` (`AttachmentMeta`) | `attachment_id INTEGER` | `message_id FK` (`ON DELETE CASCADE`), `provider_part_id INTEGER?`, `seq_order INTEGER`, `mime_type TEXT`, `payload_sha256 TEXT`, `byte_size INTEGER`, `transfer_state TEXT` | `idx_att_message` | Validates normalized lowercase MIME type, streamed SHA-256 digest & carrier size cap; temp staging files deleted immediately after provider write. |
@@ -238,10 +289,10 @@ Every table includes `created_at_epoch_millis INTEGER NOT NULL` and `updated_at_
 | 14 | `blocked_senders` (`BlockedSender`) | `block_id TEXT` (UUID) | `block_type TEXT` (`NUMBER`, `HEADER`, `KEYWORD`, `PREFIX`), `pattern TEXT` | `UNIQUE(block_type, pattern)` | Segregates incoming messages silently; never auto-deletes unless cleanup rule enabled. |
 | 15 | `spam_records` (`SpamRecord`) | `message_id FK` | `scam_flags_mask INTEGER`, `reason_codes_json TEXT`, `user_verdict TEXT?` (`SPAM`/`NOT_SPAM`) | `idx_spam_verdict` | Optional cleanup after off / 7d / 30d / 365d (starred exempt). |
 | 16 | `otp_records` (`OtpRecord`) | `message_id FK` | `otp_ciphertext BLOB` (or masked after expiry), `service_name TEXT`, `expires_at_epoch_millis`, `copied_at_epoch_millis?` | `idx_otp_expires` | Redacted as `••••••` in unencrypted exports; optional auto-delete off / 1 / 3 / 7 / 30 days (starred exempt). |
-| 17 | `reminders` (`Reminder`) | `reminder_id TEXT` (UUID) | `source_message_id FK?`, `reminder_type TEXT`, `title TEXT`, `provider_name TEXT?`, `event_epoch_millis`, `amount_paise INTEGER?`, `reference_code TEXT?`, `status TEXT` (`SUGGESTED`/`ACTIVE`/`COMPLETED`/`DISMISSED`), `recurrence_rule TEXT?` | `idx_rem_status_time`, `idx_rem_source_msg` | Uncertain extractions stay `SUGGESTED` until user confirms; retained in reminder history until user deletes. |
+| 17 | `reminders` / `smart_reminders` (`Reminder` / `SmartReminderEntity`) *(Implemented)* | `reminder_id TEXT` (UUID) | `source_sms_id FK`, `linked_transaction_id FK?`, `title TEXT`, `provider TEXT`, `due_at_epoch_millis`, `amount_paise INTEGER`, `umn_or_mandate_ref TEXT?`, `account_last4 TEXT`, `state TEXT` (`ACTIVE`/`COMPLETED`/`EXPIRED`/`DISMISSED`) | `idx_rem_status_time`, `idx_rem_source_msg` | AutoPay `UPCOMING_MANDATE` alerts sync automatically (`ACTIVE` -> `COMPLETED` or `EXPIRED`); retained until user deletes. |
 | 18 | `reminder_schedules` (`ReminderSchedule`) | `schedule_id TEXT` (UUID) | `reminder_id FK` (`CASCADE`), `trigger_epoch_millis`, `exact_alarm_granted INTEGER`, `fired_at_epoch_millis?`, `snoozed_until_millis?` | `idx_rem_sched_trigger` | Reconciled on `BOOT_COMPLETED`, `TIME_SET`, and `TIMEZONE_CHANGED`. |
-| 19 | `financial_account_refs` (`FinancialAccountRef`) | `account_id TEXT` (UUID) | `institution_name TEXT`, `account_kind TEXT` (`BANK`/`CARD`/`WALLET`/`UPI`), `last4_digits TEXT?`, `last_reported_balance_paise INTEGER?`, `balance_sms_epoch_millis?`, `is_hidden INTEGER` | `UNIQUE(institution_name, account_kind, last4_digits)` | **Strict rule**: `last4_digits` max length = 4 (`CHECK(length(last4_digits) <= 4)`); full card/account numbers NEVER stored. |
-| 20 | `financial_transactions` (`FinancialTransaction`) | `txn_id TEXT` (UUID) | `source_message_id FK`, `account_id FK`, `txn_type TEXT` (`UPI`/`IMPS`/`NEFT`/`RTGS`/`CARD`/`ATM`/`NACH`/`WALLET`), `direction TEXT` (`CREDIT`/`DEBIT`), `status TEXT` (`SUCCESS`/`FAILED`/`PENDING`/`REFUND`), `amount_paise INTEGER`, `currency TEXT`, `merchant_or_payee TEXT?`, `upi_or_bank_ref TEXT?`, `dedup_signature TEXT`, `confidence REAL`, `user_overridden INTEGER` | `UNIQUE(dedup_signature)`, `idx_txn_account_time`, `idx_txn_status` | Failed/declined/pending excluded from spend totals; deduplicates bank + UPI twin alerts. |
+| 19 | `financial_accounts` (`FinancialAccountEntity`) *(Implemented)* | `account_id TEXT` | `institution TEXT`, `account_kind TEXT` (`BANK_ACCOUNT`/`RUPAY_CREDIT_CARD`/`WALLET`), `last4 TEXT`, `reported_balance_paise INTEGER?`, `available_credit_limit_paise INTEGER?`, `cycle_upi_spend_paise INTEGER`, `last_sms_timestamp_millis` | `UNIQUE(institution, account_kind, last4)` | **Strict rule**: `last4` strictly 4 digits (`^\d{4}$`); full card/account numbers NEVER stored. |
+| 20 | `financial_transactions` (`FinancialTransactionEntity`) *(Implemented)* | `id TEXT` | `source_sms_id FK`, `paired_source_sms_id?`, `account_id FK`, `state TEXT` (`POSTED_EXPENSE`/`UPCOMING_MANDATE`/`MANDATE_REGISTRATION`/`CREDIT_CARD_UPI_SPEND`/`INTERNAL_TRANSFER`), `mandate_status TEXT` (`NONE`/`OPEN`/`SUPERSEDED`/`EXPIRED`), `rrn TEXT?`, `umn_or_mandate_ref TEXT?`, `merchant_normalized TEXT`, `amount_paise INTEGER` | `idx_txn_account_time`, `idx_txn_status` | 48h 12-digit `RRN` mandate matching & opt-out expiry; paired internal transfers; `user_transaction_overrides` stores local overrides. |
 | 21 | `offers` (`Offer`) | `offer_id TEXT` (UUID) | `source_message_id FK` (`CASCADE`), `merchant_name TEXT`, `coupon_code TEXT?`, `discount_summary TEXT`, `expires_at_epoch_millis?` | `idx_offer_expires` | Auto-hidden in UI once expired; cascades when promotional SMS is cleaned up. |
 | 22 | `scheduled_messages` (`ScheduledMessage`) | `schedule_uuid TEXT` (UUID) | `conversation_id FK`, `recipient_addresses_json TEXT`, `body_text TEXT`, `sub_id INTEGER?`, `scheduled_for_epoch_millis`, `state TEXT` (`SCHEDULED`/`SENDING`/`SENT`/`FAILED`/`NEEDS_ATTENTION`), `attempt_count INTEGER` | `idx_sched_state_time` | **Idempotency rule**: state transitions to `SENDING` on disk **before** calling `SmsManager`; stuck `SENDING` after reboot transitions to `NEEDS_ATTENTION` so a message is **never sent twice**. |
 | 23 | `backup_records` (`BackupRecord`) | `backup_id TEXT` (UUID) | `destination TEXT` (`LOCAL_SAF`/`GOOGLE_DRIVE`), `archive_uri_or_file_id TEXT`, `byte_size INTEGER`, `sha256_checksum TEXT`, `kdf_algorithm TEXT`, `verified INTEGER`, `status TEXT` | `idx_backup_created` | Stores verification audit trail; never stores backup passphrase or recovery key. |

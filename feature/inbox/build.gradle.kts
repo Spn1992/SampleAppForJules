@@ -19,7 +19,6 @@ dependencies {
     implementation(project(":intelligence:extractors"))
 
     debugImplementation(libs.androidx.compose.ui.test.manifest)
-    testImplementation(libs.androidx.compose.ui.test.manifest)
 
     testImplementation(libs.androidx.test.core.ktx)
     testImplementation(libs.androidx.test.ext.junit.ktx)

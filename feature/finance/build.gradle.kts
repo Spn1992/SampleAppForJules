@@ -4,4 +4,26 @@ plugins {
 
 android {
     namespace = "com.mysmsapp.privatesms.feature.finance"
+
+    testOptions {
+        unitTests.all { test ->
+            test.systemProperty("roborazzi.test.record", "true")
+        }
+    }
+}
+
+dependencies {
+    implementation(project(":core:database"))
+    implementation(project(":intelligence:extractors"))
+    implementation(project(":feature:reminders"))
+    implementation(project(":feature:inbox"))
+
+    implementation(libs.androidx.lifecycle.runtime.ktx)
+
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(libs.androidx.test.ext.junit)
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    testImplementation(libs.roborazzi)
+    testImplementation(libs.roborazzi.compose)
 }
