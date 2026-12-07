@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.backup
 
+import android.provider.Telephony
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
 
 /**
@@ -20,12 +21,13 @@ value class RestoreFingerprint(val value: String) {
 }
 
 /**
- * Canonical input fields for hashing an SMS message row.
+ * Canonical input fields for hashing an SMS message row (`restore-fingerprint:v2:sms`).
  */
 data class SmsFingerprintInput(
     val address: String,
     val timestamp: EpochMillis,
     val body: String,
+    val messageType: Int = Telephony.Sms.MESSAGE_TYPE_INBOX,
 )
 
 /**
@@ -50,20 +52,25 @@ data class MmsAddressRole(
 }
 
 /**
- * Digest of an individual `Telephony.Mms.Part` row (`content://mms/<id>/part`).
+ * Digest and metadata of an individual `Telephony.Mms.Part` row (`content://mms/<id>/part`).
  */
 data class MmsPartDigest(
     val contentType: String,
     val payloadSha256Hex: String,
+    val fileName: String? = null,
+    val byteSize: Long = 0L,
 )
 
 /**
- * Canonical input fields for hashing an MMS message row and its `Addr` and `Part` child tables.
+ * Canonical input fields for hashing an MMS message row and its `Addr` and `Part` child tables
+ * (`restore-fingerprint:v2:mms`).
  */
 data class MmsFingerprintInput(
     val messageId: String? = null,
     val transactionId: String? = null,
     val timestamp: EpochMillis,
+    val messageBox: Int = Telephony.Mms.MESSAGE_BOX_INBOX,
+    val subject: String? = null,
     val addresses: List<MmsAddressRole>,
     val parts: List<MmsPartDigest>,
 )

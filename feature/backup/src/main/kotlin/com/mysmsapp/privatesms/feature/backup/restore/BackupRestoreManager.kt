@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.backup.restore
 
+import android.provider.Telephony
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
 import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
@@ -75,14 +76,20 @@ object MessageDeduplicator {
     private val fingerprinter = RestoreFingerprinter(addressNormalizer)
 
     /**
-     * Computes deterministic canonical SMS restore fingerprint (`restore-fingerprint:v1:sms`)
-     * from normalized address, millisecond EpochMillis timestamp, and Unicode NFC body text.
+     * Computes deterministic canonical SMS restore fingerprint (`restore-fingerprint:v2:sms`)
+     * from normalized address, millisecond EpochMillis timestamp, SMS direction/type, and Unicode NFC body text.
      */
     fun messageFingerprint(record: SmsMessageRecord): String {
+        val messageType = if (record.isIncoming) {
+            Telephony.Sms.MESSAGE_TYPE_INBOX
+        } else {
+            Telephony.Sms.MESSAGE_TYPE_SENT
+        }
         return messageFingerprint(
             address = record.address,
             timestampEpochMs = record.timestampEpochMs,
             body = record.body,
+            messageType = messageType,
         )
     }
 
@@ -90,11 +97,13 @@ object MessageDeduplicator {
         address: String,
         timestampEpochMs: Long,
         body: String,
+        messageType: Int = Telephony.Sms.MESSAGE_TYPE_INBOX,
     ): String {
         return fingerprinter.fingerprintSms(
             address = address,
             timestamp = EpochMillis(timestampEpochMs),
             body = body,
+            messageType = messageType,
         ).value
     }
 
@@ -103,7 +112,12 @@ object MessageDeduplicator {
         return if (providerId != null) {
             "provider:$providerId"
         } else {
-            "slot:${normalizeAddress(record.address)}|${record.timestampEpochMs}"
+            val messageType = if (record.isIncoming) {
+                Telephony.Sms.MESSAGE_TYPE_INBOX
+            } else {
+                Telephony.Sms.MESSAGE_TYPE_SENT
+            }
+            "slot:${normalizeAddress(record.address)}|${record.timestampEpochMs}|$messageType"
         }
     }
 
