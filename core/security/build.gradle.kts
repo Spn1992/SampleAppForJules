@@ -8,8 +8,23 @@ android {
     namespace = "com.mysmsapp.privatesms.core.security"
 
     testOptions {
-        unitTests.all { test ->
-            test.maxHeapSize = "256m"
+        unitTests {
+            isIncludeAndroidResources = true
+            all { test ->
+                test.maxHeapSize = "256m"
+                test.systemProperty(
+                    "robolectric.dependency.repo.url",
+                    System.getProperty(
+                        "robolectric.dependency.repo.url",
+                        "https://maven-central.storage-download.googleapis.com/maven2",
+                    ),
+                )
+                test.jvmArgs(
+                    "--add-opens=java.base/java.io=ALL-UNNAMED",
+                    "--add-opens=java.base/java.lang=ALL-UNNAMED",
+                    "--add-opens=java.base/java.util=ALL-UNNAMED",
+                )
+            }
         }
     }
 }
@@ -22,4 +37,7 @@ dependencies {
     implementation(libs.argon2kt)
     implementation(libs.bouncycastle.bcprov)
     implementation(libs.kotlinx.serialization.json)
+
+    testImplementation(libs.androidx.test.core)
+    testImplementation(libs.robolectric)
 }

@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms
 
 import android.Manifest
+import android.app.AlarmManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -138,5 +139,85 @@ class SecurityAndManifestGuardrailsTest {
             "Found forbidden @SystemApi or reflection usage:\n${violations.joinToString("\n")}",
             violations.isEmpty(),
         )
+    }
+
+    @Test
+    fun `AC1 merged AndroidManifest declares SCHEDULE_EXACT_ALARM and RECEIVE_BOOT_COMPLETED without USE_EXACT_ALARM and registers non-exported Direct Boot receivers`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val pm = context.packageManager
+        val pkgInfo = pm.getPackageInfo(
+            context.packageName,
+            PackageManager.GET_PERMISSIONS or
+                PackageManager.GET_RECEIVERS or
+                PackageManager.MATCH_DIRECT_BOOT_AWARE or
+                PackageManager.MATCH_DIRECT_BOOT_UNAWARE,
+        )
+        val requestedPermissions = pkgInfo.requestedPermissions?.toSet().orEmpty()
+
+        assertTrue(
+            "SCHEDULE_EXACT_ALARM must be declared in merged AndroidManifest",
+            Manifest.permission.SCHEDULE_EXACT_ALARM in requestedPermissions,
+        )
+        assertTrue(
+            "RECEIVE_BOOT_COMPLETED must be declared in merged AndroidManifest",
+            Manifest.permission.RECEIVE_BOOT_COMPLETED in requestedPermissions,
+        )
+        assertFalse(
+            "USE_EXACT_ALARM is strictly forbidden in merged AndroidManifest",
+            Manifest.permission.USE_EXACT_ALARM in requestedPermissions,
+        )
+
+        val directBootFlags =
+            PackageManager.MATCH_DIRECT_BOOT_AWARE or PackageManager.MATCH_DIRECT_BOOT_UNAWARE
+
+        val lifecycleActions = listOf(
+            Intent.ACTION_LOCKED_BOOT_COMPLETED,
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            Intent.ACTION_TIME_CHANGED,
+            Intent.ACTION_TIMEZONE_CHANGED,
+            AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED,
+        )
+        for (action in lifecycleActions) {
+            val matches = pm.queryBroadcastReceivers(
+                Intent(action).setPackage(context.packageName),
+                directBootFlags,
+            )
+            val lifecycleReceiver = matches.firstOrNull {
+                it.activityInfo.name == "com.mysmsapp.privatesms.core.telephony.schedule.ScheduleLifecycleReceiver"
+            }
+            assertTrue("Missing ScheduleLifecycleReceiver for action $action", lifecycleReceiver != null)
+            assertFalse(
+                "ScheduleLifecycleReceiver must not be exported for action $action",
+                lifecycleReceiver!!.activityInfo.exported,
+            )
+            assertTrue(
+                "ScheduleLifecycleReceiver must be directBootAware for action $action",
+                lifecycleReceiver.activityInfo.directBootAware,
+            )
+        }
+
+        val triggerMatches = pm.queryBroadcastReceivers(
+            Intent("com.mysmsapp.privatesms.action.SCHEDULE_ALARM_TRIGGER")
+                .setPackage(context.packageName),
+            directBootFlags,
+        )
+        val triggerReceiver = triggerMatches.firstOrNull {
+            it.activityInfo.name == "com.mysmsapp.privatesms.core.telephony.schedule.ScheduleTriggerReceiver"
+        }
+        assertTrue("Missing ScheduleTriggerReceiver", triggerReceiver != null)
+        assertFalse("ScheduleTriggerReceiver must not be exported", triggerReceiver!!.activityInfo.exported)
+        assertTrue("ScheduleTriggerReceiver must be directBootAware", triggerReceiver.activityInfo.directBootAware)
+
+        val smsSegmentMatches = pm.queryBroadcastReceivers(
+            Intent("com.mysmsapp.privatesms.action.SMS_SEGMENT_SENT")
+                .setPackage(context.packageName),
+            directBootFlags,
+        )
+        val smsSegmentReceiver = smsSegmentMatches.firstOrNull {
+            it.activityInfo.name == "com.mysmsapp.privatesms.core.telephony.schedule.SmsSegmentSentReceiver"
+        }
+        assertTrue("Missing SmsSegmentSentReceiver", smsSegmentReceiver != null)
+        assertFalse("SmsSegmentSentReceiver must not be exported", smsSegmentReceiver!!.activityInfo.exported)
     }
 }

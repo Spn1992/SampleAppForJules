@@ -6,7 +6,9 @@
    - Android's `Telephony.Sms` / `Telephony.Mms` / `Telephony.MmsSms` `ContentProvider` (`content://sms` and `content://mms`) remains the canonical store for standard SMS and MMS messages so switching default SMS apps never strands or loses messages (`SPEC.md` Section 4.1 & Section 6).
 2. **App-Managed Encrypted Databases (`privatesms_encrypted.db` & `SmsAppDatabase` in `:core:database`)**:
    - Powered by **Room 2.7.1 + SQLCipher (`net.zetetic:sqlcipher-android` 4.17.0)** encrypted with a 256-bit `SecureRandom` key wrapped by Android Keystore AES-256-GCM (`userAuthenticationRequired = false` to prevent `KeyPermanentlyInvalidatedException` data loss).
-   - Stores derived metadata, classification audit records, scoped user `Move to` rules (with SHA-256 normalized template hashes), smart cards (OTPs, reminders, masked Passbook financial transactions, offers), scheduled messages, search history, and private vault records.
+   - Stored **strictly inside credential-encrypted storage** (`context.noBackupFilesDir/sqlcipher_master_key.enc` and `context.getDatabasePath("privatesms_encrypted.db")`), guarded against pre-unlock access via `UserManager.isUserUnlocked` and `!context.isDeviceProtectedStorage`.
+   - For pre-unlock Direct Boot (`LOCKED_BOOT_COMPLETED`), a separate Tink `AES256_GCM`-encrypted trigger index (`direct_boot_trigger_index.tink` in `createDeviceProtectedStorageContext().noBackupFilesDir`) stores **only** canonical RFC 4122 schedule UUIDs, trigger timestamps, and `DirectBootItemType` enums — **never** message bodies, phone numbers, PNRs, amounts, or PII (`SECURITY.md:L64`).
+   - Stores derived metadata, classification audit records, scoped user `Move to` rules (with SHA-256 normalized template hashes), smart cards (OTPs, reminders, masked Passbook financial transactions, offers), scheduled messages, per-segment SMS radio ledger rows (`scheduled_message_parts`), search history, and private vault records.
 3. **Plaintext Message Body Minimisation Audit (`SPEC.md` Section 6)**:
    - Standard `message_meta`, `scoped_move_rules`, and `classification_audit_records` rows reference message/provider IDs + canonical `SHA-256` `restore_fingerprint` / `normalizedTemplateHash` **without** duplicating raw message bodies.
    - Plaintext message text exists inside the **SQLCipher-encrypted** database in **only two explicitly justified tables**:
@@ -20,7 +22,7 @@
 
 ## 2. Implemented & Target Schema Overview
 - **Implemented in `:core:database`**:
-  - `PrivateSmsDatabase` (`version = 1`): `app_metadata` (`AppMetadataEntity`, `AppMetadataDao`) verifying end-to-end Room + KSP + SQLCipher wiring.
+  - `PrivateSmsDatabase` (`version = 2`, migrated explicitly via `DatabaseMigrations.MIGRATION_1_2` without `fallbackToDestructiveMigration`): `app_metadata` (`AppMetadataEntity`), `reminders` (`ReminderEntity`), `reminder_schedules` (`ReminderScheduleEntity`), `scheduled_messages` (`ScheduledMessageEntity`), and `scheduled_message_parts` (`ScheduledMessagePartEntity`) backing Direct Boot hydration, exact-alarm fallback reconciliation, and per-segment SMS radio tracking.
   - `SmsAppDatabase` (`version = 1`): `scoped_move_rules`, `single_message_overrides`, `classification_audit_records`, and `passbook_entries` backing deterministic TRAI + intent classification, scoped `Move to` rules, and Passbook ledger gating.
 - **Designed Schema for All 25 Domain Entities (`SPEC.md` Section 6)**: Defined below with primary keys, foreign keys, indexes, normalized `EpochMillis` timestamps, validation constraints, and retention policies.
 
@@ -54,6 +56,7 @@ erDiagram
     MESSAGE_META ||--o| FINANCIAL_TRANSACTION : "extracts_txn"
     MESSAGE_META ||--o| OFFER : "extracts_offer"
     CONVERSATION ||--o{ SCHEDULED_MESSAGE : "queues"
+    SCHEDULED_MESSAGE ||--|{ SCHEDULED_MESSAGE_PART : "tracks_segments"
 
     CONVERSATION {
         long conversation_id PK
@@ -159,6 +162,46 @@ erDiagram
     }
 ```
 
+### 2.4 Per-Segment Scheduled SMS Radio Ledger (`scheduled_message_parts` in `PrivateSmsDatabase` v2)
+
+```mermaid
+erDiagram
+    SCHEDULED_MESSAGES ||--|{ SCHEDULED_MESSAGE_PARTS : "splits_into"
+
+    SCHEDULED_MESSAGES {
+        string schedule_uuid PK
+        long conversation_id
+        string recipient_address
+        string recipient_display_name
+        string body_text
+        int sub_id
+        string sim_label
+        long scheduled_for_epoch_millis
+        boolean exact_alarm_granted
+        string state "SCHEDULED | SENDING | SENT | FAILED | NEEDS_ATTENTION"
+        int attempt_count
+        long created_at_epoch_millis
+        long updated_at_epoch_millis
+    }
+
+    SCHEDULED_MESSAGE_PARTS {
+        string schedule_uuid PK,FK
+        int part_index PK
+        int total_parts
+        int char_start_offset
+        int char_end_offset
+        string state "QUEUED | DISPATCHED_TO_RADIO | SENT | FAILED"
+        int request_code "Deterministic SHA-256 31-bit PendingIntent code"
+        int attempt_count
+        long dispatched_at_epoch_millis
+        long completed_at_epoch_millis
+        int radio_result_code
+        string failure_reason
+        long created_at_epoch_millis
+        long updated_at_epoch_millis
+    }
+```
+
 ### 2.3 Privacy & Safety Invariants (`SmsAppDatabase`)
 1. **No Raw SMS Text in Audit or Rule Tables**: `scoped_move_rules` and `classification_audit_records` persist only rule IDs, numeric scores, intent label enums, and 64-character SHA-256 `normalizedTemplateHash` digests.
 2. **No Whole-Sender Blanket Overrides**: `scoped_move_rules.scope` only accepts `SIMILAR_MESSAGES` or `ALL_NON_OTP`, both enforced with a non-overridable transactional safety guard in `:intelligence:rules`.
@@ -238,12 +281,13 @@ Every table includes `created_at_epoch_millis INTEGER NOT NULL` and `updated_at_
 | 14 | `blocked_senders` (`BlockedSender`) | `block_id TEXT` (UUID) | `block_type TEXT` (`NUMBER`, `HEADER`, `KEYWORD`, `PREFIX`), `pattern TEXT` | `UNIQUE(block_type, pattern)` | Segregates incoming messages silently; never auto-deletes unless cleanup rule enabled. |
 | 15 | `spam_records` (`SpamRecord`) | `message_id FK` | `scam_flags_mask INTEGER`, `reason_codes_json TEXT`, `user_verdict TEXT?` (`SPAM`/`NOT_SPAM`) | `idx_spam_verdict` | Optional cleanup after off / 7d / 30d / 365d (starred exempt). |
 | 16 | `otp_records` (`OtpRecord`) | `message_id FK` | `otp_ciphertext BLOB` (or masked after expiry), `service_name TEXT`, `expires_at_epoch_millis`, `copied_at_epoch_millis?` | `idx_otp_expires` | Redacted as `••••••` in unencrypted exports; optional auto-delete off / 1 / 3 / 7 / 30 days (starred exempt). |
-| 17 | `reminders` (`Reminder`) | `reminder_id TEXT` (UUID) | `source_message_id FK?`, `reminder_type TEXT`, `title TEXT`, `provider_name TEXT?`, `event_epoch_millis`, `amount_paise INTEGER?`, `reference_code TEXT?`, `status TEXT` (`SUGGESTED`/`ACTIVE`/`COMPLETED`/`DISMISSED`), `recurrence_rule TEXT?` | `idx_rem_status_time`, `idx_rem_source_msg` | Uncertain extractions stay `SUGGESTED` until user confirms; retained in reminder history until user deletes. |
-| 18 | `reminder_schedules` (`ReminderSchedule`) | `schedule_id TEXT` (UUID) | `reminder_id FK` (`CASCADE`), `trigger_epoch_millis`, `exact_alarm_granted INTEGER`, `fired_at_epoch_millis?`, `snoozed_until_millis?` | `idx_rem_sched_trigger` | Reconciled on `BOOT_COMPLETED`, `TIME_SET`, and `TIMEZONE_CHANGED`. |
+| 17 | `reminders` (`ReminderEntity`) *(Implemented)* | `reminder_id TEXT` (UUID) | `source_message_id FK?`, `reminder_type TEXT`, `title TEXT`, `provider_name TEXT?`, `event_epoch_millis`, `amount_paise INTEGER?`, `reference_code TEXT?`, `status TEXT` (`SUGGESTED`/`ACTIVE`/`COMPLETED`/`DISMISSED`), `recurrence_rule TEXT?` | `idx_rem_status_time`, `idx_rem_source_msg` | Uncertain extractions stay `SUGGESTED` until user confirms; stored strictly in credential-encrypted SQLCipher DB and hydrated on `ACTION_USER_UNLOCKED`. |
+| 18 | `reminder_schedules` (`ReminderScheduleEntity`) *(Implemented)* | `schedule_id TEXT` (UUID) | `reminder_id FK` (`CASCADE`), `trigger_epoch_millis`, `exact_alarm_granted INTEGER`, `fired_at_epoch_millis?`, `fired_in_direct_boot INTEGER`, `snoozed_until_millis?` | `idx_rem_sched_reminder`, `idx_rem_sched_trigger` | Reconciled on app startup, foreground resume, `LOCKED_BOOT_COMPLETED`, `BOOT_COMPLETED`, `ACTION_USER_UNLOCKED`, `MY_PACKAGE_REPLACED`, `TIME_SET`, `TIMEZONE_CHANGED`, and `ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED`. |
 | 19 | `financial_account_refs` (`FinancialAccountRef`) | `account_id TEXT` (UUID) | `institution_name TEXT`, `account_kind TEXT` (`BANK`/`CARD`/`WALLET`/`UPI`), `last4_digits TEXT?`, `last_reported_balance_paise INTEGER?`, `balance_sms_epoch_millis?`, `is_hidden INTEGER` | `UNIQUE(institution_name, account_kind, last4_digits)` | **Strict rule**: `last4_digits` max length = 4 (`CHECK(length(last4_digits) <= 4)`); full card/account numbers NEVER stored. |
 | 20 | `financial_transactions` (`FinancialTransaction`) | `txn_id TEXT` (UUID) | `source_message_id FK`, `account_id FK`, `txn_type TEXT` (`UPI`/`IMPS`/`NEFT`/`RTGS`/`CARD`/`ATM`/`NACH`/`WALLET`), `direction TEXT` (`CREDIT`/`DEBIT`), `status TEXT` (`SUCCESS`/`FAILED`/`PENDING`/`REFUND`), `amount_paise INTEGER`, `currency TEXT`, `merchant_or_payee TEXT?`, `upi_or_bank_ref TEXT?`, `dedup_signature TEXT`, `confidence REAL`, `user_overridden INTEGER` | `UNIQUE(dedup_signature)`, `idx_txn_account_time`, `idx_txn_status` | Failed/declined/pending excluded from spend totals; deduplicates bank + UPI twin alerts. |
 | 21 | `offers` (`Offer`) | `offer_id TEXT` (UUID) | `source_message_id FK` (`CASCADE`), `merchant_name TEXT`, `coupon_code TEXT?`, `discount_summary TEXT`, `expires_at_epoch_millis?` | `idx_offer_expires` | Auto-hidden in UI once expired; cascades when promotional SMS is cleaned up. |
-| 22 | `scheduled_messages` (`ScheduledMessage`) | `schedule_uuid TEXT` (UUID) | `conversation_id FK`, `recipient_addresses_json TEXT`, `body_text TEXT`, `sub_id INTEGER?`, `scheduled_for_epoch_millis`, `state TEXT` (`SCHEDULED`/`SENDING`/`SENT`/`FAILED`/`NEEDS_ATTENTION`), `attempt_count INTEGER` | `idx_sched_state_time` | **Idempotency rule**: state transitions to `SENDING` on disk **before** calling `SmsManager`; stuck `SENDING` after reboot transitions to `NEEDS_ATTENTION` so a message is **never sent twice**. |
+| 22 | `scheduled_messages` (`ScheduledMessageEntity`) *(Implemented)* | `schedule_uuid TEXT` (UUID) | `conversation_id INTEGER`, `recipient_address TEXT`, `recipient_display_name TEXT`, `body_text TEXT`, `sub_id INTEGER?`, `sim_label TEXT?`, `scheduled_for_epoch_millis`, `exact_alarm_granted INTEGER`, `state TEXT` (`SCHEDULED`/`SENDING`/`SENT`/`FAILED`/`NEEDS_ATTENTION`), `attempt_count INTEGER` | `idx_sched_state_time` | **Idempotency rule**: state transitions to `SENDING` on disk **before** calling `SmsManager`; stuck `SENDING` after reboot or partial segment failure transitions to `NEEDS_ATTENTION` so completed parts are **never sent twice**. |
+| 22b | `scheduled_message_parts` (`ScheduledMessagePartEntity`) *(Implemented)* | `(schedule_uuid TEXT, part_index INTEGER)` | `schedule_uuid FK` (`ON DELETE CASCADE`), `total_parts INTEGER`, `char_start_offset INTEGER`, `char_end_offset INTEGER`, `state TEXT` (`QUEUED`/`DISPATCHED_TO_RADIO`/`SENT`/`FAILED`), `request_code INTEGER`, `attempt_count INTEGER`, `dispatched_at_epoch_millis?`, `completed_at_epoch_millis?`, `radio_result_code?`, `failure_reason?` | `idx_sched_parts_uuid`, `idx_sched_parts_state`, `idx_sched_parts_req_code` | Tracks every SMS segment independently across `QUEUED` -> `DISPATCHED_TO_RADIO` -> `SENT`/`FAILED`. Deterministic `request_code` per `(schedule_uuid, part_index)` survives process death; `Retry Failed Parts` transmits **only** `FAILED` segments via `sendTextMessage` without resending `SENT` parts. |
 | 23 | `backup_records` (`BackupRecord`) | `backup_id TEXT` (UUID) | `destination TEXT` (`LOCAL_SAF`/`GOOGLE_DRIVE`), `archive_uri_or_file_id TEXT`, `byte_size INTEGER`, `sha256_checksum TEXT`, `kdf_algorithm TEXT`, `verified INTEGER`, `status TEXT` | `idx_backup_created` | Stores verification audit trail; never stores backup passphrase or recovery key. |
 | 24 | `search_history` (`SearchHistory`) | `query_hash TEXT` | `query_text TEXT`, `last_used_epoch_millis` | `idx_search_last_used` | Stored only inside encrypted SQLCipher DB when enabled; user can clear or disable completely; never written to logs. |
 | 25 | `user_settings` (`UserSetting`) | `setting_key TEXT` | `setting_value_json TEXT`, `sensitivity_tier TEXT` | PK | Complements Proto DataStore for transactional settings included in E2E backups. |
