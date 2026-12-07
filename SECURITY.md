@@ -1,6 +1,6 @@
 # Security Architecture & Threat Model (`SECURITY.md`)
 
-Every SMS and MMS handled by `MySMSApp` (`com.mysmsapp.privatesms`) may contain high-value secrets (bank OTPs, UPI alerts, travel PNRs, medical appointments, personal photos, and private conversations). We treat all message data as high-sensitivity data and apply defense-in-depth without making false claims of being "unhackable" or "100% secure". This document specifies implemented cryptographic controls, platform boundaries, residual risks, and automated verification tests.
+Every SMS and MMS handled by `MySMSApp` (`com.mysmsapp.privatesms`) may contain high-value secrets (bank OTPs, UPI alerts, AutoPay mandates, travel PNRs, medical appointments, personal photos, and private conversations). We treat all message data as high-sensitivity data and apply defense-in-depth without making false claims of being "unhackable" or "100% secure". This document specifies implemented cryptographic controls, platform boundaries, residual risks, and automated verification tests.
 
 ---
 
@@ -21,7 +21,30 @@ Every SMS and MMS handled by `MySMSApp` (`com.mysmsapp.privatesms`) may contain 
   - *Envelope Re-Wrap*: Generate a new Keystore AES-256-GCM alias (`vN+1`), unwrap the 32-byte DB key in memory, re-encrypt under `vN+1`, atomically swap `sqlcipher_master_key.enc`, and delete old Keystore alias.
   - *Full SQLCipher Re-Key*: Execute `PRAGMA rekey = "x'...'"` inside an exclusive maintenance window after verifying `PRAGMA cipher_integrity_check`.
 
-### 1.2 OS Auto-Backup Disabled, Network Isolation & Privacy-Safe Logging
+### 1.2 Streaming Backup Cryptographic Architecture (`:core:security` + `:feature:backup`)
+- **Streaming AEAD (`AES256_GCM_HKDF_1MB`) vs. Single-Shot AEAD**:
+  - `com.google.crypto.tink.Aead` exposes only single-shot `byte[]` APIs, which would force plaintext and ciphertext buffers onto the Android heap simultaneously and trigger `OutOfMemoryError` on multi-hundred-megabyte MMS archives (`150 MB+` on a `256 MB` heap).
+  - `:core:security` registers `StreamingAeadConfig.register()` and generates a fresh random 256-bit Data Encryption Key (DEK) per backup via `PredefinedStreamingAeadParameters.AES256_GCM_HKDF_1MB`. `:feature:backup` streams archives through `StreamingAead.newEncryptingStream` and `StreamingAead.newDecryptingStream` in bounded `1 MiB` (`1,048,576`-byte) buffers, zeroizing the buffer in `finally`.
+- **Dual-Slot Key Wrapping & Key Derivation Hierarchy (`PSMSBK01`)**:
+  - **Slot 1 (User Passphrase KEK)**:
+    - Generates a fresh `16`-byte `SecureRandom` salt per backup and encodes `CharArray` passphrases directly to UTF-8 via `CharsetEncoder` without allocating immutable JVM `String` objects.
+    - *Primary KDF*: `com.lambdapioneer.argon2kt:argon2kt:1.6.0` (`Argon2Mode.ARGON2_ID`, `Argon2Version.V13`, default `m = 65,536 KiB`, `t = 3`, `p = 2`, `32`-byte output).
+    - *Pure-JVM Fallback*: If native JNI (`libargon2jni.so`) fails to load (`UnsatisfiedLinkError` / `LinkageError`), `BackupKeyDerivation` transparently falls back to `org.bouncycastle.crypto.generators.Argon2BytesGenerator` (`org.bouncycastle:bcprov-jdk18on:1.87`), which implements RFC 9106 Argon2id v1.3 identically so Android-created and JVM-verified backups remain byte-compatible.
+    - *Last-Resort Fallback*: If Argon2id is unavailable in a restricted runtime, falls back to `PBKDF2WithHmacSHA256` with `600,000` iterations (`Slot1KdfAlgorithm.PBKDF2_HMAC_SHA256`).
+    - *Anti-Downgrade Validation*: Parsing an untrusted backup header enforces `memoryKiB in 16,384..262,144`, `iterations in 2..16`, `parallelism in 1..8` for Argon2id, and `iterations in 600,000..5,000,000` for PBKDF2.
+  - **Slot 2 (256-bit Printable Recovery Key KEK)**:
+    - `RecoveryKey.generate()` draws `32` bytes (`256` bits) from `SecureRandom` and formats a `52`-character unambiguous Crockford Base32 string (`13` groups of `4` characters).
+    - Derives a domain-separated `32`-byte KEK from the `256`-bit recovery key and an independent `16`-byte random salt using `Hkdf.computeHkdf("HMACSHA256", ...)`.
+  - **Keyset Wrapping**:
+    - Each slot's KEK constructs an `AES256_GCM` `Aead` and wraps/unwraps the DEK keyset via `TinkProtoKeysetFormat.serializeEncryptedKeyset` and `TinkProtoKeysetFormat.parseEncryptedKeyset` with slot-specific associated data binding the backup UUID, timestamp, slot number, salt, and KDF parameters.
+- **Header Key Commitment (`HMAC_SHA256_256BITTAG`)**:
+  - Because AES-GCM is neither robust nor key-committing across distinct keys, `DualSlotEnvelopeManager` derives a domain-separated `256`-bit MAC key from the DEK's initial key material via HKDF-SHA256 and computes a key-committing tag over the entire canonical header prefix (including both Slot 1 and Slot 2 wrapped keysets) using `PredefinedMacParameters.HMAC_SHA256_256BITTAG`.
+  - Unwrapping via **either** slot verifies `headerMac.verifyMac(...)` and validates `AES256_GCM_HKDF_1MB` parameters before returning `StreamingAead`. The full serialized header (including the HMAC tag) is also bound as `associatedData` to `StreamingAead`.
+- **Atomic Pre-Verified Restore & Secret Zeroization**:
+  - `StreamingBackupEngine.restoreBackup` streams 100% of segments (and Tink's final end-of-stream authentication tag) through `newDecryptingStream` into an app-private temporary staging file before invoking `BackupArchiveRestorer`. Truncated uploads or bit flips anywhere in the archive fail authentication before a single database row is written.
+  - All intermediate `ByteArray`, `CharArray`, `ByteBuffer`, `PBEKeySpec`, and `Argon2Parameters` secrets are overwritten with zeros in `finally` blocks; temporary restore staging files are overwritten with zero blocks before `unlink` (`SecretMemory.zeroize`).
+
+### 1.3 OS Auto-Backup Disabled, Network Isolation, Strict `last4` Masking & 16 KB Native Hardening
 - **OS Auto-Backup & Cleartext Disabled (`:app`)**:
   - `android:allowBackup="false"` with `data_extraction_rules.xml` and `backup_rules.xml` excluding `database`, `no_backup`, `sharedpref`, `file`, `root`, and `external` domains from cloud auto-backup and device-to-device unencrypted transfer.
   - `network_security_config.xml` enforces `cleartextTrafficPermitted="false"` and trusts only system root CAs.
@@ -29,26 +52,23 @@ Every SMS and MMS handled by `MySMSApp` (`com.mysmsapp.privatesms`) may contain 
   - `offline` build flavor strips `android.permission.INTERNET` and `android.permission.ACCESS_NETWORK_STATE` via manifest merger (`tools:node="remove"`), sets `BuildConfig.ALLOW_CLOUD_BACKUP = false`, and omits `okhttp`.
   - `standard` build flavor scopes `INTERNET`, `ACCESS_NETWORK_STATE`, and TLS-only `OkHttpClient` (`ConnectionSpec.MODERN_TLS`) exclusively to `:feature:backup`.
   - Enforced via `./gradlew verifyNetworkIsolation verifyOfflineManifestNoInternet`, `ArchitectureBootstrapVerificationTest`, `PrivacySearchNotificationAndArchitectureTest`, and `SecurityAndManifestGuardrailsTest`.
-- **Privacy-Safe Structured Logging & Classification Audit (`:core:logging`, `:core:database`)**:
-  - `SensitiveDataRedactor` strips OTP codes, phone numbers, currency amounts, and email addresses prior to `android.util.Log` calls; `ClassificationAuditLogEntry` records only rule IDs, numeric scores, and SHA-256 `normalizedTemplateHash` digests; `RecoveryKey.toString()` returns `RecoveryKey(REDACTED)`; R8 `proguard-rules.pro` strips `Log.d` and `Log.v` in release builds.
+- **Strict `last4` PAN / Account Masking (`:core:model` + `:core:database`)**:
+  - `AccountMaskValidator` strips leading account/card digits immediately in memory and enforces strictly 4-digit `last4` persistence (`^\d{4}$`) on `FinancialAccountEntity`, `FinancialTransactionEntity`, and `SmartReminderEntity`, preventing full 12–16 digit account numbers or RuPay PANs from ever reaching SQLCipher or logs.
+- **Android 15+ 16 KB Page-Size Native Hardening**:
+  - Native dependencies (`net.zetetic:sqlcipher-android:4.17.0`, `com.lambdapioneer.argon2kt:argon2kt:1.6.0`, and `com.google.ai.edge.litert:litert:2.4.1`) are pinned in `gradle/libs.versions.toml` and verified by `./gradlew verifyNative16KbAlignment` (wired into `check`) to ensure every ELF `PT_LOAD` segment across `arm64-v8a` and `x86_64` has `0x4000` (`16,384`-byte) alignment.
+- **Privacy-Safe Structured Logging & Classification Audit (`:core:logging`, `:core:common`, `:core:database`)**:
+  - `SensitiveDataRedactor` and `SafeLogger` strip OTP codes, phone numbers, currency amounts, full account/PAN digits, and email addresses prior to `android.util.Log` calls; `ClassificationAuditLogEntry` records only rule IDs, numeric scores, and SHA-256 `normalizedTemplateHash` digests; `RecoveryKey.toString()` returns `RecoveryKey(REDACTED)`; R8 `proguard-rules.pro` strips `Log.d` and `Log.v` in release builds.
 
 ---
 
 ## 2. Streaming Backup & Vault Cryptographic Architecture
 
-### 2.1 Streaming AEAD (`AES256_GCM_HKDF_1MB`) vs. Single-Shot AEAD
-- `:core:security` registers `StreamingAeadConfig.register()` and uses `PredefinedStreamingAeadParameters.AES256_GCM_HKDF_1MB` both for app-private Vault/Trash MMS `.tink` files (`TinkStreamingAttachmentCrypto`) and for multi-hundred-megabyte backup archives (`StreamingBackupEngine`), bounding heap buffers to `1 MiB` and zeroizing temporary buffers in `finally`.
-
-### 2.2 Dual-Slot Key Wrapping, Argon2id & Header Key Commitment (`HMAC_SHA256_256BITTAG`)
-- **Slot 1 (User Passphrase KEK)**: `com.lambdapioneer.argon2kt:argon2kt:1.6.0` (`Argon2Mode.ARGON2_ID`, `m = 65,536 KiB`, `t = 3`, `p = 2`), with automatic RFC 9106-identical pure-JVM fallback (`org.bouncycastle.crypto.generators.Argon2BytesGenerator`) and last-resort `PBKDF2WithHmacSHA256` (`600,000` iterations), guarded against KDF parameter downgrade attacks.
-- **Slot 2 (256-bit Printable Recovery Key KEK)**: `52`-character Crockford Base32 recovery key (`RecoveryKey.generate()`) stretched with HKDF-SHA256 and an independent `16`-byte salt.
-- **Header Key Commitment**: `DualSlotEnvelopeManager` computes a `PredefinedMacParameters.HMAC_SHA256_256BITTAG` tag over the canonical dual-slot header prefix using a DEK-derived MAC key and binds the entire header as `StreamingAead` `associatedData`, preventing cross-slot tampering and split-view envelopes.
-
-### 2.3 Write-Ahead Vault/Trash State Machine & Suppression Tombstones
+### 2.1 Write-Ahead Vault/Trash State Machine & Suppression Tombstones
 - Transitioning an SMS or Group MMS to `VAULT_OWNED` or `TRASH_OWNED` snapshots full SMS/MMS `pdu`/`addr`/`part` rows into SQLCipher, streams & `fd.sync()`s each binary part into `.tink` ciphertext with decrypt SHA-256 read-back, and commits `SuppressionTombstoneEntity` atomically **before** deleting cleartext rows from `TelephonyProvider`. Any I/O or DB error aborts prior to touching `TelephonyProvider`.
+- Every `.tink` file uses Google Tink `StreamingAead` (`PredefinedStreamingAeadParameters.AES256_GCM_HKDF_1MB`) with per-part AAD (`mmsPart:<metaId>:<seq>:<ct>`) so multi-megabyte media streams in `1 MiB` bounded buffers without heap spikes.
 
-### 2.4 Android 15+ 16 KB Page-Size Native Hardening
-- Native dependencies (`net.zetetic:sqlcipher-android:4.17.0`, `com.lambdapioneer.argon2kt:argon2kt:1.6.0`, and `com.google.ai.edge.litert:litert:2.4.1`) are audited by `./gradlew verifyNative16KbAlignment` to enforce `0x4000` (`16,384`-byte) ELF `PT_LOAD` alignment across `arm64-v8a` and `x86_64`.
+### 2.2 Dual-Slot Backup Key Wrapping, Argon2id & Header Key Commitment (`HMAC_SHA256_256BITTAG`)
+- `.psmsbak` archives include `PROVIDER_BACKED`, `VAULT_OWNED`, and `TRASH_OWNED` envelopes and decrypted-then-re-encrypted MMS media, wrapped via Argon2id Slot 1 + 256-bit Crockford Base32 Recovery Key Slot 2 with `HMAC_SHA256_256BITTAG` header key commitment, and restore `VAULT_OWNED` / `TRASH_OWNED` records directly into SQLCipher + `.tink` files without exposing cleartext in `TelephonyProvider`.
 
 ---
 

@@ -1,7 +1,7 @@
 # Dependency, Licence & 16 KB Native Page-Size Inventory (`docs/DEPENDENCIES.md`)
 
 Per `SPEC.md` Section 3 and Section 15:
-1. Every dependency in [`gradle/libs.versions.toml`](../gradle/libs.versions.toml) must be actively maintained, permissively licensed (Apache-2.0, MIT, BSD, EPL-1.0 / EPL-2.0), compatible with `minSdk = 26` / `compileSdk = 35`, verified for Android 15+ `16 KB` (`0x4000`) ELF page alignment where native `.so` binaries are bundled, and free of unresolved critical CVEs.
+1. Every dependency in [`gradle/libs.versions.toml`](../gradle/libs.versions.toml) must be actively maintained, permissively licensed (Apache-2.0, MIT, BSD, JSON, EPL-1.0 / EPL-2.0), compatible with `minSdk = 26` / `compileSdk = 35`, verified for Android 15+ `16 KB` (`0x4000`) ELF page alignment where native `.so` binaries are bundled, and free of unresolved critical CVEs.
 2. **Strictly Forbidden**: Analytics SDKs, ad libraries, crash-reporting trackers, cloud AI/LLM clients, and GPL-3.0 / AGPL-3.0 libraries.
 
 ---
@@ -45,7 +45,8 @@ Per `SPEC.md` Section 3 and Section 15:
 | `org.junit.jupiter:junit-jupiter-*` & `junit-platform-launcher` | `5.13.4` / `1.13.4` | `testImplementation` / `testRuntimeOnly` | EPL-2.0 | JUnit 5 unit, security, & parameterised testing across all 27 modules (`test` scope only, never packaged in APK). |
 | `junit:junit` & `org.junit.vintage:junit-vintage-engine` | `4.13.2` / `5.13.4` | `testImplementation` / `testRuntimeOnly` | EPL-1.0 / EPL-2.0 | Executes JUnit 4 & `@RunWith(RobolectricTestRunner::class)` tests alongside JUnit 5 on JUnit Platform. |
 | `org.robolectric:robolectric` | `4.14.1` | `testImplementation` | MIT / Apache-2.0 | Multi-API (28, 33, 34, 35) Android framework, `Telephony.Mms` provider, SAF, & native-graphics Compose UI testing. |
-| `io.github.takahirom.roborazzi:roborazzi*` | `1.39.0` | `testImplementation` (`:feature:inbox`, `:feature:settings`) | Apache-2.0 | Deterministic headless native-graphics visual screenshot verification for Compose UI. |
+| `io.github.takahirom.roborazzi:roborazzi*` | `1.39.0` | `testImplementation` (`:feature:inbox`, `:feature:finance`, `:feature:settings`) | Apache-2.0 | Deterministic headless native-graphics visual screenshot verification for Compose UI. |
+| `org.json:json` | `20240303` | `testImplementation` (`:intelligence:extractors`) | JSON (MIT-compatible) | Parses synthetic JSON golden Indian SMS benchmark suites in unit tests. |
 | `androidx.compose.ui:ui-test-junit4` / `ui-test-manifest` | `2025.05.01` (BOM) | `testImplementation` / `androidTestImplementation` | Apache-2.0 | Compose UI semantics, touch-target (`>= 48.dp`), and screenshot verification tests. |
 | `androidx.test:core-ktx` / `ext:junit-ktx` / `runner` | `1.6.1` / `1.2.1` / `1.6.2` | `testImplementation` / `androidTestImplementation` | Apache-2.0 | AndroidX test application context and instrumentation runner. |
 | `androidx.test.uiautomator:uiautomator` | `2.3.0` | `androidTestImplementation` | Apache-2.0 | End-to-end emulator instrumentation testing for Android 13–15 restricted settings (`RestrictedSettingsInstrumentationTest`). |

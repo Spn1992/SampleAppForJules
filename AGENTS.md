@@ -29,21 +29,32 @@ All changes in this repository must follow these rules:
 2. **No custom cryptography**: Use SQLCipher (`net.zetetic:sqlcipher-android`), Google Tink (`com.google.crypto.tink:tink-android`), Argon2id (`com.lambdapioneer.argon2kt:argon2kt`), and standard PBKDF2-HMAC-SHA256 + AES-256-GCM.
 3. **Network & Flavor Isolation**:
    - `offline` product flavor MUST contain **zero** `android.permission.INTERNET` or `ACCESS_NETWORK_STATE` entries in merged manifests.
-   - `standard` product flavor restricts `INTERNET`, `ACCESS_NETWORK_STATE`, and HTTP client libraries (`okhttp`) exclusively to `:feature:backup` (for optional E2E-encrypted Google Drive `appDataFolder` sync). Never add network permissions to `:app`, `:core:telephony`, `:feature:onboarding`, or `:feature:settings`.
+   - `standard` product flavor restricts `INTERNET`, `ACCESS_NETWORK_STATE`, and HTTP client libraries (`okhttp`) exclusively to `:feature:backup` (for optional E2E-encrypted Google Drive sync). Never add network permissions to `:app`, `:core:telephony`, `:feature:onboarding`, `:feature:finance`, or `:feature:settings`.
    - `./gradlew verifyNetworkIsolation verifyOfflineManifestNoInternet`, `PrivacySearchNotificationAndArchitectureTest`, and `SecurityAndManifestGuardrailsTest` enforce this on every build/check.
 4. **Screen, Search & Logging Isolation**:
-   - Always apply `FLAG_SECURE` (`FlagSecureEffect`) on Private Vault / Private Conversation screens.
+   - Always apply `FLAG_SECURE` (`FlagSecureEffect` / `window.addFlags`) on Private Vault / Private Conversation screens and the Finance Passbook tab.
    - Exclude `VAULT_OWNED` and `TRASH_OWNED` items from `MessageSearchFtsEntity`, inbox queries, and notifications (`MessageNotificationPrivacyFilter`).
-   - Never log SMS/MMS bodies, OTPs, phone numbers, sender names, financial amounts, account digits, or search queries (`:core:logging` enforces redaction).
+   - Never log SMS/MMS bodies, OTPs, phone numbers, sender names, financial amounts, account digits, or search queries (`:core:logging` and `SafeLogger` enforce redaction).
 5. **Database, Native Alignment & Dependency Hygiene**:
    - Every Room schema change in `:core:database` requires an explicit, tested `Migration` in `PrivateSmsDatabase` (`fallbackToDestructiveMigration` is strictly forbidden) and an update to `docs/DATABASE_SCHEMA.md`.
    - Never add analytics SDKs, ad libraries, crash-reporting trackers, cloud AI clients, or GPL-3.0 / AGPL-3.0 code to any module. Record dependency updates in `docs/DEPENDENCIES.md` and keep `./gradlew verifyNative16KbAlignment` green (`0x4000` ELF alignment).
-6. **Accessibility**: All interactive Compose elements must maintain at least `48.dp` touch target height/size, heading semantics, and polite live-region announcements for state transitions.
+6. **Accessibility & Golden Message Safety**: All interactive Compose elements must maintain at least `48.dp` touch target height/size, heading semantics, and polite live-region announcements for state transitions. Never silently drop, hide, or auto-delete messages due to classification or spam heuristics.
 
-## 5. Build & Verification Commands
+## 5. Multi-State Passbook Ledger Rules (`:core:model`, `:intelligence:extractors`, `:feature:finance`)
+1. `FinancialTransactionState` models five explicit states:
+   - `POSTED_EXPENSE`: Settled bank or prepaid wallet debits counted in net spend.
+   - `UPCOMING_MANDATE`: Future-tense 24h RBI pre-debit alerts (`"will be debited"`), surfaced in `"Upcoming AutoPay"` and synced to `:feature:reminders` (`OPEN` -> `SUPERSEDED` within 48h when a 12-digit `RRN` debit matches `(last4, normalizedMerchant, amount)`, or `EXPIRED` 48h after scheduled debit date).
+   - `MANDATE_REGISTRATION`: `UMN` / `Mandate Ref` alerts with `"mandate registered"` or `"max amount"` (including the `15,000 INR` AFA cap), adding `0 INR` to spend and bank debits.
+   - `CREDIT_CARD_UPI_SPEND`: UPI alerts referencing `"RuPay Credit Card"` or `"Avl Limit"`, tracked under card liability (`Available Limit`) without changing bank balances.
+   - `INTERNAL_TRANSFER`: Credit card bill settlements (issuer VPAs or paired `RRN` receipts) and bank-to-wallet loads, updating account balances/card limits while excluded from net spend totals.
+2. **Passbook Privacy & Source-SMS Invariants**:
+   - Store strictly masked `last4` digits (`AccountMaskValidator`); never store full card/account numbers.
+   - Every Passbook row preserves `sourceSmsId` linking back to `All Messages`.
+
+## 6. Build & Verification Commands
 - Assemble both flavors, build AndroidTest APKs, and run all unit/Compose/architecture tests and Lint:
   ```bash
-  ./gradlew verifyNetworkIsolation verifyNative16KbAlignment assembleStandardDebug assembleOfflineDebug assembleOfflineDebugAndroidTest assembleStandardDebugAndroidTest verifyOfflineManifestNoInternet :domain:test :core:model:test testStandardDebugUnitTest testOfflineDebugUnitTest lintStandardDebug lintOfflineDebug
+  ./gradlew verifyNetworkIsolation verifyNative16KbAlignment :app:assembleStandardDebug :app:assembleOfflineDebug :app:assembleOfflineDebugAndroidTest :app:assembleStandardDebugAndroidTest verifyOfflineManifestNoInternet :domain:test :core:model:test testStandardDebugUnitTest testOfflineDebugUnitTest lintStandardDebug lintOfflineDebug
   ```
 - Verify CI restricted-settings orchestration script:
   ```bash

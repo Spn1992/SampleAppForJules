@@ -30,8 +30,6 @@ android {
             isIncludeAndroidResources = true
             all { test ->
                 test.maxHeapSize = "256m"
-                test.forkEvery = 1L
-                test.systemProperty("robolectric.graphicsMode", "NATIVE")
                 test.systemProperty(
                     "robolectric.dependency.repo.url",
                     System.getProperty(

@@ -4,20 +4,23 @@
 
 1. **System SMS/MMS Store (Source of Truth for Active `PROVIDER_BACKED` Messages)**:
    - Android's `TelephonyProvider` (`content://sms` and `content://mms`) remains the canonical store for active inbox SMS and MMS messages so switching default SMS apps never strands or loses standard messages (`SPEC.md` Section 4.1 & Section 6).
-2. **App-Managed Encrypted Databases (`privatesms_encrypted.db` & `private_sms_intelligence.db` in `:core:database`)**:
+2. **App-Managed Encrypted Databases (`privatesms_encrypted.db`, `rupeevault_passbook_encrypted.db`, & `private_sms_intelligence.db` in `:core:database`)**:
    - Powered by **Room `2.7.1` + SQLCipher (`net.zetetic:sqlcipher-android` `4.17.0`)** encrypted with a 256-bit `SecureRandom` key wrapped by Android Keystore AES-256-GCM (`userAuthenticationRequired = false` to prevent `KeyPermanentlyInvalidatedException` data loss).
    - `PrivateSmsDatabase` (`version = 2`): Stores bootstrap metadata (`app_metadata`), message ownership metadata (`message_meta`), archived Private Vault and Recycle Bin SMS/MMS envelopes (`archived_sms_envelope`, `archived_mms_pdu`, `archived_mms_addr`, `archived_mms_part`), provider suppression tombstones (`suppression_tombstone`), vaulted-thread rules (`vaulted_thread_rule`), and the FTS4 search index (`message_search_fts`).
-   - `SmsAppDatabase` (`version = 1`): Stores scoped user `Move to` rules (`scoped_move_rules` with SHA-256 `normalizedTemplateHash`), single-message overrides (`single_message_overrides`), classification audit records (`classification_audit_records`), and masked Passbook ledger entries (`passbook_entries`).
-3. **Plaintext Message Body Minimisation Audit (`SPEC.md` Section 6)**:
+   - Passbook `PrivateSmsDatabase` (`version = 2`): Stores multi-state Passbook accounts (`financial_accounts`), transactions (`financial_transactions` with 5-state `FinancialTransactionState`, `MandateLifecycleStatus`, 12-digit `rrn`, and `pairedSourceSmsId`), local overrides (`user_transaction_overrides`), AutoPay-synced `smart_reminders`, and `sms_message_meta`.
+   - `SmsAppDatabase` (`version = 1`): Stores scoped user `Move to` rules (`scoped_move_rules` with SHA-256 `normalizedTemplateHash`), single-message overrides (`single_message_overrides`), classification audit records (`classification_audit_records`), and masked Passbook entries (`passbook_entries`).
+3. **Strict `last4` Masking Invariant**:
+   - `FinancialAccountEntity`, `FinancialTransactionEntity`, `SmartReminderEntity`, and `PassbookEntryEntity` validate `last4` (`^\d{4}$` / `length <= 4`) on construction; full 12–16 digit PANs or bank account numbers are never stored.
+4. **Plaintext Message Body Minimisation Audit (`SPEC.md` Section 6)**:
    - `scoped_move_rules` and `classification_audit_records` reference message IDs, rule IDs, numeric scores, and `SHA-256` `normalizedTemplateHash` digests **without** duplicating raw message bodies.
-   - Inside **SQLCipher-encrypted** databases, message text exists in **only three explicitly justified locations**:
-     1. `message_meta.preview_summary`: Truncated snippet for conversation list rendering without N+1 provider queries.
+   - Inside **SQLCipher-encrypted** databases, message text exists only where explicitly justified:
+     1. `message_meta.preview_summary` / `sms_message_meta`: Truncated/source snippet for conversation list and source-SMS deep-link rendering without N+1 provider queries.
      2. `archived_sms_envelope.body` & `archived_mms_part.text_content`: Full text/SMIL layout stored **only** while an item is `VAULT_OWNED` or `TRASH_OWNED` (removed from `TelephonyProvider`) so it can be byte-for-byte re-materialized on unvault/restore; deleted immediately when transitioning back to `PROVIDER_BACKED` or purged.
      3. `message_search_fts.searchable_body` (Room `@Fts4` index): Populated **exclusively** for `PROVIDER_BACKED` inbox messages; atomically deleted whenever a message transitions to `VAULT_OWNED` or `TRASH_OWNED`.
    - Binary MMS media (`image/*`, `video/*`, `audio/*`, `text/x-vcard`) for `VAULT_OWNED` and `TRASH_OWNED` items is stored as Tink `StreamingAead` (`AES256_GCM_HKDF_1MB`) ciphertext files in `filesDir/vault_attachments/<uuid>.tink`.
-4. **Migration Safety Invariant**:
+5. **Migration Safety Invariant**:
    - `exportSchema = true` exports versioned JSON schemas into `core/database/schemas/`.
-   - `fallbackToDestructiveMigration` is **strictly forbidden** (`DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION = false`). `PrivateSmsDatabase.MIGRATION_1_2` upgrades v1 databases non-destructively (verified by `DatabaseMigrationTest` and `DatabaseBootstrapTest`).
+   - `fallbackToDestructiveMigration` is **strictly forbidden** (`DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION = false`). Explicit Room migrations (`MIGRATION_1_2`) upgrade v1 databases non-destructively (verified by `DatabaseMigrationTest`, `DatabaseBootstrapTest`, and `OfflinePassbookRepositoryTest`).
 
 ---
 
@@ -34,6 +37,9 @@ erDiagram
     MESSAGE_META ||--o| SUPPRESSION_TOMBSTONE : "prevents sync pruning after provider delete"
     MESSAGE_META ||--o| MESSAGE_SEARCH_FTS : "1:0..1 (PROVIDER_BACKED only)"
     VAULTED_THREAD_RULE ||--o{ MESSAGE_META : "thread_id auto-vaults incoming SMS/MMS"
+    FINANCIAL_ACCOUNT_REF ||--o{ FINANCIAL_TRANSACTION : "records"
+    MESSAGE_META ||--o| FINANCIAL_TRANSACTION : "extracts_txn"
+    FINANCIAL_TRANSACTION ||--o| USER_TRANSACTION_OVERRIDE : "overridden_by"
 
     APP_METADATA {
         string metadata_key PK
@@ -152,6 +158,46 @@ erDiagram
         string display_title
         string searchable_body
     }
+
+    FINANCIAL_ACCOUNT_REF {
+        string account_id PK
+        string institution
+        string display_name
+        string account_kind "BANK_ACCOUNT | RUPAY_CREDIT_CARD | WALLET"
+        string last4 "Strictly 4 digits"
+        long reported_balance_paise
+        long available_credit_limit_paise
+        long cycle_upi_spend_paise
+        long last_sms_timestamp_millis "EpochMillis (INTEGER ms)"
+        string last_sms_id
+    }
+
+    FINANCIAL_TRANSACTION {
+        string id PK
+        string source_sms_id FK
+        string paired_source_sms_id
+        string account_id FK
+        string last4 "Strictly 4 digits"
+        string state "POSTED_EXPENSE | UPCOMING_MANDATE | MANDATE_REGISTRATION | CREDIT_CARD_UPI_SPEND | INTERNAL_TRANSFER"
+        string mandate_status "NONE | OPEN | SUPERSEDED | EXPIRED"
+        string superseded_by_transaction_id
+        string matched_mandate_id
+        string umn_or_mandate_ref
+        string rrn "12-digit UPI RRN"
+        string merchant_normalized
+        long amount_paise
+        long max_mandate_cap_paise
+        long scheduled_debit_epoch_millis "EpochMillis (INTEGER ms)"
+        long occurred_at_epoch_millis "EpochMillis (INTEGER ms)"
+        boolean user_overridden
+    }
+
+    USER_TRANSACTION_OVERRIDE {
+        string transaction_id PK, FK
+        string overridden_state
+        string overridden_merchant_name
+        long updated_at_epoch_millis "EpochMillis (INTEGER ms)"
+    }
 ```
 
 ### 2.2 Scoped Move Rules, Classification Audit & Passbook Ledger Tables (`SmsAppDatabase`)
@@ -242,7 +288,16 @@ When inserting or restoring messages into the system Telephony provider:
 
 ---
 
-## 4. Implemented Indexes, Foreign Keys & Retention Policies (`version = 2`)
+## 4. Multi-State Passbook Ledger Persistence (`:core:database`)
+
+- **`FinancialAccountEntity` (`financial_accounts`)**: Separates `BANK_ACCOUNT`, `RUPAY_CREDIT_CARD` (liability with `availableCreditLimitPaise` and `cycleUpiSpendPaise`), and `WALLET`, storing strictly masked `last4` digits and `lastSmsTimestampMillis` for `"as per last SMS on <date>"` disclosures.
+- **`FinancialTransactionEntity` (`financial_transactions`)**: Persists the 5-state `FinancialTransactionState` (`POSTED_EXPENSE`, `UPCOMING_MANDATE`, `MANDATE_REGISTRATION`, `CREDIT_CARD_UPI_SPEND`, `INTERNAL_TRANSFER`), `MandateLifecycleStatus` (`NONE`, `OPEN`, `SUPERSEDED`, `EXPIRED`), `supersededByTransactionId`, `matchedMandateId`, `umnOrMandateRef`, 12-digit `rrn`, `merchantNormalized`, `pairedSourceSmsId`, and `sourceSmsId` foreign key to `sms_message_meta`.
+- **`UserTransactionOverrideEntity` (`user_transaction_overrides`)**: Stores local state reclassifications and merchant display overrides without mutating the underlying extracted SMS record.
+- **`SmartReminderEntity` (`smart_reminders`)**: Syncs open 24-hour RBI AutoPay `UPCOMING_MANDATE` alerts into `:feature:reminders` and transitions them to `COMPLETED` or `EXPIRED`.
+
+---
+
+## 5. Implemented Vault, Trash & Sync Indexes, Foreign Keys & Retention Policies (`version = 2`)
 
 - **`app_metadata`**: Indexed on `updated_at_epoch_millis`.
 - **`message_meta`**:
@@ -259,6 +314,33 @@ When inserting or restoring messages into the system Telephony provider:
 
 ---
 
-## 5. Planned Phase 3–6 Domain Entities (`SPEC.md` Section 6 Roadmap)
+## 6. Entity Specifications (All 25 Section 6 Entities + Bootstrap Metadata)
 
-Subsequent explicit Room migrations (`MIGRATION_2_3+`) extend `PrivateSmsDatabase` with the remaining smart-inbox entities (`conversations`, `senders`, `contact_refs`, `attachment_meta`, `categories`, `labels`, `message_labels`, `classification_results`, `user_corrections`, `sender_rules`, `folders`, `favorites`, `blocked_senders`, `spam_records`, `otp_records`, `reminders`, `reminder_schedules`, `financial_account_refs` enforcing `CHECK(length(last4_digits) <= 4)`, `financial_transactions`, `offers`, `scheduled_messages` with idempotent `SENDING`/`NEEDS_ATTENTION` state tracking, `backup_records`, `search_history`, and `user_settings`).
+| # | Table (`Entity`) | Primary Key | Key Columns & Foreign Keys | Indexes | Validation & Retention Policy |
+|---|---|---|---|---|---|
+| 0 | `app_metadata` (`AppMetadataEntity`) *(Implemented)* | `metadata_key TEXT` | `metadata_value TEXT` | `idx_app_metadata_updated` | Non-sensitive schema/sync watermarks; retained until app reset. |
+| 1 | `conversations` (`Conversation`) | `conversation_id INTEGER` | `system_thread_id INTEGER`, `primary_sender_id FK`, `folder_id FK?`, `default_sub_id INTEGER?`, `last_message_at INTEGER`, `is_pinned`, `is_archived`, `is_muted`, `is_private`, `deleted_at_epoch_millis?` | `UNIQUE(system_thread_id)`, `idx_conv_archived_pinned`, `idx_conv_deleted` | Recycle Bin rows (`deleted_at != null`) purged after 30 days; starred threads exempt from auto-cleanup. |
+| 2 | `senders` (`Sender`) | `sender_id INTEGER` | `normalized_address TEXT`, `trai_prefix TEXT?`, `trai_principal TEXT?`, `trai_suffix CHAR(1)?`, `contact_ref_id FK?`, `is_favorite` | `UNIQUE(normalized_address)`, `idx_sender_trai_principal` | Non-empty normalized E.164, short code, or alphanumeric TRAI sender ID; retained while referenced. |
+| 3 | `contact_refs` (`ContactRef`) | `contact_ref_id INTEGER` | `system_lookup_key TEXT`, `display_name TEXT`, `photo_uri TEXT?` | `UNIQUE(system_lookup_key)` | Cached only when `READ_CONTACTS` granted; wiped immediately if permission revoked or user clears cache. |
+| 4 | `message_meta` (`MessageMetaEntity`) *(Implemented)* | `message_meta_id INTEGER` | `protocol TEXT` (`SMS`/`MMS`), `provider_message_id INTEGER?`, `thread_id`, `storage_state` (`PROVIDER_BACKED`/`VAULT_OWNED`/`TRASH_OWNED`), `origin_before_trash`, `timestamp_millis`, `trashed_at_millis`, `purge_eligible_at_millis` | `storage_state`, `(thread_id, storage_state)`, `(protocol, provider_message_id)`, `purge_eligible_at_millis` | Normalized millisecond `EpochMillis`; `TRASH_OWNED` 30-day retention (`TrashPurgeWorker`); `archived_sms_envelope`, `archived_mms_pdu/addr/part`, & `suppression_tombstone` cascade with Vault/Trash items. |
+| 5 | `attachment_meta` / `archived_mms_part` *(Implemented)* | `archived_part_id INTEGER` | `message_meta_id FK` (`ON DELETE CASCADE`), `seq_order INTEGER`, `ct TEXT`, `encrypted_file_relative_path`, `plaintext_sha256 TEXT`, `plaintext_byte_size INTEGER` | `idx_att_message` | Streamed Tink `AES256_GCM_HKDF_1MB` ciphertext with `fd.sync()` & SHA-256 read-back verification before provider delete. |
+| 6 | `categories` (`Category`) | `category_code TEXT` | `PERSONAL`, `TRANSACTIONS`, `PROMOTIONS`, `SPAM`, `GENERAL`, `sort_order INTEGER` | PK | Seeded immutable enum lookup table. |
+| 7 | `labels` (`Label`) | `label_code TEXT` | `Banking`, `Financial Transaction`, `OTP`, `Bill`, `Travel`, `Shopping`, `Delivery`, `Appointment`, `Government`, `Education`, `Healthcare`, `Utility`, `Telecom`, `Insurance`, `Loan`, `Marketing`, `Offer` | PK | Seeded multi-valued label taxonomy (`SPEC.md` Section 4.3). |
+| 8 | `message_labels` (`MessageLabel`) | `(message_id, label_code)` | `message_id FK` (`CASCADE`), `label_code FK`, `confidence REAL` | `idx_msg_label_code` | `confidence` in `0.0..1.0`; cascades with `message_meta`. |
+| 9 | `classification_results` / `classification_audit_records` *(Implemented)* | `messageId TEXT` | `category`, `labelsCsv`, `transactionScore`, `promotionScore`, `confidence`, `winningRuleId`, `normalizedTemplateHash` | `idx_cls_category` | Below confidence threshold maps to `GENERAL`, **never** `SPAM`; zero raw SMS text persisted. |
+| 10 | `user_corrections` / `single_message_overrides` *(Implemented)* | `messageId TEXT` | `targetCategory TEXT`, `customFolderName TEXT?`, `updatedAtEpochMs` | PK | Retained until deleted by user; exported in E2E backups. |
+| 11 | `sender_rules` / `scoped_move_rules` *(Implemented)* | `ruleId TEXT` (UUID) | `normalizedSender`, `scope` (`SIMILAR_MESSAGES`/`ALL_NON_OTP`), `targetCategory`, `normalizedTemplateHash`, `scopedCompositeKey` | `UNIQUE(scopedCompositeKey)` | Scoped user rules always preserve transactional OTP/debit safety guard. |
+| 12 | `folders` (`Folder`) | `folder_id TEXT` (UUID) | `display_name TEXT`, `icon_key TEXT`, `show_chip INTEGER` | `UNIQUE(display_name)` | Custom user folders; deleting a folder unassigns threads without deleting messages. |
+| 13 | `favorites` (`Favorite`) | `favorite_id INTEGER` | `target_type TEXT` (`CONVERSATION`/`SENDER`/`MESSAGE`), `target_ref_id INTEGER` | `UNIQUE(target_type, target_ref_id)` | Exempts target messages from OTP/Promotions/Blocked auto-cleanup. |
+| 14 | `blocked_senders` (`BlockedSender`) | `block_id TEXT` (UUID) | `block_type TEXT` (`NUMBER`, `HEADER`, `KEYWORD`, `PREFIX`), `pattern TEXT` | `UNIQUE(block_type, pattern)` | Segregates incoming messages silently; never auto-deletes unless cleanup rule enabled. |
+| 15 | `spam_records` (`SpamRecord`) | `message_id FK` | `scam_flags_mask INTEGER`, `reason_codes_json TEXT`, `user_verdict TEXT?` (`SPAM`/`NOT_SPAM`) | `idx_spam_verdict` | Optional cleanup after off / 7d / 30d / 365d (starred exempt). |
+| 16 | `otp_records` (`OtpRecord`) | `message_id FK` | `otp_ciphertext BLOB` (or masked after expiry), `service_name TEXT`, `expires_at_epoch_millis`, `copied_at_epoch_millis?` | `idx_otp_expires` | Redacted as `••••••` in unencrypted exports; optional auto-delete off / 1 / 3 / 7 / 30 days (starred exempt). |
+| 17 | `reminders` / `smart_reminders` (`SmartReminderEntity`) *(Implemented)* | `reminder_id TEXT` (UUID) | `source_sms_id FK`, `linked_transaction_id FK?`, `title TEXT`, `provider TEXT`, `due_at_epoch_millis`, `amount_paise INTEGER`, `umn_or_mandate_ref TEXT?`, `account_last4 TEXT`, `state TEXT` (`ACTIVE`/`COMPLETED`/`EXPIRED`/`DISMISSED`) | `idx_rem_status_time`, `idx_rem_source_msg` | AutoPay `UPCOMING_MANDATE` alerts sync automatically (`ACTIVE` -> `COMPLETED` or `EXPIRED`); retained until user deletes. |
+| 18 | `reminder_schedules` (`ReminderSchedule`) | `schedule_id TEXT` (UUID) | `reminder_id FK` (`CASCADE`), `trigger_epoch_millis`, `exact_alarm_granted INTEGER`, `fired_at_epoch_millis?`, `snoozed_until_millis?` | `idx_rem_sched_trigger` | Reconciled on `BOOT_COMPLETED`, `TIME_SET`, and `TIMEZONE_CHANGED`. |
+| 19 | `financial_accounts` (`FinancialAccountEntity`) *(Implemented)* | `account_id TEXT` | `institution TEXT`, `account_kind TEXT` (`BANK_ACCOUNT`/`RUPAY_CREDIT_CARD`/`WALLET`), `last4 TEXT`, `reported_balance_paise INTEGER?`, `available_credit_limit_paise INTEGER?`, `cycle_upi_spend_paise INTEGER`, `last_sms_timestamp_millis` | `UNIQUE(institution, account_kind, last4)` | **Strict rule**: `last4` strictly 4 digits (`^\d{4}$`); full card/account numbers NEVER stored. |
+| 20 | `financial_transactions` (`FinancialTransactionEntity`) *(Implemented)* | `id TEXT` | `source_sms_id FK`, `paired_source_sms_id?`, `account_id FK`, `state TEXT` (`POSTED_EXPENSE`/`UPCOMING_MANDATE`/`MANDATE_REGISTRATION`/`CREDIT_CARD_UPI_SPEND`/`INTERNAL_TRANSFER`), `mandate_status TEXT` (`NONE`/`OPEN`/`SUPERSEDED`/`EXPIRED`), `rrn TEXT?`, `umn_or_mandate_ref TEXT?`, `merchant_normalized TEXT`, `amount_paise INTEGER` | `idx_txn_account_time`, `idx_txn_status` | 48h 12-digit `RRN` mandate matching & opt-out expiry; paired internal transfers; `user_transaction_overrides` stores local overrides. |
+| 21 | `offers` (`Offer`) | `offer_id TEXT` (UUID) | `source_message_id FK` (`CASCADE`), `merchant_name TEXT`, `coupon_code TEXT?`, `discount_summary TEXT`, `expires_at_epoch_millis?` | `idx_offer_expires` | Auto-hidden in UI once expired; cascades when promotional SMS is cleaned up. |
+| 22 | `scheduled_messages` (`ScheduledMessage`) | `schedule_uuid TEXT` (UUID) | `conversation_id FK`, `recipient_addresses_json TEXT`, `body_text TEXT`, `sub_id INTEGER?`, `scheduled_for_epoch_millis`, `state TEXT` (`SCHEDULED`/`SENDING`/`SENT`/`FAILED`/`NEEDS_ATTENTION`), `attempt_count INTEGER` | `idx_sched_state_time` | **Idempotency rule**: state transitions to `SENDING` on disk **before** calling `SmsManager`; stuck `SENDING` after reboot transitions to `NEEDS_ATTENTION` so a message is **never sent twice**. |
+| 23 | `backup_records` (`BackupRecord`) | `backup_id TEXT` (UUID) | `destination TEXT` (`LOCAL_SAF`/`GOOGLE_DRIVE`), `archive_uri_or_file_id TEXT`, `byte_size INTEGER`, `sha256_checksum TEXT`, `kdf_algorithm TEXT`, `verified INTEGER`, `status TEXT` | `idx_backup_created` | Stores verification audit trail; never stores backup passphrase or recovery key. |
+| 24 | `search_history` (`SearchHistory`) | `query_hash TEXT` | `query_text TEXT`, `last_used_epoch_millis` | `idx_search_last_used` | Stored only inside encrypted SQLCipher DB when enabled; user can clear or disable completely; never written to logs. |
+| 25 | `user_settings` (`UserSetting`) | `setting_key TEXT` | `setting_value_json TEXT`, `sensitivity_tier TEXT` | PK | Complements Proto DataStore for transactional settings included in E2E backups. |
