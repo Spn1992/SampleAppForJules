@@ -239,6 +239,7 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         assertTrue(ci.contains("lintOfflineRelease"))
         assertTrue(ci.contains("detekt"))
         assertTrue(ci.contains("gitleaks"))
+        assertTrue(ci.contains("--log-opts=\"HEAD\""))
         assertTrue(ci.contains("osv-scanner"))
         assertTrue(ci.contains(":app:licensee"))
 
