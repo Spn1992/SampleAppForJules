@@ -5,6 +5,7 @@ compileSdk = "35"
 targetSdk = "35"
 minSdk = "26"
 agp = "8.8.2"
+androidLint = "31.8.2"
 kotlin = "2.1.20"
 ksp = "2.1.20-1.0.32"
 coroutines = "1.10.2"
@@ -122,8 +123,11 @@ androidx-test-runner = { group = "androidx.test", name = "runner", version.ref =
 androidx-test-uiautomator = { group = "androidx.test.uiautomator", name = "uiautomator", version.ref = "uiautomator" }
 roborazzi-junit-rule = { module = "io.github.takahirom.roborazzi:roborazzi-junit-rule", version.ref = "roborazzi" }
 
-# Build-logic convention plugin dependencies
+# Build-logic convention plugin & custom Android Lint dependencies
 android-gradlePlugin = { group = "com.android.tools.build", name = "gradle", version.ref = "agp" }
+android-lint-api = { group = "com.android.tools.lint", name = "lint-api", version.ref = "androidLint" }
+android-lint-checks = { group = "com.android.tools.lint", name = "lint-checks", version.ref = "androidLint" }
+android-lint-tests = { group = "com.android.tools.lint", name = "lint-tests", version.ref = "androidLint" }
 kotlin-gradlePlugin = { group = "org.jetbrains.kotlin", name = "kotlin-gradle-plugin", version.ref = "kotlin" }
 compose-gradlePlugin = { group = "org.jetbrains.kotlin", name = "compose-compiler-gradle-plugin", version.ref = "kotlin" }
 ksp-gradlePlugin = { group = "com.google.devtools.ksp", name = "symbol-processing-gradle-plugin", version.ref = "ksp" }
@@ -131,6 +135,7 @@ ksp-gradlePlugin = { group = "com.google.devtools.ksp", name = "symbol-processin
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
+android-lint = { id = "com.android.lint", version.ref = "agp" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

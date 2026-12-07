@@ -11,6 +11,7 @@ Per `SPEC.md` Section 3 and Section 15:
 | Artifact Coordinate | Version | Scope | Licence | Maintenance & Compatibility | Security / CVE & Isolation Notes |
 |---|---|---|---|---|---|
 | `com.android.tools.build:gradle` (AGP) | `8.8.2` | Build plugin | Apache-2.0 | Official Google Android Gradle Plugin; supports `compileSdk 35` & JDK 21 | Build-time only. |
+| `com.android.tools.lint:lint-api` / `lint-checks` / `lint-tests` | `31.8.2` | Build / Lint (`:lint-checks` `compileOnly` & `testImplementation`) | Apache-2.0 | Official Google Android Lint UAST & XML detector SDK aligned with AGP `8.8.2` (`8.8.2 + 23.0.0`) on JDK 21 | Powers `NetworkApiIsolationDetector` and `ManifestPermissionAllowlistDetector`; build/lint-time only, never packaged in APK. |
 | `org.jetbrains.kotlin:*` + Compose Compiler | `2.1.20` | Build & Runtime | Apache-2.0 | Official JetBrains Kotlin K2 stable toolchain | Memory-safe JVM/Android stdlib including `@JvmInline value class` (`EpochMillis`, `RestoreFingerprint`). |
 | `com.google.devtools.ksp:symbol-processing-gradle-plugin` | `2.1.20-1.0.32` | Build plugin | Apache-2.0 | Official Google/JetBrains Kotlin Symbol Processing | Build-time codegen for Hilt & Room. |
 | `org.jetbrains.kotlinx:kotlinx-coroutines-core` / `-android` | `1.10.2` | Runtime | Apache-2.0 | Official JetBrains structured concurrency | Zero network permissions. |

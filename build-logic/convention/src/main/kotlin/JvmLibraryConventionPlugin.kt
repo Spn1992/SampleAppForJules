@@ -1,3 +1,4 @@
+import com.android.build.api.dsl.Lint
 import com.mysmsapp.privatesms.convention.libs
 import org.gradle.api.JavaVersion
 import org.gradle.api.Plugin
@@ -14,10 +15,24 @@ class JvmLibraryConventionPlugin : Plugin<Project> {
     override fun apply(target: Project) {
         with(target) {
             pluginManager.apply("org.jetbrains.kotlin.jvm")
+            if (path != ":lint-checks") {
+                pluginManager.apply("com.android.lint")
+            }
 
             extensions.configure<JavaPluginExtension> {
                 sourceCompatibility = JavaVersion.VERSION_17
                 targetCompatibility = JavaVersion.VERSION_17
+            }
+
+            if (path != ":lint-checks") {
+                extensions.configure<Lint> {
+                    abortOnError = true
+                    warningsAsErrors = false
+                    error += setOf(
+                        "NetworkApiIsolation",
+                        "ManifestPermissionAllowlist",
+                    )
+                }
             }
 
             tasks.withType<KotlinCompile>().configureEach {
@@ -31,6 +46,9 @@ class JvmLibraryConventionPlugin : Plugin<Project> {
             }
 
             dependencies {
+                if (path != ":lint-checks") {
+                    add("lintChecks", project(":lint-checks"))
+                }
                 add("implementation", libs.findLibrary("kotlinx-coroutines-core").get())
                 add("implementation", libs.findLibrary("javax-inject").get())
                 add("testImplementation", libs.findLibrary("junit4").get())

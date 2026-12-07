@@ -25,8 +25,9 @@ dependencyResolutionManagement {
 
 rootProject.name = "MySMSApp"
 
-// 27 planned modules from SPEC.md Section 3
+// 28 modules: 27 planned runtime modules from SPEC.md Section 3 + :lint-checks custom isolation detectors
 include(":app")
+include(":lint-checks")
 include(
     ":core:model",
     ":core:common",

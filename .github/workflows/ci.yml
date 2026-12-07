@@ -35,31 +35,38 @@ jobs:
       - name: Make scripts executable
         run: chmod +x gradlew scripts/ci/verify_restricted_onboarding.sh
 
-      - name: Verify network isolation, 16 KB alignment, and assemble flavors
+      - name: Verify network isolation, 16 KB alignment, merged manifests, and assemble flavors
         run: |
           ./gradlew \
             verifyNetworkIsolation \
             verifyNative16KbAlignment \
+            :app:processOfflineDebugManifest \
+            :app:processOfflineReleaseManifest \
+            :app:processStandardDebugManifest \
+            :app:processStandardReleaseManifest \
+            verifyOfflineManifestNoInternet \
             :app:assembleStandardDebug \
             :app:assembleOfflineDebug \
             :app:assembleOfflineDebugAndroidTest \
-            verifyOfflineManifestNoInternet \
             --max-workers=2
 
       - name: Run unit, Robolectric, and Compose UI tests
         run: |
           ./gradlew \
+            :lint-checks:test \
             :domain:test \
             :core:model:test \
             testStandardDebugUnitTest \
             testOfflineDebugUnitTest \
             --max-workers=2
 
-      - name: Run Android Lint (standard & offline)
+      - name: Run Android and pure-JVM Lint (standard, offline, domain, core:model)
         run: |
           ./gradlew \
             lintStandardDebug \
             lintOfflineDebug \
+            :domain:lint \
+            :core:model:lint \
             --max-workers=2
           ./gradlew --stop
 

@@ -23,13 +23,38 @@ import org.robolectric.annotation.Config
 class SecurityAndManifestGuardrailsTest {
 
     @Test
-    fun `merged AndroidManifest enforces flavor network isolation and disables allowBackup`() {
+    fun `merged AndroidManifest enforces flavor network isolation permission allowlist and disables allowBackup`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val pkgInfo = context.packageManager.getPackageInfo(
             context.packageName,
             PackageManager.GET_PERMISSIONS,
         )
         val requestedPermissions = pkgInfo.requestedPermissions?.toSet().orEmpty()
+        val allowedForFlavor = allowedPermissionsForFlavor(
+            packageName = context.packageName,
+            offlineOnly = BuildConfig.OFFLINE_ONLY,
+        )
+
+        val unexpectedPermissions = requestedPermissions - allowedForFlavor
+        assertTrue(
+            "Merged AndroidManifest contains unauthorized permissions outside docs/PERMISSIONS.md allowlist: $unexpectedPermissions",
+            unexpectedPermissions.isEmpty(),
+        )
+
+        STRICTLY_FORBIDDEN_PERMISSIONS.forEach { forbidden ->
+            assertFalse(
+                "Strictly forbidden permission '$forbidden' must never appear in merged AndroidManifest",
+                forbidden in requestedPermissions,
+            )
+            assertFalse(
+                "Strictly forbidden permission '$forbidden' must be rejected by flavor allowlist",
+                isPermissionAllowedForFlavor(
+                    permission = forbidden,
+                    packageName = context.packageName,
+                    offlineOnly = BuildConfig.OFFLINE_ONLY,
+                ),
+            )
+        }
 
         if (BuildConfig.OFFLINE_ONLY) {
             assertFalse(
@@ -46,6 +71,10 @@ class SecurityAndManifestGuardrailsTest {
                 "Standard flavor expects INTERNET permission solely from :feature:backup",
                 Manifest.permission.INTERNET in requestedPermissions,
             )
+            assertTrue(
+                "Standard flavor expects ACCESS_NETWORK_STATE permission solely from :feature:backup",
+                Manifest.permission.ACCESS_NETWORK_STATE in requestedPermissions,
+            )
         }
 
         val allowBackup = (context.applicationInfo.flags and ApplicationInfo.FLAG_ALLOW_BACKUP) != 0
@@ -54,6 +83,74 @@ class SecurityAndManifestGuardrailsTest {
         // Verify single-source lowercase branding config
         assertEquals("MySMSApp", BuildConfig.BRAND_APP_NAME)
         assertEquals("com.mysmsapp.privatesms", BuildConfig.BRAND_PACKAGE_ID)
+    }
+
+    @Test
+    fun `flavor permission allowlist rejects all strictly forbidden permissions across standard and offline`() {
+        assertTrue(
+            "Expected at least 12 strictly forbidden permissions from docs/PERMISSIONS.md Section 3",
+            STRICTLY_FORBIDDEN_PERMISSIONS.size >= 12,
+        )
+
+        for (forbidden in STRICTLY_FORBIDDEN_PERMISSIONS) {
+            assertFalse(
+                "Standard flavor allowlist must reject forbidden permission $forbidden",
+                isPermissionAllowedForFlavor(
+                    permission = forbidden,
+                    packageName = "com.mysmsapp.privatesms",
+                    offlineOnly = false,
+                ),
+            )
+            assertFalse(
+                "Offline flavor allowlist must reject forbidden permission $forbidden",
+                isPermissionAllowedForFlavor(
+                    permission = forbidden,
+                    packageName = "com.mysmsapp.privatesms.offline",
+                    offlineOnly = true,
+                ),
+            )
+        }
+
+        assertFalse(
+            "Offline flavor allowlist must reject INTERNET",
+            isPermissionAllowedForFlavor(
+                permission = Manifest.permission.INTERNET,
+                packageName = "com.mysmsapp.privatesms.offline",
+                offlineOnly = true,
+            ),
+        )
+        assertFalse(
+            "Offline flavor allowlist must reject ACCESS_NETWORK_STATE",
+            isPermissionAllowedForFlavor(
+                permission = Manifest.permission.ACCESS_NETWORK_STATE,
+                packageName = "com.mysmsapp.privatesms.offline",
+                offlineOnly = true,
+            ),
+        )
+        assertTrue(
+            "Standard flavor allowlist must permit INTERNET",
+            isPermissionAllowedForFlavor(
+                permission = Manifest.permission.INTERNET,
+                packageName = "com.mysmsapp.privatesms",
+                offlineOnly = false,
+            ),
+        )
+        assertTrue(
+            "Flavor allowlist must permit matching <package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
+            isPermissionAllowedForFlavor(
+                permission = "com.mysmsapp.privatesms.offline.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
+                packageName = "com.mysmsapp.privatesms.offline",
+                offlineOnly = true,
+            ),
+        )
+        assertFalse(
+            "Flavor allowlist must reject foreign DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
+            isPermissionAllowedForFlavor(
+                permission = "com.evil.tracker.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
+                packageName = "com.mysmsapp.privatesms.offline",
+                offlineOnly = true,
+            ),
+        )
     }
 
     @Test
@@ -138,5 +235,67 @@ class SecurityAndManifestGuardrailsTest {
             "Found forbidden @SystemApi or reflection usage:\n${violations.joinToString("\n")}",
             violations.isEmpty(),
         )
+    }
+
+    companion object {
+        val COMMON_ALLOWED_PERMISSIONS: Set<String> = setOf(
+            Manifest.permission.READ_SMS,
+            Manifest.permission.SEND_SMS,
+            Manifest.permission.RECEIVE_SMS,
+            Manifest.permission.RECEIVE_MMS,
+            Manifest.permission.RECEIVE_WAP_PUSH,
+            Manifest.permission.POST_NOTIFICATIONS,
+            Manifest.permission.READ_CONTACTS,
+            Manifest.permission.READ_PHONE_STATE,
+            Manifest.permission.READ_PHONE_NUMBERS,
+            Manifest.permission.SCHEDULE_EXACT_ALARM,
+            Manifest.permission.RECEIVE_BOOT_COMPLETED,
+            Manifest.permission.VIBRATE,
+            Manifest.permission.USE_BIOMETRIC,
+            Manifest.permission.FOREGROUND_SERVICE,
+            Manifest.permission.WAKE_LOCK,
+        )
+
+        val STANDARD_ONLY_NETWORK_PERMISSIONS: Set<String> = setOf(
+            Manifest.permission.INTERNET,
+            Manifest.permission.ACCESS_NETWORK_STATE,
+        )
+
+        val STRICTLY_FORBIDDEN_PERMISSIONS: Set<String> = setOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+            Manifest.permission.ACCESS_BACKGROUND_LOCATION,
+            Manifest.permission.CAMERA,
+            Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.READ_CALL_LOG,
+            Manifest.permission.WRITE_CALL_LOG,
+            "android.permission.PROCESS_OUTGOING_CALLS",
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE,
+            Manifest.permission.MANAGE_EXTERNAL_STORAGE,
+            Manifest.permission.SYSTEM_ALERT_WINDOW,
+            Manifest.permission.BIND_ACCESSIBILITY_SERVICE,
+            "android.permission.MANAGE_ENHANCED_CONFIRMATION_STATES",
+        )
+
+        fun allowedPermissionsForFlavor(
+            packageName: String,
+            offlineOnly: Boolean,
+        ): Set<String> = buildSet {
+            addAll(COMMON_ALLOWED_PERMISSIONS)
+            add("$packageName.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+            if (!offlineOnly) {
+                addAll(STANDARD_ONLY_NETWORK_PERMISSIONS)
+            }
+        }
+
+        fun isPermissionAllowedForFlavor(
+            permission: String,
+            packageName: String,
+            offlineOnly: Boolean,
+        ): Boolean = permission in allowedPermissionsForFlavor(
+            packageName = packageName,
+            offlineOnly = offlineOnly,
+        ) && permission !in STRICTLY_FORBIDDEN_PERMISSIONS
     }
 }

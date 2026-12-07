@@ -1,11 +1,21 @@
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.ArrayDeque
 import java.util.zip.ZipFile
+import javax.xml.parsers.DocumentBuilderFactory
+import org.gradle.api.artifacts.component.ComponentIdentifier
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.artifacts.result.ResolvedComponentResult
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
+import org.gradle.api.artifacts.result.UnresolvedDependencyResult
+import org.w3c.dom.Element
 
 plugins {
     base
     alias(libs.plugins.android.application) apply false
     alias(libs.plugins.android.library) apply false
+    alias(libs.plugins.android.lint) apply false
     alias(libs.plugins.kotlin.jvm) apply false
     alias(libs.plugins.kotlin.android) apply false
     alias(libs.plugins.kotlin.compose) apply false
@@ -199,32 +209,112 @@ val verifyNative16KbAlignment by tasks.registering(VerifyNative16KbAlignmentTask
     reportFile.set(layout.buildDirectory.file("reports/native-alignment/16kb-alignment-report.txt"))
 }
 
-val verifyNetworkIsolation by tasks.registering {
-    group = "verification"
-    description = "Verifies only :feature:backup (standard flavor) uses HTTP clients or INTERNET permission, and zero banned SDKs exist."
+abstract class VerifyNetworkIsolationTask : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val versionCatalogFile: RegularFileProperty
 
-    doLast {
-        val forbiddenHttpClientImports = listOf(
-            "import okhttp3.",
-            "import retrofit2.",
-            "import io.ktor.client.",
-            "import java.net.HttpURLConnection",
-            "import javax.net.ssl.HttpsURLConnection",
-            "import java.net.Socket",
-            "import com.android.volley.",
-            "import org.chromium.net.",
-        )
-        val forbiddenHttpClientDeps = listOf(
-            "libs.okhttp",
-            "okhttp3",
-            "retrofit",
-            "ktor-client",
-            "volley",
-            "cronet",
-            "google-api-client",
-        )
-        val globallyForbiddenLibs = listOf(
+    @get:Input
+    abstract val resolvedClasspathRecords: ListProperty<String>
+
+    @get:OutputFile
+    abstract val reportFile: RegularFileProperty
+
+    @TaskAction
+    fun verify() {
+        val violations = mutableListOf<String>()
+        val reportLines = mutableListOf<String>()
+
+        val catalogContent = versionCatalogFile.get().asFile.readText()
+        GLOBALLY_FORBIDDEN_CATALOG_TOKENS.forEach { banned ->
+            if (catalogContent.contains(banned, ignoreCase = true)) {
+                violations += "gradle/libs.versions.toml contains forbidden telemetry/ad/cloud-AI coordinate '$banned'"
+            }
+        }
+
+        val records = resolvedClasspathRecords.get()
+        check(records.isNotEmpty()) {
+            "Expected resolved classpath records across subprojects, but received 0 configurations."
+        }
+
+        var totalConfigurationsInspected = 0
+        for (block in records) {
+            val lines = block.lineSequence().filter { it.isNotBlank() }.toList()
+            if (lines.isEmpty()) continue
+            val headerParts = lines.first().split('\t')
+            if (headerParts.size < 3 || headerParts[0] != "CONFIG") continue
+            val projectPath = headerParts[1]
+            val configName = headerParts[2]
+            totalConfigurationsInspected++
+            reportLines += "Checked $projectPath [$configName] (${lines.size - 1} resolved module edges)"
+
+            for (edgeLine in lines.drop(1)) {
+                val parts = edgeLine.split('\t')
+                if (parts[0] == "UNRESOLVED" && parts.size >= 3) {
+                    val requested = parts[2]
+                    val reqCoords = requested.split(':')
+                    if (reqCoords.size >= 2) {
+                        val reqGroup = reqCoords[0]
+                        val reqModule = reqCoords[1]
+                        if (isGloballyForbiddenCoordinate(reqGroup, reqModule) ||
+                            isHttpClientCoordinate(reqGroup, reqModule)
+                        ) {
+                            violations += "$projectPath [$configName] requested unauthorized dependency '$requested' (from ${parts[1]})"
+                        }
+                    }
+                    continue
+                }
+                if (parts[0] != "EDGE" || parts.size < 6) continue
+                val fromType = parts[1]
+                val fromId = parts[2]
+                val group = parts[3]
+                val module = parts[4]
+                val version = parts[5]
+                val coord = "$group:$module:$version"
+
+                if (isGloballyForbiddenCoordinate(group, module)) {
+                    violations += "$projectPath [$configName] resolved globally forbidden telemetry/ad/cloud-AI dependency '$coord' (via $fromId)"
+                    continue
+                }
+
+                if (isHttpClientCoordinate(group, module)) {
+                    val isApprovedOkHttpInStandard = group == "com.squareup.okhttp3" &&
+                        configName.startsWith("standard")
+                    val isAllowedInBackupStandard = isApprovedOkHttpInStandard &&
+                        projectPath == ":feature:backup"
+                    val isAllowedTransitiveInAppStandardRuntime = isApprovedOkHttpInStandard &&
+                        projectPath == ":app" &&
+                        configName.endsWith("RuntimeClasspath") &&
+                        ((fromType == "PROJECT" && fromId == ":feature:backup") ||
+                            (fromType == "MODULE" && fromId.startsWith("com.squareup.okhttp3:")))
+
+                    if (!isAllowedInBackupStandard && !isAllowedTransitiveInAppStandardRuntime) {
+                        violations += "$projectPath [$configName] resolved unauthorized HTTP dependency '$coord' (declared/pulled by $fromId)"
+                    }
+                }
+            }
+        }
+
+        check(totalConfigurationsInspected >= 50) {
+            "Expected at least 50 production compile/runtime classpaths across 28 modules, inspected $totalConfigurationsInspected"
+        }
+
+        val out = reportFile.get().asFile
+        out.parentFile.mkdirs()
+        out.writeText(reportLines.joinToString(separator = "\n", postfix = "\n"))
+
+        if (violations.isNotEmpty()) {
+            throw GradleException(
+                "Network & dependency classpath isolation check failed:\n" +
+                    violations.distinct().joinToString(separator = "\n") { " - $it" }
+            )
+        }
+    }
+
+    companion object {
+        private val GLOBALLY_FORBIDDEN_CATALOG_TOKENS = listOf(
             "firebase-analytics",
+            "firebase-crashlytics",
             "play-services-ads",
             "com.amplitude",
             "com.mixpanel",
@@ -234,124 +324,385 @@ val verifyNetworkIsolation by tasks.registering {
             "com.anthropic",
         )
 
+        fun isGloballyForbiddenCoordinate(group: String, module: String): Boolean {
+            val g = group.lowercase()
+            val m = module.lowercase()
+            return (g == "com.google.firebase" && (m.startsWith("firebase-analytics") || m.startsWith("firebase-crashlytics"))) ||
+                (g == "com.google.android.gms" && m.startsWith("play-services-ads")) ||
+                g == "com.amplitude" || g.startsWith("com.amplitude.") ||
+                g == "com.mixpanel" || g.startsWith("com.mixpanel.") ||
+                g == "com.segment" || g.startsWith("com.segment.") ||
+                g == "com.openai" || g.startsWith("com.openai.") ||
+                g == "com.google.ai.client.generativeai" ||
+                g == "com.anthropic" || g.startsWith("com.anthropic.")
+        }
+
+        /**
+         * Matches all 9+ HTTP/network client Maven coordinate families:
+         * 1. OkHttp (`com.squareup.okhttp3`, `com.squareup.okhttp`)
+         * 2. Retrofit (`com.squareup.retrofit2`, `com.squareup.retrofit`)
+         * 3. Ktor Client (`io.ktor:ktor-client*`, `io.ktor:ktor-network*`)
+         * 4. Volley (`com.android.volley`)
+         * 5. Cronet (`org.chromium.net`, `com.google.android.gms:play-services-cronet*`, `com.google.net.cronet`)
+         * 6. Google API Client (`com.google.api-client`, `com.google.apis`)
+         * 7. Google HTTP Client (`com.google.http-client`)
+         * 8. Apache HttpComponents (`org.apache.httpcomponents`, `org.apache.httpcomponents.client5`)
+         * 9. Coil Network / Fuel / AsyncHttpClient / Netty HTTP / Jetty Client
+         */
+        fun isHttpClientCoordinate(group: String, module: String): Boolean {
+            val g = group.lowercase()
+            val m = module.lowercase()
+            return g == "com.squareup.okhttp3" ||
+                g == "com.squareup.okhttp" ||
+                g == "com.squareup.retrofit2" ||
+                g == "com.squareup.retrofit" ||
+                (g == "io.ktor" && (m.startsWith("ktor-client") || m.startsWith("ktor-network"))) ||
+                g == "com.android.volley" ||
+                g == "org.chromium.net" ||
+                g == "com.google.net.cronet" ||
+                (g == "com.google.android.gms" && m.startsWith("play-services-cronet")) ||
+                g == "com.google.api-client" ||
+                g == "com.google.apis" ||
+                g == "com.google.http-client" ||
+                g == "org.apache.httpcomponents" ||
+                g == "org.apache.httpcomponents.client5" ||
+                ((g == "io.coil-kt.coil3" || g == "io.coil-kt") && m.startsWith("coil-network")) ||
+                g == "com.github.kittinunf.fuel" ||
+                g.startsWith("com.github.kittinunf.fuel.") ||
+                g == "org.asynchttpclient" ||
+                (g == "io.netty" && m.startsWith("netty-codec-http")) ||
+                (g == "org.eclipse.jetty" && m.startsWith("jetty-client"))
+        }
+
+        fun serializeResolutionResult(
+            projectPath: String,
+            configName: String,
+            root: ResolvedComponentResult,
+        ): String {
+            val sb = StringBuilder()
+            sb.append("CONFIG\t").append(projectPath).append('\t').append(configName).append('\n')
+
+            val visited = HashSet<ComponentIdentifier>()
+            val queue = ArrayDeque<ResolvedComponentResult>()
+            visited.add(root.id)
+            queue.add(root)
+
+            while (queue.isNotEmpty()) {
+                val current = queue.removeFirst()
+                val (fromType, fromId) = describeComponentId(current.id)
+                for (dep in current.dependencies) {
+                    when (dep) {
+                        is ResolvedDependencyResult -> {
+                            val selected = dep.selected
+                            val selectedId = selected.id
+                            if (selectedId is ModuleComponentIdentifier) {
+                                sb.append("EDGE\t")
+                                    .append(fromType).append('\t')
+                                    .append(fromId).append('\t')
+                                    .append(selectedId.group).append('\t')
+                                    .append(selectedId.module).append('\t')
+                                    .append(selectedId.version).append('\n')
+                            }
+                            if (visited.add(selectedId)) {
+                                queue.addLast(selected)
+                            }
+                        }
+                        is UnresolvedDependencyResult -> {
+                            sb.append("UNRESOLVED\t")
+                                .append(fromId).append('\t')
+                                .append(dep.attempted.displayName).append('\n')
+                        }
+                    }
+                }
+            }
+            return sb.toString()
+        }
+
+        private fun describeComponentId(id: ComponentIdentifier): Pair<String, String> = when (id) {
+            is ProjectComponentIdentifier -> "PROJECT" to id.projectPath
+            is ModuleComponentIdentifier -> "MODULE" to "${id.group}:${id.module}:${id.version}"
+            else -> "OTHER" to id.displayName
+        }
+    }
+}
+
+val verifyNetworkIsolation by tasks.registering(VerifyNetworkIsolationTask::class) {
+    group = "verification"
+    description = "Verifies resolved production classpaths restrict HTTP clients strictly to :feature:backup (standard) and reject banned SDKs."
+    versionCatalogFile.set(layout.projectDirectory.file("gradle/libs.versions.toml"))
+    reportFile.set(layout.buildDirectory.file("reports/network-isolation/resolved-classpath-report.txt"))
+}
+
+gradle.projectsEvaluated {
+    val providersList = mutableListOf<Provider<String>>()
+    rootProject.subprojects
+        .sortedBy { it.path }
+        .forEach { sub ->
+            sub.configurations
+                .filter { cfg ->
+                    cfg.isCanBeResolved &&
+                        !cfg.name.contains("Test", ignoreCase = true) &&
+                        (cfg.name.endsWith("CompileClasspath", ignoreCase = true) ||
+                            cfg.name.endsWith("RuntimeClasspath", ignoreCase = true))
+                }
+                .sortedBy { it.name }
+                .forEach { cfg ->
+                    val projPath = sub.path
+                    val cfgName = cfg.name
+                    providersList += cfg.incoming.resolutionResult.rootComponent.map { root ->
+                        VerifyNetworkIsolationTask.serializeResolutionResult(projPath, cfgName, root)
+                    }
+                }
+        }
+    verifyNetworkIsolation.configure {
+        providersList.forEach { resolvedClasspathRecords.add(it) }
+    }
+}
+
+abstract class VerifyMergedManifestPermissionsTask : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val offlineDebugManifest: RegularFileProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val offlineReleaseManifest: RegularFileProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val standardDebugManifest: RegularFileProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val standardReleaseManifest: RegularFileProperty
+
+    @get:OutputFile
+    abstract val reportFile: RegularFileProperty
+
+    @TaskAction
+    fun verify() {
+        val variants = listOf(
+            VariantSpec(
+                variantName = "offlineDebug",
+                expectedPackage = "com.mysmsapp.privatesms.offline.debug",
+                isStandardFlavor = false,
+                manifestFile = offlineDebugManifest.get().asFile,
+            ),
+            VariantSpec(
+                variantName = "offlineRelease",
+                expectedPackage = "com.mysmsapp.privatesms.offline",
+                isStandardFlavor = false,
+                manifestFile = offlineReleaseManifest.get().asFile,
+            ),
+            VariantSpec(
+                variantName = "standardDebug",
+                expectedPackage = "com.mysmsapp.privatesms.debug",
+                isStandardFlavor = true,
+                manifestFile = standardDebugManifest.get().asFile,
+            ),
+            VariantSpec(
+                variantName = "standardRelease",
+                expectedPackage = "com.mysmsapp.privatesms",
+                isStandardFlavor = true,
+                manifestFile = standardReleaseManifest.get().asFile,
+            ),
+        )
+
+        val dbf = DocumentBuilderFactory.newInstance().apply {
+            isNamespaceAware = true
+            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+            setFeature("http://xml.org/sax/features/external-general-entities", false)
+            setFeature("http://xml.org/sax/features/external-parameter-entities", false)
+        }
+
         val violations = mutableListOf<String>()
+        val reportLines = mutableListOf<String>()
 
-        val rootCatalog = file("gradle/libs.versions.toml").readText()
-        globallyForbiddenLibs.forEach { banned ->
-            if (rootCatalog.contains(banned, ignoreCase = true)) {
-                violations += "gradle/libs.versions.toml contains forbidden telemetry/ad/cloud-AI library '$banned'"
+        for (spec in variants) {
+            if (!spec.manifestFile.isFile) {
+                violations += "${spec.variantName}: merged manifest not found at ${spec.manifestFile}"
+                continue
             }
-        }
 
-        subprojects.forEach { sub ->
-            val buildFile = sub.file("build.gradle.kts")
-            if (buildFile.exists()) {
-                val buildContent = buildFile.readText()
-                globallyForbiddenLibs.forEach { banned ->
-                    if (buildContent.contains(banned, ignoreCase = true)) {
-                        violations += "${sub.path}/build.gradle.kts declares forbidden dependency '$banned'"
-                    }
-                }
-                if (sub.path != ":feature:backup") {
-                    forbiddenHttpClientDeps.forEach { dep ->
-                        if (buildContent.contains(dep)) {
-                            violations += "${sub.path}/build.gradle.kts declares HTTP client dependency '$dep' outside :feature:backup"
-                        }
-                    }
-                } else {
-                    // Even inside :feature:backup, HTTP client must be scoped to standard flavor only
-                    if (Regex("""(?<!standard)Implementation\s*\(\s*libs\.okhttp\s*\)""").containsMatchIn(buildContent)) {
-                        violations += ":feature:backup/build.gradle.kts must scope libs.okhttp to standardImplementation only"
-                    }
+            val doc = dbf.newDocumentBuilder().parse(spec.manifestFile)
+            val root = doc.documentElement
+            val actualPackage = root.getAttribute("package").trim()
+            if (actualPackage != spec.expectedPackage) {
+                violations += "${spec.variantName}: expected package='${spec.expectedPackage}', found '$actualPackage'"
+            }
+
+            val appNodes = root.getElementsByTagName("application")
+            if (appNodes.length != 1) {
+                violations += "${spec.variantName}: expected exactly 1 <application> tag, found ${appNodes.length}"
+            } else {
+                val appEl = appNodes.item(0) as Element
+                val allowBackup = appEl.getAttributeNS(ANDROID_NS, "allowBackup")
+                    .ifEmpty { appEl.getAttribute("android:allowBackup") }
+                    .trim()
+                if (allowBackup != "false") {
+                    violations += "${spec.variantName}: expected android:allowBackup=\"false\", found '$allowBackup'"
                 }
             }
 
-            val srcRoot = sub.file("src")
-            if (srcRoot.exists()) {
-                srcRoot.walkTopDown()
-                    .filter { it.isFile }
-                    .forEach { sourceFile ->
-                        val rel = sourceFile.relativeTo(sub.projectDir).invariantSeparatorsPath
-                        val isTestSource = rel.startsWith("src/test/") || rel.startsWith("src/androidTest/")
-                        val isOfflineSource = rel.startsWith("src/offline/")
-                        val text = sourceFile.readText()
-
-                        if (!isTestSource && (sourceFile.extension == "kt" || sourceFile.extension == "java")) {
-                            if (sub.path != ":feature:backup" || isOfflineSource) {
-                                forbiddenHttpClientImports.forEach { imp ->
-                                    if (text.contains(imp)) {
-                                        violations += "${sub.path}/$rel imports forbidden HTTP client '$imp'"
-                                    }
-                                }
-                            }
-                        }
-
-                        if (!isTestSource && sourceFile.name == "AndroidManifest.xml") {
-                            val declaresInternetGrant = text.contains("android.permission.INTERNET") &&
-                                !text.contains("tools:node=\"remove\"")
-                            if (declaresInternetGrant && (sub.path != ":feature:backup" || !rel.startsWith("src/standard/"))) {
-                                violations += "${sub.path}/$rel declares android.permission.INTERNET outside :feature:backup/src/standard"
-                            }
-                        }
-                    }
+            val allowedPermissions = buildSet {
+                addAll(COMMON_ALLOWED_PERMISSIONS)
+                add("${spec.expectedPackage}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+                if (spec.isStandardFlavor) {
+                    addAll(STANDARD_ONLY_NETWORK_PERMISSIONS)
+                }
             }
+
+            val grantedPermissions = linkedSetOf<String>()
+            for (tagName in PERMISSION_TAGS) {
+                val nodes = root.getElementsByTagName(tagName)
+                for (i in 0 until nodes.length) {
+                    val el = nodes.item(i) as Element
+                    val toolsNode = el.getAttributeNS(TOOLS_NS, "node")
+                        .ifEmpty { el.getAttribute("tools:node") }
+                        .trim()
+                    if (toolsNode == "remove" || toolsNode == "removeAll") {
+                        continue
+                    }
+                    val permName = el.getAttributeNS(ANDROID_NS, "name")
+                        .ifEmpty { el.getAttribute("android:name") }
+                        .trim()
+                    if (permName.isEmpty()) {
+                        violations += "${spec.variantName}: <$tagName> missing android:name attribute"
+                        continue
+                    }
+                    grantedPermissions += permName
+                    if (permName in STRICTLY_FORBIDDEN_PERMISSIONS) {
+                        violations += "${spec.variantName}: merged manifest contains strictly forbidden permission '$permName'"
+                    } else if (permName !in allowedPermissions) {
+                        violations += "${spec.variantName}: merged manifest contains unauthorized permission '$permName' outside docs/PERMISSIONS.md allowlist"
+                    }
+                }
+            }
+
+            if (!spec.isStandardFlavor) {
+                for (netPerm in STANDARD_ONLY_NETWORK_PERMISSIONS) {
+                    if (netPerm in grantedPermissions) {
+                        violations += "${spec.variantName}: offline merged manifest MUST NOT contain '$netPerm'"
+                    }
+                }
+            } else {
+                for (netPerm in STANDARD_ONLY_NETWORK_PERMISSIONS) {
+                    if (netPerm !in grantedPermissions) {
+                        violations += "${spec.variantName}: standard merged manifest expected '$netPerm' from :feature:backup"
+                    }
+                }
+            }
+
+            reportLines += "${spec.variantName} ($actualPackage) -> ${grantedPermissions.sorted()}"
+            logger.lifecycle("Verified merged manifest allowlist for ${spec.variantName}: ${grantedPermissions.size} approved permissions")
         }
+
+        val out = reportFile.get().asFile
+        out.parentFile.mkdirs()
+        out.writeText(reportLines.joinToString(separator = "\n", postfix = "\n"))
 
         if (violations.isNotEmpty()) {
             throw GradleException(
-                "Network & dependency isolation check failed:\n" +
+                "Merged AndroidManifest permission allowlist check failed:\n" +
                     violations.joinToString(separator = "\n") { " - $it" }
             )
         }
     }
-}
 
-val verifyOfflineManifestNoInternet by tasks.registering {
-    group = "verification"
-    description = "Verifies merged offline manifests contain zero android.permission.INTERNET entries while standard includes backup network permission."
-    dependsOn(":app:processOfflineDebugManifest", ":app:processStandardDebugManifest")
+    private data class VariantSpec(
+        val variantName: String,
+        val expectedPackage: String,
+        val isStandardFlavor: Boolean,
+        val manifestFile: File,
+    )
 
-    doLast {
-        val offlineManifests = file("app/build/intermediates/merged_manifests")
-            .walkTopDown()
-            .filter { it.isFile && it.name == "AndroidManifest.xml" && it.invariantSeparatorsPath.contains("/offline") }
-            .toList()
+    companion object {
+        private const val ANDROID_NS = "http://schemas.android.com/apk/res/android"
+        private const val TOOLS_NS = "http://schemas.android.com/tools"
+        private val PERMISSION_TAGS = listOf(
+            "uses-permission",
+            "uses-permission-sdk-23",
+            "uses-permission-sdk-m",
+        )
 
-        if (offlineManifests.isEmpty()) {
-            throw GradleException("Expected at least one merged offline AndroidManifest.xml under app/build/intermediates/merged_manifests")
-        }
+        val COMMON_ALLOWED_PERMISSIONS = setOf(
+            "android.permission.READ_SMS",
+            "android.permission.SEND_SMS",
+            "android.permission.RECEIVE_SMS",
+            "android.permission.RECEIVE_MMS",
+            "android.permission.RECEIVE_WAP_PUSH",
+            "android.permission.POST_NOTIFICATIONS",
+            "android.permission.READ_CONTACTS",
+            "android.permission.READ_PHONE_STATE",
+            "android.permission.READ_PHONE_NUMBERS",
+            "android.permission.SCHEDULE_EXACT_ALARM",
+            "android.permission.RECEIVE_BOOT_COMPLETED",
+            "android.permission.VIBRATE",
+            "android.permission.USE_BIOMETRIC",
+            "android.permission.FOREGROUND_SERVICE",
+            "android.permission.WAKE_LOCK",
+        )
 
-        offlineManifests.forEach { manifest ->
-            val content = manifest.readText()
-            if (content.contains("android.permission.INTERNET")) {
-                throw GradleException(
-                    "Offline merged manifest ${manifest.relativeTo(projectDir)} MUST NOT contain android.permission.INTERNET!"
-                )
-            }
-        }
+        val STANDARD_ONLY_NETWORK_PERMISSIONS = setOf(
+            "android.permission.INTERNET",
+            "android.permission.ACCESS_NETWORK_STATE",
+        )
 
-        val standardManifests = file("app/build/intermediates/merged_manifests")
-            .walkTopDown()
-            .filter { it.isFile && it.name == "AndroidManifest.xml" && it.invariantSeparatorsPath.contains("/standard") }
-            .toList()
-
-        if (standardManifests.isEmpty()) {
-            throw GradleException("Expected at least one merged standard AndroidManifest.xml under app/build/intermediates/merged_manifests")
-        }
-
-        standardManifests.forEach { manifest ->
-            val content = manifest.readText()
-            if (!content.contains("android.permission.INTERNET")) {
-                throw GradleException(
-                    "Standard merged manifest ${manifest.relativeTo(projectDir)} expected android.permission.INTERNET from :feature:backup!"
-                )
-            }
-        }
+        val STRICTLY_FORBIDDEN_PERMISSIONS = setOf(
+            "android.permission.ACCESS_FINE_LOCATION",
+            "android.permission.ACCESS_COARSE_LOCATION",
+            "android.permission.ACCESS_BACKGROUND_LOCATION",
+            "android.permission.CAMERA",
+            "android.permission.RECORD_AUDIO",
+            "android.permission.READ_CALL_LOG",
+            "android.permission.WRITE_CALL_LOG",
+            "android.permission.PROCESS_OUTGOING_CALLS",
+            "android.permission.READ_EXTERNAL_STORAGE",
+            "android.permission.WRITE_EXTERNAL_STORAGE",
+            "android.permission.MANAGE_EXTERNAL_STORAGE",
+            "android.permission.SYSTEM_ALERT_WINDOW",
+            "android.permission.BIND_ACCESSIBILITY_SERVICE",
+            "android.permission.MANAGE_ENHANCED_CONFIRMATION_STATES",
+        )
     }
 }
 
+val verifyOfflineManifestNoInternet by tasks.registering(VerifyMergedManifestPermissionsTask::class) {
+    group = "verification"
+    description = "Validates all four :app merged manifests (offlineDebug, offlineRelease, standardDebug, standardRelease) via XML DOM allowlists."
+    dependsOn(
+        ":app:processOfflineDebugManifest",
+        ":app:processOfflineReleaseManifest",
+        ":app:processStandardDebugManifest",
+        ":app:processStandardReleaseManifest",
+    )
+    offlineDebugManifest.set(
+        layout.projectDirectory.file("app/build/intermediates/merged_manifests/offlineDebug/processOfflineDebugManifest/AndroidManifest.xml")
+    )
+    offlineReleaseManifest.set(
+        layout.projectDirectory.file("app/build/intermediates/merged_manifests/offlineRelease/processOfflineReleaseManifest/AndroidManifest.xml")
+    )
+    standardDebugManifest.set(
+        layout.projectDirectory.file("app/build/intermediates/merged_manifests/standardDebug/processStandardDebugManifest/AndroidManifest.xml")
+    )
+    standardReleaseManifest.set(
+        layout.projectDirectory.file("app/build/intermediates/merged_manifests/standardRelease/processStandardReleaseManifest/AndroidManifest.xml")
+    )
+    reportFile.set(layout.buildDirectory.file("reports/manifest-isolation/merged-manifest-permissions-report.txt"))
+}
+
+val verifyMergedManifestPermissions by tasks.registering {
+    group = "verification"
+    description = "Alias for verifyOfflineManifestNoInternet validating all four :app merged manifests against docs/PERMISSIONS.md."
+    dependsOn(verifyOfflineManifestNoInternet)
+}
+
 tasks.named("check") {
-    dependsOn(verifyNative16KbAlignment, verifyNetworkIsolation)
+    dependsOn(
+        verifyNative16KbAlignment,
+        verifyNetworkIsolation,
+        verifyOfflineManifestNoInternet,
+    )
 }
 
 subprojects {

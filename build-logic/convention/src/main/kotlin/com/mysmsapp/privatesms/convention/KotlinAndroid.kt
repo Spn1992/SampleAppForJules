@@ -64,7 +64,7 @@ internal fun Project.configureKotlinAndroid(
             abortOnError = true
             checkReleaseBuilds = false
             warningsAsErrors = false
-            // Security lint checks promoted to errors per SPEC.md Section 3
+            // Security & isolation lint checks promoted to errors per SPEC.md Section 3 & 5.2
             error += setOf(
                 "HardcodedDebugMode",
                 "TrustAllX509TrustManager",
@@ -74,6 +74,8 @@ internal fun Project.configureKotlinAndroid(
                 "ExportedContentProvider",
                 "SetJavaScriptEnabled",
                 "AllowBackup",
+                "NetworkApiIsolation",
+                "ManifestPermissionAllowlist",
             )
         }
 
@@ -91,6 +93,7 @@ internal fun Project.configureKotlinAndroid(
     }
 
     dependencies {
+        add("lintChecks", project(":lint-checks"))
         add("implementation", libs.findLibrary("androidx-core-ktx").get())
         add("implementation", libs.findLibrary("kotlinx-coroutines-android").get())
         add("testImplementation", libs.findLibrary("junit4").get())
