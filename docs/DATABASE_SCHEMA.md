@@ -283,8 +283,22 @@ Android's `SmsProvider` and `MmsProvider` use different units for `DATE` and `DA
 
 ### Egress Conversion (`MessageMeta` $\rightarrow$ `Telephony`)
 When inserting or restoring messages into the system Telephony provider:
-- **`content://sms`:** Persist `dateMillis` and `dateSentMillis` directly in milliseconds (`ContentValues.putSmsTimestamps`).
-- **`content://mms`:** Store `Mms.DATE` and `Mms.DATE_SENT` in whole epoch seconds via `EpochMillis.toMmsProviderSeconds()` (`ContentValues.putMmsDate` / `putMmsDateSent`), preserving exact `archived_mms_pdu.date_seconds` on Vault/Trash re-materialization.
+- **`content://sms`:** Persist `dateMillis` / `receivedAt.value` and `dateSentMillis` / `sentAt.value` directly in milliseconds (`ContentValues.putSmsTimestamps`).
+- **`content://mms`:** Divide `EpochMillis` by `1000L` via `EpochMillis.toMmsProviderSeconds()` (`ContentValues.putMmsDate` / `putMmsDateSent`) so `Mms.DATE` and `Mms.DATE_SENT` are stored in whole epoch seconds matching `MmsProvider.java:L479` (`EpochMillis.ZERO` writes `0L`), preserving exact `archived_mms_pdu.date_seconds` on Vault/Trash re-materialization.
+
+### 3.1 Required Indexes, Constraints, Sorting & Retention Queries on `MessageMeta`
+1. **Unique provider mapping:**
+   `UNIQUE INDEX index_message_meta_protocol_provider_id ON message_meta(protocol, provider_message_id)` ensures a 1-to-1 sync row per `("SMS", sms._id)` and `("MMS", mms._id)`.
+2. **Unified chronological sorting (`SPEC.md` Section 4.2):**
+   - `INDEX index_message_meta_conversation_received_at ON message_meta(conversation_id, received_at DESC)`
+   - `INDEX index_message_meta_received_at ON message_meta(received_at DESC)`
+   Because MMS dates are normalized to `EpochMillis` before insertion, `ORDER BY received_at DESC` interleaves SMS and MMS messages accurately without pushing MMS rows back to January 1970.
+3. **Retention & Recycle Bin cleanup (`SPEC.md` Sections 4.1, 4.4, and 4.9):**
+   - `INDEX index_message_meta_retention ON message_meta(is_starred, received_at)`
+   - OTP auto-delete (`1 / 3 / 7 / 30` days) and Promotions/Blocked/Spam cleanup (`7 / 30 / 365` days) compute `cutoffMillis = RetentionPolicy.computeCutoff(now, windowMillis).value` and enforce `WHERE is_starred = 0 AND received_at > 0 AND received_at <= :cutoffMillis`.
+   - When also deleting expired MMS rows from `content://mms`, selection arguments use `RetentionPolicy.computeMmsProviderCutoffSeconds(now, windowMillis)` (`cutoffMillis / 1000L`).
+4. **Restore deduplication lookup (`SPEC.md` Section 4.11):**
+   - `INDEX index_message_meta_restore_fingerprint ON message_meta(restore_fingerprint)` indexes cached canonical `RestoreFingerprint` values (`restore-fingerprint:v2:sms` and `restore-fingerprint:v2:mms`) to accelerate 100k-message restore merges.
 
 ---
 
@@ -320,7 +334,7 @@ When inserting or restoring messages into the system Telephony provider:
 |---|---|---|---|---|---|
 | 0 | `app_metadata` (`AppMetadataEntity`) *(Implemented)* | `metadata_key TEXT` | `metadata_value TEXT` | `idx_app_metadata_updated` | Non-sensitive schema/sync watermarks; retained until app reset. |
 | 1 | `conversations` (`Conversation`) | `conversation_id INTEGER` | `system_thread_id INTEGER`, `primary_sender_id FK`, `folder_id FK?`, `default_sub_id INTEGER?`, `last_message_at INTEGER`, `is_pinned`, `is_archived`, `is_muted`, `is_private`, `deleted_at_epoch_millis?` | `UNIQUE(system_thread_id)`, `idx_conv_archived_pinned`, `idx_conv_deleted` | Recycle Bin rows (`deleted_at != null`) purged after 30 days; starred threads exempt from auto-cleanup. |
-| 2 | `senders` (`Sender`) | `sender_id INTEGER` | `normalized_address TEXT`, `trai_prefix TEXT?`, `trai_principal TEXT?`, `trai_suffix CHAR(1)?`, `contact_ref_id FK?`, `is_favorite` | `UNIQUE(normalized_address)`, `idx_sender_trai_principal` | Non-empty normalized E.164, short code, or alphanumeric TRAI sender ID; retained while referenced. |
+| 2 | `senders` (`Sender`) | `sender_id INTEGER` | `normalized_address TEXT`, `trai_prefix TEXT?`, `trai_principal TEXT?`, `trai_suffix CHAR(1)?`, `contact_ref_id FK?`, `is_favorite` | `UNIQUE(normalized_address)`, `idx_sender_trai_principal` | Non-empty normalized ITU-T E.164 (`+91...`, including `1800`/`1860` toll-free), verbatim short code (`<= 6` digits or `7`–`8`-digit Indian `5`-series), or uppercase alphanumeric TRAI sender ID; retained while referenced. |
 | 3 | `contact_refs` (`ContactRef`) | `contact_ref_id INTEGER` | `system_lookup_key TEXT`, `display_name TEXT`, `photo_uri TEXT?` | `UNIQUE(system_lookup_key)` | Cached only when `READ_CONTACTS` granted; wiped immediately if permission revoked or user clears cache. |
 | 4 | `message_meta` (`MessageMetaEntity`) *(Implemented)* | `message_meta_id INTEGER` | `protocol TEXT` (`SMS`/`MMS`), `provider_message_id INTEGER?`, `thread_id`, `storage_state` (`PROVIDER_BACKED`/`VAULT_OWNED`/`TRASH_OWNED`), `origin_before_trash`, `timestamp_millis`, `trashed_at_millis`, `purge_eligible_at_millis` | `storage_state`, `(thread_id, storage_state)`, `(protocol, provider_message_id)`, `purge_eligible_at_millis` | Normalized millisecond `EpochMillis`; `TRASH_OWNED` 30-day retention (`TrashPurgeWorker`); `archived_sms_envelope`, `archived_mms_pdu/addr/part`, & `suppression_tombstone` cascade with Vault/Trash items. |
 | 5 | `attachment_meta` / `archived_mms_part` *(Implemented)* | `archived_part_id INTEGER` | `message_meta_id FK` (`ON DELETE CASCADE`), `seq_order INTEGER`, `ct TEXT`, `encrypted_file_relative_path`, `plaintext_sha256 TEXT`, `plaintext_byte_size INTEGER` | `idx_att_message` | Streamed Tink `AES256_GCM_HKDF_1MB` ciphertext with `fd.sync()` & SHA-256 read-back verification before provider delete. |
