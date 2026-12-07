@@ -40,6 +40,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,13 +65,21 @@ import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.IncomingSms
+import com.mysmsapp.privatesms.core.model.PostUnlockCatchUpReport
+import com.mysmsapp.privatesms.core.model.ReminderCategory
+import com.mysmsapp.privatesms.core.model.ReminderRecordState
 import com.mysmsapp.privatesms.core.model.RuleScope
+import com.mysmsapp.privatesms.core.model.ScheduleDeliveryTier
+import com.mysmsapp.privatesms.core.model.ScheduledReminderItem
+import com.mysmsapp.privatesms.core.model.ScheduledSmsWithParts
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.domain.GetBootstrapMetadataUseCase
+import com.mysmsapp.privatesms.domain.LifecycleReconcileTrigger
+import com.mysmsapp.privatesms.domain.ScheduleOrchestrator
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClientFactory
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
@@ -86,6 +95,10 @@ import com.mysmsapp.privatesms.feature.inbox.ConversationMoveRuleScreen
 import com.mysmsapp.privatesms.feature.inbox.ConversationMoveUiState
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingRoute
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingViewModel
+import com.mysmsapp.privatesms.feature.reminders.RemindersTimingAndCatchUpScreen
+import com.mysmsapp.privatesms.feature.scheduler.SchedulerDestination
+import com.mysmsapp.privatesms.feature.scheduler.SchedulerScreen
+import com.mysmsapp.privatesms.feature.scheduler.engine.ExactAlarmSettingsIntents
 import com.mysmsapp.privatesms.feature.settings.LostDefaultSmsBanner
 import com.mysmsapp.privatesms.feature.settings.SettingsRoute
 import com.mysmsapp.privatesms.feature.settings.SettingsViewModel
@@ -97,9 +110,9 @@ import com.rupeevault.privatesms.feature.finance.PassbookScreen
 import com.rupeevault.privatesms.feature.finance.PassbookUiState
 import com.rupeevault.privatesms.feature.finance.PassbookViewModel
 import com.rupeevault.privatesms.feature.inbox.AllMessagesScreen
-import com.rupeevault.privatesms.feature.reminders.RemindersScreen
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import kotlinx.coroutines.launch
 
 object AppRoutes {
     const val ONBOARDING = "onboarding"
@@ -130,6 +143,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var backgroundInboxSorter: BackgroundInboxSorter
+
+    @Inject
+    lateinit var scheduleOrchestrator: ScheduleOrchestrator
 
     private val backupViewModel: BackupSettingsViewModel by lazy {
         val logger = RedactingPrivacySafeLogger()
@@ -195,7 +211,15 @@ class MainActivity : ComponentActivity() {
                     }
 
                     composable(AppRoutes.INBOX) {
+                        val coroutineScope = rememberCoroutineScope()
                         val sortState by backgroundInboxSorter.sortingState.collectAsStateWithLifecycle()
+                        val canExactAlarms by scheduleOrchestrator.canScheduleExactAlarms.collectAsStateWithLifecycle()
+                        val catchUpReport by scheduleOrchestrator.latestCatchUpReport.collectAsStateWithLifecycle()
+                        val persistedReminders by remember {
+                            runCatching { scheduleOrchestrator.observeReminders() }
+                                .getOrElse { kotlinx.coroutines.flow.flowOf(emptyList()) }
+                        }.collectAsStateWithLifecycle(initialValue = emptyList())
+                        var fallbackTravelPin by remember { mutableStateOf(false) }
                         var isRoleHeld by remember { mutableStateOf(smsRoleController.isSmsRoleHeld()) }
                         var activeSection by remember { mutableStateOf(PrimarySectionTab.MESSAGES) }
 
@@ -213,7 +237,40 @@ class MainActivity : ComponentActivity() {
                         LifecycleResumeEffect(isCompleted) {
                             isRoleHeld = smsRoleController.isSmsRoleHeld()
                             backgroundInboxSorter.syncAuthorizationState()
+                            coroutineScope.launch {
+                                runCatching {
+                                    scheduleOrchestrator.reconcileAlarms(LifecycleReconcileTrigger.ACTIVITY_RESUME)
+                                }
+                            }
                             onPauseOrDispose { }
+                        }
+
+                        val displayReminders = remember(persistedReminders, fallbackTravelPin, canExactAlarms) {
+                            persistedReminders.ifEmpty {
+                                listOf(
+                                    ScheduledReminderItem(
+                                        reminderId = "rem-irctc-12951",
+                                        scheduleId = "sched-irctc-12951",
+                                        sourceSmsId = null,
+                                        title = "IRCTC Train 12951 · Mumbai Rajdhani",
+                                        subtitle = "Departs 5:30 AM · PNR 8421904512 · Coach B2",
+                                        formattedTimeLabel = "5:30 AM",
+                                        category = ReminderCategory.TRAVEL,
+                                        triggerEpochMillis = System.currentTimeMillis() + 6L * 3_600_000L,
+                                        amountPaise = null,
+                                        pinAsAlarmClock = fallbackTravelPin,
+                                        deliveryTier = when {
+                                            fallbackTravelPin -> ScheduleDeliveryTier.ALARM_CLOCK
+                                            canExactAlarms -> ScheduleDeliveryTier.EXACT_ALLOW_WHILE_IDLE
+                                            else -> ScheduleDeliveryTier.INEXACT_WINDOW_AND_WORK
+                                        },
+                                        exactAlarmGranted = canExactAlarms,
+                                        state = ReminderRecordState.ACTIVE,
+                                        firedAtEpochMillis = null,
+                                        caughtUpAtEpochMillis = null,
+                                    ),
+                                )
+                            }
                         }
 
                         MainWorkspaceShell(
@@ -223,6 +280,34 @@ class MainActivity : ComponentActivity() {
                             activeSection = activeSection,
                             onSelectSection = { activeSection = it },
                             passbookState = passbookState,
+                            scheduledReminders = displayReminders,
+                            canScheduleExactAlarms = canExactAlarms,
+                            catchUpReport = catchUpReport,
+                            onTogglePinAsAlarmClock = { reminderId, enabled ->
+                                if (persistedReminders.isEmpty() && reminderId == "rem-irctc-12951") {
+                                    fallbackTravelPin = enabled
+                                }
+                                coroutineScope.launch {
+                                    runCatching {
+                                        scheduleOrchestrator.setReminderAlarmClockPin(reminderId, enabled)
+                                    }
+                                }
+                            },
+                            onConfirmCatchUpSend = { scheduleUuid ->
+                                coroutineScope.launch {
+                                    runCatching {
+                                        scheduleOrchestrator.confirmRetryUnsentSegments(scheduleUuid)
+                                    }
+                                }
+                            },
+                            onDismissCatchUpSheet = scheduleOrchestrator::dismissCatchUpSheet,
+                            onRequestExactAlarmSettings = {
+                                runCatching {
+                                    startActivity(
+                                        ExactAlarmSettingsIntents.createExactAlarmSettingsIntent(this@MainActivity),
+                                    )
+                                }
+                            },
                             onToggleHideBalances = passbookViewModel::toggleHideBalances,
                             onToggleFinanceLock = passbookViewModel::toggleFinanceLock,
                             onSelectTransaction = passbookViewModel::selectTransaction,
@@ -230,6 +315,9 @@ class MainActivity : ComponentActivity() {
                             onHighlightSms = passbookViewModel::highlightSourceSms,
                             onOpenSettingsClick = {
                                 navController.navigate(AppRoutes.SETTINGS)
+                            },
+                            onOpenSchedulerQueueClick = {
+                                navController.navigate(SchedulerDestination.ROUTE)
                             },
                             onOpenSampleConversationClick = {
                                 navController.navigate(AppRoutes.CONVERSATION)
@@ -325,6 +413,34 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     }
+
+                    composable(SchedulerDestination.ROUTE) {
+                        val coroutineScope = rememberCoroutineScope()
+                        val canExactAlarms by scheduleOrchestrator.canScheduleExactAlarms.collectAsStateWithLifecycle()
+                        val scheduledQueue by remember {
+                            runCatching { scheduleOrchestrator.observeScheduledMessages() }
+                                .getOrElse { kotlinx.coroutines.flow.flowOf(emptyList()) }
+                        }.collectAsStateWithLifecycle(initialValue = emptyList())
+                        var reviewingUuid by remember { mutableStateOf<String?>(null) }
+                        val reviewingMessage = scheduledQueue.firstOrNull { it.scheduleUuid == reviewingUuid }
+
+                        SchedulerScreen(
+                            scheduledMessages = scheduledQueue,
+                            canScheduleExactAlarms = canExactAlarms,
+                            reviewingMessage = reviewingMessage,
+                            onSelectMessageForReview = { reviewingUuid = it.scheduleUuid },
+                            onConfirmRetryFailedParts = { uuid ->
+                                reviewingUuid = null
+                                coroutineScope.launch {
+                                    runCatching {
+                                        scheduleOrchestrator.confirmRetryUnsentSegments(uuid)
+                                    }
+                                }
+                            },
+                            onKeepPausedInQueue = { reviewingUuid = null },
+                            onNavigateBack = { navController.popBackStack() },
+                        )
+                    }
                 }
             }
         }
@@ -339,12 +455,20 @@ private fun MainWorkspaceShell(
     activeSection: PrimarySectionTab,
     onSelectSection: (PrimarySectionTab) -> Unit,
     passbookState: PassbookUiState,
+    scheduledReminders: List<ScheduledReminderItem>,
+    canScheduleExactAlarms: Boolean,
+    catchUpReport: PostUnlockCatchUpReport?,
+    onTogglePinAsAlarmClock: (String, Boolean) -> Unit,
+    onConfirmCatchUpSend: (String) -> Unit,
+    onDismissCatchUpSheet: () -> Unit,
+    onRequestExactAlarmSettings: () -> Unit,
     onToggleHideBalances: () -> Unit,
     onToggleFinanceLock: () -> Unit,
     onSelectTransaction: (String?) -> Unit,
     onApplyOverride: (String, com.rupeevault.privatesms.core.model.FinancialTransactionState, String?) -> Unit,
     onHighlightSms: (String?) -> Unit,
     onOpenSettingsClick: () -> Unit,
+    onOpenSchedulerQueueClick: () -> Unit,
     onOpenSampleConversationClick: () -> Unit = {},
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -413,8 +537,17 @@ private fun MainWorkspaceShell(
                     },
                 )
 
-                PrimarySectionTab.REMINDERS -> RemindersScreen(
-                    reminders = passbookState.summary.syncedReminders,
+                PrimarySectionTab.REMINDERS -> RemindersTimingAndCatchUpScreen(
+                    scheduledReminders = scheduledReminders,
+                    canScheduleExactAlarms = canScheduleExactAlarms,
+                    catchUpReport = catchUpReport,
+                    onTogglePinAsAlarmClock = onTogglePinAsAlarmClock,
+                    onConfirmSendRemainingParts = onConfirmCatchUpSend,
+                    onKeepPausedInQueue = onDismissCatchUpSheet,
+                    onOpenSettingsClick = onOpenSettingsClick,
+                    onOpenSchedulerQueueClick = onOpenSchedulerQueueClick,
+                    onRequestExactAlarmSettings = onRequestExactAlarmSettings,
+                    syncedAutoPayReminders = passbookState.summary.syncedReminders,
                     onOpenSourceSms = { smsId ->
                         onHighlightSms(smsId)
                         onSelectSection(PrimarySectionTab.MESSAGES)

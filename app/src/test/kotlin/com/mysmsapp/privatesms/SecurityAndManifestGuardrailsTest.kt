@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms
 
 import android.Manifest
+import android.app.AlarmManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -12,6 +13,7 @@ import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -88,6 +90,82 @@ class SecurityAndManifestGuardrailsTest {
             0,
         )
         assertTrue("Missing RESPOND_VIA_MESSAGE Service", respondServices.isNotEmpty())
+    }
+
+    @Test
+    fun `merged AndroidManifest declares exact-alarm and boot permissions without USE_EXACT_ALARM and registers non-exported credential-encrypted schedule receivers`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val pm = context.packageManager
+
+        val pkgPermissionsInfo = pm.getPackageInfo(
+            context.packageName,
+            PackageManager.GET_PERMISSIONS,
+        )
+        val requestedPermissions = pkgPermissionsInfo.requestedPermissions?.toSet().orEmpty()
+
+        assertTrue(
+            "Expected SCHEDULE_EXACT_ALARM in merged manifest",
+            Manifest.permission.SCHEDULE_EXACT_ALARM in requestedPermissions,
+        )
+        assertTrue(
+            "Expected RECEIVE_BOOT_COMPLETED in merged manifest",
+            Manifest.permission.RECEIVE_BOOT_COMPLETED in requestedPermissions,
+        )
+        assertFalse(
+            "USE_EXACT_ALARM is strictly forbidden per Play policy and SPEC.md Section 7",
+            "android.permission.USE_EXACT_ALARM" in requestedPermissions,
+        )
+
+        val lifecycleReceiverClassName =
+            "com.mysmsapp.privatesms.feature.scheduler.receiver.ScheduleLifecycleReceiver"
+        val requiredLifecycleActions = listOf(
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            Intent.ACTION_TIME_CHANGED,
+            Intent.ACTION_TIMEZONE_CHANGED,
+            AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED,
+        )
+
+        for (action in requiredLifecycleActions) {
+            val matches = pm.queryBroadcastReceivers(
+                Intent(action).setPackage(context.packageName),
+                0,
+            )
+            val lifecycleReceiver = matches.firstOrNull { it.activityInfo.name == lifecycleReceiverClassName }
+            assertNotNull(
+                "Expected $lifecycleReceiverClassName registered for broadcast action $action",
+                lifecycleReceiver,
+            )
+            assertFalse(
+                "$lifecycleReceiverClassName must NOT be exported for $action",
+                lifecycleReceiver!!.activityInfo.exported,
+            )
+            assertFalse(
+                "$lifecycleReceiverClassName must keep android:directBootAware=false for $action",
+                lifecycleReceiver.activityInfo.directBootAware,
+            )
+        }
+
+        val receiversPkgInfo = pm.getPackageInfo(
+            context.packageName,
+            PackageManager.GET_RECEIVERS,
+        )
+        val declaredReceivers = receiversPkgInfo.receivers.orEmpty().associateBy { it.name }
+
+        val nonExportedCredentialReceivers = listOf(
+            lifecycleReceiverClassName,
+            "com.mysmsapp.privatesms.feature.scheduler.receiver.ScheduledAlarmTriggerReceiver",
+            "com.mysmsapp.privatesms.feature.scheduler.receiver.SmsSegmentSentReceiver",
+        )
+        for (receiverName in nonExportedCredentialReceivers) {
+            val info = declaredReceivers[receiverName]
+            assertNotNull("Expected receiver $receiverName in merged manifest", info)
+            assertFalse("Receiver $receiverName must set android:exported=false", info!!.exported)
+            assertFalse(
+                "Receiver $receiverName must set android:directBootAware=false so DB stays in CE storage",
+                info.directBootAware,
+            )
+        }
     }
 
     @Test

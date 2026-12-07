@@ -99,6 +99,9 @@ class KeystoreDatabaseKeyManager @Inject constructor(
     private val lock = Any()
 
     override fun getOrCreateDatabaseKey(): ByteArray = synchronized(lock) {
+        require(!context.isDeviceProtectedStorage) {
+            "SQLCipher wrapping key envelope must reside exclusively in credential-encrypted storage."
+        }
         val wrappingKey = getOrCreateKeystoreWrappingKey()
         val envelopeFile = File(context.noBackupFilesDir, ENVELOPE_FILE_NAME)
         if (envelopeFile.exists()) {
