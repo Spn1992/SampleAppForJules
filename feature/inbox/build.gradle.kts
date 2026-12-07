@@ -6,24 +6,8 @@ plugins {
 android {
     namespace = "com.mysmsapp.privatesms.feature.inbox"
     testOptions {
-        unitTests {
-            isIncludeAndroidResources = true
-            all { test ->
-                test.systemProperty("robolectric.graphicsMode", "NATIVE")
-                test.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
-                test.systemProperty(
-                    "robolectric.dependency.repo.url",
-                    System.getProperty(
-                        "robolectric.dependency.repo.url",
-                        "https://maven-central.storage-download.googleapis.com/maven2",
-                    ),
-                )
-                test.jvmArgs(
-                    "--add-opens=java.base/java.io=ALL-UNNAMED",
-                    "--add-opens=java.base/java.lang=ALL-UNNAMED",
-                    "--add-opens=java.base/java.util=ALL-UNNAMED",
-                )
-            }
+        unitTests.all { test ->
+            test.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
         }
     }
 }

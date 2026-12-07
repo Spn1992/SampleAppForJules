@@ -24,6 +24,24 @@ internal fun Project.resolveBrandingProperty(name: String): String {
         ?: error("Missing required centralized coordinate '$name' in gradle.properties / libs.versions.toml")
 }
 
+fun CommonExtension<*, *, *, *, *, *>.configureDistributionFlavors() {
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("standard") {
+            dimension = "distribution"
+        }
+        create("offline") {
+            dimension = "distribution"
+        }
+    }
+}
+
+fun Project.configureDistributionFlavors(
+    commonExtension: CommonExtension<*, *, *, *, *, *> = extensions.getByType(CommonExtension::class.java),
+) {
+    commonExtension.configureDistributionFlavors()
+}
+
 internal fun Project.configureKotlinAndroid(
     commonExtension: CommonExtension<*, *, *, *, *, *>,
 ) {
@@ -36,16 +54,6 @@ internal fun Project.configureKotlinAndroid(
         defaultConfig {
             minSdk = minSdkVal
             testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        }
-
-        flavorDimensions += "distribution"
-        productFlavors {
-            create("standard") {
-                dimension = "distribution"
-            }
-            create("offline") {
-                dimension = "distribution"
-            }
         }
 
         compileOptions {
@@ -62,7 +70,7 @@ internal fun Project.configureKotlinAndroid(
 
         lint {
             abortOnError = true
-            checkReleaseBuilds = false
+            checkReleaseBuilds = true
             warningsAsErrors = false
             // Security lint checks promoted to errors per SPEC.md Section 3
             error += setOf(
@@ -78,8 +86,24 @@ internal fun Project.configureKotlinAndroid(
         }
 
         testOptions {
-            unitTests.all { testTask ->
-                testTask.useJUnitPlatform()
+            unitTests {
+                isIncludeAndroidResources = true
+                all { testTask ->
+                    testTask.useJUnitPlatform()
+                    testTask.systemProperty("robolectric.graphicsMode", "NATIVE")
+                    testTask.systemProperty(
+                        "robolectric.dependency.repo.url",
+                        System.getProperty(
+                            "robolectric.dependency.repo.url",
+                            "https://maven-central.storage-download.googleapis.com/maven2",
+                        ),
+                    )
+                    testTask.jvmArgs(
+                        "--add-opens=java.base/java.io=ALL-UNNAMED",
+                        "--add-opens=java.base/java.lang=ALL-UNNAMED",
+                        "--add-opens=java.base/java.util=ALL-UNNAMED",
+                    )
+                }
             }
         }
     }

@@ -1,0 +1,5 @@
+# Verified non-secret constants flagged by generic-api-key entropy heuristic:
+# 1. Compose @Preview illustrative sample recovery key string in BackupSettingsUiState.previewSample()
+24ae80d323947f0f283ed9b717c08c4f8e8fefa2:feature/backup/src/main/kotlin/com/mysmsapp/privatesms/feature/backup/ui/BackupSettingsUiState.kt:generic-api-key:61
+# 2. Android Keystore key-alias name constant in KeystoreDatabaseKeyManager (DEFAULT_KEYSTORE_ALIAS)
+d410ad0d5e2dfd985a6ca85d1b0ef5dbb7dc2ee4:core/security/src/main/kotlin/com/mysmsapp/privatesms/core/security/KeystoreDatabaseKeyManager.kt:generic-api-key:51
