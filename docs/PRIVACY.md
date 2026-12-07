@@ -16,6 +16,16 @@ Android requires every Default SMS App to read and write standard SMS/MMS messag
 - **What `MySMSApp` encrypts directly**: Our private Room database (`privatesms_encrypted.db` — categories, labels, rules, OTP metadata, reminders, multi-state Passbook financial transactions & user overrides, search history, and Private Vault conversations) is encrypted at rest with **256-bit SQLCipher** wrapped by Android Keystore AES-256-GCM (`setUserAuthenticationRequired(false)`). Only masked `last4` account/card digits are retained.
 - **What `MySMSApp` cannot encrypt**: **The Android system Telephony SMS/MMS provider is managed by Android OS and is NOT encrypted by our SQLCipher key.** On modern devices (Android 8.0+), the system Telephony database relies on Android's OS-level File-Based Encryption (FBE) and UID sandboxing. Any other app to which you explicitly grant `READ_SMS` can read standard messages from Android's Telephony store. This disclosure is surfaced both here and on the in-app Privacy screen.
 
+### 2.1 Dual-Mode Custody: 30-Day Recycle Bin vs. Private Conversations Vault (`SPEC.md` Sections 4.1 & 5.1)
+- **Recycle Bin (Soft-Delete Tombstone in `message_meta`)**:
+  - Soft-deleted threads set `is_trashed = true`, `trashed_at`, and `purge_after` (`+30 days`) in SQLCipher so they are filtered out of inbox tabs and search immediately while **retaining their rows in Android's `TelephonyProvider`** during the 30-day recovery window.
+  - **Truthful Disclosure**: The Recycle Bin displays a persistent disclosure banner explaining that trashed items remain in Android system storage for 30 days (so switching default SMS apps does not strand deleted messages) and therefore remain readable by OS backups or other apps granted `READ_SMS` until permanently deleted via **Delete permanently now** / **Empty now** or purged after 30 days by `ExpiredTrashPurgeWorker` while `MySMSApp` holds `ROLE_SMS`.
+  - Restoring a soft-deleted item within 30 days flips `is_trashed = false` locally in SQLCipher with zero `TelephonyProvider` rewrites.
+- **Private Conversations Vault (Full Encrypted Custody)**:
+  - Moving a thread to Private Conversations requires explicit confirmation via the **Move to Private Vault?** sheet explaining that vaulted messages are removed from Android system storage and will not appear in other SMS apps unless unvaulted.
+  - Before deleting any `content://sms` or `content://mms` rows, `MySMSApp` snapshots SMS fields and MMS `pdu`, `addr`, SMIL `part`, and Tink `AES256_GCM_HKDF_1MB`-encrypted `_data` blobs (`fd.sync()` flushed in `noBackupFilesDir/vault_media`), commits and verifies the SQLCipher envelope, and only then removes rows and `_data` files from `TelephonyProvider`.
+  - Vaulted threads are exempt from `ContentObserver` pruning, protected by `FLAG_SECURE`, included in end-to-end encrypted `.psmsbak` SAF and Google Drive backups, and re-materialized back into `TelephonyProvider` when unvaulted.
+
 ---
 
 ## 3. Data Minimisation & Leakage Prevention Controls

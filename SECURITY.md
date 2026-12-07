@@ -52,6 +52,18 @@ Every SMS and MMS handled by `MySMSApp` (`com.mysmsapp.privatesms`) may contain 
 - **Privacy-Safe Structured Logging & Classification Audit (`:core:logging`, `:core:common`, `:core:database`)**:
   - `SensitiveDataRedactor` and `SafeLogger` strip OTP codes, phone numbers, currency amounts, full account/PAN digits, and email addresses prior to `android.util.Log` calls; `ClassificationAuditLogEntry` records only rule IDs, numeric scores, and SHA-256 `normalizedTemplateHash` digests; `RecoveryKey.toString()` returns `RecoveryKey(REDACTED)`; R8 `proguard-rules.pro` strips `Log.d` and `Log.v` in release builds.
 
+### 1.4 Dual-Mode Storage: Soft-Delete Recycle Bin & Encrypted Private Vault (`:core:security`, `:core:database`, `:feature:applock`)
+- **Non-Biometric Vault Media Key Wrapping (`VaultMediaKeyPolicy` + `KeystoreVaultMediaKeyManager`)**:
+  - Vaulted MMS binary attachments (`_data` parts) are encrypted at rest in `Context.noBackupFilesDir/vault_media` using Tink `PredefinedStreamingAeadParameters.AES256_GCM_HKDF_1MB` (`VaultMediaCryptoEngine`) with associated data binding `(messageId, partSeq)`.
+  - The Tink streaming keyset is wrapped by an Android Keystore AES-256-GCM key (`privatesms_vault_media_wrapping_key_v1`) enforcing `userAuthenticationRequired = false` so adding or removing fingerprints never triggers `KeyPermanentlyInvalidatedException` or destroys vaulted conversations.
+- **Zero-Data-Loss Durability Barrier Before `TelephonyProvider` Deletion**:
+  - Moving a conversation to Private Vault requires `explicitUserConfirmation == true`.
+  - Every MMS binary part is encrypted and flushed to disk via `FileOutputStream.fd.sync()` with SHA-256 verification; SMS and MMS (`vault_mms_pdu`, `vault_mms_addr`, `vault_mms_parts`) envelopes are committed inside a single Room/SQLCipher transaction and read-back verified **before** any `content://sms` or `content://mms` delete is issued.
+  - When unvaulting or permanently deleting vaulted attachments, encrypted `.enc` blobs are overwritten with zero blocks via `RandomAccessFile("rws")` + `fd.sync()` before `unlink`.
+- **UI & Role-Loss Safeguards**:
+  - `PrivateVaultScreen` enforces `WindowManager.LayoutParams.FLAG_SECURE` to block screenshots and Recents thumbnails, and vaulted chats are included in end-to-end encrypted `.psmsbak` SAF and Google Drive backups (`BackupPayload.vaultedSmsMessages` / `vaultedMmsMessages`).
+  - `ExpiredTrashPurgeWorker` checks `TelephonyAccessGuard.canMutateTelephonyProvider()` (`RoleManager.ROLE_SMS`) before purging 30-day expired Recycle Bin rows, pausing `TelephonyProvider` deletions cleanly whenever default SMS status is temporarily lost.
+
 ---
 
 ## 2. Threat Model (`SPEC.md` Section 5.4)

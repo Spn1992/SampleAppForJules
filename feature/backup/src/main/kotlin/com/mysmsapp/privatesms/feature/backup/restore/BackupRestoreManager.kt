@@ -8,6 +8,8 @@ import com.mysmsapp.privatesms.core.model.ReminderRecord
 import com.mysmsapp.privatesms.core.model.RestoreSummary
 import com.mysmsapp.privatesms.core.model.SenderRuleRecord
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
+import com.mysmsapp.privatesms.core.model.VaultedMmsBackupRecord
+import com.mysmsapp.privatesms.core.model.VaultedSmsBackupRecord
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
@@ -24,6 +26,34 @@ interface SmsRestoreStore {
     fun replaceReminders(reminders: List<ReminderRecord>)
     fun currentFinanceTransactions(): List<FinanceTransactionRecord>
     fun replaceFinanceTransactions(transactions: List<FinanceTransactionRecord>)
+
+    fun currentVaultedSms(): List<VaultedSmsBackupRecord> = emptyList()
+    fun replaceVaultedSms(vaultedSms: List<VaultedSmsBackupRecord>) {}
+    fun currentVaultedMms(): List<VaultedMmsBackupRecord> = emptyList()
+    fun replaceVaultedMms(vaultedMms: List<VaultedMmsBackupRecord>) {}
+
+    /**
+     * Merges vaulted SMS and MMS conversations from an E2E encrypted `.psmsbak` archive directly
+     * into Private Vault custody without writing cleartext rows to `TelephonyProvider`.
+     */
+    fun importVaultedRecords(
+        vaultedSms: List<VaultedSmsBackupRecord>,
+        vaultedMms: List<VaultedMmsBackupRecord>,
+    ): Int {
+        if (vaultedSms.isEmpty() && vaultedMms.isEmpty()) return 0
+        val existingSmsFps = currentVaultedSms().map { it.restoreFingerprint }.toSet()
+        val newVaultedSms = vaultedSms.filter { it.restoreFingerprint !in existingSmsFps }
+        if (newVaultedSms.isNotEmpty()) {
+            replaceVaultedSms(currentVaultedSms() + newVaultedSms)
+        }
+
+        val existingMmsFps = currentVaultedMms().map { it.restoreFingerprint }.toSet()
+        val newVaultedMms = vaultedMms.filter { it.restoreFingerprint !in existingMmsFps }
+        if (newVaultedMms.isNotEmpty()) {
+            replaceVaultedMms(currentVaultedMms() + newVaultedMms)
+        }
+        return newVaultedSms.size + newVaultedMms.size
+    }
 }
 
 class InMemorySmsRestoreStore(
@@ -31,11 +61,15 @@ class InMemorySmsRestoreStore(
     initialRules: List<SenderRuleRecord> = emptyList(),
     initialReminders: List<ReminderRecord> = emptyList(),
     initialFinance: List<FinanceTransactionRecord> = emptyList(),
+    initialVaultedSms: List<VaultedSmsBackupRecord> = emptyList(),
+    initialVaultedMms: List<VaultedMmsBackupRecord> = emptyList(),
 ) : SmsRestoreStore {
     private val messages = initialMessages.toMutableList()
     private val rules = initialRules.toMutableList()
     private val reminders = initialReminders.toMutableList()
     private val finance = initialFinance.toMutableList()
+    private val vaultedSms = initialVaultedSms.toMutableList()
+    private val vaultedMms = initialVaultedMms.toMutableList()
 
     override fun currentMessages(): List<SmsMessageRecord> = messages.toList()
     override fun replaceAllMessages(messages: List<SmsMessageRecord>) {
@@ -59,6 +93,18 @@ class InMemorySmsRestoreStore(
     override fun replaceFinanceTransactions(transactions: List<FinanceTransactionRecord>) {
         this.finance.clear()
         this.finance.addAll(transactions)
+    }
+
+    override fun currentVaultedSms(): List<VaultedSmsBackupRecord> = vaultedSms.toList()
+    override fun replaceVaultedSms(vaultedSms: List<VaultedSmsBackupRecord>) {
+        this.vaultedSms.clear()
+        this.vaultedSms.addAll(vaultedSms)
+    }
+
+    override fun currentVaultedMms(): List<VaultedMmsBackupRecord> = vaultedMms.toList()
+    override fun replaceVaultedMms(vaultedMms: List<VaultedMmsBackupRecord>) {
+        this.vaultedMms.clear()
+        this.vaultedMms.addAll(vaultedMms)
     }
 }
 
@@ -244,11 +290,17 @@ class BackupRestoreManager(
         val newFinance = payload.financeTransactions.filter { it.id !in existingFinanceIds }
         store.replaceFinanceTransactions(store.currentFinanceTransactions() + newFinance)
 
+        val vaultedRestoredCount = store.importVaultedRecords(
+            vaultedSms = payload.vaultedSmsMessages,
+            vaultedMms = payload.vaultedMmsMessages,
+        )
+
         logger.info(
             event = "restore_completed",
             attributes = mapOf(
                 "insertedCount" to insertedCount.toString(),
                 "duplicatesSkipped" to duplicatesSkipped.toString(),
+                "vaultedRestoredCount" to vaultedRestoredCount.toString(),
                 "schemaVersion" to payload.schemaVersion.toString(),
             ),
         )
@@ -264,6 +316,7 @@ class BackupRestoreManager(
                 remindersMerged = newReminders.size,
                 financeRecordsMerged = newFinance.size,
                 verifiedPayloadSha256 = verified.header.payloadSha256Hex,
+                vaultedChatsRestored = vaultedRestoredCount,
             ),
         )
     }

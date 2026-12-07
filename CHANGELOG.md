@@ -21,6 +21,11 @@ Format follows Keep a Changelog and Semantic Versioning.
   - `:feature:onboarding`, `:feature:inbox`, `:feature:conversation`, `:feature:compose`, `:feature:reminders`, `:feature:finance`, `:feature:offers`, `:feature:search`, `:feature:scheduler`, `:feature:blocking`, `:feature:backup`, `:feature:settings`, `:feature:applock`
 - **Phase 1 Documentation Suite (18 files)**:
   - Authored `README.md`, `SECURITY.md`, `CHANGELOG.md`, and all 15 `docs/*.md` architecture, schema, privacy, permissions, parity, roadmap, status, testing, compatibility, backup, dependency, UI, release, and troubleshooting specifications.
+- **Dual-Mode Storage for 30-Day Recycle Bin & Encrypted Private Vault**:
+  - Added `MessageMetaEntity` soft-delete tombstones (`is_trashed`, `trashed_at`, `purge_after`) and Private Vault custody tables (`vault_sms_envelopes`, `vault_mms_pdu`, `vault_mms_addr`, `vault_mms_parts`) in `PrivateSmsDatabase` v2 with `DatabaseMigrations.MIGRATION_1_2` and inbox/search filtering (`ScopedInboxRepository`).
+  - Added `VaultMediaCryptoEngine` & `KeystoreVaultMediaKeyManager` (`userAuthenticationRequired = false`) using Tink `AES256_GCM_HKDF_1MB` streaming encryption with `fd.sync()` durability and zero-wipe deletion in `noBackupFilesDir/vault_media`.
+  - Added `DualModeCustodyRepository`, `TelephonySyncContentObserver` (exempting vaulted records from provider pruning), and `ExpiredTrashPurgeWorker` (`WorkManager` 30-day cleanup that pauses automatically if `ROLE_SMS` is lost).
+  - Built `RecycleBinScreen` (truthful system-storage disclosure banner, 0-provider-write `Restore`, `Delete permanently now`, and `Empty now`), `MoveToPrivateVaultSheetOverlay` explicit user confirmation sheet, `PrivateVaultScreen` (`FLAG_SECURE` + SMS/MMS `TelephonyProvider` re-materialization on unvault), and E2E encrypted `.psmsbak` SAF/Drive vaulted chat backup & restore.
 
 ### Changed
 - Replaced legacy Visual Studio `.gitignore` (which ignored `[Dd]ebug/`, `[Rr]elease/`, and `[Ll]og/` directories) with clean Android/Kotlin/Gradle ignore rules including `sms_samples/private/` and keystore/secret exclusions.

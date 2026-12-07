@@ -117,6 +117,10 @@ When **Optional Google Drive Sync** is enabled with **Visible Drive folder (`dri
    - Writes `EpochMillis.value` directly to `Telephony.Sms.DATE` / `DATE_SENT`, and converts `EpochMillis` via `toMmsProviderSeconds()` (`value / 1000L`) for `content://mms`.
    - Deduplicates via canonical `RestoreFingerprint`s (`RestoreDeduplicator`) and **never** overwrites conflicting messages without explicit user confirmation.
 
+### 6.1 End-to-End Encrypted Backup & Restore of Private Vault Conversations
+- `BackupPayload` includes `vaultedSmsMessages` (`VaultedSmsBackupRecord`) and `vaultedMmsMessages` (`VaultedMmsBackupRecord`, `VaultedMmsAddrBackupRecord`, and `VaultedMmsPartBackupRecord` with Base64-encoded decrypted attachment bytes inside the pre-encrypted `.psmsbak` envelope) across both **Local SAF (`ACTION_OPEN_DOCUMENT_TREE`)** and **Optional Google Drive (`drive.file` / `drive.appdata`)** backups.
+- On restore (`BackupRestoreManager.restoreFromArchiveBytes` + `DualModeCustodyRepository.importVaultedBackupRecords`), vaulted conversations are re-encrypted directly into SQLCipher (`vault_sms_envelopes`, `vault_mms_pdu`, `vault_mms_addr`, `vault_mms_parts`) and Tink `VaultMediaCryptoEngine` (`fd.sync()`) without writing private chats back to Android's unencrypted `TelephonyProvider`, reporting `RestoreSummary.vaultedChatsRestored`.
+
 ---
 
 ## 7. Third-Party Import, Export & SMS Organizer Migration

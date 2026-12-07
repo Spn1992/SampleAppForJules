@@ -6,4 +6,5 @@ package com.mysmsapp.privatesms.feature.applock
  */
 object ApplockDestination {
     const val ROUTE = "security/applock"
+    const val RECYCLE_BIN_ROUTE = "security/recycle-bin"
 }

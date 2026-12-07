@@ -130,6 +130,8 @@ fun SettingsRoute(
     viewModel: SettingsViewModel,
     onBackClick: (() -> Unit)?,
     onOpenBackupClick: (() -> Unit)? = null,
+    onOpenRecycleBinClick: (() -> Unit)? = null,
+    onOpenPrivateVaultClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -175,6 +177,8 @@ fun SettingsRoute(
         onToggleOemGuide = viewModel::onToggleOemGuide,
         onSelectOemSkin = viewModel::onSelectOemSkin,
         onOpenBackupClick = onOpenBackupClick,
+        onOpenRecycleBinClick = onOpenRecycleBinClick,
+        onOpenPrivateVaultClick = onOpenPrivateVaultClick,
         modifier = modifier,
     )
 }
@@ -189,6 +193,8 @@ fun SettingsScreen(
     onToggleOemGuide: () -> Unit,
     onSelectOemSkin: (OemSkin) -> Unit,
     onOpenBackupClick: (() -> Unit)? = null,
+    onOpenRecycleBinClick: (() -> Unit)? = null,
+    onOpenPrivateVaultClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Scaffold(
@@ -415,6 +421,74 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+
+            if (onOpenRecycleBinClick != null || onOpenPrivateVaultClick != null) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "Recycle Bin & Private Vault",
+                            modifier = Modifier.semantics { heading() },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Trashed messages remain in Android SMS storage for 30 days to survive uninstall. Private Vault encrypts chats and removes cleartext copies from Android SMS storage.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            if (onOpenRecycleBinClick != null) {
+                                Button(
+                                    onClick = onOpenRecycleBinClick,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("settings_open_recycle_bin_button"),
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    ),
+                                ) {
+                                    Text(
+                                        text = "Recycle Bin",
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
+                                }
+                            }
+                            if (onOpenPrivateVaultClick != null) {
+                                Button(
+                                    onClick = onOpenPrivateVaultClick,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("settings_open_private_vault_button"),
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    ),
+                                ) {
+                                    Text(
+                                        text = "Private Vault",
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

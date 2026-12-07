@@ -20,7 +20,7 @@
 
 ## 2. Implemented & Target Schema Overview
 - **Implemented in `:core:database`**:
-  - `PrivateSmsDatabase` (`version = 1`): `app_metadata` (`AppMetadataEntity`, `AppMetadataDao`) verifying end-to-end Room + KSP + SQLCipher wiring.
+  - `PrivateSmsDatabase` (`version = 2`, migrated via `DatabaseMigrations.MIGRATION_1_2`): `app_metadata` (`AppMetadataEntity`, `AppMetadataDao`), `message_meta` (`MessageMetaEntity`, `MessageMetaDao` with dual-mode Recycle Bin tombstones `is_trashed`, `trashed_at`, `purge_after` and Private Vault custody flags `is_vaulted`, `vaulted_at`), plus Private Vault custody tables `vault_sms_envelopes`, `vault_mms_pdu`, `vault_mms_addr`, and `vault_mms_parts` (`VaultEnvelopeDao`).
   - `SmsAppDatabase` (`version = 1`): `scoped_move_rules`, `single_message_overrides`, `classification_audit_records`, and `passbook_entries` backing deterministic TRAI + intent classification, scoped `Move to` rules, and Passbook ledger gating.
 - **Designed Schema for All 25 Domain Entities (`SPEC.md` Section 6)**: Defined below with primary keys, foreign keys, indexes, normalized `EpochMillis` timestamps, validation constraints, and retention policies.
 

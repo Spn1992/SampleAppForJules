@@ -44,6 +44,96 @@ data class FinanceTransactionRecord(
 )
 
 @Serializable
+data class VaultedSmsBackupRecord(
+    val conversationKey: String,
+    val displayTitle: String,
+    val originalThreadId: Long,
+    val address: String,
+    val body: String,
+    val dateEpochMillis: Long,
+    val dateSentEpochMillis: Long = 0L,
+    val messageType: Int = 1,
+    val readFlag: Int = 1,
+    val seen: Int = 1,
+    val statusCode: Int = -1,
+    val protocolCode: Int? = null,
+    val subject: String? = null,
+    val serviceCenter: String? = null,
+    val replyPathPresent: Int? = null,
+    val locked: Int = 0,
+    val errorCode: Int = 0,
+    val subId: Int = -1,
+    val isStarred: Boolean = false,
+    val restoreFingerprint: String,
+    val vaultedAtEpochMillis: Long,
+)
+
+@Serializable
+data class VaultedMmsAddrBackupRecord(
+    val address: String,
+    val addrType: Int,
+    val charset: Int = 106,
+    val contactId: Long? = null,
+)
+
+@Serializable
+data class VaultedMmsPartBackupRecord(
+    val seq: Int,
+    val contentType: String,
+    val name: String? = null,
+    val charset: Int? = null,
+    val contentDisposition: String? = null,
+    val fileName: String? = null,
+    val contentId: String? = null,
+    val contentLocation: String? = null,
+    val contentTypeStart: Int? = null,
+    val contentTypeType: String? = null,
+    val inlineText: String? = null,
+    val binaryPayloadBase64: String? = null,
+    val plaintextSha256Hex: String,
+    val plaintextByteSize: Long,
+)
+
+@Serializable
+data class VaultedMmsBackupRecord(
+    val conversationKey: String,
+    val displayTitle: String,
+    val previewSnippet: String,
+    val originalThreadId: Long,
+    val senderAddress: String,
+    val dateEpochMillis: Long,
+    val dateSentEpochMillis: Long = 0L,
+    val messageBox: Int = 1,
+    val readFlag: Int = 1,
+    val seen: Int = 1,
+    val mmsMessageId: String? = null,
+    val subject: String? = null,
+    val subjectCharset: Int? = null,
+    val contentType: String? = "application/vnd.wap.multipart.related",
+    val contentLocation: String? = null,
+    val expiry: Long? = null,
+    val messageClass: String? = null,
+    val messageTypePdu: Int? = 132,
+    val mmsVersion: Int? = 18,
+    val messageSize: Long? = null,
+    val priority: Int? = null,
+    val readReport: Int? = null,
+    val reportAllowed: Int? = null,
+    val responseStatus: Int? = null,
+    val status: Int? = null,
+    val transactionId: String? = null,
+    val deliveryReport: Int? = null,
+    val locked: Int = 0,
+    val subId: Int = -1,
+    val textOnly: Int = 0,
+    val isStarred: Boolean = false,
+    val restoreFingerprint: String,
+    val vaultedAtEpochMillis: Long,
+    val addresses: List<VaultedMmsAddrBackupRecord> = emptyList(),
+    val parts: List<VaultedMmsPartBackupRecord> = emptyList(),
+)
+
+@Serializable
 data class BackupPayload(
     val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
     val createdAtEpochMs: Long,
@@ -53,6 +143,8 @@ data class BackupPayload(
     val reminders: List<ReminderRecord> = emptyList(),
     val financeTransactions: List<FinanceTransactionRecord> = emptyList(),
     val settings: Map<String, String> = emptyMap(),
+    val vaultedSmsMessages: List<VaultedSmsBackupRecord> = emptyList(),
+    val vaultedMmsMessages: List<VaultedMmsBackupRecord> = emptyList(),
 ) {
     companion object {
         const val CURRENT_SCHEMA_VERSION = 1
@@ -182,4 +274,5 @@ data class RestoreSummary(
     val remindersMerged: Int,
     val financeRecordsMerged: Int,
     val verifiedPayloadSha256: String,
+    val vaultedChatsRestored: Int = 0,
 )

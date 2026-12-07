@@ -30,6 +30,7 @@ android {
 
 dependencies {
     api(project(":core:model"))
+    api(project(":core:telephony"))
     api(libs.androidx.room.runtime)
     implementation(project(":core:common"))
     implementation(project(":core:security"))

@@ -165,4 +165,8 @@ abstract class SecurityModule {
     @Binds
     @Singleton
     abstract fun bindDatabaseKeyProvider(impl: KeystoreDatabaseKeyManager): DatabaseKeyProvider
+
+    @Binds
+    @Singleton
+    abstract fun bindVaultMediaKeyProvider(impl: KeystoreVaultMediaKeyManager): VaultMediaKeyProvider
 }

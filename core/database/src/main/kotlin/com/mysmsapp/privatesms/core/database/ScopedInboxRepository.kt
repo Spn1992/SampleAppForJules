@@ -144,7 +144,37 @@ class ScopedInboxRepository(
     /**
      * Constraint 3: Every message stays reachable in `All Messages` regardless of category scoring
      * or scoped `Move to` rules; category rules never auto-delete messages.
+     *
+     * Requirement 2 & SPEC.md Section 6: Soft-deleted Recycle Bin items (`is_trashed = 1`) and
+     * migrated Private Conversations (`is_vaulted = 1`) are strictly excluded from Inbox category
+     * tabs, `All Messages`, and `Search`.
      */
-    fun filterAllMessagesView(evaluated: List<EvaluatedSmsMessage>): List<EvaluatedSmsMessage> =
-        evaluated.filter { it.decision.visibleInAllMessages }
+    fun filterAllMessagesView(
+        evaluated: List<EvaluatedSmsMessage>,
+        excludedMessageIds: Set<String> = emptySet(),
+    ): List<EvaluatedSmsMessage> =
+        evaluated.filter { it.decision.visibleInAllMessages && it.sms.messageId !in excludedMessageIds }
+
+    fun filterCategoryTabView(
+        evaluated: List<EvaluatedSmsMessage>,
+        category: SmsCategory,
+        excludedMessageIds: Set<String> = emptySet(),
+    ): List<EvaluatedSmsMessage> =
+        evaluated.filter {
+            it.sms.messageId !in excludedMessageIds && it.decision.category == category
+        }
+
+    fun searchActiveMessages(
+        evaluated: List<EvaluatedSmsMessage>,
+        query: String,
+        excludedMessageIds: Set<String> = emptySet(),
+    ): List<EvaluatedSmsMessage> {
+        val active = evaluated.filter { it.sms.messageId !in excludedMessageIds }
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return active
+        return active.filter {
+            it.sms.sender.contains(trimmed, ignoreCase = true) ||
+                it.sms.body.contains(trimmed, ignoreCase = true)
+        }
+    }
 }
