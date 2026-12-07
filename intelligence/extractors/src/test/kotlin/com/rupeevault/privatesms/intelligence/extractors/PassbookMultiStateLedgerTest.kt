@@ -308,14 +308,17 @@ class PassbookMultiStateLedgerTest {
             "io.ktor.client",
             "android.webkit.WebView"
         )
+        val gradleTestSourceSetRegex = Regex("""/src/(?:test|androidTest)(?:/|[A-Z][^/]*/)""")
         repoRoot.walkTopDown()
             .filter {
+                val path = it.invariantSeparatorsPath
                 it.isFile &&
                     it.extension == "kt" &&
-                    !it.invariantSeparatorsPath.contains("/test/") &&
-                    !it.invariantSeparatorsPath.contains("/build/") &&
-                    !it.invariantSeparatorsPath.contains("feature/backup/src/standard/") &&
-                    !it.invariantSeparatorsPath.contains("feature/backup/src/main/")
+                    !path.contains("/test/") &&
+                    !gradleTestSourceSetRegex.containsMatchIn(path) &&
+                    !path.contains("/build/") &&
+                    !path.contains("feature/backup/src/standard/") &&
+                    !path.contains("feature/backup/src/main/")
             }
             .forEach { ktFile ->
                 val src = ktFile.readText()
