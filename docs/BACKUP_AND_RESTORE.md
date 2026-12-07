@@ -75,7 +75,7 @@ For bounded-memory streaming of multi-hundred-megabyte MMS archives (`260 MiB+` 
 
 ---
 
-## 4. Protocol-Aware Canonical Restore Fingerprints (`v1`)
+## 4. Protocol-Aware Canonical Restore Fingerprints (`v2`)
 
 All restore fingerprints are 64-character lowercase hexadecimal `SHA-256` digests computed over a bijective, domain-separated, length-prefixed UTF-8 byte stream (`CanonicalFrameDigester` in `:feature:backup`).
 
@@ -101,61 +101,59 @@ Length-prefixing guarantees that field boundaries are injective regardless of co
 ### 4.3 Address & Sender Normalization (`SenderAddressNormalizer`)
 
 Before hashing SMS addresses or `Telephony.Mms.Addr` participant addresses:
-1. Normalize text to **Unicode NFC** and strip invisible Unicode bidi/zero-width formatting controls (`U+200B`–`U+200F`, `U+202A`–`U+202E`, `U+2066`–`U+2069`, `U+FEFF`).
-2. **Email addresses** (containing `@`): trim and lowercase in `Locale.ROOT`.
-3. **Alphanumeric / TRAI sender headers** (containing any letter, e.g., `VM-HDFCBK-T`, `jd-zomato-s`, `insert-address-token`): trim, collapse internal whitespace runs to a single ASCII space, and uppercase in `Locale.ROOT`.
-4. **Phone numbers & short codes**:
+1. Normalize text to **Unicode NFC**, strip invisible Unicode bidi/zero-width formatting controls (`U+200B`–`U+200F`, `U+202A`–`U+202E`, `U+2066`–`U+2069`, `U+FEFF`), and trim whitespace.
+2. **AOSP MMS placeholders**: Filter `insert-address-token` (case-insensitive) to `""` before letter inspection.
+3. **Email addresses** (containing `@`): lowercase in `Locale.ROOT`.
+4. **Alphanumeric / TRAI sender headers** (containing any letter, e.g., `VM-HDFCBK-T`, `jd-zomato-s`): collapse internal whitespace runs to a single ASCII space and uppercase in `Locale.ROOT`.
+5. **Phone numbers, toll-free numbers & short codes**:
    - Strip visual separators (` `, `\t`, `U+00A0`, `-`, `(`, `)`, `.`, `/`).
-   - Explicit `+` international numbers (`1..15` digits): preserve canonical E.164 `+<digits>`.
-   - `00`-prefixed international numbers (`> 6` total digits): replace leading `00` with `+`.
-   - Short codes (`1..6` digits without `+`, e.g., `1909`, `121`): preserve exact digits without prepending a country code.
-   - 10-digit national subscriber numbers and `0`-prefixed 11-digit trunk numbers: normalize to `+<defaultCountryCallingCode><10digits>` (default `"91"` per `SPEC.md` Section 0).
+   - **ITU-T E.164 enforcement** (`+[1-9]...`, up to `15` digits): reject invalid `+0` country codes (`+0` / `+00` $\rightarrow$ `""`, while `+09876543210` / `+0091...` strip the bogus `+` and normalize cleanly) and strip redundant domestic trunk `0` after `+<defaultCountryCallingCode>` or `00<defaultCountryCallingCode>` (e.g., `+91 098765 43210` and `0091-098765-43210` $\rightarrow$ `+919876543210`).
+   - **Indian DoT numbering rules**: preserve `<= 6`-digit shortcodes (`1909`, `121`, `181`) and `7`–`8`-digit Indian `5`-series shortcodes (`5676789`, `57575888`) verbatim; normalize `10`–`11`-digit `1800` and `1860` toll-free/shared-cost numbers (including `01800...`, `911800...`, `0911800...`) to `+91...`; normalize `10`-digit national subscriber numbers, `0`-trunk `11`-digit numbers, `<cc><10digits>`, and `091` + `10` subscriber digits to `+<defaultCountryCallingCode><10digits>` (default `"91"` per `SPEC.md` Section 0), and never blindly prepend `+` to unrecognized `7..15`-digit strings (ambiguous `11`-digit `0`-trunk numbers without `+` resolve under `defaultCountryCallingCode`; callers with SIM country metadata should pass that calling code).
 
-### 4.4 Formula A: SMS Restore Fingerprint (`restore-fingerprint:v1:sms`)
+### 4.4 Formula A: SMS Restore Fingerprint (`restore-fingerprint:v2:sms`)
 
-SMS rows preserve full millisecond precision from `Telephony.Sms.DATE`:
+SMS rows preserve full millisecond precision from `Telephony.Sms.DATE` and include `Telephony.Sms.TYPE` (`messageType`) so self-messages never collide across `INBOX` vs `SENT`:
 
 $$\begin{aligned}
 \text{Fingerprint}_{\text{SMS}} = \text{SHA256}\Big(
-  &\text{frame}(\text{"restore-fingerprint:v1:sms"}) \\
+  &\text{frame}(\text{"restore-fingerprint:v2:sms"}) \\
   &\;\|\; \text{frame}(\text{normalizeAddress}(\text{address})) \\
   &\;\|\; \text{frame}(\text{decimalString}(\text{epochMillis.value})) \\
+  &\;\|\; \text{frame}(\text{decimalString}(\text{messageType})) \\
   &\;\|\; \text{frame}(\text{NFC}(\text{body}))
 \Big)
 \end{aligned}$$
 
-- **Sub-second sensitivity**: Distinct SMS messages arriving within the same second (e.g., `1796485331120` vs `1796485331890`) retain distinct fingerprints.
+- **Sub-second & direction sensitivity**: Distinct SMS messages arriving within the same second (e.g., `1796485331120` vs `1796485331890`) and self-sent `INBOX` vs `SENT` copies retain distinct fingerprints.
 - **Unicode equivalence**: Decomposed (`NFD`) and composed (`NFC`) SMS bodies produce identical digests.
 
-### 4.5 Formula B: MMS Restore Fingerprint (`restore-fingerprint:v1:mms`)
+### 4.5 Formula B: MMS Restore Fingerprint (`restore-fingerprint:v2:mms`)
 
-MMS rows align timestamps to whole seconds (`timestampSeconds = epochMillis.toMmsProviderSeconds()`) and incorporate message identifiers, sorted participant roles, and ordered attachment digests (`RestoreFingerprinter.fingerprintMms`):
+MMS rows align timestamps to whole seconds (`timestampSeconds = epochMillis.toMmsProviderSeconds()`) and incorporate `Telephony.Mms.MESSAGE_BOX`, canonical `MESSAGE_ID`, decoded `SUBJECT`, sorted participant roles, and ordered attachment digests (`RestoreFingerprinter.fingerprintMms`):
 
-1. **Canonical Message Identifier (`canonicalMessageId`)**:
-   - Use trimmed `NFC(Telephony.Mms.MESSAGE_ID)` when non-blank.
-   - Otherwise, use trimmed `NFC(Telephony.Mms.TRANSACTION_ID)` when non-blank.
-   - When both `MESSAGE_ID` and `TRANSACTION_ID` are `null` or blank, emit `""` so deduplication falls back deterministically to `timestampSeconds`, participant roles, and attachment digests.
-2. **Whole-Second Timestamp (`timestampSeconds`)**:
-   - `epochMillis.toMmsProviderSeconds()` (`epochMillis.value / 1000L`), ensuring pre-provider millisecond backups (`...456` ms) match post-provider rows stored in whole seconds (`...000` ms).
+1. **Whole-Second Timestamp (`timestampSeconds`) & Box (`messageBox`)**:
+   - `epochMillis.toMmsProviderSeconds()` (`epochMillis.value / 1000L`), ensuring pre-provider millisecond backups (`...456` ms) match post-provider rows stored in whole seconds (`...000` ms), paired with `Telephony.Mms.MESSAGE_BOX`.
+2. **Canonical Message Identifier (`canonicalMessageId`) & Decoded Subject (`canonicalSubject`)**:
+   - Normalizes trimmed `NFC(Telephony.Mms.MESSAGE_ID)` when non-blank, treating literal `"null"` as `""` and ignoring ephemeral outgoing `SendReq` `Telephony.Mms.TRANSACTION_ID` values.
+   - Decodes `Telephony.Mms.SUBJECT` via `Telephony.Mms.SUBJECT_CHARSET` (IANA MIBenum) when `PduPersister` stored raw PDU bytes as `ISO-8859-1`, then trims and normalizes to Unicode NFC.
 3. **Sorted Participant Roles (`Telephony.Mms.Addr`)**:
-   - Query `content://mms/<id>/addr` for `(TYPE, ADDRESS)` (e.g., `137 = FROM`, `151 = TO`, `130 = CC`, `129 = BCC`).
-   - Normalize each non-blank address via `SenderAddressNormalizer`, deduplicate identical `(type, normalizedAddress)` pairs, and sort ascending by `(type ASC, normalizedAddress ASC)`.
+   - Query `content://mms/<id>/addr` for `(TYPE, ADDRESS)` (e.g., `137 = FROM`, `151 = TO`, `130 = CC`, `129 = BCC`), normalize via `SenderAddressNormalizer` (filtering blank / `insert-address-token` entries), deduplicate `(type, normalizedAddress)` pairs, omit `TYPE_FROM` on non-inbox MMS rows when recipient roles exist (so `insert-address-token` backups match resolved SIM MSISDNs), and sort ascending by `(type ASC, normalizedAddress ASC)`.
 4. **Ordered Part Digests (`Telephony.Mms.Part`)**:
-   - Query `content://mms/<id>/part` ordered by `SEQ ASC, _ID ASC`.
-   - Normalize `CONTENT_TYPE` by trimming and lowercasing in `Locale.ROOT` (defaulting to `"application/octet-stream"` if absent).
-   - Compute `payloadSha256Hex`:
-     - Stream binary payloads from `ContentResolver.openInputStream(content://mms/part/<partId>)` in `8 KiB` chunks directly into `SHA-256` (`PartPayloadHasher`), preventing false duplicate drops when multiple photo-only MMS messages arrive within the same second.
-     - When `_data` is `NULL` (inline AOSP `text/plain` or `application/smil` parts where `openInputStream` throws `FileNotFoundException` or returns `null`), hash `UTF8(NFC(Part.TEXT))` with `SHA-256`.
+   - Query `content://mms/<id>/part` ordered deterministically by `(SEQ ASC, _ID ASC)`.
+   - Normalize `CONTENT_TYPE` by trimming and lowercasing in `Locale.ROOT` (defaulting to `"application/octet-stream"` if absent) and coalesce normalized NFC filename metadata `coalescedFileName` (`fn` $\rightarrow$ `name` $\rightarrow$ `cl`, treating literal `"null"` as `""`).
+   - Compute `(canonicalByteSize, payloadSha256Hex)` via `PartPayloadHasher`: `text/*` and `application/smil` payloads are decoded as UTF-8 and normalized to Unicode NFC so `_data` files match inline `Part.TEXT`, while binary attachments (and oversized text fallback under the `256 MiB` heap cap) stream in `8 KiB` chunks directly into `SHA-256`.
 
 $$\begin{aligned}
 \text{Fingerprint}_{\text{MMS}} = \text{SHA256}\Big(
-  &\text{frame}(\text{"restore-fingerprint:v1:mms"}) \\
-  &\;\|\; \text{frame}(\text{canonicalMessageId}) \\
+  &\text{frame}(\text{"restore-fingerprint:v2:mms"}) \\
   &\;\|\; \text{frame}(\text{decimalString}(\text{epochMillis.value} / 1000)) \\
+  &\;\|\; \text{frame}(\text{decimalString}(\text{messageBox})) \\
+  &\;\|\; \text{frame}(\text{canonicalMessageId}) \\
+  &\;\|\; \text{frame}(\text{canonicalSubject}) \\
   &\;\|\; \text{frame}(\text{decimalString}(|\text{addrs}|)) \\
   &\;\|\; \big\|_{i=1}^{|\text{addrs}|} \big(\text{frame}(\text{decimalString}(\text{type}_i)) \;\|\; \text{frame}(\text{normalizedAddress}_i)\big) \\
   &\;\|\; \text{frame}(\text{decimalString}(|\text{parts}|)) \\
-  &\;\|\; \big\|_{j=1}^{|\text{parts}|} \big(\text{frame}(\text{contentType}_j) \;\|\; \text{frame}(\text{payloadSha256Hex}_j)\big)
+  &\;\|\; \big\|_{j=1}^{|\text{parts}|} \big(\text{frame}(\text{contentType}_j) \;\|\; \text{frame}(\text{coalescedFileName}_j) \;\|\; \text{frame}(\text{decimalString}(\text{canonicalByteSize}_j)) \;\|\; \text{frame}(\text{payloadSha256Hex}_j)\big)
 \Big)
 \end{aligned}$$
 
