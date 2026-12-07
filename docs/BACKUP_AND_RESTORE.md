@@ -73,15 +73,19 @@ For bounded-memory streaming of multi-hundred-megabyte MMS archives (`260 MiB+` 
 
 ---
 
-## 4. Protocol-Aware Canonical Restore Fingerprints (`v1`)
+## 4. Protocol-Aware Canonical Restore Fingerprints (`v2`)
 
 Android's Telephony provider stores **SMS** timestamps in **milliseconds** (`content://sms`) and **MMS** timestamps in **whole seconds** (`content://mms`, per AOSP `MmsProvider.java:L479`). All restore fingerprints are 64-character lowercase hexadecimal `SHA-256` digests computed over a bijective, domain-separated, length-prefixed UTF-8 byte stream (`CanonicalFrameDigester` in `:feature:backup`):
 
 $$\text{frame}(F) = \text{ASCII}(\text{len}(B)) \;\|\; \text{":"} \;\|\; B \;\|\; \text{"\textbackslash n"}$$
 
-- **Address Normalization (`SenderAddressNormalizer`)**: Normalizes Unicode NFC, strips invisible bidi/zero-width controls (`U+200B`–`U+200F`, `U+202A`–`U+202E`, `U+2066`–`U+2069`, `U+FEFF`), lowercases email addresses, uppercases alphanumeric/TRAI headers (`VM-HDFCBK-T`), preserves short codes (`1909`, `121`), and canonicalizes national/international phone numbers to E.164 (`+91...`).
-- **Formula A — SMS (`restore-fingerprint:v1:sms`)**: Hashes `normalizeAddress(address)`, full millisecond `EpochMillis.value`, and `NFC(body)`.
-- **Formula B — MMS (`restore-fingerprint:v1:mms`)**: Hashes whole-second `epochMillis.toMmsProviderSeconds()` (`value / 1000L`), `msgBox`, `NFC(messageId)`, `NFC(transactionId)`, `NFC(subject)`, sorted `Telephony.Mms.Addr` `(type, normalizedAddress)` roles, and ordered `Telephony.Mms.Part` `(contentType, name/cl/fn, byteSize, payloadSha256)` digests streamed in `8 KiB` chunks via `PartPayloadHasher`.
+- **Address Normalization (`SenderAddressNormalizer`)**:
+  - Filters AOSP `insert-address-token` MMS placeholders to `""` before letter inspection.
+  - Normalizes Unicode NFC, strips invisible bidi/zero-width controls (`U+200B`–`U+200F`, `U+202A`–`U+202E`, `U+2066`–`U+2069`, `U+FEFF`), lowercases email addresses (`user@domain`), and uppercases whitespace-collapsed alphanumeric/TRAI headers (`VM-HDFCBK-T`).
+  - Enforces ITU-T E.164 (`+[1-9]...`, up to 15 digits): rejects invalid `+0` country codes and strips redundant domestic trunk `0` after `+<defaultCountryCallingCode>` or `00<defaultCountryCallingCode>` (e.g., `+91 098765 43210` and `0091-098765-43210` $\rightarrow$ `+919876543210`).
+  - Enforces Indian DoT numbering rules: preserves `<= 6`-digit shortcodes (`1909`, `121`, `181`) and `7`–`8`-digit Indian `5`-series shortcodes (`5676789`, `57575888`) verbatim, normalizes `10`–`11`-digit `1800` and `1860` toll-free/shared-cost numbers (including `01800...`, `911800...`, `0911800...`) to `+91...`, normalizes `091` + `10` subscriber digits to `+91...`, and never blindly prepends `+` to unrecognized `7..15`-digit strings. Ambiguous `11`-digit `0`-trunk numbers without `+` resolve under `defaultCountryCallingCode` (callers with SIM country metadata should pass that calling code).
+- **Formula A — SMS (`restore-fingerprint:v2:sms`)**: Hashes `normalizeAddress(address)`, full millisecond `EpochMillis.value`, `Telephony.Sms.TYPE` (`messageType`, preserving self-messages across `INBOX` vs `SENT`), and `NFC(body)`.
+- **Formula B — MMS (`restore-fingerprint:v2:mms`)**: Hashes whole-second `epochMillis.toMmsProviderSeconds()` (`value / 1000L`), `Telephony.Mms.MESSAGE_BOX` (`messageBox`), canonical `NFC(messageId)` (ignoring ephemeral `SendReq` `Mms.TRANSACTION_ID` and normalizing literal `"null"` to `""`), decoded `NFC(subject)` (`Mms.SUBJECT` decoded via `Mms.SUBJECT_CHARSET`), sorted deduplicated `Telephony.Mms.Addr` `(type, normalizedAddress)` roles (omitting `TYPE_FROM` on non-inbox MMS rows when recipient roles exist so `insert-address-token` backups match resolved SIM MSISDNs), and ordered `Telephony.Mms.Part` `(contentType, coalescedFileName[fn/name/cl], canonicalByteSize, payloadSha256)` digests streamed via `PartPayloadHasher` (`text/*` and `application/smil` decoded as UTF-8 + NFC so `_data` files match inline `Part.TEXT`, with `8 KiB` chunked streaming for binary attachments and oversized text fallback under the `256 MiB` heap cap).
 
 ---
 
