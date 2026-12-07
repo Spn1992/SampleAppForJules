@@ -56,6 +56,7 @@ object SettingsTestTags {
     const val SETTINGS_RESTORE_ROLE_BUTTON = "settings_restore_role_button"
     const val SETTINGS_OPEN_APP_INFO_BUTTON = "settings_open_app_info_button"
     const val SETTINGS_RETRY_ROLE_BUTTON = "settings_retry_role_button"
+    const val SETTINGS_OPEN_BACKUP_BUTTON = "settings_open_backup_button"
 }
 
 /**
@@ -128,6 +129,7 @@ fun LostDefaultSmsBanner(
 fun SettingsRoute(
     viewModel: SettingsViewModel,
     onBackClick: (() -> Unit)?,
+    onOpenBackupClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -172,6 +174,7 @@ fun SettingsRoute(
         onRetryRolePromptClick = viewModel::onManualRetryRoleClicked,
         onToggleOemGuide = viewModel::onToggleOemGuide,
         onSelectOemSkin = viewModel::onSelectOemSkin,
+        onOpenBackupClick = onOpenBackupClick,
         modifier = modifier,
     )
 }
@@ -185,6 +188,7 @@ fun SettingsScreen(
     onRetryRolePromptClick: () -> Unit,
     onToggleOemGuide: () -> Unit,
     onSelectOemSkin: (OemSkin) -> Unit,
+    onOpenBackupClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Scaffold(
@@ -411,6 +415,48 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+
+            if (onOpenBackupClick != null) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "Encrypted Backup & Restore",
+                            modifier = Modifier.semantics { heading() },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Manage persistent SAF backup folders, recovery keys, and `.psmsbak` archive restore.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Button(
+                            onClick = onOpenBackupClick,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag(SettingsTestTags.SETTINGS_OPEN_BACKUP_BUTTON),
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                        ) {
+                            Text(
+                                text = "Backup & Restore",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                    }
                 }
             }
         }
