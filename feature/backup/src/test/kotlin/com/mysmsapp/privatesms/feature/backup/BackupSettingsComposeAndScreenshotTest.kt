@@ -1,0 +1,224 @@
+package com.mysmsapp.privatesms.feature.backup
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import com.mysmsapp.privatesms.core.designsystem.PrivateSmsTheme
+import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
+import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
+import com.mysmsapp.privatesms.core.model.DriveSyncStatus
+import com.mysmsapp.privatesms.core.model.OAuthPublishingMode
+import com.mysmsapp.privatesms.core.model.SafFolderConfig
+import com.mysmsapp.privatesms.core.model.SafProviderType
+import com.mysmsapp.privatesms.core.security.KdfAlgorithm
+import com.mysmsapp.privatesms.core.security.KdfSpec
+import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthTokenTracker
+import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClientFactory
+import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
+import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
+import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
+import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
+import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsScreen
+import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsUiState
+import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
+import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.io.FileOutputStream
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w390dp-h920dp-xxhdpi")
+class BackupSettingsComposeAndScreenshotTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    @Test
+    fun backupSettingsScreen_matchesApprovedDesignMockup_andCapturesPrimaryScreenshot() {
+        composeRule.setContent {
+            PrivateSmsTheme {
+                BackupSettingsScreen(
+                    state = BackupSettingsUiState.previewMockupState(),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Backup & restore").assertIsDisplayed()
+        composeRule.onNodeWithText("AES-256-GCM Encrypted").assertIsDisplayed()
+        composeRule.onNodeWithText("Primary Backup Folder · SAF").assertIsDisplayed()
+        composeRule.onNodeWithText("Active · No Google Auth Needed").assertIsDisplayed()
+        composeRule.onNodeWithText("Documents/SMSBackups (Syncthing)").assertIsDisplayed()
+        composeRule.onNodeWithText("Visible Drive folder (drive.file)").assertIsDisplayed()
+        composeRule.onNodeWithText("Hidden appDataFolder").assertIsDisplayed()
+        composeRule.onNodeWithText("Drive OAuth token expires in 2 days (Testing mode)").assertIsDisplayed()
+        composeRule.onNodeWithText("Restore from .psmsbak file").assertIsDisplayed()
+
+        val primaryScreenshot = File("/tmp/backup_settings_saf_primary.png")
+        saveAllRootViewsScreenshot(primaryScreenshot)
+        assertTrue("Primary screenshot must be non-empty", primaryScreenshot.length() > 1024)
+    }
+
+    @Test
+    fun selectingHiddenAppDataFolder_showsKeystoreLockInWarningBeforeActivation_andSurfacesOAuthErrors() {
+        val issuedAt = 1_764_500_000_000L
+        val day5Now = issuedAt + 5 * DriveOAuthTokenTracker.MILLIS_PER_DAY
+        val safDir = tempFolder.newFolder("ui_saf")
+        val syncthingUri = "content://com.nutomic.syncthingandroid.documents/tree/Documents%2FSMSBackups"
+        val safGateway = DirectoryBackedSafTreeGateway(safDir).apply {
+            grantPersistablePermission(syncthingUri)
+        }
+        val logger = RedactingPrivacySafeLogger()
+        val repo = FakeBackupConfigRepository(
+            safFolderConfig = SafFolderConfig(
+                treeUri = syncthingUri,
+                displayPath = "Documents/SMSBackups",
+                providerType = SafProviderType.SYNCTHING,
+                hasPersistedReadWritePermission = true,
+                lastVerifiedEpochMs = day5Now,
+                lastArchiveSizeBytes = 15_518_924L,
+                lastArchiveFileName = "sms-backup-20261205-020000.psmsbak",
+            ),
+            driveSyncStatus = DriveSyncStatus(
+                enabled = true,
+                scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                publishingMode = OAuthPublishingMode.TESTING,
+                tokenIssuedAtEpochMs = issuedAt,
+            ),
+        )
+
+        val viewModel = BackupSettingsViewModel(
+            configRepository = repo,
+            orchestrator = BackupOrchestrator(
+                configRepository = repo,
+                safStorage = SafBackupStorage(safGateway, logger),
+                driveSyncClient = DriveSyncClientFactory.create(logger),
+                logger = logger,
+                kdfSpec = KdfSpec(
+                    algorithm = KdfAlgorithm.ARGON2ID,
+                    argon2MemoryKiB = KdfSpec.MIN_ARGON2_MEMORY_KIB,
+                    argon2Iterations = KdfSpec.MIN_ARGON2_ITERATIONS,
+                    argon2Parallelism = 1,
+                ),
+            ),
+            restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),
+            clockEpochMs = { day5Now },
+            isDriveSupportedOverride = true,
+        )
+
+        composeRule.setContent {
+            val state by viewModel.uiState.collectAsState()
+            PrivateSmsTheme {
+                BackupSettingsScreen(
+                    state = state,
+                    onToggleDriveSync = viewModel::onToggleDriveSync,
+                    onSelectDriveScope = viewModel::onRequestDriveScopeMode,
+                    onConfirmAppDataKeystoreWarning = viewModel::onConfirmAppDataKeystoreLockIn,
+                    onDismissAppDataKeystoreWarning = viewModel::onDismissAppDataKeystoreWarning,
+                    onReconnectDriveOAuth = viewModel::onReconnectDriveOAuth,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Tap Hidden appDataFolder -> must display keystore lock-in warning BEFORE changing scope!
+        composeRule.onNodeWithTag("radio_drive_appdata_hidden").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(
+            "Scope must stay DRIVE_FILE_VISIBLE until user confirms lock-in warning",
+            DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+            viewModel.uiState.value.driveStatus.scopeMode,
+        )
+        composeRule.onNodeWithText("Signing-key lock-in warning").assertIsDisplayed()
+
+        val dialogScreenshot = File("/tmp/backup_settings_keystore_warning.png")
+        saveAllRootViewsScreenshot(dialogScreenshot)
+        assertTrue("Dialog screenshot must be non-empty", dialogScreenshot.length() > 1024)
+
+        // Confirm warning -> switches to DRIVE_APPDATA_HIDDEN
+        composeRule.onNodeWithTag("confirm_appdata_lockin_btn").performClick()
+        composeRule.waitForIdle()
+        assertEquals(
+            DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN,
+            viewModel.uiState.value.driveStatus.scopeMode,
+        )
+
+        // Simulate revoked OAuth token (invalid_grant) -> banner surfaces while SAF stays Active
+        repo.updateDriveSyncStatus(
+            repo.getDriveSyncStatus().copy(
+                scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                lastErrorType = DriveOAuthErrorType.INVALID_GRANT,
+            ),
+        )
+        viewModel.refreshState()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(
+            "Drive OAuth token expired or revoked (invalid_grant). Primary SAF backups continue.",
+        ).assertIsDisplayed()
+        composeRule.onNodeWithText("Active · No Google Auth Needed").assertIsDisplayed()
+
+        val errorBannerScreenshot = File("/tmp/backup_settings_oauth_error.png")
+        saveAllRootViewsScreenshot(errorBannerScreenshot)
+        assertTrue("Error banner screenshot must be non-empty", errorBannerScreenshot.length() > 1024)
+    }
+
+    private fun saveAllRootViewsScreenshot(outputFile: File) {
+        val views: List<View> = getWindowRootViews()
+        require(views.isNotEmpty()) { "No root views found to render screenshot" }
+        val baseRoot = views.first()
+        val baseView = baseRoot.findViewById<View>(android.R.id.content) ?: baseRoot
+        val width = baseView.width.coerceAtLeast(1)
+        val height = baseView.height.coerceAtLeast(1)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        views.forEachIndexed { index, view ->
+            if (index > 0) {
+                canvas.drawARGB(90, 0, 0, 0)
+                val left = ((width - view.width) / 2f).coerceAtLeast(0f)
+                val top = ((height - view.height) / 2f).coerceAtLeast(0f)
+                canvas.save()
+                canvas.translate(left, top)
+                view.draw(canvas)
+                canvas.restore()
+            } else {
+                view.draw(canvas)
+            }
+        }
+        outputFile.parentFile?.mkdirs()
+        FileOutputStream(outputFile).use { fos ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun getWindowRootViews(): List<View> {
+        return runCatching {
+            val wmgClass = Class.forName("android.view.WindowManagerGlobal")
+            val instance = wmgClass.getMethod("getInstance").invoke(null)
+            val mViewsField = wmgClass.getDeclaredField("mViews").apply { isAccessible = true }
+            (mViewsField.get(instance) as List<View>).filter { it.isShown && it.width > 0 && it.height > 0 }
+        }.getOrElse { emptyList() }
+    }
+}
