@@ -39,9 +39,9 @@ Before producing any release APK or AAB:
      test \
      lintStandardDebug
    ```
-2. **Verify Release R8 Shrinking & Debug Log Stripping**:
-   - `isMinifyEnabled = true` and `isShrinkResources = true` are active on `release` buildTypes in `AndroidApplicationConventionPlugin`.
-   - `app/proguard-rules.pro` strips `android.util.Log.d` and `Log.v` via `-assumenosideeffects` while preserving SQLCipher JNI bindings.
+2. **Verify Release R8 Shrinking, Metadata Stripping & Debug Log Stripping**:
+   - `isMinifyEnabled = true`, `isShrinkResources = true`, `dependenciesInfo.includeInApk = false`, `dependenciesInfo.includeInBundle = false`, and `buildTypes.release.vcsInfo.include = false` are active in `AndroidApplicationConventionPlugin` (omitting `sdkDependencyData.pb` and `META-INF/version-control-info.textproto`).
+   - `core/security/consumer-rules.pro` scopes Tink retention strictly to `StreamingAead`, `Aead`, and `Mac` key managers and keyset/envelope protobuf messages, while `app/proguard-rules.pro` strips `android.util.Log.d` and `Log.v` via `-assumenosideeffects` and preserves SQLCipher JNI bindings.
 3. **Verify `offline` Release APK Contains Zero Network Permissions**:
    ```bash
    $ANDROID_HOME/build-tools/35.0.0/aapt2 dump permissions app/build/outputs/apk/offline/release/app-offline-release*.apk

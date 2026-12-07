@@ -13,6 +13,7 @@ Per `SPEC.md` Section 3 and Section 15:
 | `com.android.tools.build:gradle` (AGP) | `8.8.2` | Build plugin | Apache-2.0 | Official Google Android Gradle Plugin; supports `compileSdk 35` & JDK 21 | Build-time only. |
 | `org.jetbrains.kotlin:*` + Compose Compiler | `2.1.20` | Build & Runtime | Apache-2.0 | Official JetBrains Kotlin K2 stable toolchain | Memory-safe JVM/Android stdlib including `@JvmInline value class` (`EpochMillis`, `RestoreFingerprint`). |
 | `com.google.devtools.ksp:symbol-processing-gradle-plugin` | `2.1.20-1.0.32` | Build plugin | Apache-2.0 | Official Google/JetBrains Kotlin Symbol Processing | Build-time codegen for Hilt & Room. |
+| `io.gitlab.arturbosch.detekt:detekt-gradle-plugin` | `1.23.8` | Build plugin | Apache-2.0 | Official Detekt static Kotlin analyzer (`SPEC.md` Section 3) | Build-time AST & security/style checks only; never packaged in APK. |
 | `org.jetbrains.kotlinx:kotlinx-coroutines-core` / `-android` | `1.10.2` | Runtime | Apache-2.0 | Official JetBrains structured concurrency | Zero network permissions. |
 | `org.jetbrains.kotlinx:kotlinx-serialization-json` | `1.7.3` | Runtime (`:core:model`, `:core:security`, `:intelligence:rules`, `:feature:backup`) | Apache-2.0 | Official JetBrains Kotlin Serialization | Type-safe JSON serialization for `.psmsbak` headers/payloads and offline DLT & content-intent rule packs (`in_sms_rules_v1.json`). |
 | `androidx.core:core-ktx` | `1.16.0` | Runtime | Apache-2.0 | Official AndroidX Core (`compileSdk 35` compatible) | Provides `RoleManager` / `ClipDescription` compat helpers. |
@@ -64,9 +65,9 @@ Android 15+ devices configured with 16 KB memory pages require all native shared
 
 ### Automated Gradle Enforcement
 Root `build.gradle.kts` registers the **`verifyNative16KbAlignment`** task and hooks it into `check` (`./gradlew verifyNative16KbAlignment` / `./gradlew check`). On every build, Gradle:
-1. Resolves `net.zetetic:sqlcipher-android:4.17.0`, `com.lambdapioneer.argon2kt:argon2kt:1.6.0`, and `com.google.ai.edge.litert:litert:2.4.1`.
-2. Verifies both `arm64-v8a` and `x86_64` ABIs are present in every native AAR.
-3. Parses the binary ELF32/ELF64 headers of every `jni/**/*.so` entry and fails the build if any `PT_LOAD` segment has `p_align < 0x4000`, non-power-of-two alignment, or incongruent `p_vaddr`/`p_offset`.
+1. Resolves transitive native AARs (`net.zetetic:sqlcipher-android:4.17.0`, `com.lambdapioneer.argon2kt:argon2kt:1.6.0`, and `com.google.ai.edge.litert:litert:2.4.1`) and assembles both `:app:assembleStandardRelease` and `:app:assembleOfflineRelease`.
+2. Verifies both `arm64-v8a` and `x86_64` ABIs are present in every native AAR and assembled release APK.
+3. Parses the ZIP Central Directory, Local File Headers, and binary ELF32/ELF64 headers of all 20 packaged `lib/<abi>/*.so` libraries (`libsqlcipher.so`, `libargon2jni.so`, `libargon2native.so`, `libandroidx.graphics.path.so`, and `libdatastore_shared_counter.so` across 4 ABIs) and fails the build if any `.so` entry is compressed, has a ZIP data offset not aligned to `0x4000` (16 KB), or has any `PT_LOAD` segment with `p_align < 0x4000`, non-power-of-two alignment, or incongruent `p_vaddr`/`p_offset`.
 
 ### Verified Native Shared Library Matrix
 

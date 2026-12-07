@@ -315,6 +315,7 @@ class PassbookMultiStateLedgerTest {
                     !it.invariantSeparatorsPath.contains("/test/") &&
                     !it.invariantSeparatorsPath.contains("/build/") &&
                     !it.invariantSeparatorsPath.contains("feature/backup/src/standard/") &&
+                    !it.invariantSeparatorsPath.contains("feature/backup/src/testStandard/") &&
                     !it.invariantSeparatorsPath.contains("feature/backup/src/main/")
             }
             .forEach { ktFile ->

@@ -7,13 +7,15 @@ on:
       - main
       - master
       - "feat/**"
+      - "stitch/**"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  build-and-verify:
+  debug-build-and-test:
+    name: Debug Build, Unit Tests & Lint
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -35,18 +37,16 @@ jobs:
       - name: Make scripts executable
         run: chmod +x gradlew scripts/ci/verify_restricted_onboarding.sh
 
-      - name: Verify network isolation, 16 KB alignment, and assemble flavors
+      - name: Verify network isolation and assemble debug flavors
         run: |
           ./gradlew \
             verifyNetworkIsolation \
-            verifyNative16KbAlignment \
             :app:assembleStandardDebug \
             :app:assembleOfflineDebug \
             :app:assembleOfflineDebugAndroidTest \
-            verifyOfflineManifestNoInternet \
             --max-workers=2
 
-      - name: Run unit, Robolectric, and Compose UI tests
+      - name: Run pure-JVM and debug unit, Robolectric, and Compose UI tests
         run: |
           ./gradlew \
             :domain:test \
@@ -55,7 +55,7 @@ jobs:
             testOfflineDebugUnitTest \
             --max-workers=2
 
-      - name: Run Android Lint (standard & offline)
+      - name: Run debug Android Lint (standard & offline)
         run: |
           ./gradlew \
             lintStandardDebug \
@@ -66,10 +66,198 @@ jobs:
       - name: Self-test CI restricted-settings adb orchestration script
         run: ./scripts/ci/verify_restricted_onboarding.sh --self-test
 
+  release-gates-and-security:
+    name: Signed Release APKs, 16 KB Alignment, Lint & Security Gates
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Set up Android SDK (API 35)
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+          log-accepted-android-sdk-licenses: false
+
+      - name: Provision release signing keystore
+        env:
+          SECRET_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          SECRET_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          SECRET_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYSTORE_PATH="${RUNNER_TEMP}/ci-release-signing.jks"
+          rm -f "${KEYSTORE_PATH}"
+          if [ -n "${SECRET_KEYSTORE_B64}" ] && [ -n "${SECRET_STORE_PASSWORD}" ] && [ -n "${SECRET_KEY_ALIAS}" ] && [ -n "${SECRET_KEY_PASSWORD}" ]; then
+            printf '%s' "${SECRET_KEYSTORE_B64}" | base64 --decode > "${KEYSTORE_PATH}"
+            echo "ORG_GRADLE_PROJECT_RELEASE_STORE_FILE=${KEYSTORE_PATH}" >> "${GITHUB_ENV}"
+            echo "ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD=${SECRET_STORE_PASSWORD}" >> "${GITHUB_ENV}"
+            echo "ORG_GRADLE_PROJECT_RELEASE_KEY_ALIAS=${SECRET_KEY_ALIAS}" >> "${GITHUB_ENV}"
+            echo "ORG_GRADLE_PROJECT_RELEASE_KEY_PASSWORD=${SECRET_KEY_PASSWORD}" >> "${GITHUB_ENV}"
+          else
+            EPHEMERAL_PASS="$(openssl rand -hex 24)"
+            keytool -genkeypair \
+              -keystore "${KEYSTORE_PATH}" \
+              -storetype PKCS12 \
+              -keyalg RSA \
+              -keysize 4096 \
+              -validity 10000 \
+              -alias privatesms_ci_release \
+              -storepass "${EPHEMERAL_PASS}" \
+              -keypass "${EPHEMERAL_PASS}" \
+              -dname "CN=MySMSApp CI Release, O=MySMSApp, C=IN"
+            echo "::add-mask::${EPHEMERAL_PASS}"
+            echo "ORG_GRADLE_PROJECT_RELEASE_STORE_FILE=${KEYSTORE_PATH}" >> "${GITHUB_ENV}"
+            echo "ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD=${EPHEMERAL_PASS}" >> "${GITHUB_ENV}"
+            echo "ORG_GRADLE_PROJECT_RELEASE_KEY_ALIAS=privatesms_ci_release" >> "${GITHUB_ENV}"
+            echo "ORG_GRADLE_PROJECT_RELEASE_KEY_PASSWORD=${EPHEMERAL_PASS}" >> "${GITHUB_ENV}"
+          fi
+
+      - name: Assemble signed release APKs and verify 16 KB alignment & merged manifests
+        run: |
+          chmod +x gradlew
+          ./gradlew \
+            :app:assembleStandardRelease \
+            :app:assembleOfflineRelease \
+            verifyNative16KbAlignment \
+            verifyOfflineManifestNoInternet \
+            --max-workers=2
+
+      - name: Verify APK v2/v3 signatures, metadata stripping, offline permissions, R8 seeds & SHA-256 checksums
+        run: |
+          set -euo pipefail
+          APKSIGNER="${ANDROID_HOME}/build-tools/35.0.0/apksigner"
+          AAPT2="${ANDROID_HOME}/build-tools/35.0.0/aapt2"
+          STANDARD_APK="app/build/outputs/apk/standard/release/app-standard-release.apk"
+          OFFLINE_APK="app/build/outputs/apk/offline/release/app-offline-release.apk"
+
+          for APK in "${STANDARD_APK}" "${OFFLINE_APK}"; do
+            test -f "${APK}"
+            VERIFY_OUT="$("${APKSIGNER}" verify --verbose --print-certs "${APK}")"
+            echo "${VERIFY_OUT}"
+            echo "${VERIFY_OUT}" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true"
+            echo "${VERIFY_OUT}" | grep -q "Verified using v3 scheme (APK Signature Scheme v3): true"
+          done
+
+          OFFLINE_PERMS="$("${AAPT2}" dump permissions "${OFFLINE_APK}")"
+          echo "${OFFLINE_PERMS}"
+          if echo "${OFFLINE_PERMS}" | grep -qE "android\.permission\.(INTERNET|ACCESS_NETWORK_STATE)"; then
+            echo "ERROR: app-offline-release.apk unexpectedly requests network permissions!" >&2
+            exit 1
+          fi
+
+          STANDARD_PERMS="$("${AAPT2}" dump permissions "${STANDARD_APK}")"
+          echo "${STANDARD_PERMS}" | grep -q "android.permission.INTERNET"
+
+          python3 - << 'PYEOF'
+          import pathlib, struct, zipfile
+
+          for apk_path in [
+              pathlib.Path("app/build/outputs/apk/standard/release/app-standard-release.apk"),
+              pathlib.Path("app/build/outputs/apk/offline/release/app-offline-release.apk"),
+          ]:
+              with zipfile.ZipFile(apk_path) as zf:
+                  names = set(zf.namelist())
+                  assert "META-INF/version-control-info.textproto" not in names, f"{apk_path}: leaked vcsInfo"
+                  assert not any("sdkDependencyData.pb" in n for n in names), f"{apk_path}: leaked sdkDependencyData.pb"
+              raw = apk_path.read_bytes()
+              assert b"APK Sig Block 42" in raw, f"{apk_path}: missing APK Signing Block v2/v3"
+              # Ensure Google Play Dependency Info block ID 0x504b4453 is absent from APK Signing Block
+              sig_magic_pos = raw.rfind(b"APK Sig Block 42")
+              block_size_footer = struct.unpack_from("<Q", raw, sig_magic_pos - 8)[0]
+              block_start = sig_magic_pos + 16 - block_size_footer
+              pos = block_start
+              end_pairs = sig_magic_pos - 8
+              while pos < end_pairs:
+                  pair_len = struct.unpack_from("<Q", raw, pos)[0]
+                  pair_id = struct.unpack_from("<I", raw, pos + 8)[0]
+                  assert pair_id != 0x504B4453, f"{apk_path}: leaked Play DEPENDENCY_INFO_BLOCK (0x504b4453)"
+                  pos += 8 + pair_len
+
+          forbidden_tink_prefixes = (
+              "com.google.crypto.tink.jwt.",
+              "com.google.crypto.tink.signature.",
+              "com.google.crypto.tink.hybrid.",
+              "com.google.crypto.tink.daead.",
+              "com.google.crypto.tink.prf.",
+          )
+          for variant in ("standardRelease", "offlineRelease"):
+              seeds_path = pathlib.Path(f"app/build/outputs/mapping/{variant}/seeds.txt")
+              assert seeds_path.is_file(), f"Missing R8 seeds.txt for {variant}"
+              seeds_lines = seeds_path.read_text(encoding="utf-8").splitlines()
+              leaked = [ln for ln in seeds_lines if ln.startswith(forbidden_tink_prefixes)]
+              assert not leaked, f"{seeds_path} retained wildcard Tink classes: {leaked[:5]}"
+          PYEOF
+
+          mkdir -p build/reports/checksums
+          sha256sum "${STANDARD_APK}" "${OFFLINE_APK}" | tee build/reports/checksums/SHA256SUMS.txt
+          sha256sum --check build/reports/checksums/SHA256SUMS.txt
+
+      - name: Run release unit, Robolectric, Compose UI, and streaming backup tests
+        run: |
+          ./gradlew \
+            testStandardReleaseUnitTest \
+            testOfflineReleaseUnitTest \
+            --max-workers=2
+
+      - name: Run release Android Lint, Detekt, and Open-Source License Report
+        run: |
+          ./gradlew \
+            lintStandardRelease \
+            lintOfflineRelease \
+            detekt \
+            generateLicenseReport \
+            --max-workers=2
+          ./gradlew --stop
+
+      - name: Run Gitleaks secret scan and Trivy CVE vulnerability scan
+        run: |
+          set -euo pipefail
+          GITLEAKS_VERSION="8.24.2"
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | tar -xz -C "${RUNNER_TEMP}" gitleaks
+          "${RUNNER_TEMP}/gitleaks" dir . --verbose --redact
+
+          if ! command -v trivy >/dev/null 2>&1; then
+            TRIVY_VERSION="0.61.0"
+            curl -sSfL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
+              | tar -xz -C "${RUNNER_TEMP}" trivy
+            TRIVY_BIN="${RUNNER_TEMP}/trivy"
+          else
+            TRIVY_BIN="trivy"
+          fi
+          "${TRIVY_BIN}" fs --scanners vuln --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 .
+
+      - name: Upload release verification reports and checksums
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-verification-reports
+          path: |
+            build/reports/checksums/SHA256SUMS.txt
+            build/reports/native-alignment/16kb-alignment-report.txt
+            build/reports/licenses/
+            build/reports/detekt/
+
+      - name: Remove temporary signing keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/ci-release-signing.jks"
+
   instrumented-sideload-matrix:
     name: Instrumented Sideload Matrix (API ${{ matrix.api-level }})
     if: github.event_name == 'workflow_dispatch'
-    needs: build-and-verify
+    needs:
+      - debug-build-and-test
+      - release-gates-and-security
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
