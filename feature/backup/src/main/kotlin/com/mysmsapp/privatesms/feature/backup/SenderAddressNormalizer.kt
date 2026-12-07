@@ -6,10 +6,17 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Canonicalizes SMS/MMS participant addresses into deterministic strings for restore fingerprinting:
- * - Phone numbers are normalized to ITU-T E.164 (`+<countryCode><subscriberDigits>`), stripping
- *   formatting punctuation and Unicode bidi/directionality marks.
- * - Short codes (`<= 6` digits without `+`, e.g., `1909`, `121`) are preserved verbatim.
+ * Canonicalizes SMS/MMS participant addresses into deterministic strings for restore fingerprinting
+ * and `senders.normalized_address`:
+ * - AOSP `insert-address-token` MMS placeholders normalize to `""`.
+ * - Phone numbers are normalized to ITU-T E.164 (`+<countryCode><subscriberDigits>`), rejecting
+ *   invalid `+0` country codes, stripping formatting punctuation / Unicode bidi controls, and
+ *   stripping redundant domestic trunk `0` after `+<defaultCountryCallingCode>` or
+ *   `00<defaultCountryCallingCode>`.
+ * - Short codes (`<= 6` digits without `+`, e.g., `1909`, `121`, `181`, and `7`–`8`-digit Indian
+ *   `5`-series shortcodes such as `5676789` / `57575888`) are preserved verbatim.
+ * - Indian `1800` and `1860` toll-free / shared-cost numbers (`10`–`11` digits) and `091` + `10`
+ *   subscriber-digit strings normalize to `+91...`.
  * - Alphanumeric & TRAI sender headers (e.g., `vm-hdfcbk-t` -> `VM-HDFCBK-T`) are normalized to
  *   NFC, whitespace-collapsed, and uppercased in `Locale.ROOT`.
  * - Email addresses (`user@domain`) are normalized to NFC and lowercased in `Locale.ROOT`.
@@ -21,8 +28,12 @@ class SenderAddressNormalizer(
     @Inject
     constructor() : this(DEFAULT_COUNTRY_CALLING_CODE)
     init {
-        require(defaultCountryCallingCode.isNotEmpty() && defaultCountryCallingCode.all { it.isDigit() }) {
-            "defaultCountryCallingCode must consist of ASCII digits"
+        require(
+            defaultCountryCallingCode.isNotEmpty() &&
+                defaultCountryCallingCode[0] in '1'..'9' &&
+                defaultCountryCallingCode.all { it in '0'..'9' },
+        ) {
+            "defaultCountryCallingCode must consist of ASCII digits starting with 1..9"
         }
     }
 
@@ -37,12 +48,17 @@ class SenderAddressNormalizer(
             return ""
         }
 
+        // AOSP PduPersister placeholder on outgoing M-Send.req From headers
+        if (stripped.equals(AOSP_INSERT_ADDRESS_TOKEN, ignoreCase = true)) {
+            return ""
+        }
+
         // Email address (MMS email gateway or RCS/email bridge)
         if ('@' in stripped) {
             return stripped.lowercase(Locale.ROOT)
         }
 
-        // Alphanumeric / TRAI sender header (e.g., VM-HDFCBK-T, JD-ZOMATO-S, insert-address-token)
+        // Alphanumeric / TRAI sender header (e.g., VM-HDFCBK-T, JD-ZOMATO-S)
         if (stripped.any { it.isLetter() }) {
             return stripped
                 .replace(WHITESPACE_REGEX, " ")
@@ -53,7 +69,7 @@ class SenderAddressNormalizer(
     }
 
     private fun normalizePhoneNumber(input: String): String {
-        val cleaned = buildString(input.length) {
+        var cleaned = buildString(input.length) {
             input.forEachIndexed { index, ch ->
                 when {
                     ch == '+' && isEmpty() && index == 0 -> append('+')
@@ -69,13 +85,26 @@ class SenderAddressNormalizer(
             return ""
         }
 
-        // Already explicit international E.164 (+<digits>)
+        // Explicit '+' prefix: enforce ITU-T E.164 (country calling codes start with 1..9, never 0)
         if (cleaned.startsWith('+')) {
             val digits = cleaned.substring(1)
-            return if (digits.all { it in '0'..'9' } && digits.length in 1..MAX_E164_DIGITS) {
-                "+$digits"
+            if (!digits.all { it in '0'..'9' }) {
+                return if (digits.startsWith('0')) digits else cleaned
+            }
+            if (digits.startsWith('0')) {
+                // Reject invalid '+0' country codes: empty out pure-zero tokens ("+0", "+00") and
+                // strip the bogus '+' so trunk/IDD numbers ("+09876543210", "+0091...") normalize cleanly.
+                if (digits.all { it == '0' }) {
+                    return ""
+                }
+                cleaned = digits
             } else {
-                cleaned
+                val strippedTrunk = stripRedundantTrunkZeroAfterCountryCode(digits)
+                return if (strippedTrunk.length in 1..MAX_E164_DIGITS) {
+                    "+$strippedTrunk"
+                } else {
+                    strippedTrunk
+                }
             }
         }
 
@@ -84,44 +113,105 @@ class SenderAddressNormalizer(
             return cleaned
         }
 
-        // International 00-prefixed number (e.g. 00919876543210 -> +919876543210)
+        // International 00-prefixed number (e.g. 00919876543210 or 009109876543210 -> +919876543210)
         if (cleaned.startsWith("00") && cleaned.length > 6) {
             val intlDigits = cleaned.substring(2)
-            if (intlDigits.length in 1..MAX_E164_DIGITS) {
-                return "+$intlDigits"
+            if (intlDigits.firstOrNull() in '1'..'9') {
+                val strippedTrunk = stripRedundantTrunkZeroAfterCountryCode(intlDigits)
+                if (strippedTrunk.length in 1..MAX_E164_DIGITS) {
+                    return "+$strippedTrunk"
+                }
             }
         }
 
-        // Short codes (e.g. 1909 DND reporting in India, carrier short codes) must stay untouched
+        // Short codes <= 6 digits (e.g. 1909 DND, 121, 139, 181, 182, 56767) must stay untouched
         if (cleaned.length <= SHORT_CODE_MAX_DIGITS) {
             return cleaned
         }
 
-        // 10-digit national subscriber number (India & NANP standard 10-digit mobile length)
-        if (cleaned.length == NATIONAL_SUBSCRIBER_LENGTH) {
+        if (defaultCountryCallingCode == DEFAULT_COUNTRY_CALLING_CODE) {
+            // Preserve 7- and 8-digit Indian DoT 5-series VAS/commercial shortcodes verbatim
+            if (cleaned.startsWith('5') && cleaned.length in INDIAN_EXTENDED_SHORT_CODE_MIN..INDIAN_EXTENDED_SHORT_CODE_MAX) {
+                return cleaned
+            }
+
+            // Indian 1800 / 1860 toll-free & shared-cost numbers (bare, trunk-0, 91-, or 091-prefixed)
+            extractIndianTollFreeSubscriber(cleaned)?.let { tollFreeSubscriber ->
+                return "+$DEFAULT_COUNTRY_CALLING_CODE$tollFreeSubscriber"
+            }
+        }
+
+        // 10-digit national subscriber number (leading subscriber digit must be 1..9, never trunk 0)
+        if (cleaned.length == NATIONAL_SUBSCRIBER_LENGTH && cleaned[0] in '1'..'9') {
             return "+$defaultCountryCallingCode$cleaned"
         }
 
-        // Trunk '0'-prefixed national subscriber number (e.g. 09876543210 -> +919876543210)
-        if (cleaned.length == NATIONAL_SUBSCRIBER_LENGTH + 1 && cleaned.startsWith('0')) {
+        // Trunk '0'-prefixed 11-digit national subscriber number (e.g. 09876543210 -> +919876543210)
+        if (
+            cleaned.length == NATIONAL_SUBSCRIBER_LENGTH + 1 &&
+            cleaned[0] == '0' &&
+            cleaned[1] in '1'..'9'
+        ) {
             return "+$defaultCountryCallingCode${cleaned.substring(1)}"
         }
 
         // Country-code-prefixed number missing '+' (e.g. 919876543210 -> +919876543210)
         if (
             cleaned.startsWith(defaultCountryCallingCode) &&
-            cleaned.length == defaultCountryCallingCode.length + NATIONAL_SUBSCRIBER_LENGTH
+            cleaned.length == defaultCountryCallingCode.length + NATIONAL_SUBSCRIBER_LENGTH &&
+            cleaned[defaultCountryCallingCode.length] in '1'..'9'
         ) {
             return "+$cleaned"
         }
 
-        // Fallback for 7..15-digit international numbers stored without leading '+'
-        if (cleaned.length in 7..MAX_E164_DIGITS) {
-            return "+$cleaned"
+        // Trunk '0' + country calling code + 10 subscriber digits (e.g. 0919876543210 -> +919876543210)
+        val zeroCountryPrefix = "0$defaultCountryCallingCode"
+        if (
+            cleaned.startsWith(zeroCountryPrefix) &&
+            cleaned.length == zeroCountryPrefix.length + NATIONAL_SUBSCRIBER_LENGTH
+        ) {
+            val subscriber = cleaned.substring(zeroCountryPrefix.length)
+            if (subscriber[0] in '1'..'9') {
+                return "+$defaultCountryCallingCode$subscriber"
+            }
         }
 
         return cleaned
     }
+
+    private fun stripRedundantTrunkZeroAfterCountryCode(digitsAfterPlusOrIdd: String): String {
+        val countryWithTrunkZero = "${defaultCountryCallingCode}0"
+        if (!digitsAfterPlusOrIdd.startsWith(countryWithTrunkZero)) {
+            return digitsAfterPlusOrIdd
+        }
+        val subscriber = digitsAfterPlusOrIdd.substring(countryWithTrunkZero.length)
+        return if (
+            subscriber.length >= MIN_SUBSCRIBER_AFTER_TRUNK_STRIP &&
+            subscriber[0] in '1'..'9' &&
+            defaultCountryCallingCode.length + subscriber.length <= MAX_E164_DIGITS
+        ) {
+            "$defaultCountryCallingCode$subscriber"
+        } else {
+            digitsAfterPlusOrIdd
+        }
+    }
+
+    private fun extractIndianTollFreeSubscriber(digits: String): String? {
+        val candidate = when {
+            isIndianTollFreeDigits(digits) -> digits
+            digits.startsWith("0$DEFAULT_COUNTRY_CALLING_CODE") ->
+                digits.substring(1 + DEFAULT_COUNTRY_CALLING_CODE.length).takeIf(::isIndianTollFreeDigits)
+            digits.startsWith(DEFAULT_COUNTRY_CALLING_CODE) ->
+                digits.substring(DEFAULT_COUNTRY_CALLING_CODE.length).takeIf(::isIndianTollFreeDigits)
+            digits.startsWith('0') -> digits.substring(1).takeIf(::isIndianTollFreeDigits)
+            else -> null
+        }
+        return candidate
+    }
+
+    private fun isIndianTollFreeDigits(digits: String): Boolean =
+        (digits.startsWith("1800") || digits.startsWith("1860")) &&
+            digits.length in INDIAN_TOLL_FREE_MIN_DIGITS..INDIAN_TOLL_FREE_MAX_DIGITS
 
     private fun stripFormattingAndBidiControls(text: String): String = buildString(text.length) {
         for (ch in text) {
@@ -144,7 +234,13 @@ class SenderAddressNormalizer(
     companion object {
         /** Default country calling code per `SPEC.md` Section 0 (India first: `+91`). */
         const val DEFAULT_COUNTRY_CALLING_CODE: String = "91"
+        private const val AOSP_INSERT_ADDRESS_TOKEN: String = "insert-address-token"
         private const val SHORT_CODE_MAX_DIGITS: Int = 6
+        private const val INDIAN_EXTENDED_SHORT_CODE_MIN: Int = 7
+        private const val INDIAN_EXTENDED_SHORT_CODE_MAX: Int = 8
+        private const val INDIAN_TOLL_FREE_MIN_DIGITS: Int = 10
+        private const val INDIAN_TOLL_FREE_MAX_DIGITS: Int = 11
+        private const val MIN_SUBSCRIBER_AFTER_TRUNK_STRIP: Int = 7
         private const val NATIONAL_SUBSCRIBER_LENGTH: Int = 10
         private const val MAX_E164_DIGITS: Int = 15
         private val WHITESPACE_REGEX = Regex("\\s+")

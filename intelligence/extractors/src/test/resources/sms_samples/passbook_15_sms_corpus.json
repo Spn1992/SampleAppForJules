@@ -1,0 +1,133 @@
+{
+  "suite": "passbook_15_sms_benchmark_nov_2026",
+  "expectedNetSpendInr": 12499,
+  "expectedNaiveBaselineSpendInr": 41647,
+  "expectedSettledExpenseCount": 6,
+  "expectedExcludedInternalTransferInr": 7000,
+  "expectedExcludedMandateCapInr": 15000,
+  "messages": [
+    {
+      "smsId": "SMS-01",
+      "sender": "AD-HDFCBK-T",
+      "timestamp": "2026-11-01T10:15:00+05:30",
+      "body": "UPI AutoPay mandate registered for BESCOM up to max amount INR 15,000.00 from HDFC Bank A/c XX1234. UMN: BESCOM9988@okhdfcbank. Amt not debited now.",
+      "expectedState": "MANDATE_REGISTRATION",
+      "expectedSpendImpactInr": 0
+    },
+    {
+      "smsId": "SMS-02",
+      "sender": "AD-HDFCBK-T",
+      "timestamp": "2026-11-04T09:30:00+05:30",
+      "body": "Pre-debit notification: INR 649.00 will be debited on 05 Nov 2026 from HDFC Bank A/c XX1234 towards Netflix AutoPay. Mandate Ref: UMN1122@okhdfcbank.",
+      "expectedState": "UPCOMING_MANDATE",
+      "expectedEndStatus": "SUPERSEDED",
+      "expectedSpendImpactInr": 0
+    },
+    {
+      "smsId": "SMS-03",
+      "sender": "AD-HDFCBK-T",
+      "timestamp": "2026-11-05T09:45:00+05:30",
+      "body": "INR 649.00 debited from HDFC Bank A/c 50100099881234 to Netflix Entertainment Pvt Ltd via UPI AutoPay. UPI Ref 630910004455. Avl Bal: INR 53,351.00.",
+      "expectedState": "POSTED_EXPENSE",
+      "expectedSpendImpactInr": 649
+    },
+    {
+      "smsId": "SMS-04",
+      "sender": "AD-HDFCBK-T",
+      "timestamp": "2026-11-09T10:00:00+05:30",
+      "body": "RBI 24h Alert: INR 5,000.00 will be debited on 10 Nov 2026 from HDFC Bank A/c XX1234 for BESCOM Electricity bill. UMN: BESCOM9988@okhdfcbank.",
+      "expectedState": "UPCOMING_MANDATE",
+      "expectedEndStatus": "SUPERSEDED",
+      "expectedSpendImpactInr": 0
+    },
+    {
+      "smsId": "SMS-05",
+      "sender": "AD-HDFCBK-T",
+      "timestamp": "2026-11-10T10:20:00+05:30",
+      "body": "INR 5,000.00 debited from HDFC Bank A/c XX1234 to BESCOM BLR via UPI AutoPay. RRN: 631420008899. Avl Bal: INR 48,351.00.",
+      "expectedState": "POSTED_EXPENSE",
+      "expectedSpendImpactInr": 5000
+    },
+    {
+      "smsId": "SMS-06",
+      "sender": "AD-HDFCBK-T",
+      "timestamp": "2026-11-14T09:00:00+05:30",
+      "body": "Pre-debit notice: INR 1,499.00 will be debited on 15 Nov 2026 from HDFC Bank A/c XX1234 towards Annual Gym Plan. Mandate UMN5544. Pause/cancel in UPI app if not required.",
+      "expectedState": "UPCOMING_MANDATE",
+      "expectedEndStatus": "EXPIRED",
+      "expectedSpendImpactInr": 0
+    },
+    {
+      "smsId": "SMS-07",
+      "sender": "VM-SBICRD-T",
+      "timestamp": "2026-11-18T20:10:00+05:30",
+      "body": "INR 2,400.00 spent on SBI RuPay Credit Card XX9012 via UPI at Swiggy. UPI Ref 632233445566. Avl Limit: INR 91,600.00.",
+      "expectedState": "CREDIT_CARD_UPI_SPEND",
+      "expectedSpendImpactInr": 2400
+    },
+    {
+      "smsId": "SMS-08",
+      "sender": "VM-SBICRD-T",
+      "timestamp": "2026-11-20T18:40:00+05:30",
+      "body": "INR 3,600.00 spent on SBI RuPay Credit Card 4321876509879012 via UPI at BigBasket. UPI Ref 632477889900. Avl Limit: INR 88,000.00.",
+      "expectedState": "CREDIT_CARD_UPI_SPEND",
+      "expectedSpendImpactInr": 3600
+    },
+    {
+      "smsId": "SMS-09",
+      "sender": "AD-HDFCBK-T",
+      "timestamp": "2026-11-25T11:05:00+05:30",
+      "body": "INR 6,000.00 debited from HDFC Bank A/c XX1234 to VPA sbicard@sbi towards SBI RuPay Card XX9012 bill settlement. UPI Ref 632911223344. Avl Bal: INR 42,351.00.",
+      "expectedState": "INTERNAL_TRANSFER",
+      "expectedSpendImpactInr": 0
+    },
+    {
+      "smsId": "SMS-10",
+      "sender": "VM-SBICRD-T",
+      "timestamp": "2026-11-25T11:06:00+05:30",
+      "body": "Payment of INR 6,000.00 received towards SBI RuPay Credit Card XX9012. UPI Ref 632911223344. Avl Limit: INR 94,000.00.",
+      "expectedState": "INTERNAL_TRANSFER",
+      "expectedSpendImpactInr": 0
+    },
+    {
+      "smsId": "SMS-11",
+      "sender": "AD-HDFCBK-T",
+      "timestamp": "2026-11-27T14:20:00+05:30",
+      "body": "INR 1,000.00 debited from HDFC Bank A/c XX1234 to paytmaddmoney@paytm for Paytm Wallet Load. UPI Ref 633155667788. Avl Bal: INR 41,351.00.",
+      "expectedState": "INTERNAL_TRANSFER",
+      "expectedSpendImpactInr": 0
+    },
+    {
+      "smsId": "SMS-12",
+      "sender": "AX-PAYTMB-T",
+      "timestamp": "2026-11-28T09:15:00+05:30",
+      "body": "INR 350.00 paid from Paytm Wallet XX0001 at Namma Metro. Wallet Bal: INR 650.00.",
+      "expectedState": "POSTED_EXPENSE",
+      "expectedSpendImpactInr": 350
+    },
+    {
+      "smsId": "SMS-13",
+      "sender": "QP-GPAYIN-S",
+      "timestamp": "2026-11-29T17:30:00+05:30",
+      "body": "You paid INR 500.00 to DMart via UPI. UPI Ref 633311112222.",
+      "expectedState": "POSTED_EXPENSE",
+      "expectedSpendImpactInr": 0
+    },
+    {
+      "smsId": "SMS-14",
+      "sender": "AD-HDFCBK-T",
+      "timestamp": "2026-11-29T17:35:00+05:30",
+      "body": "UPI transaction of INR 1,200.00 from HDFC Bank A/c XX1234 to Flipkart failed due to bank timeout. Amount not debited.",
+      "expectedState": "NONE",
+      "expectedSpendImpactInr": 0
+    },
+    {
+      "smsId": "SMS-15",
+      "sender": "AD-HDFCBK-T",
+      "timestamp": "2026-11-29T17:31:00+05:30",
+      "body": "INR 500.00 debited from HDFC Bank A/c XX1234 to DMart via UPI. UPI Ref 633311112222. Avl Bal: INR 40,851.00.",
+      "expectedState": "POSTED_EXPENSE",
+      "expectedSpendImpactInr": 500
+    }
+  ]
+}
