@@ -44,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.work.WorkManager
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.PrivateSmsTheme
@@ -54,6 +55,7 @@ import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.security.AndroidKeystoreMasterKeyWrapper
+import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.AndroidTelephonyProviderGateway
@@ -63,6 +65,16 @@ import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import com.mysmsapp.privatesms.domain.GetBootstrapMetadataUseCase
+import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClientFactory
+import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
+import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
+import com.mysmsapp.privatesms.feature.backup.saf.AndroidDocumentFileTreeGateway
+import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
+import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsRoute
+import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
+import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
+import com.mysmsapp.privatesms.feature.backup.worker.BackupScheduler
+import com.mysmsapp.privatesms.feature.backup.worker.SharedPrefsBackupConfigRepository
 import com.mysmsapp.privatesms.feature.inbox.ActiveSheetMode
 import com.mysmsapp.privatesms.feature.inbox.ConversationMoveRuleScreen
 import com.mysmsapp.privatesms.feature.inbox.ConversationMoveUiState
@@ -84,6 +96,7 @@ object AppRoutes {
     const val CONVERSATION = "conversation"
     const val SETTINGS = "settings"
     const val VAULT_AND_RECYCLE_BIN = "vault_and_recycle_bin"
+    const val BACKUP = "backup"
 }
 
 @AndroidEntryPoint
@@ -103,6 +116,34 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var encryptedDatabase: PrivateSmsDatabase
+
+    private val backupViewModel: BackupSettingsViewModel by lazy {
+        val logger = RedactingPrivacySafeLogger()
+        val configRepo = SharedPrefsBackupConfigRepository(applicationContext)
+        val safStorage = SafBackupStorage(
+            gateway = AndroidDocumentFileTreeGateway(applicationContext),
+            logger = logger,
+        )
+        val driveClient = DriveSyncClientFactory.create(logger)
+        val orchestrator = BackupOrchestrator(
+            configRepository = configRepo,
+            safStorage = safStorage,
+            driveSyncClient = driveClient,
+            logger = logger,
+        )
+        val restoreManager = BackupRestoreManager(
+            store = InMemorySmsRestoreStore(),
+            logger = logger,
+        )
+        BackupSettingsViewModel(
+            configRepository = configRepo,
+            orchestrator = orchestrator,
+            restoreManager = restoreManager,
+            onScheduleUpdated = { schedule ->
+                BackupScheduler.applySchedule(WorkManager.getInstance(applicationContext), schedule)
+            },
+        )
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -242,6 +283,7 @@ class MainActivity : ComponentActivity() {
                             onOpenVaultAndRecycleBinClick = {
                                 navController.navigate(AppRoutes.VAULT_AND_RECYCLE_BIN)
                             },
+                            onOpenBackupClick = { navController.navigate(AppRoutes.BACKUP) },
                         )
                     }
 
@@ -282,7 +324,18 @@ class MainActivity : ComponentActivity() {
                                         startActivity(vaultDeps.roleController.createSwitchDefaultSmsAppSettingsIntent())
                                     }
                                 },
-                                onRequestEncryptedSafBackup = {},
+                                onRequestEncryptedSafBackup = {
+                                    navController.navigate(AppRoutes.BACKUP)
+                                },
+                            )
+                        }
+                    }
+
+                    composable(AppRoutes.BACKUP) {
+                        PrivateSmsTheme(useBackupPalette = true) {
+                            BackupSettingsRoute(
+                                viewModel = backupViewModel,
+                                onNavigateBack = { navController.popBackStack() },
                             )
                         }
                     }

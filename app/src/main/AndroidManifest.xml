@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Allowed permission set strictly per SPEC.md Section 7 (no location, camera, mic, call log, or broad storage).
          Zero INTERNET or ACCESS_NETWORK_STATE permissions in :app (:feature:backup standard flavor only). -->

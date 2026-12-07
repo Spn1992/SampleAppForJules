@@ -2,6 +2,7 @@ plugins {
     alias(libs.plugins.privatesms.android.library)
     alias(libs.plugins.privatesms.android.compose)
     alias(libs.plugins.privatesms.android.hilt)
+    alias(libs.plugins.kotlin.serialization)
 }
 
 android {
@@ -44,6 +45,7 @@ dependencies {
     implementation(libs.androidx.biometric)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
+    implementation(libs.kotlinx.serialization.json)
 
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)

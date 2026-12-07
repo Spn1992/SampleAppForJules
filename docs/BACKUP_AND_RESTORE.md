@@ -1,162 +1,119 @@
 # End-to-End Encrypted Backup, Restore & Migration (`docs/BACKUP_AND_RESTORE.md`)
 
-## 1. Security Invariant & Architecture Overview
-
-`MySMSApp` (`com.mysmsapp.privatesms`) encrypts all backup archives **end-to-end on the device** before writing a single byte to Storage Access Framework (SAF) local files or Google Drive (`appDataFolder`) (`SPEC.md` Section 4.11 & Section 5.1). Transport-layer HTTPS is **not** end-to-end encryption: neither Google Drive nor any storage provider ever receives plaintext messages, MMS attachments, Vault/Trash envelopes, categories, rules, reminders, financial records, encryption keys, or passphrases.
-
-1. **Streaming Payload Encryption (`AES256_GCM_HKDF_1MB`)**:
-   - Every backup generates a fresh cryptographically random 256-bit Data Encryption Key (DEK) using Google Tink `PredefinedStreamingAeadParameters.AES256_GCM_HKDF_1MB` (`StreamingAeadConfig.register()`).
-   - Archive streams are piped through `StreamingAead.newEncryptingStream` and `StreamingAead.newDecryptingStream` in bounded `1 MiB` (`1,048,576`-byte) chunks so multi-hundred-megabyte MMS archives (`260 MiB+`) process smoothly inside a `256 MiB` (`-Xmx256m`) JVM heap without `OutOfMemoryError`.
-2. **Dual-Slot Envelope Header (`PSMSBK01`)**:
-   - The DEK keyset is wrapped independently into **two KEK slots** using `TinkProtoKeysetFormat.serializeEncryptedKeyset`:
-     - **Slot 1 (Passphrase KEK)**: Derived from the user's passphrase (`CharArray`) and a `16`-byte random salt via **Argon2id v1.3** (`com.lambdapioneer.argon2kt:argon2kt:1.6.0` on Android JNI, with automatic RFC 9106-compatible fallback to `org.bouncycastle.crypto.generators.Argon2BytesGenerator` or `600,000`-iteration `PBKDF2WithHmacSHA256` if Argon2id is unavailable).
-     - **Slot 2 (Printable Recovery Key KEK)**: Derived from a `256`-bit (`32`-byte) printable Crockford Base32 recovery key (`XXXX-XXXX-...`, 13 groups of 4 chars) and an independent `16`-byte random salt via **HKDF-SHA256**.
-3. **Header Key Commitment (`HMAC_SHA256_256BITTAG`)**:
-   - A domain-separated `256`-bit HMAC key derived from the DEK via HKDF-SHA256 authenticates the entire canonical header prefix (including both Slot 1 and Slot 2) via `PredefinedMacParameters.HMAC_SHA256_256BITTAG`, and the full serialized header is bound as `associatedData` to `StreamingAead`.
-4. **Vault & Trash Archive Coverage (`EncryptedBackupService`)**:
-   - Backups include `PROVIDER_BACKED`, `VAULT_OWNED`, and `TRASH_OWNED` SMS/MMS envelopes (`pdu`, ordered `addr` roles, SMIL/text `part` rows, and decrypted-in-stream MMS attachments with `plaintextSha256`) plus `VaultedThreadRule` entries.
+This document specifies the encrypted `.psmsbak` archive formats (`PSMSBAK1` structured envelope and `PSMSBK01` streaming envelope), full Vault (`VAULT_OWNED`) & Recycle Bin (`TRASH_OWNED`) archive coverage (`EncryptedBackupService`), primary Storage Access Framework (SAF) folder configuration, optional visible Google Drive (`drive.file`) mirroring, protocol-aware canonical restore fingerprints (`RestoreFingerprinter`), browser download steps from `drive.google.com`, independent cross-keystore restore on a second phone, and third-party migration.
 
 ---
 
-## 2. Binary File Format (`.psmsbak`, Format Version 1)
+## 1. Security Invariant & Architecture Overview: SAF Primary + Visible `drive.file`
 
-All multi-byte integer fields in `BackupEnvelopeHeader` use **big-endian** byte order, followed immediately by the Tink `AES256_GCM_HKDF_1MB` ciphertext stream:
+`MySMSApp` (`com.mysmsapp.privatesms`) encrypts all backup archives **end-to-end on the device** before writing a single byte to Storage Access Framework (SAF) folders or Google Drive (`SPEC.md` Section 4.11 & Section 5.1). Transport-layer HTTPS is **not** end-to-end encryption: neither Google Drive nor any storage provider ever receives plaintext messages, MMS attachments, Vault/Trash envelopes, categories, rules, reminders, financial records, encryption keys, or passphrases.
 
-| Offset | Field | Type / Size | Description & Validation Rules |
+Backups in **MySMSApp** are strictly opt-in and **end-to-end encrypted on-device** before leaving app memory (`SPEC.md` Section 4.11 & Section 5.1):
+- **Vault & Trash Archive Coverage (`EncryptedBackupService`)**: Backups include `PROVIDER_BACKED`, `VAULT_OWNED`, and `TRASH_OWNED` SMS/MMS envelopes (`pdu`, ordered `addr` roles, SMIL/text `part` rows, and decrypted-in-stream MMS attachments with `plaintextSha256`) plus `VaultedThreadRule` entries.
+
+Sideloaded Android builds face two critical failure modes when relying solely on hidden Google Drive `appDataFolder` backups:
+
+1. **7-Day OAuth Token Expiry in External Testing Mode**: Google Cloud OAuth clients in External *Testing* mode expire refresh tokens after 7 days (`invalid_grant`), breaking unattended background backups unless re-authenticated weekly.
+2. **APK Signing-Key (SHA-1) & Cloud Project Lock-In**: Android OAuth clients bind authorization to `(package_name, certificate_sha1)`. Rebuilding a sideloaded APK on a new laptop with a different keystore triggers `client_user_mismatch` and strands backups inside hidden `appDataFolder` storage, which cannot be viewed or downloaded from `drive.google.com`.
+
+To guarantee uninterrupted backups and independent recovery:
+- **Primary Destination — Persistent SAF Folder (`:feature:backup`)**: Uses `Intent.ACTION_OPEN_DOCUMENT_TREE` and `ContentResolver.takePersistableUriPermission` (`FLAG_GRANT_READ_URI_PERMISSION | FLAG_GRANT_WRITE_URI_PERMISSION`). Scheduled `WorkManager` jobs run completely offline without Google OAuth credentials across:
+  - **Local device / SD storage** (`com.android.externalstorage.documents`)
+  - **Syncthing** (`com.nutomic.syncthingandroid.documents` / Syncthing-Fork)
+  - **Nextcloud** (`org.nextcloud.documents`)
+  - **Google Drive `DocumentsProvider`** (`com.google.android.apps.docs.storage`)
+- **Optional Secondary Mirror — Visible Google Drive Folder (`drive.file`)**: Available in the `standard` build flavor (`INTERNET` is omitted from the `offline` flavor; `BuildConfig.ALLOW_CLOUD_BACKUP == false` / `BuildConfig.ENABLE_DRIVE_SYNC == false`). Uses `https://www.googleapis.com/auth/drive.file` to mirror encrypted `.psmsbak` archives into a visible `PrivateSMS Backups` folder in Google Drive that can be downloaded in any web browser.
+- **Advanced Legacy Option — Hidden `appDataFolder` (`drive.appdata`)**: Available only after acknowledging an explicit signing-key lock-in warning dialog. Broad `drive` scope and `MANAGE_EXTERNAL_STORAGE` are never requested.
+- **Proactive OAuth Health Monitoring**: Backup Settings tracks token issuance age and surfaces a warm amber expiry banner before day 7 in Testing mode, as well as actionable alerts on `invalid_grant` or `client_user_mismatch` errors, while primary SAF backups continue uninterrupted.
+
+---
+
+## 2. Encrypted `.psmsbak` Archive Specifications (v1)
+
+Every `.psmsbak` archive is encrypted locally on-device **before** writing to SAF or uploading over HTTPS. Keys, passphrases, and printable recovery keys are never stored in plaintext or written to logs.
+
+### 2.1 `PSMSBAK1` Structured JSON-Header Envelope (`PsmsbakArchiveCodec`)
+
+```text
++-------------------------------------------------------------------+
+| Offset | Length   | Field                                         |
++--------+----------+-----------------------------------------------+
+| 0      | 8 bytes  | ASCII Magic Header: "PSMSBAK1"                |
+| 8      | 4 bytes  | Big-endian uint32: UTF-8 JSON Header length N |
+| 12     | N bytes  | UTF-8 JSON Header (PsmsbakHeader)             |
+| 12 + N | Variable | Tink AES-256-GCM Ciphertext (12B IV + CT +    |
+|        |          | 16B GCM Tag), with Header bound as AAD        |
++-------------------------------------------------------------------+
+```
+
+- **Slot 1 (Passphrase KEK)**: **Argon2id** (`v=0x13`, default `65,536 KiB` memory, `3` iterations, `parallelism = 2`, 16-byte random salt) or **PBKDF2-HMAC-SHA256** (`>= 600,000` iterations) wrapping a fresh 256-bit DEK via Tink `AES-256-GCM`.
+- **Slot 2 (Printable Recovery Key KEK)**: 256-bit printable recovery key wrapping the same DEK with an independent 16-byte salt.
+- **Post-Backup Verification & Rotation**: Immediately re-opens the written `.psmsbak` file, verifies Tink AEAD decryption + `SHA-256(plaintext) == payloadSha256Hex`, and only **after** verification succeeds prunes older `.psmsbak` archives beyond `keepLastN` (default `10`).
+
+### 2.2 `PSMSBK01` Streaming Envelope for Multi-Hundred-MB MMS Archives (`StreamingBackupEngine`)
+
+For bounded-memory streaming of multi-hundred-megabyte MMS archives (`260 MiB+` inside `-Xmx256m`):
+1. **Binary Header Layout (`PSMSBK01`) & Key Commitment (`HMAC_SHA256_256BITTAG`)**:
+   - Magic `"PSMSBK01"` (`8` B), `formatVersion = 1` (`uint16`), `headerTotalLength` (`int32`, enforced `128..16,384`), `backupId` (`UUID`), `createdAtEpochMillis` (`int64`).
+   - Wraps the DEK keyset via `TinkProtoKeysetFormat.serializeEncryptedKeyset` into Slot 1 (Argon2id v1.3 via `argon2kt` JNI / BouncyCastle fallback / PBKDF2 `>= 600,000`) and Slot 2 (256-bit Crockford Base32 recovery key via `HKDF-SHA256`).
+   - Authenticates the entire canonical header prefix with `PredefinedMacParameters.HMAC_SHA256_256BITTAG` derived from the DEK and binds the full header as `associatedData`.
+2. **Streaming Payload Encryption (`AES256_GCM_HKDF_1MB`)**:
+   - Generates a fresh 256-bit DEK using Tink `PredefinedStreamingAeadParameters.AES256_GCM_HKDF_1MB` and streams `1 MiB` (`1,048,576`-byte) authenticated segments with truncation-resistant `isLastSegment` (`0x01`) tags.
+3. **Mandatory Post-Backup Verification & Atomic Pre-Verified Restore**:
+   - `StreamingBackupEngine.createAndVerifyBackup` re-reads the destination stream through `newDecryptingStream` and verifies constant-time `SHA-256` and byte-count equality.
+   - `StreamingBackupEngine.restoreBackup` authenticates 100% of segments into an app-private staging file (`verified-restore-<uuid>.tmp`) before invoking `BackupArchiveRestorer.applyVerifiedArchive`, zero-wiping and deleting staging files in `finally`.
+
+---
+
+## 3. Storage Destinations & Build Flavors
+
+| Build Flavor | Primary SAF Folder (`LOCAL_SAF`) | Optional Google Drive Sync (`drive.file` default / `drive.appdata` legacy) | Network Permissions in Manifest |
 |---|---|---|---|
-| `0..7` | `magic` | `8` bytes ASCII | Constant `"PSMSBK01"` (`50 53 4D 53 42 4B 30 31`). |
-| `8..9` | `formatVersion` | `uint16` (`2` B) | Format version (`1`). Unknown versions fail fast. |
-| `10..13` | `headerTotalLength` | `int32` (`4` B) | Total byte length of header including MAC tag (`in 128..16,384`). |
-| `14..29` | `backupId` | `UUID` (`16` B) | Unique per-backup UUID used in HKDF/slot AAD domain separation. |
-| `30..37` | `createdAtEpochMillis` | `int64` (`8` B) | Backup creation UTC timestamp in epoch milliseconds. |
-| `38` | `slot1KdfAlgorithm` | `uint8` (`1` B) | `1` = `ARGON2ID_V13`, `2` = `PBKDF2_HMAC_SHA256`. |
-| `39..42` | `slot1MemoryKiB` | `int32` (`4` B) | Argon2id memory cost in KiB (default `65,536` = 64 MiB; enforced `16,384..262,144`). |
-| `43..46` | `slot1Iterations` | `int32` (`4` B) | Argon2id passes (`2..16`) or PBKDF2 iterations (`600,000..5,000,000`). |
-| `47..50` | `slot1Parallelism` | `int32` (`4` B) | Argon2id parallelism (`1..8`). |
-| `51..66` | `slot1Salt` | `16` bytes | Random 128-bit salt for Slot 1 passphrase KDF. |
-| `67..68` | `slot1WrappedKeysetLength` | `uint16` (`2` B) | Byte length `N` of Slot 1 wrapped keyset (`in 32..2,048`). |
-| `69..(69+N-1)` | `slot1WrappedKeyset` | `N` bytes | `TinkProtoKeysetFormat.serializeEncryptedKeyset` under Slot 1 `AES256_GCM` KEK + AAD. |
-| `69+N` | `slot2KdfAlgorithm` | `uint8` (`1` B) | `1` = `HKDF_SHA256`. |
-| `70+N..(85+N)` | `slot2Salt` | `16` bytes | Random 128-bit salt for Slot 2 recovery-key HKDF-SHA256. |
-| `86+N..(87+N)` | `slot2WrappedKeysetLength` | `uint16` (`2` B) | Byte length `M` of Slot 2 wrapped keyset (`in 32..2,048`). |
-| `88+N..(88+N+M-1)` | `slot2WrappedKeyset` | `M` bytes | `TinkProtoKeysetFormat.serializeEncryptedKeyset` under Slot 2 `AES256_GCM` KEK + AAD. |
-| `macOffset..(macOffset+1)` | `headerMacLength` | `uint16` (`2` B) | Byte length `K` of header MAC tag (`37` bytes for Tink `HMAC_SHA256_256BITTAG`). |
-| `macOffset+2..(headerTotalLength-1)` | `headerMacTag` | `K` bytes | Tink `HMAC_SHA256_256BITTAG` computed over `rawHeaderBytes[0 until macOffset]`. |
+| **`standard`** | Persistent `ACTION_OPEN_DOCUMENT_TREE` + `takePersistableUriPermission` (Local, Syncthing, Nextcloud, Drive `DocumentsProvider`) | Supported (`https://www.googleapis.com/auth/drive.file` visible `PrivateSMS Backups` folder by default; legacy `drive.appdata` gated behind keystore lock-in warning) | `INTERNET`, `ACCESS_NETWORK_STATE` (scoped strictly to `:feature:backup`) |
+| **`offline`** | Persistent `ACTION_OPEN_DOCUMENT_TREE` + `takePersistableUriPermission` (USB OTG, SD card, Syncthing, Nextcloud) | Disabled (`BuildConfig.ALLOW_CLOUD_BACKUP == false` / `BuildConfig.ENABLE_DRIVE_SYNC == false`) | **None** (`tools:node="remove"`) |
 
 ---
 
-## 3. Protocol-Aware Canonical Restore Fingerprints (`RestoreFingerprinter`)
+## 4. Protocol-Aware Canonical Restore Fingerprints (`v1`)
 
-All restore fingerprints are 64-character lowercase hexadecimal `SHA-256` digests computed over a bijective, domain-separated, length-prefixed UTF-8 byte stream (`len:bytes\n`), with addresses normalized via `SenderAddressNormalizer`:
-
-1. **SMS (`restore-fingerprint:v1:sms`)**:
-   - Hashes `normalizeAddress(address)`, full millisecond `EpochMillis.value`, and `NFC(body)`.
-2. **MMS (`restore-fingerprint:v1:mms`)**:
-   - Aligns timestamps to whole seconds (`epochMillis.value / 1000L` matching AOSP `MmsProvider.java:L479` truncation), combined with `canonicalMessageId` (`MESSAGE_ID` -> `TRANSACTION_ID` -> `""`), sorted deduplicated `Telephony.Mms.Addr` `(type, normalizedAddress)` roles, and ordered `Telephony.Mms.Part` `(contentType, payloadSha256Hex)` digests streamed via `PartPayloadHasher`.
-
----
-
-## 4. Verification, Privacy-Preserving Restore & Build Flavors
-
-1. **Mandatory Post-Backup Verification**: Immediately re-opens the written `.psmsbak` store, unlocks `BackupEnvelopeHeader`, streams `newDecryptingStream` into `SHA-256`, and verifies exact byte count and digest equality before marking backup complete.
-2. **Atomic Pre-Verified & Cleartext-Free Restore**:
-   - Streams 100% of segments (including Tink's `isLastSegment == 0x01` end-of-stream tag) into an app-private staging file before touching any database rows; zero-wipes and unlinks staging files in `finally`.
-   - Deduplicates incoming records via `RestoreDeduplicator` without overwriting existing messages.
-   - **`VAULT_OWNED` and `TRASH_OWNED` records restore directly into SQLCipher + fresh Tink `.tink` files** alongside `SuppressionTombstoneEntity` rows — **never** written in cleartext to `TelephonyProvider`.
-3. **Storage Destinations & Build Flavors**:
-
-| Build Flavor | Local SAF (`LOCAL_SAF`) | Google Drive `appDataFolder` (`GOOGLE_DRIVE_APPDATA`) | Network Permissions in Manifest |
-|---|---|---|---|
-| **`standard`** | Supported (`ACTION_CREATE_DOCUMENT` / `ACTION_OPEN_DOCUMENT` / folder URI) | Supported (`https://www.googleapis.com/auth/drive.appdata` only) | `INTERNET`, `ACCESS_NETWORK_STATE` (scoped strictly to `:feature:backup`) |
-| **`offline`** | Supported (USB OTG, SD card, Nextcloud, Syncthing) | Disabled (`BuildConfig.ALLOW_CLOUD_BACKUP == false`; throws `CloudBackupDisabledException`) | **None** (`tools:node="remove"`) |
-
----
-
-## 5. Canonical Protocol-Aware Restore Fingerprints (`v1`)
-
-Android's Telephony provider stores **SMS** timestamps in **milliseconds** (`content://sms`) and **MMS** timestamps in **whole seconds** (`content://mms`, per AOSP `MmsProvider.java:L479`), while carrier MMS `m_id` / `tr_id` headers can be absent or rewritten across devices, and media-only MMS messages often have empty text bodies. `:feature:backup` therefore computes protocol-aware, collision-resistant SHA-256 restore fingerprints (`RestoreFingerprinter`) before merging archives.
-
-### 5.1 Canonical Field Framing (`CanonicalFrameDigester`)
-
-Every variable-length UTF-8 byte sequence $B$ is length-prefixed before feeding `SHA-256`:
+Android's Telephony provider stores **SMS** timestamps in **milliseconds** (`content://sms`) and **MMS** timestamps in **whole seconds** (`content://mms`, per AOSP `MmsProvider.java:L479`). All restore fingerprints are 64-character lowercase hexadecimal `SHA-256` digests computed over a bijective, domain-separated, length-prefixed UTF-8 byte stream (`CanonicalFrameDigester` in `:feature:backup`):
 
 $$\text{frame}(F) = \text{ASCII}(\text{len}(B)) \;\|\; \text{":"} \;\|\; B \;\|\; \text{"\textbackslash n"}$$
 
-Length-prefixing guarantees that field boundaries are injective regardless of colons, newlines, or arbitrary Unicode characters inside message bodies or headers.
-
-### 5.2 Address & Sender Normalization (`SenderAddressNormalizer`)
-
-Before hashing SMS addresses or `Telephony.Mms.Addr` participant addresses:
-1. Normalize text to **Unicode NFC** and strip invisible Unicode bidi/zero-width formatting controls (`U+200B`–`U+200F`, `U+202A`–`U+202E`, `U+2066`–`U+2069`, `U+FEFF`).
-2. **Email addresses** (containing `@`): trim and lowercase in `Locale.ROOT`.
-3. **Alphanumeric / TRAI sender headers** (containing any letter, e.g., `VM-HDFCBK-T`, `jd-zomato-s`, `insert-address-token`): trim, collapse internal whitespace runs to a single ASCII space, and uppercase in `Locale.ROOT`.
-4. **Phone numbers & short codes**:
-   - Strip visual separators (` `, `\t`, `U+00A0`, `-`, `(`, `)`, `.`, `/`).
-   - Explicit `+` international numbers (`1..15` digits): preserve canonical E.164 `+<digits>`.
-   - `00`-prefixed international numbers (`> 6` total digits): replace leading `00` with `+`.
-   - Short codes (`1..6` digits without `+`, e.g., `1909`, `121`): preserve exact digits without prepending a country code.
-   - 10-digit national subscriber numbers and `0`-prefixed 11-digit trunk numbers: normalize to `+<defaultCountryCallingCode><10digits>` (default `"91"` per `SPEC.md` Section 0).
-
-### 5.3 Formula A: SMS Restore Fingerprint (`restore-fingerprint:v1:sms`)
-
-$$\begin{aligned}
-\text{Fingerprint}_{\text{SMS}} = \text{SHA256}\Big(
-  &\text{frame}(\text{"restore-fingerprint:v1:sms"}) \\
-  &\;\|\; \text{frame}(\text{normalizeAddress}(\text{address})) \\
-  &\;\|\; \text{frame}(\text{decimalString}(\text{epochMillis.value})) \\
-  &\;\|\; \text{frame}(\text{NFC}(\text{body}))
-\Big)
-\end{aligned}$$
-
-- **Sub-second sensitivity**: Distinct SMS messages arriving within the same second (e.g., `1796485331120` vs `1796485331890`) retain distinct fingerprints.
-- **Unicode equivalence**: Decomposed (`NFD`) and composed (`NFC`) SMS bodies produce identical digests.
-
-### 5.4 Formula B: MMS Restore Fingerprint (`restore-fingerprint:v1:mms`)
-
-$$\begin{aligned}
-\text{Fingerprint}_{\text{MMS}} = \text{SHA256}\Big(
-  &\text{frame}(\text{"restore-fingerprint:v1:mms"}) \\
-  &\;\|\; \text{frame}(\text{decimalString}(\text{epochMillis.toMmsProviderSeconds()})) \\
-  &\;\|\; \text{frame}(\text{decimalString}(\text{msgBox})) \\
-  &\;\|\; \text{frame}(\text{NFC}(\text{messageId})) \;\|\; \text{frame}(\text{NFC}(\text{transactionId})) \;\|\; \text{frame}(\text{NFC}(\text{subject})) \\
-  &\;\|\; \text{frame}(\text{sortedNormalizedParticipantRoles}(\text{participants})) \\
-  &\;\|\; \text{frame}(\text{orderedPartDigests}(\text{parts}))
-\Big)
-\end{aligned}$$
-
-- **Timestamp canonicalization**: Uses `epochMillis.toMmsProviderSeconds()` (`value / 1000L`) so sub-second backup timestamps match `content://mms` whole-second storage after restore.
-- **Media-burst collision resistance**: Each MMS part contributes `(contentType, name/cl/fn, byteSize, payloadSha256)` streamed in `8 KiB` chunks via `PartPayloadHasher` (`ContentResolver.openInputStream(content://mms/part/<id>)`), preventing false duplicate drops when multiple photo-only MMS messages arrive within the same second.
+- **Address Normalization (`SenderAddressNormalizer`)**: Normalizes Unicode NFC, strips invisible bidi controls, lowercases email addresses, uppercases alphanumeric/TRAI headers (`VM-HDFCBK-T`), preserves short codes (`1909`), and canonicalizes national/international phone numbers to E.164 (`+91...`).
+- **Formula A — SMS (`restore-fingerprint:v1:sms`)**: Hashes `normalizeAddress(address)`, full millisecond `EpochMillis.value`, and `NFC(body)`.
+- **Formula B — MMS (`restore-fingerprint:v1:mms`)**: Hashes whole-second `epochMillis.toMmsProviderSeconds()` (`value / 1000L`), `msgBox`, `NFC(messageId)`, `NFC(transactionId)`, `NFC(subject)`, sorted `Telephony.Mms.Addr` `(type, normalizedAddress)` roles, and ordered `Telephony.Mms.Part` `(contentType, name/cl/fn, byteSize, payloadSha256)` digests streamed via `PartPayloadHasher`.
 
 ---
 
-## 6. Telephony Provider Write-Back & Manual Recovery Procedure
+## 5. Setting Up Unattended SAF Backups & Browser Download Recovery
 
-### 6.1 Writing Restored Messages to Telephony Provider
-1. **Pre-Restore Integrity Gate**: Entire `.psmsbak` archive is authenticated and verified across all `1 MiB` `StreamingAead` segments **before** modifying any local database row or Telephony provider record.
-2. **SMS (`content://sms`)**: Write `EpochMillis.value` directly to `Telephony.Sms.DATE` and `Telephony.Sms.DATE_SENT`.
-3. **MMS (`content://mms`)**: Convert `EpochMillis` via `toMmsProviderSeconds()` (`value / 1000L`) using `ContentValues.putMmsDate` / `MmsTimestampStore.buildMmsContentValues` so `content://mms` stores whole seconds matching `MmsProvider.java:L479`. Preserve `0L` when `DATE_SENT` is absent.
-4. **Non-Destructive Deduplication**: `RestoreDeduplicator` skips any archive message whose canonical SMS or MMS `RestoreFingerprint` already exists on the device and **never** overwrites existing messages, user rules, or reminders without explicit user confirmation.
+### 5.1 Configuring Primary SAF Backups
+1. Open **Settings → Backup & restore**.
+2. In **Primary Backup Folder · SAF**, tap **Choose folder** (or **Change folder**).
+3. In the Android system picker (`ACTION_OPEN_DOCUMENT_TREE`), choose a folder in internal storage, **Syncthing**, **Nextcloud**, or **Google Drive** `DocumentsProvider`.
+4. Tap **Use this folder** so the app persists read/write access via `takePersistableUriPermission`.
+5. Verify the green **Active · No Google Auth Needed** badge appears, tap **Back up now**, and store your **printable recovery key** offline.
 
-### 6.2 Step-by-Step Manual Recovery Procedure on a New Phone
+### 5.2 Downloading Visible Google Drive Backups in Any Web Browser
+When **Optional Google Drive Sync** is enabled with **Visible Drive folder (`drive.file`)** (the default):
+1. Sign in to [https://drive.google.com](https://drive.google.com) in any browser.
+2. Open **My Drive → PrivateSMS Backups** and download the newest `sms-backup-<timestamp>.psmsbak` archive.
+3. Transfer the `.psmsbak` file to your new phone (`Downloads/`, USB OTG, Syncthing, or Nextcloud).
 
-When setting up backup encryption, the user creates a passphrase and receives a **printable 256-bit recovery key** formatted as 13 groups of 4 Crockford Base32 characters:
+---
 
-```text
-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX
-```
+## 6. Telephony Provider Write-Back & Cross-Keystore Restore on a Second Phone
 
-*(Input is case-insensitive, ignores spaces/hyphens, and normalizes `O` -> `0` and `I`/`L` -> `1` to prevent transcription mistakes from printed paper.)*
-
-1. Install `MySMSApp` (`standard` or `offline` APK matching your preference) on the new Android phone and grant the Default SMS App role (`RoleManager.ROLE_SMS`) during onboarding.
-2. Open **Settings -> Backup & Restore -> Restore Backup** (or **Settings -> Vault & Recycle Bin**, or select **Restore from Backup** during onboarding).
-3. Choose the backup source:
-   - **Local file (works completely offline)**: Tap **Choose Backup File (SAF)** and select the `.psmsbak` file from USB OTG, SD card, or Downloads.
-   - **Google Drive (`standard` flavor only)**: Sign in to authorize `drive.appdata` access and select the `.psmsbak` snapshot from `appDataFolder`.
-4. Choose unlock method:
-   - **Unlock with Passphrase** (Slot 1), **or**
-   - **Forgot Passphrase? Use Recovery Key** (Slot 2) and enter the 52-character recovery key from your printed recovery sheet.
-5. Wait for **Integrity Verification** (`100%` streaming `AES256_GCM_HKDF_1MB` authentication + `SHA-256` check). If the file was truncated or corrupted in transit, restore stops safely without modifying any messages.
-6. Confirm merge options: `PROVIDER_BACKED` messages merge without duplicates, `Private Vault` (`VAULT_OWNED`) threads reappear directly inside SQLCipher + Tink under biometric/PIN lock without touching `TelephonyProvider`, and `Recycle Bin` (`TRASH_OWNED`) items retain their remaining 30-day window.
+1. Install `MySMSApp` (`standard` or `offline` APK, signed with any keystore) on the new Android phone and grant the **Default SMS App** role (`RoleManager.ROLE_SMS`).
+2. Open **Settings → Backup & restore** and tap **Restore from .psmsbak file**.
+3. Select the `.psmsbak` file via SAF (`ACTION_OPEN_DOCUMENT`) from `Downloads`, USB OTG, or your synced SAF folder.
+4. Enter **either** your backup passphrase (Slot 1) **or** your printable recovery key (Slot 2 — case-insensitive, ignores spaces/hyphens, and normalizes `O` -> `0` and `I`/`L` -> `1`).
+5. **Pre-Write Integrity Gate, Cleartext-Free Vault/Trash Restore & Safe Merge**:
+   - Authenticates AEAD tags and `SHA-256` checksums completely **before** modifying any database or Telephony row.
+   - Writes `EpochMillis.value` directly to `Telephony.Sms.DATE` / `DATE_SENT`, and converts `EpochMillis` via `toMmsProviderSeconds()` (`value / 1000L`) for `content://mms`.
+   - Deduplicates `PROVIDER_BACKED` records via canonical `RestoreFingerprint`s (`RestoreDeduplicator`) and **never** overwrites conflicting messages without explicit user confirmation.
+   - **`VAULT_OWNED` and `TRASH_OWNED` records restore directly into SQLCipher + fresh Tink `.tink` files** alongside `SuppressionTombstoneEntity` rows — **never** written in cleartext to `TelephonyProvider`, keeping Private Vault threads locked and Recycle Bin items within their remaining 30-day window.
 
 ---
 
