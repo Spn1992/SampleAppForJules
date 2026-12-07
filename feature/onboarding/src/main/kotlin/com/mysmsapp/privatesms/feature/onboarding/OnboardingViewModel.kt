@@ -29,6 +29,7 @@ class OnboardingViewModel @Inject constructor(
 
     private val initialInstallSource = installSourceDetector.classifyInstallSource()
     private val initialOemSkin = installSourceDetector.detectOemSkin()
+    private val initialPersistenceEnabled = smsRoleController.isSmsPersistenceEnabled
     private val initialRoleHeld = smsRoleController.isSmsRoleHeld()
     private val initialNotifGranted = smsRoleController.isNotificationsPermissionGranted()
 
@@ -37,12 +38,13 @@ class OnboardingViewModel @Inject constructor(
             appName = AppBrandConfig.DEFAULT_APP_NAME,
             step = when {
                 onboardingStateStore.isOnboardingCompletedSync() -> OnboardingStep.COMPLETED
-                initialRoleHeld -> OnboardingStep.NOTIFICATIONS
+                initialPersistenceEnabled && initialRoleHeld -> OnboardingStep.NOTIFICATIONS
                 else -> OnboardingStep.EXPLANATION
             },
             installSource = initialInstallSource,
             selectedOemSkin = initialOemSkin,
             isOemGuideExpanded = initialOemSkin != OemSkin.PIXEL,
+            isSmsPersistenceEnabled = initialPersistenceEnabled,
             isSmsRoleHeld = initialRoleHeld,
             isNotificationsGranted = initialNotifGranted,
             requiresRuntimeNotificationPrompt =
@@ -64,11 +66,63 @@ class OnboardingViewModel @Inject constructor(
     }
 
     /**
+     * Advances onboarding in Safe Preview mode while `isSmsPersistenceEnabled` is `false`.
+     * Blocks progression if `ROLE_SMS` is still held on a legacy install until handed off.
+     */
+    fun onContinueInSafePreviewClicked() {
+        val roleHeld = smsRoleController.isSmsRoleHeld()
+        if (roleHeld && !smsRoleController.isSmsPersistenceEnabled) {
+            _uiState.update {
+                it.copy(
+                    isSmsRoleHeld = true,
+                    statusAnnouncement = "Switch back to your stock SMS app in Default Apps Settings before continuing.",
+                )
+            }
+            _effects.trySend(OnboardingEffect.OpenDefaultAppsSettings)
+            return
+        }
+        val notifGranted = smsRoleController.isNotificationsPermissionGranted()
+        _uiState.update {
+            it.copy(
+                isSmsRoleHeld = roleHeld,
+                isNotificationsGranted = notifGranted,
+                requiresRuntimeNotificationPrompt =
+                    smsRoleController.sdkInt >= Build.VERSION_CODES.TIRAMISU && !notifGranted,
+                step = OnboardingStep.NOTIFICATIONS,
+                awaitingReturnFromAppInfo = false,
+                statusAnnouncement = "Safe Preview ready. Your stock SMS app stays active.",
+            )
+        }
+    }
+
+    fun onOpenDefaultAppsSettingsClicked() {
+        _uiState.update {
+            it.copy(
+                statusAnnouncement = "Opening Default Apps Settings so you can restore your stock SMS app.",
+            )
+        }
+        _effects.trySend(OnboardingEffect.OpenDefaultAppsSettings)
+    }
+
+    fun onCheckRoleStatusInSettingsClicked() {
+        val roleHeld = smsRoleController.isSmsRoleHeld()
+        _uiState.update {
+            it.copy(isSmsRoleHeld = roleHeld)
+        }
+        _effects.trySend(OnboardingEffect.OpenSettingsScreen)
+    }
+
+    /**
      * Triggered from the Explanation screen (`Requirement 3`): always launches
      * `RoleManager.createRequestRoleIntent(RoleManager.ROLE_SMS)` BEFORE ever deep-linking
      * to App Info so Android records `ECM_STATE_GUARDED_AND_ACKNOWLEDGED`.
+     * Fail-closed when `isSmsPersistenceEnabled` is `false`.
      */
     fun onRequestInitialSmsRoleClicked() {
+        if (!smsRoleController.isSmsPersistenceEnabled) {
+            onContinueInSafePreviewClicked()
+            return
+        }
         if (smsRoleController.isSmsRoleHeld()) {
             advanceAfterSmsRoleGranted()
             return
@@ -147,6 +201,24 @@ class OnboardingViewModel @Inject constructor(
         val roleHeld = smsRoleController.isSmsRoleHeld()
         val notifGranted = smsRoleController.isNotificationsPermissionGranted()
 
+        if (!smsRoleController.isSmsPersistenceEnabled) {
+            _uiState.update { current ->
+                val justHandedOff = current.isSmsRoleHeld && !roleHeld
+                current.copy(
+                    isSmsRoleHeld = roleHeld,
+                    isNotificationsGranted = notifGranted,
+                    requiresRuntimeNotificationPrompt =
+                        smsRoleController.sdkInt >= Build.VERSION_CODES.TIRAMISU && !notifGranted,
+                    statusAnnouncement = if (justHandedOff) {
+                        "Stock SMS app restored. Continue in Safe Preview below."
+                    } else {
+                        current.statusAnnouncement
+                    },
+                )
+            }
+            return
+        }
+
         if (roleHeld) {
             val currentStep = _uiState.value.step
             if (currentStep != OnboardingStep.NOTIFICATIONS &&
@@ -184,6 +256,9 @@ class OnboardingViewModel @Inject constructor(
      * settings via Recents or returned early (`Requirement 6` & `Constraint 5`).
      */
     fun onManualRetryRoleClicked() {
+        if (!smsRoleController.isSmsPersistenceEnabled) {
+            return
+        }
         if (smsRoleController.isSmsRoleHeld()) {
             advanceAfterSmsRoleGranted()
             return
@@ -260,6 +335,33 @@ class OnboardingViewModel @Inject constructor(
     }
 
     private fun completeOnboardingAndStartInboxSorting() {
+        if (!smsRoleController.isSmsPersistenceEnabled) {
+            if (smsRoleController.isSmsRoleHeld()) {
+                _uiState.update {
+                    it.copy(
+                        step = OnboardingStep.EXPLANATION,
+                        isSmsRoleHeld = true,
+                        statusAnnouncement = "Switch back to your stock SMS app in Default Apps Settings before continuing.",
+                    )
+                }
+                return
+            }
+            viewModelScope.launch {
+                onboardingStateStore.markOnboardingCompleted()
+                backgroundInboxSorter.syncAuthorizationState()
+                _uiState.update {
+                    it.copy(
+                        step = OnboardingStep.COMPLETED,
+                        isSmsRoleHeld = false,
+                        sortingState = backgroundInboxSorter.sortingState.value,
+                        statusAnnouncement = "Safe Preview setup complete.",
+                    )
+                }
+                _effects.trySend(OnboardingEffect.NavigateToInbox)
+            }
+            return
+        }
+
         if (!smsRoleController.isSmsRoleHeld()) {
             onSmsRoleRequestResult()
             return
@@ -282,4 +384,6 @@ class OnboardingViewModel @Inject constructor(
     fun buildRequestSmsRoleIntent() = smsRoleController.createRequestSmsRoleIntent()
 
     fun buildAppInfoSettingsIntent() = smsRoleController.createAppInfoSettingsIntent()
+
+    fun buildDefaultAppsSettingsIntent() = smsRoleController.createDefaultAppsSettingsIntent()
 }

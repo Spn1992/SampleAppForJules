@@ -9,7 +9,9 @@ import com.mysmsapp.privatesms.core.model.OemSkin
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.DefaultBackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.InstallSourceDetector
+import com.mysmsapp.privatesms.core.telephony.OnboardingCompletionState
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
+import com.mysmsapp.privatesms.core.telephony.SmsPersistenceCapability
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
 import com.mysmsapp.privatesms.core.telephony.TelephonyInboxCounter
@@ -52,6 +54,7 @@ class OnboardingViewModelTest {
             rawPackageSource = 4, // PACKAGE_SOURCE_DOWNLOADED_FILE (`adb install --package-source 4`)
             oemSkin = OemSkin.PIXEL,
             providerQueries = providerQueries,
+            isSmsPersistenceEnabled = true,
         )
         val vm = harness.viewModel
 
@@ -125,6 +128,7 @@ class OnboardingViewModelTest {
                 rawPackageSource = pkgSource,
                 oemSkin = OemSkin.SAMSUNG,
                 providerQueries = providerQueries,
+                isSmsPersistenceEnabled = true,
             )
             val vm = harness.viewModel
 
@@ -148,6 +152,7 @@ class OnboardingViewModelTest {
             rawPackageSource = 0, // Default `adb install` (PACKAGE_SOURCE_UNSPECIFIED)
             oemSkin = OemSkin.PIXEL,
             providerQueries = AtomicInteger(0),
+            isSmsPersistenceEnabled = true,
         )
         val vm = harness.viewModel
 
@@ -157,9 +162,74 @@ class OnboardingViewModelTest {
         assertEquals(OnboardingStep.EXPLANATION, vm.uiState.value.step)
     }
 
+    @Test
+    fun `Safe Preview containment blocks ROLE_SMS requests and completes onboarding without default SMS role`() = runTest {
+        val providerQueries = AtomicInteger(0)
+        val harness = createHarness(
+            sdkInt = 34,
+            rawPackageSource = 4,
+            oemSkin = OemSkin.PIXEL,
+            providerQueries = providerQueries,
+            isSmsPersistenceEnabled = SmsPersistenceCapability.IS_ENABLED,
+        )
+        val vm = harness.viewModel
+
+        assertFalse(vm.uiState.value.isSmsPersistenceEnabled)
+
+        vm.effects.test {
+            // Attempting to trigger ROLE_SMS is fail-closed and emits zero role requests
+            vm.onRequestInitialSmsRoleClicked()
+            vm.onManualRetryRoleClicked()
+            expectNoEvents()
+
+            // Continuing in Safe Preview transitions to notifications -> completes onboarding without ROLE_SMS
+            vm.onContinueInSafePreviewClicked()
+            assertEquals(OnboardingStep.NOTIFICATIONS, vm.uiState.value.step)
+
+            vm.onSkipNotificationsClicked()
+            assertEquals(OnboardingEffect.NavigateToInbox, awaitItem())
+            assertEquals(OnboardingStep.COMPLETED, vm.uiState.value.step)
+            assertTrue(harness.store.isOnboardingCompletedSync())
+            assertEquals(0, providerQueries.get())
+        }
+    }
+
+    @Test
+    fun `Safe Preview blocks onboarding completion while legacy install still holds ROLE_SMS until handoff completes`() = runTest {
+        val harness = createHarness(
+            sdkInt = 34,
+            rawPackageSource = 4,
+            oemSkin = OemSkin.PIXEL,
+            providerQueries = AtomicInteger(0),
+            isSmsPersistenceEnabled = false,
+            initialRoleHeld = true,
+        )
+        val vm = harness.viewModel
+
+        vm.effects.test {
+            // User attempts to continue while still holding ROLE_SMS -> blocked & redirected to Default Apps Settings
+            vm.onContinueInSafePreviewClicked()
+            assertEquals(OnboardingEffect.OpenDefaultAppsSettings, awaitItem())
+            assertFalse(harness.store.isOnboardingCompletedSync())
+
+            // User switches back to Google Messages in Default Apps Settings and returns to foreground
+            harness.roleController.roleHeld = false
+            vm.onForegroundResume()
+            assertFalse(vm.uiState.value.isSmsRoleHeld)
+
+            // Now user can continue into Safe Preview
+            vm.onContinueInSafePreviewClicked()
+            assertEquals(OnboardingStep.NOTIFICATIONS, vm.uiState.value.step)
+            vm.onSkipNotificationsClicked()
+            assertEquals(OnboardingEffect.NavigateToInbox, awaitItem())
+            assertTrue(harness.store.isOnboardingCompletedSync())
+        }
+    }
+
     private data class Harness(
         val viewModel: OnboardingViewModel,
         val roleController: FakeSmsRoleController,
+        val store: FakeOnboardingStore,
         val sorter: BackgroundInboxSorter,
     )
 
@@ -168,6 +238,8 @@ class OnboardingViewModelTest {
         rawPackageSource: Int,
         oemSkin: OemSkin,
         providerQueries: AtomicInteger,
+        isSmsPersistenceEnabled: Boolean = true,
+        initialRoleHeld: Boolean = false,
     ): Harness {
         val detector = object : InstallSourceDetector {
             override fun classifyInstallSource(): InstallSourceClassification {
@@ -180,7 +252,11 @@ class OnboardingViewModelTest {
 
             override fun detectOemSkin(): OemSkin = oemSkin
         }
-        val roleController = FakeSmsRoleController(sdkInt = sdkInt)
+        val roleController = FakeSmsRoleController(
+            sdkInt = sdkInt,
+            roleHeld = initialRoleHeld,
+            isSmsPersistenceEnabled = isSmsPersistenceEnabled,
+        )
         val store = FakeOnboardingStore()
         val guard = TelephonyAccessGuard(store, roleController)
         val counter = object : TelephonyInboxCounter {
@@ -203,17 +279,22 @@ class OnboardingViewModelTest {
             onboardingStateStore = store,
             backgroundInboxSorter = sorter,
         )
-        return Harness(vm, roleController, sorter)
+        return Harness(vm, roleController, store, sorter)
     }
 
     private class FakeOnboardingStore : OnboardingStateStore {
+        private val completionState = MutableStateFlow(OnboardingCompletionState.Incomplete)
         private val state = MutableStateFlow(false)
+        override val onboardingState: StateFlow<OnboardingCompletionState> = completionState
         override val isOnboardingCompleted: StateFlow<Boolean> = state
-        override fun isOnboardingCompletedSync(): Boolean = state.value
+        override fun isOnboardingCompletedSync(): Boolean =
+            completionState.value == OnboardingCompletionState.Completed
         override suspend fun markOnboardingCompleted() {
+            completionState.value = OnboardingCompletionState.Completed
             state.value = true
         }
         override suspend fun resetOnboarding() {
+            completionState.value = OnboardingCompletionState.Incomplete
             state.value = false
         }
     }
@@ -222,13 +303,17 @@ class OnboardingViewModelTest {
         override val sdkInt: Int,
         var roleHeld: Boolean = false,
         var notificationsGranted: Boolean = false,
+        override val isSmsPersistenceEnabled: Boolean = true,
     ) : SmsRoleController {
         override val packageName: String = "com.MySMSApp.privatesms"
-        override fun isSmsRoleAvailable(): Boolean = true
+        override fun isSmsRoleAvailable(): Boolean = isSmsPersistenceEnabled
         override fun isSmsRoleHeld(): Boolean = roleHeld
         override fun isNotificationsPermissionGranted(): Boolean =
             if (sdkInt < 33) true else notificationsGranted
-        override fun createRequestSmsRoleIntent(): Intent = Intent("TEST_REQUEST_ROLE_SMS")
+        override fun createRequestSmsRoleIntent(): Intent {
+            check(isSmsPersistenceEnabled)
+            return Intent("TEST_REQUEST_ROLE_SMS")
+        }
         override fun createAppInfoSettingsIntent(): Intent =
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
     }

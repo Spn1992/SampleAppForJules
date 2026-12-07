@@ -5,6 +5,7 @@ import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InstallSourceClassification
 import com.mysmsapp.privatesms.core.model.OemSkin
+import com.mysmsapp.privatesms.core.telephony.SmsPersistenceCapability
 
 /**
  * Explicit onboarding state machine states (`Requirement 2`):
@@ -29,6 +30,7 @@ data class OnboardingUiState(
     val installSource: InstallSourceClassification,
     val selectedOemSkin: OemSkin = OemSkin.PIXEL,
     val isOemGuideExpanded: Boolean = false,
+    val isSmsPersistenceEnabled: Boolean = SmsPersistenceCapability.IS_ENABLED,
     val isSmsRoleHeld: Boolean = false,
     val isNotificationsGranted: Boolean = false,
     val requiresRuntimeNotificationPrompt: Boolean = false,
@@ -47,6 +49,8 @@ data class OnboardingUiState(
 sealed interface OnboardingEffect {
     data object LaunchSmsRoleRequest : OnboardingEffect
     data object OpenAppInfoSettings : OnboardingEffect
+    data object OpenDefaultAppsSettings : OnboardingEffect
+    data object OpenSettingsScreen : OnboardingEffect
     data object RequestNotificationsPermission : OnboardingEffect
     data object NavigateToInbox : OnboardingEffect
 }

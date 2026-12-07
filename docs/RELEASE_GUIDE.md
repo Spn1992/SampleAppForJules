@@ -59,8 +59,9 @@ Before producing any release APK or AAB:
 ### Path A: Personal Sideload (Primary Mode in `SPEC.md` Section 0)
 1. Copy the verified `app-standard-release.apk` (or `app-offline-release.apk` if you only want local SAF backups) to your Android 14 phone.
 2. Install via `adb install app-offline-release.apk` or your file manager.
-3. Note on Android 13–15 Restricted Settings for sideloaded APKs:
-   - If Android greys out special permissions on a sideloaded APK, open **System Settings → Apps → MySMSApp → top-right `⋮` menu → Allow restricted settings**, authenticate with your device lock screen, and then grant Default SMS Role (`ROLE_SMS`) during onboarding.
+3. Safe Preview containment note (until full Phase 3 SMS/MMS persistence ships):
+   - `MySMSApp` launches in **Safe Preview Mode** (`SmsPersistenceCapability.IS_ENABLED = false`) with its `ROLE_SMS` manifest components disabled (`android:enabled="false"`). **Do not** set `MySMSApp` as your default SMS app (`RoleManager.ROLE_SMS`) yet—keep Google Messages or your stock messaging app active so live carrier OTPs and MMS messages continue arriving safely.
+   - If you are upgrading an earlier sideloaded build that already holds `ROLE_SMS`, tap **Open Default Apps Settings** on the in-app role-handoff prompt immediately to restore your stock SMS handler.
 
 ### Path B: Optional Google Play Publishing (`SPEC.md` Section 5.5)
 If publishing to Google Play in Phase 8:

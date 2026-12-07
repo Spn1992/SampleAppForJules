@@ -35,9 +35,10 @@
             </intent-filter>
         </activity>
 
-        <!-- Required Default SMS Handler Activity (SPEC.md Section 4.1) -->
+        <!-- Required Default SMS Handler Activity (SPEC.md Section 4.1) — fail-closed until Phase 3 persistence ships -->
         <activity
             android:name=".ComposeSmsEntryActivity"
+            android:enabled="false"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
@@ -51,9 +52,10 @@
             </intent-filter>
         </activity>
 
-        <!-- Required Default SMS Handler SMS_DELIVER Receiver -->
+        <!-- Required Default SMS Handler SMS_DELIVER Receiver — fail-closed until Phase 3 persistence ships -->
         <receiver
             android:name="com.mysmsapp.privatesms.core.telephony.manifest.SmsDeliverReceiver"
+            android:enabled="false"
             android:exported="true"
             android:permission="android.permission.BROADCAST_SMS">
             <intent-filter>
@@ -61,9 +63,10 @@
             </intent-filter>
         </receiver>
 
-        <!-- Required Default SMS Handler WAP_PUSH_DELIVER Receiver -->
+        <!-- Required Default SMS Handler WAP_PUSH_DELIVER Receiver — fail-closed until Phase 3 persistence ships -->
         <receiver
             android:name="com.mysmsapp.privatesms.core.telephony.manifest.WapPushDeliverReceiver"
+            android:enabled="false"
             android:exported="true"
             android:permission="android.permission.BROADCAST_WAP_PUSH">
             <intent-filter>
@@ -72,9 +75,10 @@
             </intent-filter>
         </receiver>
 
-        <!-- Required Default SMS Handler RESPOND_VIA_MESSAGE Service -->
+        <!-- Required Default SMS Handler RESPOND_VIA_MESSAGE Service — fail-closed until Phase 3 persistence ships -->
         <service
             android:name="com.mysmsapp.privatesms.core.telephony.manifest.HeadlessSmsSendService"
+            android:enabled="false"
             android:exported="true"
             android:permission="android.permission.SEND_RESPOND_VIA_MESSAGE">
             <intent-filter>

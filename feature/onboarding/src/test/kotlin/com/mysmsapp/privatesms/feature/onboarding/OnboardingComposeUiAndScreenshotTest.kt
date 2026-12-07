@@ -8,8 +8,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -19,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.mysmsapp.privatesms.core.designsystem.component.SafePreviewTestTags
 import com.mysmsapp.privatesms.core.designsystem.component.UnlockGuideTestTags
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InstallSourceClassification
@@ -26,6 +31,7 @@ import com.mysmsapp.privatesms.core.model.OemSkin
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.atomic.AtomicInteger
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -53,6 +59,7 @@ class OnboardingComposeUiAndScreenshotTest {
                 ),
                 selectedOemSkin = OemSkin.PIXEL,
                 isOemGuideExpanded = false,
+                isSmsPersistenceEnabled = true,
                 hasTriggeredInitialRolePrompt = true,
             ),
         )
@@ -157,6 +164,126 @@ class OnboardingComposeUiAndScreenshotTest {
         )
         composeRule.waitForIdle()
         saveDecorScreenshot("onboarding_step5_notifications.png")
+    }
+
+    @Test
+    fun `Safe Preview onboarding gate replaces role-request prompt when isSmsRoleHeld is false`() {
+        val defaultState = OnboardingUiState(
+            step = OnboardingStep.EXPLANATION,
+            installSource = InstallSourceClassification.fromApi33InstallSource(
+                sdkInt = 34,
+                rawPackageSource = 4,
+            ),
+            isSmsRoleHeld = false,
+        )
+        val openDefaultAppsClicks = AtomicInteger(0)
+        val continueSafePreviewClicks = AtomicInteger(0)
+        val checkSettingsClicks = AtomicInteger(0)
+
+        composeRule.activityRule.scenario.onActivity { it.actionBar?.hide() }
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                OnboardingScreen(
+                    uiState = defaultState,
+                    onRequestInitialSmsRoleClick = {},
+                    onOpenAppInfoClick = {},
+                    onRetryRolePromptClick = {},
+                    onToggleOemGuide = {},
+                    onSelectOemSkin = {},
+                    onBackFromUnlockClick = {},
+                    onPrimaryNotificationsClick = {},
+                    onSkipNotificationsClick = {},
+                    onOpenDefaultAppsClick = { openDefaultAppsClicks.incrementAndGet() },
+                    onContinueInSafePreviewClick = { continueSafePreviewClicks.incrementAndGet() },
+                    onCheckRoleStatusInSettingsClick = { checkSettingsClicks.incrementAndGet() },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Approved Stitch Safe Preview Gate copy and readiness cards
+        composeRule.onNodeWithText("Safe Preview Mode").assertIsDisplayed()
+        composeRule.onNodeWithText("Offline & Private").assertIsDisplayed()
+        composeRule.onNodeWithText("Your current SMS app stays active").assertIsDisplayed()
+        composeRule.onNodeWithText("Default SMS role disabled for data safety").assertIsDisplayed()
+        composeRule.onNodeWithText("Zero silent message loss").assertIsDisplayed()
+        composeRule.onNodeWithText("External share links preserved").assertIsDisplayed()
+        composeRule.onNodeWithTag(SafePreviewTestTags.SAFETY_ALERT_CARD).assertIsDisplayed()
+        composeRule.onNodeWithTag(SafePreviewTestTags.READINESS_CARD_ZERO_LOSS).assertIsDisplayed()
+        composeRule.onNodeWithTag(SafePreviewTestTags.READINESS_CARD_SHARE_LINKS).assertIsDisplayed()
+
+        // Default-SMS request button MUST NOT exist in Safe Preview mode
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithTag(OnboardingTestTags.REQUEST_SMS_ROLE_BUTTON).fetchSemanticsNodes().size,
+        )
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithText("Set MySMSApp as default SMS").fetchSemanticsNodes().size,
+        )
+
+        // Touch target >= 48dp checks
+        val openDefaultAppsBounds = composeRule
+            .onNodeWithTag(SafePreviewTestTags.OPEN_DEFAULT_APPS_BUTTON)
+            .getUnclippedBoundsInRoot()
+        val continueBounds = composeRule
+            .onNodeWithTag(SafePreviewTestTags.CONTINUE_SAFE_PREVIEW_BUTTON)
+            .getUnclippedBoundsInRoot()
+        assertTrue(openDefaultAppsBounds.height >= 47.5.dp)
+        assertTrue(continueBounds.height >= 47.5.dp)
+
+        saveDecorScreenshot("safe_preview_onboarding_gate.png")
+
+        composeRule.onNodeWithTag(SafePreviewTestTags.OPEN_DEFAULT_APPS_BUTTON).performClick()
+        composeRule.onNodeWithTag(SafePreviewTestTags.CONTINUE_SAFE_PREVIEW_BUTTON)
+            .assertIsEnabled()
+            .performClick()
+        composeRule.onNodeWithTag(SafePreviewTestTags.CHECK_ROLE_SETTINGS_BUTTON).performClick()
+
+        assertEquals(1, openDefaultAppsClicks.get())
+        assertEquals(1, continueSafePreviewClicks.get())
+        assertEquals(1, checkSettingsClicks.get())
+    }
+
+    @Test
+    fun `Upgraded legacy install holding ROLE_SMS displays blocking role-handoff gate in Onboarding`() {
+        val heldRoleState = OnboardingUiState(
+            step = OnboardingStep.EXPLANATION,
+            installSource = InstallSourceClassification.fromApi33InstallSource(
+                sdkInt = 34,
+                rawPackageSource = 4,
+            ),
+            isSmsRoleHeld = true,
+        )
+        val openDefaultAppsClicks = AtomicInteger(0)
+
+        composeRule.activityRule.scenario.onActivity { it.actionBar?.hide() }
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                OnboardingScreen(
+                    uiState = heldRoleState,
+                    onRequestInitialSmsRoleClick = {},
+                    onOpenAppInfoClick = {},
+                    onRetryRolePromptClick = {},
+                    onToggleOemGuide = {},
+                    onSelectOemSkin = {},
+                    onBackFromUnlockClick = {},
+                    onPrimaryNotificationsClick = {},
+                    onSkipNotificationsClick = {},
+                    onOpenDefaultAppsClick = { openDefaultAppsClicks.incrementAndGet() },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(SafePreviewTestTags.BLOCKING_ROLE_HANDOFF_BANNER).assertIsDisplayed()
+        composeRule.onNodeWithText("Switch back to your stock SMS app").assertIsDisplayed()
+        composeRule.onNodeWithTag(SafePreviewTestTags.CONTINUE_SAFE_PREVIEW_BUTTON).assertIsNotEnabled()
+
+        saveDecorScreenshot("blocking_role_handoff_onboarding.png")
+
+        composeRule.onNodeWithTag(SafePreviewTestTags.OPEN_DEFAULT_APPS_BUTTON).performClick()
+        assertEquals(1, openDefaultAppsClicks.get())
     }
 
     private fun saveDecorScreenshot(fileName: String) {

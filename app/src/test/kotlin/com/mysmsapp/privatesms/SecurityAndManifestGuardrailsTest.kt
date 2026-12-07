@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Telephony
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.telephony.SmsPersistenceCapability
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -61,33 +62,132 @@ class SecurityAndManifestGuardrailsTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val pm = context.packageManager
 
-        val smsDeliverReceivers = pm.queryBroadcastReceivers(
+        assertFalse(
+            "SmsPersistenceCapability must remain disabled during fail-closed containment",
+            SmsPersistenceCapability.IS_ENABLED,
+        )
+
+        // Default flags (0) MUST return zero enabled ROLE_SMS components so Android RoleManager
+        // never treats MySMSApp as an eligible Default SMS Handler during containment.
+        val enabledSmsDeliverReceivers = pm.queryBroadcastReceivers(
             Intent(Telephony.Sms.Intents.SMS_DELIVER_ACTION).setPackage(context.packageName),
             0,
         )
-        assertTrue("Missing SMS_DELIVER BroadcastReceiver", smsDeliverReceivers.isNotEmpty())
+        assertTrue(
+            "SMS_DELIVER BroadcastReceiver must be disabled when SmsPersistenceCapability is false",
+            enabledSmsDeliverReceivers.isEmpty(),
+        )
 
-        val wapPushReceivers = pm.queryBroadcastReceivers(
+        val enabledWapPushReceivers = pm.queryBroadcastReceivers(
             Intent(Telephony.Sms.Intents.WAP_PUSH_DELIVER_ACTION)
                 .setType("application/vnd.wap.mms-message")
                 .setPackage(context.packageName),
             0,
         )
-        assertTrue("Missing WAP_PUSH_DELIVER BroadcastReceiver", wapPushReceivers.isNotEmpty())
+        assertTrue(
+            "WAP_PUSH_DELIVER BroadcastReceiver must be disabled when SmsPersistenceCapability is false",
+            enabledWapPushReceivers.isEmpty(),
+        )
 
-        val sendToActivities = pm.queryIntentActivities(
+        val enabledSendToActivities = pm.queryIntentActivities(
             Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:9999999999"))
                 .setPackage(context.packageName),
             0,
         )
-        assertTrue("Missing smsto: SENDTO Activity", sendToActivities.isNotEmpty())
+        assertTrue(
+            "smsto: SENDTO Activity must be disabled when SmsPersistenceCapability is false",
+            enabledSendToActivities.isEmpty(),
+        )
 
-        val respondServices = pm.queryIntentServices(
+        val enabledRespondServices = pm.queryIntentServices(
             Intent(android.telephony.TelephonyManager.ACTION_RESPOND_VIA_MESSAGE, Uri.parse("smsto:9999999999"))
                 .setPackage(context.packageName),
             0,
         )
-        assertTrue("Missing RESPOND_VIA_MESSAGE Service", respondServices.isNotEmpty())
+        assertTrue(
+            "RESPOND_VIA_MESSAGE Service must be disabled when SmsPersistenceCapability is false",
+            enabledRespondServices.isEmpty(),
+        )
+
+        // Querying with MATCH_DISABLED_COMPONENTS confirms all 4 components remain declared for
+        // Phase 3 re-enablement with android:enabled="false" and required platform permissions.
+        val disabledFlag = PackageManager.MATCH_DISABLED_COMPONENTS
+        val declaredSmsDeliver = pm.queryBroadcastReceivers(
+            Intent(Telephony.Sms.Intents.SMS_DELIVER_ACTION).setPackage(context.packageName),
+            disabledFlag,
+        )
+        assertTrue("Declared SMS_DELIVER BroadcastReceiver missing", declaredSmsDeliver.isNotEmpty())
+        assertTrue(declaredSmsDeliver.all { !it.activityInfo.enabled })
+        assertTrue(declaredSmsDeliver.all { it.activityInfo.permission == Manifest.permission.BROADCAST_SMS })
+
+        val declaredWapPush = pm.queryBroadcastReceivers(
+            Intent(Telephony.Sms.Intents.WAP_PUSH_DELIVER_ACTION)
+                .setType("application/vnd.wap.mms-message")
+                .setPackage(context.packageName),
+            disabledFlag,
+        )
+        assertTrue("Declared WAP_PUSH_DELIVER BroadcastReceiver missing", declaredWapPush.isNotEmpty())
+        assertTrue(declaredWapPush.all { !it.activityInfo.enabled })
+        assertTrue(declaredWapPush.all { it.activityInfo.permission == Manifest.permission.BROADCAST_WAP_PUSH })
+
+        val declaredSendTo = pm.queryIntentActivities(
+            Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:9999999999"))
+                .setPackage(context.packageName),
+            disabledFlag,
+        )
+        assertTrue("Declared smsto: SENDTO Activity missing", declaredSendTo.isNotEmpty())
+        assertTrue(declaredSendTo.all { !it.activityInfo.enabled })
+
+        val declaredRespond = pm.queryIntentServices(
+            Intent(android.telephony.TelephonyManager.ACTION_RESPOND_VIA_MESSAGE, Uri.parse("smsto:9999999999"))
+                .setPackage(context.packageName),
+            disabledFlag,
+        )
+        assertTrue("Declared RESPOND_VIA_MESSAGE Service missing", declaredRespond.isNotEmpty())
+        assertTrue(declaredRespond.all { !it.serviceInfo.enabled })
+        assertTrue(declaredRespond.all { it.serviceInfo.permission == Manifest.permission.SEND_RESPOND_VIA_MESSAGE })
+    }
+
+    @Test
+    fun `production sources never claim active Default SMS role while SmsPersistenceCapability is disabled`() {
+        if (SmsPersistenceCapability.IS_ENABLED) return
+
+        val repoRoot = generateSequence(File(System.getProperty("user.dir") ?: ".")) { it.parentFile }
+            .firstOrNull { File(it, "settings.gradle.kts").exists() }
+            ?: error("Could not locate repository root")
+
+        val forbiddenClaims = listOf(
+            "Default SMS role active",
+            "Default SMS app: Active",
+        )
+        val violations = mutableListOf<String>()
+
+        listOf("app", "core", "feature")
+            .map { File(repoRoot, it) }
+            .filter { it.exists() }
+            .flatMap { top ->
+                top.walkTopDown()
+                    .onEnter { it.name != "build" }
+                    .filter { it.isDirectory && it.invariantSeparatorsPath.endsWith("/src/main") }
+                    .toList()
+            }
+            .forEach { dir ->
+                dir.walkTopDown()
+                    .filter { it.isFile && it.extension == "kt" }
+                    .forEach { file ->
+                        val text = file.readText()
+                        for (claim in forbiddenClaims) {
+                            if (claim in text) {
+                                violations += "${file.relativeTo(repoRoot)}: forbidden claim '$claim'"
+                            }
+                        }
+                    }
+            }
+
+        assertTrue(
+            "Found forbidden Default SMS active claims during Safe Preview containment:\n${violations.joinToString("\n")}",
+            violations.isEmpty(),
+        )
     }
 
     @Test

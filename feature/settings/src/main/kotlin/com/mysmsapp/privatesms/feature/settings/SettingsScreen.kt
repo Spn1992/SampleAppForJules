@@ -48,6 +48,9 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.RestrictedSettingsUnlockChecklistContent
+import com.mysmsapp.privatesms.core.designsystem.component.SafePreviewReadinessCards
+import com.mysmsapp.privatesms.core.designsystem.component.SafePreviewStatusSummaryCard
+import com.mysmsapp.privatesms.core.designsystem.component.SmsRoleSafetyAlertCard
 import com.mysmsapp.privatesms.core.model.OemSkin
 
 object SettingsTestTags {
@@ -162,6 +165,16 @@ fun SettingsRoute(
                         context.startActivity(viewModel.buildAppInfoSettingsIntent())
                     }
                 }
+
+                SettingsEffect.OpenDefaultAppsSettings -> {
+                    runCatching {
+                        context.startActivity(viewModel.buildDefaultAppsSettingsIntent())
+                    }.onFailure {
+                        runCatching {
+                            context.startActivity(viewModel.buildAppInfoSettingsIntent())
+                        }
+                    }
+                }
             }
         }
     }
@@ -170,6 +183,7 @@ fun SettingsRoute(
         uiState = uiState,
         onBackClick = onBackClick,
         onRestoreDefaultSmsClick = viewModel::onRestoreDefaultSmsClicked,
+        onOpenDefaultAppsClick = viewModel::onOpenDefaultAppsSettingsClicked,
         onOpenAppInfoClick = viewModel::onOpenAppInfoClicked,
         onRetryRolePromptClick = viewModel::onManualRetryRoleClicked,
         onToggleOemGuide = viewModel::onToggleOemGuide,
@@ -188,6 +202,7 @@ fun SettingsScreen(
     onRetryRolePromptClick: () -> Unit,
     onToggleOemGuide: () -> Unit,
     onSelectOemSkin: (OemSkin) -> Unit,
+    onOpenDefaultAppsClick: () -> Unit = {},
     onOpenBackupClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -234,147 +249,160 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // Default SMS Role Status Card
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                color = if (uiState.isSmsRoleHeld) {
-                    MaterialTheme.colorScheme.surfaceContainerLow
-                } else {
-                    MaterialTheme.colorScheme.errorContainer
-                },
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (uiState.isSmsRoleHeld) {
-                                Icons.Filled.CheckCircle
-                            } else {
-                                Icons.Filled.WarningAmber
-                            },
-                            contentDescription = null,
-                            tint = if (uiState.isSmsRoleHeld) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onErrorContainer
-                            },
-                        )
-                        Text(
-                            text = if (uiState.isSmsRoleHeld) {
-                                "Default SMS app: Active"
-                            } else {
-                                "Default SMS app: Inactive (Paused)"
-                            },
-                            style = MaterialTheme.typography.titleMedium,
-                            color = if (uiState.isSmsRoleHeld) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onErrorContainer
-                            },
-                        )
-                    }
-
-                    Text(
-                        text = if (uiState.isSmsRoleHeld) {
-                            "${uiState.appName} holds RoleManager.ROLE_SMS and classifies messages offline."
-                        } else {
-                            "When another messaging app becomes default, ${uiState.appName} immediately stops reading SMS until you restore default SMS access."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (uiState.isSmsRoleHeld) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.onErrorContainer
-                        },
+            if (!uiState.isSmsPersistenceEnabled) {
+                if (uiState.isSmsRoleHeld) {
+                    SmsRoleSafetyAlertCard(
+                        appName = uiState.appName,
+                        isSmsRoleHeld = true,
+                        onOpenDefaultAppsClick = onOpenDefaultAppsClick,
                     )
-
-                    if (!uiState.isSmsRoleHeld && !uiState.showRestrictedUnlockGuide) {
-                        Button(
-                            onClick = onRestoreDefaultSmsClick,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag(SettingsTestTags.SETTINGS_RESTORE_ROLE_BUTTON),
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            ),
-                        ) {
-                            Text(
-                                text = "Restore Default SMS",
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                        }
-                    }
+                } else {
+                    SafePreviewStatusSummaryCard(appName = uiState.appName)
                 }
-            }
-
-            // Reused RestrictedSettingsUnlockChecklistContent when ROLE_SMS is lost and guarded (Requirement 7)
-            if (!uiState.isSmsRoleHeld && uiState.showRestrictedUnlockGuide) {
+                SafePreviewReadinessCards()
+            } else {
+                // Default SMS Role Status Card (only shown when full SMS persistence is enabled)
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (uiState.isSmsRoleHeld) {
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    } else {
+                        MaterialTheme.colorScheme.errorContainer
+                    },
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        RestrictedSettingsUnlockChecklistContent(
-                            appName = uiState.appName,
-                            phase = uiState.unlockPhase,
-                            selectedOemSkin = uiState.selectedOemSkin,
-                            isOemGuideExpanded = uiState.isOemGuideExpanded,
-                            statusAnnouncement = uiState.statusAnnouncement,
-                            onToggleOemGuide = onToggleOemGuide,
-                            onSelectOemSkin = onSelectOemSkin,
-                        )
-
-                        Button(
-                            onClick = onOpenAppInfoClick,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag(SettingsTestTags.SETTINGS_OPEN_APP_INFO_BUTTON),
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            ),
-                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Text(
-                                text = "Open App Info",
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                imageVector = if (uiState.isSmsRoleHeld) {
+                                    Icons.Filled.CheckCircle
+                                } else {
+                                    Icons.Filled.WarningAmber
+                                },
                                 contentDescription = null,
-                                modifier = Modifier.size(18.dp),
+                                tint = if (uiState.isSmsRoleHeld) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                },
+                            )
+                            Text(
+                                text = if (uiState.isSmsRoleHeld) {
+                                    "SMS role granted"
+                                } else {
+                                    "Default SMS app: Inactive (Paused)"
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                color = if (uiState.isSmsRoleHeld) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                },
                             )
                         }
 
-                        TextButton(
-                            onClick = onRetryRolePromptClick,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag(SettingsTestTags.SETTINGS_RETRY_ROLE_BUTTON),
-                            shape = CircleShape,
+                        Text(
+                            text = if (uiState.isSmsRoleHeld) {
+                                "${uiState.appName} holds RoleManager.ROLE_SMS and classifies messages offline."
+                            } else {
+                                "When another messaging app becomes default, ${uiState.appName} immediately stops reading SMS until you restore default SMS access."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (uiState.isSmsRoleHeld) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            },
+                        )
+
+                        if (!uiState.isSmsRoleHeld && !uiState.showRestrictedUnlockGuide) {
+                            Button(
+                                onClick = onRestoreDefaultSmsClick,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag(SettingsTestTags.SETTINGS_RESTORE_ROLE_BUTTON),
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                ),
+                            ) {
+                                Text(
+                                    text = "Restore Default SMS",
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Reused RestrictedSettingsUnlockChecklistContent when ROLE_SMS is lost and guarded (Requirement 7)
+                if (!uiState.isSmsRoleHeld && uiState.showRestrictedUnlockGuide) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            Text(
-                                text = "I enabled it, try again",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
+                            RestrictedSettingsUnlockChecklistContent(
+                                appName = uiState.appName,
+                                phase = uiState.unlockPhase,
+                                selectedOemSkin = uiState.selectedOemSkin,
+                                isOemGuideExpanded = uiState.isOemGuideExpanded,
+                                statusAnnouncement = uiState.statusAnnouncement,
+                                onToggleOemGuide = onToggleOemGuide,
+                                onSelectOemSkin = onSelectOemSkin,
                             )
+
+                            Button(
+                                onClick = onOpenAppInfoClick,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag(SettingsTestTags.SETTINGS_OPEN_APP_INFO_BUTTON),
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                ),
+                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                            ) {
+                                Text(
+                                    text = "Open App Info",
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+
+                            TextButton(
+                                onClick = onRetryRolePromptClick,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag(SettingsTestTags.SETTINGS_RETRY_ROLE_BUTTON),
+                                shape = CircleShape,
+                            ) {
+                                Text(
+                                    text = "I enabled it, try again",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
                         }
                     }
                 }

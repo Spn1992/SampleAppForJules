@@ -17,17 +17,30 @@ import javax.inject.Singleton
 interface SmsRoleController {
     val packageName: String
     val sdkInt: Int
+    val isSmsPersistenceEnabled: Boolean
+        get() = SmsPersistenceCapability.IS_ENABLED
     fun isSmsRoleAvailable(): Boolean
     fun isSmsRoleHeld(): Boolean
     fun isNotificationsPermissionGranted(): Boolean
     fun createRequestSmsRoleIntent(): Intent
     fun createAppInfoSettingsIntent(): Intent
+    fun createDefaultAppsSettingsIntent(): Intent =
+        Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
 }
 
 @Singleton
-class AndroidSmsRoleController @Inject constructor(
-    @ApplicationContext private val context: Context,
+class AndroidSmsRoleController(
+    private val context: Context,
+    override val isSmsPersistenceEnabled: Boolean = SmsPersistenceCapability.IS_ENABLED,
 ) : SmsRoleController {
+
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+    ) : this(
+        context = context,
+        isSmsPersistenceEnabled = SmsPersistenceCapability.IS_ENABLED,
+    )
 
     override val packageName: String
         get() = context.packageName
@@ -36,6 +49,9 @@ class AndroidSmsRoleController @Inject constructor(
         get() = Build.VERSION.SDK_INT
 
     override fun isSmsRoleAvailable(): Boolean {
+        if (!isSmsPersistenceEnabled) {
+            return false
+        }
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val roleManager = context.getSystemService(RoleManager::class.java)
             roleManager?.isRoleAvailable(RoleManager.ROLE_SMS) == true
@@ -67,6 +83,9 @@ class AndroidSmsRoleController @Inject constructor(
     }
 
     override fun createRequestSmsRoleIntent(): Intent {
+        check(isSmsPersistenceEnabled) {
+            "Cannot request RoleManager.ROLE_SMS while SmsPersistenceCapability.IS_ENABLED is false"
+        }
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val roleManager = requireNotNull(context.getSystemService(RoleManager::class.java)) {
                 "RoleManager system service is unavailable"
@@ -83,5 +102,9 @@ class AndroidSmsRoleController @Inject constructor(
         return Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
             data = Uri.fromParts("package", context.packageName, null)
         }
+    }
+
+    override fun createDefaultAppsSettingsIntent(): Intent {
+        return Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
     }
 }

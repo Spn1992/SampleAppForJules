@@ -9,6 +9,7 @@ import com.mysmsapp.privatesms.core.model.InstallSourceClassification
 import com.mysmsapp.privatesms.core.model.OemSkin
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.InstallSourceDetector
+import com.mysmsapp.privatesms.core.telephony.SmsPersistenceCapability
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -23,6 +24,7 @@ import kotlinx.coroutines.launch
 data class SettingsUiState(
     val appName: String = AppBrandConfig.DEFAULT_APP_NAME,
     val packageName: String = AppBrandConfig.DEFAULT_APPLICATION_ID,
+    val isSmsPersistenceEnabled: Boolean = SmsPersistenceCapability.IS_ENABLED,
     val isSmsRoleHeld: Boolean = false,
     val isNotificationsGranted: Boolean = false,
     val installSource: InstallSourceClassification,
@@ -39,6 +41,7 @@ data class SettingsUiState(
 sealed interface SettingsEffect {
     data object LaunchSmsRoleRequest : SettingsEffect
     data object OpenAppInfoSettings : SettingsEffect
+    data object OpenDefaultAppsSettings : SettingsEffect
 }
 
 @HiltViewModel
@@ -50,12 +53,14 @@ class SettingsViewModel @Inject constructor(
 
     private val initialSource = installSourceDetector.classifyInstallSource()
     private val initialSkin = installSourceDetector.detectOemSkin()
+    private val initialPersistenceEnabled = smsRoleController.isSmsPersistenceEnabled
     private val initialRoleHeld = smsRoleController.isSmsRoleHeld()
 
     private val _uiState = MutableStateFlow(
         SettingsUiState(
             appName = AppBrandConfig.DEFAULT_APP_NAME,
             packageName = smsRoleController.packageName,
+            isSmsPersistenceEnabled = initialPersistenceEnabled,
             isSmsRoleHeld = initialRoleHeld,
             isNotificationsGranted = smsRoleController.isNotificationsPermissionGranted(),
             installSource = initialSource,
@@ -78,11 +83,29 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun onOpenDefaultAppsSettingsClicked() {
+        _uiState.update {
+            it.copy(
+                statusAnnouncement = "Opening Default Apps Settings to restore your stock SMS app.",
+            )
+        }
+        _effects.trySend(SettingsEffect.OpenDefaultAppsSettings)
+    }
+
     /**
      * Triggered from Settings or the lost-role recovery flow: requests `RoleManager.ROLE_SMS`
      * first (`Requirement 3` & `Requirement 7`) before showing App Info unlock steps if guarded.
+     * Fail-closed when `isSmsPersistenceEnabled` is `false`.
      */
     fun onRestoreDefaultSmsClicked() {
+        if (!smsRoleController.isSmsPersistenceEnabled) {
+            _uiState.update {
+                it.copy(
+                    statusAnnouncement = "Default SMS takeover is paused in Safe Preview mode.",
+                )
+            }
+            return
+        }
         if (smsRoleController.isSmsRoleHeld()) {
             onForegroundResume()
             return
@@ -167,7 +190,11 @@ class SettingsViewModel @Inject constructor(
             )
         }
 
-        if (snapshot.showRestrictedUnlockGuide && snapshot.awaitingReturnFromAppInfo) {
+        if (
+            smsRoleController.isSmsPersistenceEnabled &&
+            snapshot.showRestrictedUnlockGuide &&
+            snapshot.awaitingReturnFromAppInfo
+        ) {
             _uiState.update {
                 it.copy(
                     awaitingReturnFromAppInfo = false,
@@ -180,6 +207,9 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun onManualRetryRoleClicked() {
+        if (!smsRoleController.isSmsPersistenceEnabled) {
+            return
+        }
         if (smsRoleController.isSmsRoleHeld()) {
             onForegroundResume()
             return
@@ -210,4 +240,6 @@ class SettingsViewModel @Inject constructor(
     fun buildRequestSmsRoleIntent() = smsRoleController.createRequestSmsRoleIntent()
 
     fun buildAppInfoSettingsIntent() = smsRoleController.createAppInfoSettingsIntent()
+
+    fun buildDefaultAppsSettingsIntent() = smsRoleController.createDefaultAppsSettingsIntent()
 }

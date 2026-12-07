@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms
 
+import android.content.Context
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -7,6 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
@@ -45,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -61,6 +65,9 @@ import androidx.work.WorkManager
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.PrivateSmsTheme
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
+import com.mysmsapp.privatesms.core.designsystem.component.SafePreviewGateScreen
+import com.mysmsapp.privatesms.core.designsystem.component.SafePreviewStatusSummaryCard
+import com.mysmsapp.privatesms.core.designsystem.component.SmsRoleSafetyAlertCard
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.IncomingSms
@@ -68,7 +75,9 @@ import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.OnboardingCompletionState
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
+import com.mysmsapp.privatesms.core.telephony.SmsPersistenceCapability
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.domain.GetBootstrapMetadataUseCase
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClientFactory
@@ -107,6 +116,11 @@ object AppRoutes {
     const val CONVERSATION = "conversation"
     const val SETTINGS = "settings"
     const val BACKUP = "backup"
+}
+
+object MainActivityTestTags {
+    const val ONBOARDING_LOADING = "main_onboarding_loading"
+    const val NAV_HOST = "main_nav_host"
 }
 
 enum class PrimarySectionTab(val label: String) {
@@ -166,58 +180,155 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             MySmsTheme {
-                val navController = rememberNavController()
-                val passbookViewModel = remember { PassbookViewModel() }
-                val passbookState by passbookViewModel.uiState.collectAsState()
-                val isCompleted by onboardingStateStore.isOnboardingCompleted.collectAsStateWithLifecycle()
-                val startDestination = remember {
-                    if (onboardingStateStore.isOnboardingCompletedSync()) {
-                        AppRoutes.INBOX
-                    } else {
-                        AppRoutes.ONBOARDING
-                    }
+                MainActivityRoot(
+                    appName = bootstrapMetadata.appName,
+                    onboardingStateStore = onboardingStateStore,
+                    smsRoleController = smsRoleController,
+                    backgroundInboxSorter = backgroundInboxSorter,
+                    backupViewModelProvider = { backupViewModel },
+                    onUpdateSecureWindowFlag = { secure ->
+                        if (secure) {
+                            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                        } else {
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+internal fun launchDefaultAppsOrAppInfoSettings(
+    context: Context,
+    smsRoleController: SmsRoleController,
+) {
+    runCatching {
+        context.startActivity(smsRoleController.createDefaultAppsSettingsIntent())
+    }.onFailure {
+        runCatching {
+            context.startActivity(smsRoleController.createAppInfoSettingsIntent())
+        }
+    }
+}
+
+@Composable
+internal fun MainActivityRoot(
+    appName: String,
+    onboardingStateStore: OnboardingStateStore,
+    smsRoleController: SmsRoleController,
+    backgroundInboxSorter: BackgroundInboxSorter,
+    backupViewModelProvider: () -> BackupSettingsViewModel,
+    onUpdateSecureWindowFlag: (Boolean) -> Unit = {},
+    onboardingContent: @Composable (
+        onCompleted: () -> Unit,
+        onOpenSettings: () -> Unit,
+    ) -> Unit = { onCompleted, onOpenSettings ->
+        val vm: OnboardingViewModel = hiltViewModel()
+        OnboardingRoute(
+            viewModel = vm,
+            onOnboardingCompleted = onCompleted,
+            onOpenSettingsClick = onOpenSettings,
+        )
+    },
+    settingsContent: @Composable (
+        onBack: () -> Unit,
+        onOpenBackup: () -> Unit,
+    ) -> Unit = { onBack, onOpenBackup ->
+        val vm: SettingsViewModel = hiltViewModel()
+        SettingsRoute(
+            viewModel = vm,
+            onBackClick = onBack,
+            onOpenBackupClick = onOpenBackup,
+        )
+    },
+) {
+    val onboardingState by onboardingStateStore.onboardingState.collectAsStateWithLifecycle()
+
+    when (onboardingState) {
+        OnboardingCompletionState.Loading -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.surface)
+                    .testTag(MainActivityTestTags.ONBOARDING_LOADING),
+                contentAlignment = Alignment.Center,
+            ) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(0.5f),
+                )
+            }
+        }
+
+        OnboardingCompletionState.Incomplete,
+        OnboardingCompletionState.Completed,
+        -> {
+            val navController = rememberNavController()
+            val passbookViewModel = remember { PassbookViewModel() }
+            val passbookState by passbookViewModel.uiState.collectAsState()
+            val startDestination = remember {
+                if (onboardingState == OnboardingCompletionState.Completed) {
+                    AppRoutes.INBOX
+                } else {
+                    AppRoutes.ONBOARDING
+                }
+            }
+
+            NavHost(
+                navController = navController,
+                startDestination = startDestination,
+                modifier = Modifier.testTag(MainActivityTestTags.NAV_HOST),
+            ) {
+                composable(AppRoutes.ONBOARDING) {
+                    onboardingContent(
+                        {
+                            navController.navigate(AppRoutes.INBOX) {
+                                popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
+                            }
+                        },
+                        {
+                            navController.navigate(AppRoutes.SETTINGS)
+                        },
+                    )
                 }
 
-                NavHost(
-                    navController = navController,
-                    startDestination = startDestination,
-                ) {
-                    composable(AppRoutes.ONBOARDING) {
-                        val vm: OnboardingViewModel = hiltViewModel()
-                        OnboardingRoute(
-                            viewModel = vm,
-                            onOnboardingCompleted = {
-                                navController.navigate(AppRoutes.INBOX) {
-                                    popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
-                                }
-                            },
-                        )
+                composable(AppRoutes.INBOX) {
+                    val context = LocalContext.current
+                    val sortState by backgroundInboxSorter.sortingState.collectAsStateWithLifecycle()
+                    val isPersistenceEnabled = smsRoleController.isSmsPersistenceEnabled
+                    var isRoleHeld by remember { mutableStateOf(smsRoleController.isSmsRoleHeld()) }
+                    var activeSection by remember { mutableStateOf(PrimarySectionTab.MESSAGES) }
+
+                    DisposableEffect(activeSection) {
+                        onUpdateSecureWindowFlag(activeSection == PrimarySectionTab.FINANCE)
+                        onDispose {
+                            onUpdateSecureWindowFlag(false)
+                        }
                     }
 
-                    composable(AppRoutes.INBOX) {
-                        val sortState by backgroundInboxSorter.sortingState.collectAsStateWithLifecycle()
-                        var isRoleHeld by remember { mutableStateOf(smsRoleController.isSmsRoleHeld()) }
-                        var activeSection by remember { mutableStateOf(PrimarySectionTab.MESSAGES) }
+                    LifecycleResumeEffect(onboardingState) {
+                        isRoleHeld = smsRoleController.isSmsRoleHeld()
+                        backgroundInboxSorter.syncAuthorizationState()
+                        onPauseOrDispose { }
+                    }
 
-                        DisposableEffect(activeSection) {
-                            if (activeSection == PrimarySectionTab.FINANCE) {
-                                window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                            } else {
-                                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                            }
-                            onDispose {
-                                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                            }
-                        }
-
-                        LifecycleResumeEffect(isCompleted) {
-                            isRoleHeld = smsRoleController.isSmsRoleHeld()
-                            backgroundInboxSorter.syncAuthorizationState()
-                            onPauseOrDispose { }
-                        }
-
+                    if (!isPersistenceEnabled && isRoleHeld) {
+                        SafePreviewGateScreen(
+                            appName = appName,
+                            isSmsRoleHeld = true,
+                            statusAnnouncement = null,
+                            onOpenDefaultAppsClick = {
+                                launchDefaultAppsOrAppInfoSettings(context, smsRoleController)
+                            },
+                            onContinueInSafePreviewClick = {},
+                            onCheckRoleStatusInSettingsClick = {
+                                navController.navigate(AppRoutes.SETTINGS)
+                            },
+                        )
+                    } else {
                         MainWorkspaceShell(
-                            appName = bootstrapMetadata.appName,
+                            appName = appName,
+                            isSmsPersistenceEnabled = isPersistenceEnabled,
                             isSmsRoleHeld = isRoleHeld,
                             sortingState = sortState,
                             activeSection = activeSection,
@@ -228,6 +339,9 @@ class MainActivity : ComponentActivity() {
                             onSelectTransaction = passbookViewModel::selectTransaction,
                             onApplyOverride = passbookViewModel::applyTransactionOverride,
                             onHighlightSms = passbookViewModel::highlightSourceSms,
+                            onOpenDefaultAppsClick = {
+                                launchDefaultAppsOrAppInfoSettings(context, smsRoleController)
+                            },
                             onOpenSettingsClick = {
                                 navController.navigate(AppRoutes.SETTINGS)
                             },
@@ -236,94 +350,92 @@ class MainActivity : ComponentActivity() {
                             },
                         )
                     }
+                }
 
-                    composable(AppRoutes.CONVERSATION) {
-                        PrivateSmsTheme {
-                            val initialEvaluated = remember {
-                                val scorer = JointSmsScorer()
-                                val extractor = PassbookExtractor(scorer)
-                                listOf(
-                                    IncomingSms(
-                                        messageId = "msg-debit-1",
-                                        sender = "AX-HDFCBK-S",
-                                        body = "HDFC Bank Credit Card XX4821 used for INR 18,450.00 at AMAZON. To check EMI eligibility log on hdfcbk.io/emi T&C Apply",
-                                        timestampEpochMs = 1_764_920_040_000L,
-                                        formattedTime = "10:14 AM",
-                                    ),
-                                    IncomingSms(
-                                        messageId = "msg-loan-2",
-                                        sender = "AX-HDFCBK-S",
-                                        body = "Dear Customer, Pre-approved Personal Loan of Rs. 5,00,000 on A/c XX1902. Check eligibility: hdfcbk.io/pl",
-                                        timestampEpochMs = 1_764_925_320_000L,
-                                        formattedTime = "11:42 AM",
-                                    ),
-                                ).map { sms ->
-                                    val decision = scorer.classify(sms)
-                                    EvaluatedSmsMessage(
-                                        sms = sms,
-                                        decision = decision,
-                                        passbookEntry = extractor.extract(sms, decision),
-                                    )
-                                }
-                            }
-
-                            var uiState by remember {
-                                mutableStateOf(
-                                    ConversationMoveUiState(
-                                        threadHeader = TraiHeaderParser.parse("AX-HDFCBK-S"),
-                                        messages = initialEvaluated,
-                                        selectedMessageId = "msg-loan-2",
-                                        activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
-                                        selectedDestination = SmsCategory.PROMOTIONS,
-                                        selectedScope = RuleScope.SIMILAR_MESSAGES,
-                                    ),
+                composable(AppRoutes.CONVERSATION) {
+                    PrivateSmsTheme {
+                        val initialEvaluated = remember {
+                            val scorer = JointSmsScorer()
+                            val extractor = PassbookExtractor(scorer)
+                            listOf(
+                                IncomingSms(
+                                    messageId = "msg-debit-1",
+                                    sender = "AX-HDFCBK-S",
+                                    body = "HDFC Bank Credit Card XX4821 used for INR 18,450.00 at AMAZON. To check EMI eligibility log on hdfcbk.io/emi T&C Apply",
+                                    timestampEpochMs = 1_764_920_040_000L,
+                                    formattedTime = "10:14 AM",
+                                ),
+                                IncomingSms(
+                                    messageId = "msg-loan-2",
+                                    sender = "AX-HDFCBK-S",
+                                    body = "Dear Customer, Pre-approved Personal Loan of Rs. 5,00,000 on A/c XX1902. Check eligibility: hdfcbk.io/pl",
+                                    timestampEpochMs = 1_764_925_320_000L,
+                                    formattedTime = "11:42 AM",
+                                ),
+                            ).map { sms ->
+                                val decision = scorer.classify(sms)
+                                EvaluatedSmsMessage(
+                                    sms = sms,
+                                    decision = decision,
+                                    passbookEntry = extractor.extract(sms, decision),
                                 )
                             }
+                        }
 
-                            ConversationMoveRuleScreen(
-                                state = uiState,
-                                onBackClick = { navController.popBackStack() },
-                                onSelectMessage = { id ->
-                                    uiState = uiState.copy(
-                                        selectedMessageId = id,
-                                        activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
-                                    )
-                                },
-                                onSelectDestination = { dest ->
-                                    uiState = uiState.copy(selectedDestination = dest)
-                                },
-                                onSelectScope = { scope ->
-                                    uiState = uiState.copy(selectedScope = scope)
-                                },
-                                onOpenWhyIsThisHere = {
-                                    uiState = uiState.copy(activeSheetMode = ActiveSheetMode.WHY_IS_THIS_HERE)
-                                },
-                                onEditRuleFromWhySheet = {
-                                    uiState = uiState.copy(activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE)
-                                },
-                                onDismissSheet = {
-                                    uiState = uiState.copy(activeSheetMode = ActiveSheetMode.NONE)
-                                },
+                        var uiState by remember {
+                            mutableStateOf(
+                                ConversationMoveUiState(
+                                    threadHeader = TraiHeaderParser.parse("AX-HDFCBK-S"),
+                                    messages = initialEvaluated,
+                                    selectedMessageId = "msg-loan-2",
+                                    activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
+                                    selectedDestination = SmsCategory.PROMOTIONS,
+                                    selectedScope = RuleScope.SIMILAR_MESSAGES,
+                                ),
                             )
                         }
-                    }
 
-                    composable(AppRoutes.SETTINGS) {
-                        val vm: SettingsViewModel = hiltViewModel()
-                        SettingsRoute(
-                            viewModel = vm,
+                        ConversationMoveRuleScreen(
+                            state = uiState,
                             onBackClick = { navController.popBackStack() },
-                            onOpenBackupClick = { navController.navigate(AppRoutes.BACKUP) },
+                            onSelectMessage = { id ->
+                                uiState = uiState.copy(
+                                    selectedMessageId = id,
+                                    activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
+                                )
+                            },
+                            onSelectDestination = { dest ->
+                                uiState = uiState.copy(selectedDestination = dest)
+                            },
+                            onSelectScope = { scope ->
+                                uiState = uiState.copy(selectedScope = scope)
+                            },
+                            onOpenWhyIsThisHere = {
+                                uiState = uiState.copy(activeSheetMode = ActiveSheetMode.WHY_IS_THIS_HERE)
+                            },
+                            onEditRuleFromWhySheet = {
+                                uiState = uiState.copy(activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE)
+                            },
+                            onDismissSheet = {
+                                uiState = uiState.copy(activeSheetMode = ActiveSheetMode.NONE)
+                            },
                         )
                     }
+                }
 
-                    composable(AppRoutes.BACKUP) {
-                        PrivateSmsTheme(useBackupPalette = true) {
-                            BackupSettingsRoute(
-                                viewModel = backupViewModel,
-                                onNavigateBack = { navController.popBackStack() },
-                            )
-                        }
+                composable(AppRoutes.SETTINGS) {
+                    settingsContent(
+                        { navController.popBackStack() },
+                        { navController.navigate(AppRoutes.BACKUP) },
+                    )
+                }
+
+                composable(AppRoutes.BACKUP) {
+                    PrivateSmsTheme(useBackupPalette = true) {
+                        BackupSettingsRoute(
+                            viewModel = backupViewModelProvider(),
+                            onNavigateBack = { navController.popBackStack() },
+                        )
                     }
                 }
             }
@@ -345,6 +457,8 @@ private fun MainWorkspaceShell(
     onApplyOverride: (String, com.rupeevault.privatesms.core.model.FinancialTransactionState, String?) -> Unit,
     onHighlightSms: (String?) -> Unit,
     onOpenSettingsClick: () -> Unit,
+    isSmsPersistenceEnabled: Boolean = SmsPersistenceCapability.IS_ENABLED,
+    onOpenDefaultAppsClick: () -> Unit = onOpenSettingsClick,
     onOpenSampleConversationClick: () -> Unit = {},
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -396,6 +510,8 @@ private fun MainWorkspaceShell(
                             isSmsRoleHeld = isSmsRoleHeld,
                             sortingState = sortingState,
                             onOpenSettingsClick = onOpenSettingsClick,
+                            isSmsPersistenceEnabled = isSmsPersistenceEnabled,
+                            onOpenDefaultAppsClick = onOpenDefaultAppsClick,
                             onOpenSampleConversationClick = onOpenSampleConversationClick,
                         )
                     }
@@ -442,6 +558,8 @@ fun InboxHomeScreen(
     sortingState: InboxSortingState,
     onOpenSettingsClick: () -> Unit,
     onOpenSampleConversationClick: () -> Unit = {},
+    isSmsPersistenceEnabled: Boolean = SmsPersistenceCapability.IS_ENABLED,
+    onOpenDefaultAppsClick: () -> Unit = onOpenSettingsClick,
     modifier: Modifier = Modifier,
 ) {
     var selectedTab by remember { mutableStateOf("Personal") }
@@ -492,7 +610,17 @@ fun InboxHomeScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            if (!isSmsRoleHeld) {
+            if (!isSmsPersistenceEnabled) {
+                if (isSmsRoleHeld) {
+                    SmsRoleSafetyAlertCard(
+                        appName = appName,
+                        isSmsRoleHeld = true,
+                        onOpenDefaultAppsClick = onOpenDefaultAppsClick,
+                    )
+                } else {
+                    SafePreviewStatusSummaryCard(appName = appName)
+                }
+            } else if (!isSmsRoleHeld) {
                 LostDefaultSmsBanner(
                     appName = appName,
                     onRestoreClick = onOpenSettingsClick,
@@ -500,7 +628,9 @@ fun InboxHomeScreen(
             }
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 tabs.forEach { tab ->
@@ -513,7 +643,10 @@ fun InboxHomeScreen(
                 }
             }
 
-            InboxSortingStatusCard(sortingState = sortingState)
+            InboxSortingStatusCard(
+                sortingState = sortingState,
+                isSmsPersistenceEnabled = isSmsPersistenceEnabled,
+            )
 
             Surface(
                 modifier = Modifier
@@ -675,6 +808,7 @@ private fun BottomNavPill(
 @Composable
 private fun InboxSortingStatusCard(
     sortingState: InboxSortingState,
+    isSmsPersistenceEnabled: Boolean = SmsPersistenceCapability.IS_ENABLED,
 ) {
     Surface(
         modifier = Modifier
@@ -687,54 +821,66 @@ private fun InboxSortingStatusCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            when (sortingState) {
-                InboxSortingState.BlockedUntilOnboardingComplete -> {
-                    Text(
-                        text = "Setup pending",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    Text(
-                        text = "Inbox sorting waits until default SMS setup completes.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+            if (!isSmsPersistenceEnabled) {
+                Text(
+                    text = "Safe Preview mode active",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    text = "Live carrier SMS and MMS stay in your stock messaging app until full local persistence ships.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                when (sortingState) {
+                    InboxSortingState.BlockedUntilOnboardingComplete -> {
+                        Text(
+                            text = "Setup pending",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            text = "Inbox sorting waits until default SMS setup completes.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
 
-                InboxSortingState.PausedDefaultSmsRoleLost -> {
-                    Text(
-                        text = "Background inbox sorting paused",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    Text(
-                        text = "Restore default SMS access in Settings to resume sorting.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                    InboxSortingState.PausedDefaultSmsRoleLost -> {
+                        Text(
+                            text = "Background inbox sorting paused",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            text = "Restore default SMS access in Settings to resume sorting.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
 
-                is InboxSortingState.SortingInBackground -> {
-                    Text(
-                        text = "Sorting inbox on-device...",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    Text(
-                        text = "Processed ${sortingState.processedMessages} messages offline.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                    is InboxSortingState.SortingInBackground -> {
+                        Text(
+                            text = "Sorting inbox on-device...",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text(
+                            text = "Processed ${sortingState.processedMessages} messages offline.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
 
-                is InboxSortingState.UpToDate -> {
-                    Text(
-                        text = "Smart inbox up to date",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    Text(
-                        text = "Categorized ${sortingState.categorizedMessages} messages locally with zero network activity.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    is InboxSortingState.UpToDate -> {
+                        Text(
+                            text = "Smart inbox up to date",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            text = "Categorized ${sortingState.categorizedMessages} messages locally with zero network activity.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }

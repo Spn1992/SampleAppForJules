@@ -50,6 +50,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.designsystem.component.GuidedStepTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.RestrictedSettingsUnlockScreen
+import com.mysmsapp.privatesms.core.designsystem.component.SafePreviewGateScreen
 
 object OnboardingTestTags {
     const val REQUEST_SMS_ROLE_BUTTON = "onboarding_request_sms_role_button"
@@ -62,6 +63,7 @@ object OnboardingTestTags {
 fun OnboardingRoute(
     viewModel: OnboardingViewModel,
     onOnboardingCompleted: () -> Unit,
+    onOpenSettingsClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -101,6 +103,20 @@ fun OnboardingRoute(
                     }
                 }
 
+                OnboardingEffect.OpenDefaultAppsSettings -> {
+                    runCatching {
+                        context.startActivity(viewModel.buildDefaultAppsSettingsIntent())
+                    }.onFailure {
+                        runCatching {
+                            context.startActivity(viewModel.buildAppInfoSettingsIntent())
+                        }
+                    }
+                }
+
+                OnboardingEffect.OpenSettingsScreen -> {
+                    onOpenSettingsClick?.invoke()
+                }
+
                 OnboardingEffect.RequestNotificationsPermission -> {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         notificationsPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -119,6 +135,9 @@ fun OnboardingRoute(
     OnboardingScreen(
         uiState = uiState,
         onRequestInitialSmsRoleClick = viewModel::onRequestInitialSmsRoleClicked,
+        onContinueInSafePreviewClick = viewModel::onContinueInSafePreviewClicked,
+        onOpenDefaultAppsClick = viewModel::onOpenDefaultAppsSettingsClicked,
+        onCheckRoleStatusInSettingsClick = viewModel::onCheckRoleStatusInSettingsClicked,
         onOpenAppInfoClick = viewModel::onOpenAppInfoClicked,
         onRetryRolePromptClick = viewModel::onManualRetryRoleClicked,
         onToggleOemGuide = viewModel::onToggleOemGuide,
@@ -141,17 +160,33 @@ fun OnboardingScreen(
     onBackFromUnlockClick: () -> Unit,
     onPrimaryNotificationsClick: () -> Unit,
     onSkipNotificationsClick: () -> Unit,
+    onContinueInSafePreviewClick: () -> Unit = onRequestInitialSmsRoleClick,
+    onOpenDefaultAppsClick: () -> Unit = {},
+    onCheckRoleStatusInSettingsClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     when (uiState.step) {
         OnboardingStep.EXPLANATION,
         OnboardingStep.ROLE_TRIGGER,
         -> {
-            RoleExplanationScreen(
-                uiState = uiState,
-                onRequestSmsRoleClick = onRequestInitialSmsRoleClick,
-                modifier = modifier,
-            )
+            if (!uiState.isSmsPersistenceEnabled) {
+                SafePreviewGateScreen(
+                    appName = uiState.appName,
+                    isSmsRoleHeld = uiState.isSmsRoleHeld,
+                    statusAnnouncement = uiState.statusAnnouncement,
+                    onOpenDefaultAppsClick = onOpenDefaultAppsClick,
+                    onContinueInSafePreviewClick = onContinueInSafePreviewClick,
+                    onCheckRoleStatusInSettingsClick = onCheckRoleStatusInSettingsClick,
+                    statusTestTag = OnboardingTestTags.EXPLANATION_STATUS,
+                    modifier = modifier,
+                )
+            } else {
+                RoleExplanationScreen(
+                    uiState = uiState,
+                    onRequestSmsRoleClick = onRequestInitialSmsRoleClick,
+                    modifier = modifier,
+                )
+            }
         }
 
         OnboardingStep.APP_INFO_UNLOCK,
@@ -330,10 +365,10 @@ private fun NotificationsStepScreen(
                         ),
                     ) {
                         Text(
-                            text = if (uiState.requiresRuntimeNotificationPrompt) {
-                                "Allow notifications"
-                            } else {
-                                "Finish setup & sort inbox"
+                            text = when {
+                                uiState.requiresRuntimeNotificationPrompt -> "Allow notifications"
+                                !uiState.isSmsPersistenceEnabled -> "Finish setup & open preview"
+                                else -> "Finish setup & sort inbox"
                             },
                             style = MaterialTheme.typography.labelLarge,
                         )
@@ -375,7 +410,11 @@ private fun NotificationsStepScreen(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "Default SMS access is active. Enable notifications so personal chats and one-tap OTP cards alert you immediately while promotions stay silent.",
+                    text = if (!uiState.isSmsPersistenceEnabled) {
+                        "Safe Preview mode keeps your stock SMS app active. Enable notifications for local reminders and safety alerts while promotions stay silent."
+                    } else {
+                        "Enable notifications so personal chats and one-tap OTP cards alert you immediately while promotions stay silent."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -383,8 +422,16 @@ private fun NotificationsStepScreen(
 
             PromiseFeatureCard(
                 icon = Icons.Filled.CheckCircle,
-                title = "Default SMS role active",
-                description = "${uiState.appName} is ready to organize Personal, Transactions, and Promotions offline.",
+                title = if (!uiState.isSmsPersistenceEnabled) {
+                    "Safe Preview readiness active"
+                } else {
+                    "Offline categorization ready"
+                },
+                description = if (!uiState.isSmsPersistenceEnabled) {
+                    "Live carrier SMS and MMS continue arriving in your phone's stock messaging app while ${uiState.appName} runs in offline preview."
+                } else {
+                    "${uiState.appName} is ready to organize Personal, Transactions, and Promotions offline."
+                },
             )
 
             PromiseFeatureCard(
