@@ -142,6 +142,11 @@ object SensitiveDataRedactor {
 enum class LogEvent(val code: String) {
     APP_BOOTSTRAP("app_bootstrap"),
     SMS_ROLE_CHANGED("sms_role_changed"),
+    INBOUND_SMS_PERSISTED("inbound_sms_persisted"),
+    INBOUND_MMS_PERSISTED("inbound_mms_persisted"),
+    INBOUND_MMS_DOWNLOAD_DEFERRED("inbound_mms_download_deferred"),
+    OUTBOUND_SMS_DISPATCHED("outbound_sms_dispatched"),
+    OUTBOUND_SMS_FAILED("outbound_sms_failed"),
     INBOX_SORT_COMPLETED("inbox_sort_completed"),
     CLASSIFICATION_RECORDED("classification_recorded"),
     DATABASE_INITIALIZED("database_initialized"),
