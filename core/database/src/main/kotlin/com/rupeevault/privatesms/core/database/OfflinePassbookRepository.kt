@@ -20,6 +20,45 @@ class OfflinePassbookRepository(
     fun observeAllMessages(): Flow<List<SmsMessageRecord>> =
         dao.observeAllMessages().map { list -> list.map { it.toDomain() } }
 
+    fun searchMessages(query: String): Flow<List<SmsMessageRecord>> {
+        val trimmed = query.trim()
+        val source = if (trimmed.isEmpty()) {
+            dao.observeAllMessages()
+        } else {
+            dao.searchMessages(trimmed)
+        }
+        return source.map { list -> list.map { it.toDomain() } }
+    }
+
+    fun observeMessagesBySender(senderAddress: String): Flow<List<SmsMessageRecord>> =
+        dao.observeMessagesBySender(senderAddress).map { list -> list.map { it.toDomain() } }
+
+    suspend fun getAllMessagesSnapshot(): List<SmsMessageRecord> =
+        dao.getAllMessagesSnapshot().map { it.toDomain() }
+
+    suspend fun getUserOverridesSnapshot(): Map<String, UserTransactionOverride> =
+        dao.getOverridesSnapshot().associate { entity -> entity.transactionId to entity.toDomain() }
+
+    suspend fun upsertSmsMessages(
+        messages: List<SmsMessageRecord>,
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        if (messages.isEmpty()) return
+        val smsEntities = messages.map { sms ->
+            SmsMessageMetaEntity(
+                smsId = sms.smsId,
+                senderAddress = sms.senderAddress,
+                previewBody = sms.body,
+                timestampEpochMillis = sms.timestampEpochMillis,
+                simSlot = sms.simSlot,
+                category = sms.category,
+                createdAt = nowMillis,
+                updatedAt = nowMillis
+            )
+        }
+        dao.upsertSmsMessages(smsEntities)
+    }
+
     fun observeUserOverrides(): Flow<Map<String, UserTransactionOverride>> =
         dao.observeUserOverrides().map { list ->
             list.associate { entity -> entity.transactionId to entity.toDomain() }
