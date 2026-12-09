@@ -387,7 +387,7 @@ class BackupSettingsViewModel(
                     )
                     _uiState.update {
                         it.copy(
-                            statusMessage = "Decrypt-verified ${verified.header.messageCount} messages " +
+                            statusMessage = "Decrypt-verified ${verified.payload.messages.size} messages " +
                                 "(v${verified.header.formatVersion}, SHA-256 OK)",
                         )
                     }

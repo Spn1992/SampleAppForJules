@@ -17,6 +17,7 @@ import java.io.File
 import java.nio.charset.StandardCharsets
 import java.security.GeneralSecurityException
 import java.util.Base64
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -35,6 +36,8 @@ data class WrappedHybridPrivateKeyBundle(
     val wrappedPrivateKeyPassphraseBase64: String,
     val recoverySaltBase64: String,
     val wrappedPrivateKeyRecoveryBase64: String,
+    val recoveryKdfAlgorithm: String = KeyDerivationProvider.RECOVERY_KDF_HKDF_SHA256,
+    val bundleId: String = UUID.randomUUID().toString(),
 )
 
 /**
@@ -91,6 +94,7 @@ object HybridBackupKeyCodec {
         printableRecoveryKey: String = RecoveryKeyGenerator.generatePrintableRecoveryKey(),
         kdfSpec: KdfSpec = KdfSpec(),
         zeroizePassphrase: Boolean = false,
+        kdfProvider: KeyDerivationProvider = KeyDerivationEngine.defaultProvider,
     ): HybridBackupSetupResult {
         require(passphrase.isNotEmpty()) { "Backup passphrase must not be empty" }
         TinkInitializer.ensureRegistered()
@@ -103,19 +107,25 @@ object HybridBackupKeyCodec {
             InsecureSecretKeyAccess.get(),
         )
 
-        val normalizedRecovery = RecoveryKeyGenerator.normalize(printableRecoveryKey)
+        val bundleUuid = UUID.randomUUID()
+        val parsedRecovery = RecoveryKey.parse(printableRecoveryKey)
 
-        val passphraseSalt = KeyDerivationEngine.generateSalt()
-        val recoverySalt = KeyDerivationEngine.generateSalt()
+        val passphraseSalt = kdfProvider.generateSalt()
+        val recoverySalt = kdfProvider.generateSalt()
         var passphraseKek: ByteArray? = null
         var recoveryKek: ByteArray? = null
 
         try {
-            passphraseKek = KeyDerivationEngine.deriveKey(passphrase, passphraseSalt, kdfSpec)
+            val derivedPassphrase = kdfProvider.deriveNewPassphraseKek(
+                secret = passphrase,
+                salt = passphraseSalt,
+                requestedSpec = kdfSpec,
+            )
+            passphraseKek = derivedPassphrase.kekBytes
             if (zeroizePassphrase) {
                 SecretMemory.zeroize(passphrase)
             }
-            recoveryKek = KeyDerivationEngine.deriveKey(normalizedRecovery, recoverySalt, kdfSpec)
+            recoveryKek = kdfProvider.deriveRecoveryKeyKek(parsedRecovery, recoverySalt, bundleUuid)
 
             val wrappedPrivatePassphrase = AesGcmJce(passphraseKek)
                 .encrypt(privateKeysetBytes, PASSPHRASE_PRIVKEY_AAD)
@@ -125,11 +135,13 @@ object HybridBackupKeyCodec {
             val encoder = Base64.getEncoder()
             val bundle = WrappedHybridPrivateKeyBundle(
                 hybridAlgorithm = HYBRID_ALGORITHM_HPKE_X25519_AES_256_GCM,
-                kdfSpec = kdfSpec,
+                kdfSpec = derivedPassphrase.effectiveSpec,
                 passphraseSaltBase64 = encoder.encodeToString(passphraseSalt),
                 wrappedPrivateKeyPassphraseBase64 = encoder.encodeToString(wrappedPrivatePassphrase),
                 recoverySaltBase64 = encoder.encodeToString(recoverySalt),
                 wrappedPrivateKeyRecoveryBase64 = encoder.encodeToString(wrappedPrivateRecovery),
+                recoveryKdfAlgorithm = KeyDerivationProvider.RECOVERY_KDF_HKDF_SHA256,
+                bundleId = bundleUuid.toString(),
             )
             return HybridBackupSetupResult(
                 publicKeysetBytes = publicKeysetBytes,
@@ -140,7 +152,6 @@ object HybridBackupKeyCodec {
             SecretMemory.zeroize(privateKeysetBytes)
             SecretMemory.zeroize(passphraseKek)
             SecretMemory.zeroize(recoveryKek)
-            SecretMemory.zeroize(normalizedRecovery)
             if (zeroizePassphrase) {
                 SecretMemory.zeroize(passphrase)
             }

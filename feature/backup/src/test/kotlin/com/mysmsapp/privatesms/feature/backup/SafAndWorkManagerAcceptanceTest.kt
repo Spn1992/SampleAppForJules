@@ -25,6 +25,7 @@ import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SafProviderType
 import com.mysmsapp.privatesms.core.model.ScheduleFrequency
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
+import com.mysmsapp.privatesms.core.security.BackupStreamSource
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.HybridBackupKeyCodec
 import com.mysmsapp.privatesms.core.security.KdfAlgorithm
@@ -33,6 +34,8 @@ import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
 import com.mysmsapp.privatesms.core.security.RecoveryKeyGenerator
 import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.WrappedHybridPrivateKeyBundle
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthTokenTracker
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
@@ -147,7 +150,8 @@ class SafAndWorkManagerAcceptanceTest {
                 accessToken: String,
                 scopeMode: DriveSyncScopeMode,
                 fileName: String,
-                encryptedPsmsbakBytes: ByteArray,
+                archiveSizeBytes: Long,
+                openArchiveStream: () -> InputStream,
                 keepLastN: Int,
             ): DriveUploadOutcome {
                 throw AssertionError("Drive network client must not be invoked when offline")
@@ -204,11 +208,14 @@ class SafAndWorkManagerAcceptanceTest {
         assertEquals(10, retainedArchives.size)
 
         // Verify the newest archive decrypts cleanly and contains all 14 messages from Day 14.
-        val newestBytes = safStorage.readBackup(syncthingUri, retainedArchives.first().uriString)
-        val verified = PsmsbakArchiveCodec.decryptAndVerify(
-            archiveBytes = newestBytes,
-            credential = BackupUnlockCredential.RecoveryKey(recoveryKey),
-        )
+        val stagingDir = tempFolder.newFolder("verify_day14_staging")
+        val verified = safStorage.openBackupStream(syncthingUri, retainedArchives.first().uriString).use { stream ->
+            PsmsbakArchiveCodec.decryptPayloadFromStream(
+                inputStream = stream,
+                credential = BackupUnlockCredential.RecoveryKey(recoveryKey),
+                stagingDirectory = stagingDir,
+            )
+        }
         assertEquals(14, verified.payload.messages.size)
 
         // Revoking SAF permission surfaces SecurityException instead of silently succeeding.
@@ -244,15 +251,20 @@ class SafAndWorkManagerAcceptanceTest {
             labels = listOf("Banking"),
             providerMessageId = 102L,
         )
-        val archiveBytes = PsmsbakArchiveCodec.encryptArchive(
-            payload = BackupPayload(
-                createdAtEpochMs = 1_764_820_000_000L,
-                messages = listOf(msg1, msg2),
+        val archiveOut = ByteArrayOutputStream()
+        PsmsbakArchiveCodec.encryptArchiveStream(
+            source = BackupStreamSource.fromPayload(
+                BackupPayload(
+                    createdAtEpochMs = 1_764_820_000_000L,
+                    messages = listOf(msg1, msg2),
+                ),
             ),
+            outputStream = archiveOut,
             passphrase = passphrase,
             printableRecoveryKey = recoveryKey,
             kdfSpec = testArgon2Spec,
         )
+        val archiveBytes = archiveOut.toByteArray()
 
         // Phone 2 (Newly built sideloaded APK with a brand new signing keystore SHA-1: 11:22:33...)
         // Case A: Empty / partially overlapping store -> deduplicates by (address, timestamp, bodyHash).
@@ -364,7 +376,8 @@ class SafAndWorkManagerAcceptanceTest {
                 accessToken: String,
                 scopeMode: DriveSyncScopeMode,
                 fileName: String,
-                encryptedPsmsbakBytes: ByteArray,
+                archiveSizeBytes: Long,
+                openArchiveStream: () -> InputStream,
                 keepLastN: Int,
             ): DriveUploadOutcome {
                 return DriveUploadOutcome.Failure(
