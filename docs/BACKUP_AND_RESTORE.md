@@ -27,40 +27,40 @@ To guarantee uninterrupted backups and independent recovery:
 
 ---
 
-## 2. Encrypted `.psmsbak` Archive Specifications (v1)
+## 2. Encrypted `.psmsbak` Archive Specifications & Sidecar `blobs/` Layout
 
-Every `.psmsbak` archive is encrypted locally on-device **before** writing to SAF or uploading over HTTPS. Keys, passphrases, and printable recovery keys are never stored in plaintext or written to logs.
+Every `.psmsbak` metadata archive and every `blobs/<sha256>.psmsblob` attachment file is encrypted locally on-device **before** writing to SAF or uploading over HTTPS. Keys, passphrases, and printable recovery keys are never stored in plaintext or written to logs.
 
-### 2.1 `PSMSBAK1` Structured JSON-Header Envelope (`PsmsbakArchiveCodec`)
+### 2.1 `PSMSBK01` Streaming Envelope + Sidecar `blobs/` Directory Layout (Default)
+
+All new backups stream structured metadata into a `PSMSBK01` `.psmsbak` archive while storing deduplicated encrypted MMS binary attachments in a sibling `blobs/` subfolder (`100,000+` SMS messages and `260 MiB+` MMS media under `-Xmx256m`):
 
 ```text
-+-------------------------------------------------------------------+
-| Offset | Length   | Field                                         |
-+--------+----------+-----------------------------------------------+
-| 0      | 8 bytes  | ASCII Magic Header: "PSMSBAK1"                |
-| 8      | 4 bytes  | Big-endian uint32: UTF-8 JSON Header length N |
-| 12     | N bytes  | UTF-8 JSON Header (PsmsbakHeader)             |
-| 12 + N | Variable | Tink AES-256-GCM Ciphertext (12B IV + CT +    |
-|        |          | 16B GCM Tag), with Header bound as AAD        |
-+-------------------------------------------------------------------+
+<SAF Folder or PrivateSMS Backups/>
+├── sms-backup-20261209-020000-<epochMs>.psmsbak   (PSMSBK01 encrypted NDJSON metadata)
+├── sms-backup-20261208-020000-<epochMs>.psmsbak   (retained prior snapshot)
+└── blobs/
+    ├── <sha256_hex_1>.psmsblob                    (Tink AES256_GCM_HKDF_1MB encrypted MMS part)
+    └── <sha256_hex_2>.psmsblob                    (content-addressed, shared across snapshots)
 ```
 
-- **Slot 1 (Passphrase KEK)**: **Argon2id** (`v=0x13`, default `65,536 KiB` memory, `3` iterations, `parallelism = 2`, 16-byte random salt) or **PBKDF2-HMAC-SHA256** (`>= 600,000` iterations) wrapping a fresh 256-bit DEK via Tink `AES-256-GCM`.
-- **Slot 2 (Printable Recovery Key KEK)**: 256-bit printable recovery key wrapping the same DEK with an independent 16-byte salt.
-- **Post-Backup Verification & Rotation**: Immediately re-opens the written `.psmsbak` file, verifies Tink AEAD decryption + `SHA-256(plaintext) == payloadSha256Hex`, and only **after** verification succeeds prunes older `.psmsbak` archives beyond `keepLastN` (default `10`).
-
-### 2.2 `PSMSBK01` Streaming Envelope for Multi-Hundred-MB MMS Archives (`StreamingBackupEngine`)
-
-For bounded-memory streaming of multi-hundred-megabyte MMS archives (`260 MiB+` inside `-Xmx256m`):
 1. **Binary Header Layout (`PSMSBK01`) & Key Commitment (`HMAC_SHA256_256BITTAG`)**:
    - Magic `"PSMSBK01"` (`8` B), `formatVersion = 1` (`uint16`), `headerTotalLength` (`int32`, enforced `128..16,384`), `backupId` (`UUID`), `createdAtEpochMillis` (`int64`).
-   - Wraps the DEK keyset via `TinkProtoKeysetFormat.serializeEncryptedKeyset` into Slot 1 (Argon2id v1.3 via `argon2kt` JNI / BouncyCastle fallback / PBKDF2 `>= 600,000`) and Slot 2 (256-bit Crockford Base32 recovery key via `HKDF-SHA256`).
+   - Wraps the DEK keyset via `TinkProtoKeysetFormat.serializeEncryptedKeyset` into Slot 1 (Argon2id v1.3 via `argon2kt` 16 KB-aligned native JNI, with transparent BouncyCastle / PBKDF2 `>= 600,000` fallback) and Slot 2 (256-bit Crockford Base32 recovery key via `HKDF-SHA256`).
    - Authenticates the entire canonical header prefix with `PredefinedMacParameters.HMAC_SHA256_256BITTAG` derived from the DEK and binds the full header as `associatedData`.
-2. **Streaming Payload Encryption (`AES256_GCM_HKDF_1MB`)**:
-   - Generates a fresh 256-bit DEK using Tink `PredefinedStreamingAeadParameters.AES256_GCM_HKDF_1MB` and streams `1 MiB` (`1,048,576`-byte) authenticated segments with truncation-resistant `isLastSegment` (`0x01`) tags.
-3. **Mandatory Post-Backup Verification & Atomic Pre-Verified Restore**:
-   - `StreamingBackupEngine.createAndVerifyBackup` re-reads the destination stream through `newDecryptingStream` and verifies constant-time `SHA-256` and byte-count equality.
-   - `StreamingBackupEngine.restoreBackup` authenticates 100% of segments into an app-private staging file (`verified-restore-<uuid>.tmp`) before invoking `BackupArchiveRestorer.applyVerifiedArchive`, zero-wiping and deleting staging files in `finally`.
+2. **Streaming NDJSON Metadata (`AES256_GCM_HKDF_1MB`)**:
+   - Generates a fresh 256-bit DEK using Tink `PredefinedStreamingAeadParameters.AES256_GCM_HKDF_1MB` and streams compact newline-delimited JSON (`header`, `sms`, `mms` with address roles & part descriptors, `rule`, `reminder`, `finance`, and `blob` reference table records) in `1 MiB` authenticated segments with truncation-resistant `isLastSegment` (`0x01`) tags.
+3. **Deduplicated Content-Addressed Sidecar MMS Blobs (`blobs/<sha256>.psmsblob`)**:
+   - Each MMS binary part is hashed in `8 KiB` chunks via `PartPayloadHasher` to compute its canonical lowercase 64-hex `SHA-256` digest.
+   - New parts are encrypted as `blobs/<sha256>.psmsblob` exclusively with Tink `AES256_GCM_HKDF_1MB` using a fresh random per-blob 256-bit key stored **only** inside the encrypted `PSMSBK01` NDJSON `blob` reference table, with `PSMSBLOB01:<sha256>:<originBackupId>` bound as Associated Data.
+   - Repeated daily backups with unchanged MMS media reuse existing `(key, originBackupId)` references from retained `PSMSBK01` manifests and skip re-encrypting and re-uploading unchanged blobs.
+4. **Post-Backup Verification & Mark-and-Sweep GC Rotation (`keepLastN`)**:
+   - `StreamingBackupEngine.createAndVerifyBackup` immediately re-reads the written `.psmsbak` archive through `newDecryptingStream` and verifies constant-time `SHA-256` and byte-count equality before rotating older snapshots beyond `keepLastN` (default `10`).
+   - After rotating stale `.psmsbak` files, `SafBackupStorage` runs mark-and-sweep garbage collection: it authenticates **every** retained `.psmsbak` manifest to collect all referenced `sha256` digests and deletes only unreferenced `blobs/<sha256>.psmsblob` files. If any retained manifest cannot be verified, pruning aborts safely with zero blobs deleted.
+
+### 2.2 Legacy `PSMSBAK1` Read-Only Restore Compatibility (`PsmsbakArchiveCodec`)
+
+Older single-shot `PSMSBAK1` archives (`"PSMSBAK1"` magic + UTF-8 JSON `PsmsbakHeader` + `AES-256-GCM` ciphertext) remain supported for **read-only restore** via magic-header dispatch in `BackupRestoreManager`, using `BackupKeyDerivation` (`argon2kt` native JNI) for key derivation. New backups always emit `PSMSBK01`.
 
 ---
 
@@ -101,19 +101,23 @@ $$\text{frame}(F) = \text{ASCII}(\text{len}(B)) \;\|\; \text{":"} \;\|\; B \;\|\
 ### 5.2 Downloading Visible Google Drive Backups in Any Web Browser
 When **Optional Google Drive Sync** is enabled with **Visible Drive folder (`drive.file`)** (the default):
 1. Sign in to [https://drive.google.com](https://drive.google.com) in any browser.
-2. Open **My Drive → PrivateSMS Backups** and download the newest `sms-backup-<timestamp>.psmsbak` archive.
-3. Transfer the `.psmsbak` file to your new phone (`Downloads/`, USB OTG, Syncthing, or Nextcloud).
+2. Open **My Drive → PrivateSMS Backups**.
+3. For **full SMS + MMS media recovery**, download **both** the newest `sms-backup-<timestamp>.psmsbak` archive **and** the `blobs/` subfolder (or download the entire `PrivateSMS Backups` folder as a `.zip` and extract it on your new phone so `blobs/` sits beside the `.psmsbak` file).
+4. Transfer the extracted folder (or `.psmsbak` file) to your new phone (`Downloads/`, USB OTG, Syncthing, or Nextcloud).
+5. **Single-File Browser Download Tradeoff**: Downloading **only** the standalone `.psmsbak` file without its sibling `blobs/` folder still succeeds and restores **100% of SMS messages and MMS text metadata**, while surfacing an explicit warning listing the count of missing MMS binary attachments until `blobs/` is copied alongside the `.psmsbak` file.
 
 ---
 
 ## 6. Telephony Provider Write-Back & Cross-Keystore Restore on a Second Phone
 
 1. Install `MySMSApp` (`standard` or `offline` APK, signed with any keystore) on the new Android phone and grant the **Default SMS App** role (`RoleManager.ROLE_SMS`).
-2. Open **Settings → Backup & restore** and tap **Restore from .psmsbak file**.
-3. Select the `.psmsbak` file via SAF (`ACTION_OPEN_DOCUMENT`) from `Downloads`, USB OTG, or your synced SAF folder.
+2. Open **Settings → Backup & restore** and tap **Restore from .psmsbak file** (or select the synced SAF backup folder containing both `.psmsbak` and `blobs/`).
+3. Select the `.psmsbak` archive via SAF (`ACTION_OPEN_DOCUMENT` / `ACTION_OPEN_DOCUMENT_TREE`) from `Downloads`, USB OTG, or your synced SAF folder.
 4. Enter **either** your backup passphrase (Slot 1) **or** your printable recovery key (Slot 2).
-5. **Pre-Write Integrity Gate & Safe Merge**:
-   - Authenticates AEAD tags and `SHA-256` checksums completely **before** modifying any database or Telephony row.
+5. **Magic-Header Dispatch, Pre-Write Integrity Gate & Safe Merge**:
+   - `BackupRestoreManager` dispatches on the 8-byte magic header (`PSMSBK01` streaming NDJSON + sidecar `blobs/` vs legacy `PSMSBAK1`).
+   - Authenticates 100% of AEAD tags and `SHA-256` checksums into an app-private staging file **before** modifying any database or Telephony row, then decrypts each referenced `blobs/<sha256>.psmsblob` with its per-blob key and `(sha256, originBackupId)` AAD.
+   - If the `blobs/` subfolder is missing, degrades gracefully by restoring SMS + MMS text metadata and reporting explicit missing-attachment warnings.
    - Writes `EpochMillis.value` directly to `Telephony.Sms.DATE` / `DATE_SENT`, and converts `EpochMillis` via `toMmsProviderSeconds()` (`value / 1000L`) for `content://mms`.
    - Deduplicates via canonical `RestoreFingerprint`s (`RestoreDeduplicator`) and **never** overwrites conflicting messages without explicit user confirmation.
 

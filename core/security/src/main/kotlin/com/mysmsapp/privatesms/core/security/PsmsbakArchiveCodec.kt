@@ -4,18 +4,76 @@ import com.google.crypto.tink.aead.AeadConfig
 import com.google.crypto.tink.subtle.AesGcmJce
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
-import java.io.DataOutputStream
 import java.nio.charset.StandardCharsets
 import java.security.GeneralSecurityException
 import java.security.MessageDigest
-import java.security.SecureRandom
 import java.util.Arrays
 import java.util.Base64
+
+@Serializable
+enum class KdfAlgorithm {
+    ARGON2ID,
+    PBKDF2_HMAC_SHA256,
+}
+
+@Serializable
+data class KdfSpec(
+    val algorithm: KdfAlgorithm = KdfAlgorithm.ARGON2ID,
+    val argon2MemoryKiB: Int = DEFAULT_ARGON2_MEMORY_KIB,
+    val argon2Iterations: Int = DEFAULT_ARGON2_ITERATIONS,
+    val argon2Parallelism: Int = DEFAULT_ARGON2_PARALLELISM,
+    val pbkdf2Iterations: Int = MIN_PBKDF2_ITERATIONS,
+) {
+    init {
+        when (algorithm) {
+            KdfAlgorithm.ARGON2ID -> {
+                require(argon2MemoryKiB >= MIN_ARGON2_MEMORY_KIB) {
+                    "Argon2id memoryKiB must be at least $MIN_ARGON2_MEMORY_KIB KiB"
+                }
+                require(argon2Iterations >= MIN_ARGON2_ITERATIONS) {
+                    "Argon2id iterations must be at least $MIN_ARGON2_ITERATIONS"
+                }
+                require(argon2Parallelism >= 1) {
+                    "Argon2id parallelism must be >= 1"
+                }
+            }
+            KdfAlgorithm.PBKDF2_HMAC_SHA256 -> {
+                require(pbkdf2Iterations >= MIN_PBKDF2_ITERATIONS) {
+                    "PBKDF2-HMAC-SHA256 requires at least $MIN_PBKDF2_ITERATIONS iterations"
+                }
+            }
+        }
+    }
+
+    internal fun toSlot1KdfSpec(): Slot1KdfSpec = when (algorithm) {
+        KdfAlgorithm.ARGON2ID -> Slot1KdfSpec(
+            algorithm = Slot1KdfAlgorithm.ARGON2ID_V13,
+            memoryKiB = argon2MemoryKiB,
+            iterations = argon2Iterations,
+            parallelism = argon2Parallelism,
+        )
+        KdfAlgorithm.PBKDF2_HMAC_SHA256 -> Slot1KdfSpec(
+            algorithm = Slot1KdfAlgorithm.PBKDF2_HMAC_SHA256,
+            memoryKiB = 0,
+            iterations = pbkdf2Iterations,
+            parallelism = 1,
+        )
+    }
+
+    companion object {
+        const val SALT_BYTES = 16
+        const val KEY_BYTES = 32
+        const val MIN_ARGON2_MEMORY_KIB = 19_456
+        const val DEFAULT_ARGON2_MEMORY_KIB = 65_536
+        const val MIN_ARGON2_ITERATIONS = 2
+        const val DEFAULT_ARGON2_ITERATIONS = 3
+        const val DEFAULT_ARGON2_PARALLELISM = 2
+        const val MIN_PBKDF2_ITERATIONS = 600_000
+    }
+}
 
 @Serializable
 data class PsmsbakHeader(
@@ -46,13 +104,20 @@ data class VerifiedArchiveResult(
     val payload: BackupPayload,
 )
 
+/**
+ * Legacy read-only decoder for `PSMSBAK1` single-shot `.psmsbak` archives.
+ *
+ * New backups MUST use `PSMSBK01` via [DualSlotEnvelopeManager] and `StreamingBackupEngine`.
+ * Passphrase and recovery key derivation delegates to [BackupKeyDerivation] (`argon2kt` native JNI
+ * with BouncyCastle / PBKDF2 fallback).
+ */
 object PsmsbakArchiveCodec {
     val MAGIC_BYTES: ByteArray = "PSMSBAK1".toByteArray(StandardCharsets.US_ASCII)
     private val PASSPHRASE_SLOT_AAD = "psmsbak-v1-dek-slot-passphrase".toByteArray(StandardCharsets.US_ASCII)
     private val RECOVERY_SLOT_AAD = "psmsbak-v1-dek-slot-recovery".toByteArray(StandardCharsets.US_ASCII)
     private const val MAX_HEADER_BYTES = 64 * 1024
 
-    private val secureRandom = SecureRandom()
+    private val keyDerivation = BackupKeyDerivation()
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
@@ -62,71 +127,15 @@ object PsmsbakArchiveCodec {
         AeadConfig.register()
     }
 
-    fun encryptArchive(
-        payload: BackupPayload,
-        passphrase: CharArray,
-        printableRecoveryKey: String? = null,
-        kdfSpec: KdfSpec = KdfSpec(),
-    ): ByteArray {
-        require(passphrase.isNotEmpty()) { "Backup passphrase must not be empty" }
+    fun hasLegacyMagic(prefix: ByteArray): Boolean =
+        prefix.size >= MAGIC_BYTES.size &&
+            MAGIC_BYTES.indices.all { idx -> prefix[idx] == MAGIC_BYTES[idx] }
 
-        val dek = ByteArray(KdfSpec.KEY_BYTES)
-        secureRandom.nextBytes(dek)
-
-        val passphraseSalt = KeyDerivationEngine.generateSalt()
-        val passphraseKek = KeyDerivationEngine.deriveKey(passphrase, passphraseSalt, kdfSpec)
-
-        var recoverySalt: ByteArray? = null
-        var recoveryKek: ByteArray? = null
-        var normalizedRecovery: CharArray? = null
-
-        try {
-            val wrappedDekPassphrase = AesGcmJce(passphraseKek).encrypt(dek, PASSPHRASE_SLOT_AAD)
-
-            val wrappedDekRecovery = if (printableRecoveryKey != null) {
-                normalizedRecovery = RecoveryKeyGenerator.normalize(printableRecoveryKey)
-                val rSalt = KeyDerivationEngine.generateSalt()
-                recoverySalt = rSalt
-                val rKek = KeyDerivationEngine.deriveKey(normalizedRecovery, rSalt, kdfSpec)
-                recoveryKek = rKek
-                AesGcmJce(rKek).encrypt(dek, RECOVERY_SLOT_AAD)
-            } else {
-                null
+    fun hasStreamingMagic(prefix: ByteArray): Boolean =
+        prefix.size >= BackupEnvelopeHeader.MAGIC_BYTES.size &&
+            BackupEnvelopeHeader.MAGIC_BYTES.indices.all { idx ->
+                prefix[idx] == BackupEnvelopeHeader.MAGIC_BYTES[idx]
             }
-
-            val payloadBytes = json.encodeToString(payload).toByteArray(StandardCharsets.UTF_8)
-            val payloadSha256 = sha256Hex(payloadBytes)
-
-            val header = PsmsbakHeader(
-                createdAtEpochMs = payload.createdAtEpochMs,
-                kdfSpec = kdfSpec,
-                passphraseSaltBase64 = Base64.getEncoder().encodeToString(passphraseSalt),
-                wrappedDekPassphraseBase64 = Base64.getEncoder().encodeToString(wrappedDekPassphrase),
-                recoverySaltBase64 = recoverySalt?.let { Base64.getEncoder().encodeToString(it) },
-                wrappedDekRecoveryBase64 = wrappedDekRecovery?.let { Base64.getEncoder().encodeToString(it) },
-                payloadSha256Hex = payloadSha256,
-                messageCount = payload.messages.size,
-            )
-
-            val headerBytes = json.encodeToString(header).toByteArray(StandardCharsets.UTF_8)
-            // Bind headerBytes as AEAD Associated Data so any header modification invalidates the GCM tag.
-            val ciphertext = AesGcmJce(dek).encrypt(payloadBytes, headerBytes)
-
-            val out = ByteArrayOutputStream(MAGIC_BYTES.size + 4 + headerBytes.size + ciphertext.size)
-            DataOutputStream(out).use { dos ->
-                dos.write(MAGIC_BYTES)
-                dos.writeInt(headerBytes.size)
-                dos.write(headerBytes)
-                dos.write(ciphertext)
-            }
-            return out.toByteArray()
-        } finally {
-            Arrays.fill(dek, 0.toByte())
-            Arrays.fill(passphraseKek, 0.toByte())
-            recoveryKek?.let { Arrays.fill(it, 0.toByte()) }
-            normalizedRecovery?.let { Arrays.fill(it, '\u0000') }
-        }
-    }
 
     fun inspectHeader(archiveBytes: ByteArray): PsmsbakHeader {
         return parseSections(archiveBytes).first
@@ -144,6 +153,7 @@ object PsmsbakArchiveCodec {
             throw GeneralSecurityException("Unsupported cipher algorithm: ${header.cipherAlgorithm}")
         }
 
+        val slot1KdfSpec = header.kdfSpec.toSlot1KdfSpec()
         var kek: ByteArray? = null
         var dek: ByteArray? = null
         var normalizedRecovery: CharArray? = null
@@ -153,7 +163,11 @@ object PsmsbakArchiveCodec {
                 is BackupUnlockCredential.Passphrase -> {
                     val salt = Base64.getDecoder().decode(header.passphraseSaltBase64)
                     val wrappedDek = Base64.getDecoder().decode(header.wrappedDekPassphraseBase64)
-                    val derivedKek = KeyDerivationEngine.deriveKey(credential.value, salt, header.kdfSpec)
+                    val derivedKek = keyDerivation.deriveSlot1KekFromHeader(
+                        passphrase = credential.value,
+                        salt = salt,
+                        spec = slot1KdfSpec,
+                    )
                     kek = derivedKek
                     AesGcmJce(derivedKek).decrypt(wrappedDek, PASSPHRASE_SLOT_AAD)
                 }
@@ -166,7 +180,11 @@ object PsmsbakArchiveCodec {
                     normalizedRecovery = normalized
                     val salt = Base64.getDecoder().decode(saltB64)
                     val wrappedDek = Base64.getDecoder().decode(wrappedDekB64)
-                    val derivedKek = KeyDerivationEngine.deriveKey(normalized, salt, header.kdfSpec)
+                    val derivedKek = keyDerivation.deriveSlot1KekFromHeader(
+                        passphrase = normalized,
+                        salt = salt,
+                        spec = slot1KdfSpec,
+                    )
                     kek = derivedKek
                     AesGcmJce(derivedKek).decrypt(wrappedDek, RECOVERY_SLOT_AAD)
                 }

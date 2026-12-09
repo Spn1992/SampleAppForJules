@@ -96,6 +96,43 @@ class StreamingBackupEngine(
         backupId: UUID = UUID.randomUUID(),
         createdAtEpochMillis: Long = System.currentTimeMillis(),
         onPlaintextBytesEncrypted: ((Long) -> Unit)? = null,
+    ): CompletedBackupSummary = createAndVerifyBackup(
+        destinationStore = destinationStore,
+        passphrase = passphrase,
+        recoveryKey = recoveryKey,
+        argon2Config = argon2Config,
+        backupId = backupId,
+        createdAtEpochMillis = createdAtEpochMillis,
+        onPlaintextBytesEncrypted = onPlaintextBytesEncrypted,
+    ) { plaintextSink ->
+        val buffer = ByteArray(STREAM_BUFFER_SIZE_BYTES)
+        try {
+            while (true) {
+                val read = plaintextArchiveSource.read(buffer)
+                if (read < 0) break
+                if (read == 0) continue
+                plaintextSink.write(buffer, 0, read)
+            }
+        } finally {
+            SecretMemory.zeroize(buffer)
+        }
+    }
+
+    /**
+     * Streams plaintext produced by [writePlaintext] directly through Tink `AES256_GCM_HKDF_1MB`
+     * into [destinationStore] without buffering the archive in RAM, then performs mandatory
+     * post-backup decrypt + SHA-256 checksum verification.
+     */
+    @Throws(IOException::class, GeneralSecurityException::class)
+    fun createAndVerifyBackup(
+        destinationStore: BackupArtifactStore,
+        passphrase: CharArray,
+        recoveryKey: RecoveryKey,
+        argon2Config: Argon2idConfig = Argon2idConfig(),
+        backupId: UUID = UUID.randomUUID(),
+        createdAtEpochMillis: Long = System.currentTimeMillis(),
+        onPlaintextBytesEncrypted: ((Long) -> Unit)? = null,
+        writePlaintext: (OutputStream) -> Unit,
     ): CompletedBackupSummary {
         enforceTransportPolicy(destinationStore)
 
@@ -109,29 +146,35 @@ class StreamingBackupEngine(
 
         val expectedDigestCalculator = MessageDigest.getInstance(SHA256_ALGORITHM)
         var plaintextBytesEncrypted = 0L
-        val buffer = ByteArray(STREAM_BUFFER_SIZE_BYTES)
 
-        try {
-            destinationStore.openOutputStream().use { rawDestinationOut ->
-                rawDestinationOut.write(createdEnvelope.header.rawHeaderBytes)
-                val nonClosingOut = NonClosingOutputStream(rawDestinationOut)
-                createdEnvelope.streamingAead
-                    .newEncryptingStream(nonClosingOut, createdEnvelope.associatedData)
-                    .use { encryptingStream ->
-                        while (true) {
-                            val read = plaintextArchiveSource.read(buffer)
-                            if (read < 0) break
-                            if (read == 0) continue
-                            expectedDigestCalculator.update(buffer, 0, read)
-                            encryptingStream.write(buffer, 0, read)
-                            plaintextBytesEncrypted += read
+        destinationStore.openOutputStream().use { rawDestinationOut ->
+            rawDestinationOut.write(createdEnvelope.header.rawHeaderBytes)
+            val nonClosingOut = NonClosingOutputStream(rawDestinationOut)
+            createdEnvelope.streamingAead
+                .newEncryptingStream(nonClosingOut, createdEnvelope.associatedData)
+                .use { encryptingStream ->
+                    val digestingSink = object : OutputStream() {
+                        override fun write(b: Int) {
+                            val single = byteArrayOf(b.toByte())
+                            write(single, 0, 1)
+                        }
+
+                        override fun write(b: ByteArray, off: Int, len: Int) {
+                            if (len <= 0) return
+                            expectedDigestCalculator.update(b, off, len)
+                            encryptingStream.write(b, off, len)
+                            plaintextBytesEncrypted += len.toLong()
                             onPlaintextBytesEncrypted?.invoke(plaintextBytesEncrypted)
                         }
+
+                        override fun flush() {
+                            encryptingStream.flush()
+                        }
                     }
-                rawDestinationOut.flush()
-            }
-        } finally {
-            SecretMemory.zeroize(buffer)
+                    writePlaintext(digestingSink)
+                    digestingSink.flush()
+                }
+            rawDestinationOut.flush()
         }
 
         val expectedPlaintextSha256 = expectedDigestCalculator.digest()
@@ -169,6 +212,37 @@ class StreamingBackupEngine(
             slot1BackendUsed = createdEnvelope.slot1BackendUsed,
             storageKind = destinationStore.storageKind,
         )
+    }
+
+    /**
+     * Decrypts [encryptedInputStream] through Tink `StreamingAead` and invokes [reader], draining
+     * any unread trailing bytes so Tink authenticates the final EOF segment tag before returning.
+     * Suitable for read-only manifest inspection (e.g., mark-and-sweep GC); MUST NOT be used for
+     * database writes (use [restoreBackup] with staging verification for writes).
+     */
+    @Throws(IOException::class, GeneralSecurityException::class)
+    fun <T> readAuthenticatedStream(
+        encryptedInputStream: InputStream,
+        credential: BackupUnlockCredential,
+        reader: (InputStream, BackupEnvelopeHeader) -> T,
+    ): T {
+        val header = BackupEnvelopeHeader.readFrom(encryptedInputStream)
+        val opened = unlockEnvelope(header, credential)
+        return opened.streamingAead
+            .newDecryptingStream(encryptedInputStream, opened.associatedData)
+            .use { decryptingStream ->
+                val result = reader(decryptingStream, header)
+                // Drain to EOF so Tink authenticates the final segment tag even if reader stopped early.
+                val drainBuf = ByteArray(8192)
+                try {
+                    while (decryptingStream.read(drainBuf) >= 0) {
+                        // discard
+                    }
+                } finally {
+                    SecretMemory.zeroize(drainBuf)
+                }
+                result
+            }
     }
 
     @Throws(IOException::class, GeneralSecurityException::class)

@@ -44,18 +44,60 @@ data class FinanceTransactionRecord(
 )
 
 @Serializable
+data class MmsAddressRecord(
+    val type: Int,
+    val address: String,
+)
+
+@Serializable
+data class MmsPartRecord(
+    val seq: Int = 0,
+    val contentType: String,
+    val fileName: String = "",
+    val inlineText: String? = null,
+    val blobSha256: String? = null,
+    val byteSize: Long = 0L,
+)
+
+@Serializable
+data class MmsMessageRecord(
+    val timestampEpochMs: Long,
+    val messageBox: Int,
+    val messageId: String? = null,
+    val subject: String? = null,
+    val addresses: List<MmsAddressRecord> = emptyList(),
+    val parts: List<MmsPartRecord> = emptyList(),
+    val simSlot: Int = 1,
+    val isStarred: Boolean = false,
+    val category: String = "Personal",
+    val labels: List<String> = emptyList(),
+    val providerMessageId: Long? = null,
+)
+
+@Serializable
+data class SidecarBlobReference(
+    val sha256Hex: String,
+    val keyBase64: String,
+    val originBackupId: String,
+    val plaintextSizeBytes: Long,
+    val encryptedSizeBytes: Long = 0L,
+    val contentType: String = "application/octet-stream",
+)
+
+@Serializable
 data class BackupPayload(
     val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
     val createdAtEpochMs: Long,
     val appVersion: String = "1.0.0",
     val messages: List<SmsMessageRecord>,
+    val mmsMessages: List<MmsMessageRecord> = emptyList(),
     val senderRules: List<SenderRuleRecord> = emptyList(),
     val reminders: List<ReminderRecord> = emptyList(),
     val financeTransactions: List<FinanceTransactionRecord> = emptyList(),
     val settings: Map<String, String> = emptyMap(),
 ) {
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 1
+        const val CURRENT_SCHEMA_VERSION = 2
     }
 }
 
@@ -182,4 +224,10 @@ data class RestoreSummary(
     val remindersMerged: Int,
     val financeRecordsMerged: Int,
     val verifiedPayloadSha256: String,
+    val mmsMessagesInArchive: Int = 0,
+    val mmsMessagesInserted: Int = 0,
+    val mmsDuplicatesSkipped: Int = 0,
+    val attachmentsRestored: Int = 0,
+    val missingAttachments: Int = 0,
+    val warnings: List<String> = emptyList(),
 )

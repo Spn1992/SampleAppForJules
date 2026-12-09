@@ -8,7 +8,7 @@ import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.DriveSyncStatus
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
-import com.mysmsapp.privatesms.core.security.RecoveryKeyGenerator
+import com.mysmsapp.privatesms.core.security.RecoveryKey
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -55,15 +55,17 @@ class SharedPrefsBackupConfigRepository(
     override fun getPassphraseChars(): CharArray {
         val existing = prefs.getString(KEY_DEFAULT_PASSPHRASE, null)
         if (existing != null) return existing.toCharArray()
-        val generated = RecoveryKeyGenerator.generatePrintableRecoveryKey()
+        val generated = RecoveryKey.generate().printableCode
         prefs.edit().putString(KEY_DEFAULT_PASSPHRASE, generated).apply()
         return generated.toCharArray()
     }
 
     override fun getPrintableRecoveryKey(): String {
         val existing = prefs.getString(KEY_RECOVERY_KEY, null)
-        if (existing != null) return existing
-        val generated = RecoveryKeyGenerator.generatePrintableRecoveryKey()
+        if (existing != null && runCatching { RecoveryKey.parse(existing) }.isSuccess) {
+            return existing
+        }
+        val generated = RecoveryKey.generate().printableCode
         prefs.edit().putString(KEY_RECOVERY_KEY, generated).apply()
         return generated
     }

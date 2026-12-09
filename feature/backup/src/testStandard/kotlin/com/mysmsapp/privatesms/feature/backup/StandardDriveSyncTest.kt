@@ -1,23 +1,29 @@
 package com.mysmsapp.privatesms.feature.backup
 
-import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
-import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
-import com.mysmsapp.privatesms.core.security.KdfAlgorithm
-import com.mysmsapp.privatesms.core.security.KdfSpec
-import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
+import com.mysmsapp.privatesms.core.security.Argon2idConfig
+import com.mysmsapp.privatesms.core.security.BackupUnlockCredential as CoreUnlockCredential
+import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
+import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
 import com.mysmsapp.privatesms.feature.backup.drive.OkHttpGoogleDriveSyncClient
+import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
+import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
+import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
 import kotlinx.coroutines.test.runTest
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.util.UUID
 
 private typealias MockWebServer = okhttp3.mockwebserver.MockWebServer
 private typealias MockResponse = okhttp3.mockwebserver.MockResponse
@@ -25,6 +31,12 @@ private typealias MockResponse = okhttp3.mockwebserver.MockResponse
 class StandardDriveSyncTest {
 
     private lateinit var server: MockWebServer
+
+    private val testArgon2Config = Argon2idConfig(
+        memoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
+        iterations = Argon2idConfig.MIN_ITERATIONS,
+        parallelism = 1,
+    )
 
     @Before
     fun setUp() {
@@ -37,27 +49,55 @@ class StandardDriveSyncTest {
         server.shutdown()
     }
 
-    @Test
-    fun visibleDriveFileSync_createsVisibleFolder_uploadsEncryptedPsmsbak_andAllowsBrowserDownloadDecryption() = runTest {
-        val passphrase = "browser-download-passphrase".toCharArray()
-        val encryptedArchive = PsmsbakArchiveCodec.encryptArchive(
-            payload = BackupPayload(
-                createdAtEpochMs = 1_764_928_800_000L,
-                messages = listOf(
-                    SmsMessageRecord(
-                        address = "JD-IRCTC-T",
-                        timestampEpochMs = 1_764_920_000_000L,
-                        body = "PNR 8241937461 confirmed",
-                        category = "Transactions",
-                    ),
-                ),
-            ),
+    private fun createPsmsbk01ArchiveBytes(
+        passphrase: CharArray,
+        messages: List<SmsMessageRecord>,
+    ): ByteArray {
+        val out = ByteArrayOutputStream()
+        val store = SafDocumentBackupStore(
+            outputOpener = {
+                out.reset()
+                out
+            },
+            inputOpener = { ByteArrayInputStream(out.toByteArray()) },
+        )
+        val engine = StreamingBackupEngine(allowCloudBackup = true)
+        val backupId = UUID.randomUUID()
+        engine.createAndVerifyBackup(
+            destinationStore = store,
             passphrase = passphrase,
-            kdfSpec = KdfSpec(
-                algorithm = KdfAlgorithm.ARGON2ID,
-                argon2MemoryKiB = KdfSpec.MIN_ARGON2_MEMORY_KIB,
-                argon2Iterations = KdfSpec.MIN_ARGON2_ITERATIONS,
-                argon2Parallelism = 1,
+            recoveryKey = RecoveryKey.generate(),
+            argon2Config = testArgon2Config,
+            backupId = backupId,
+            createdAtEpochMillis = 1_764_928_800_000L,
+        ) { plaintextOut ->
+            val writer = BackupArchiveNdjsonCodec.openWriter(plaintextOut)
+            writer.writeRecord(
+                NdjsonArchiveRecord.Header(
+                    backupId = backupId.toString(),
+                    createdAtEpochMs = 1_764_928_800_000L,
+                ),
+            )
+            for (msg in messages) {
+                writer.writeRecord(NdjsonArchiveRecord.Sms(msg))
+            }
+            writer.flush()
+        }
+        return out.toByteArray()
+    }
+
+    @Test
+    fun visibleDriveFileSync_createsVisibleFolder_uploadsEncryptedPsmsbk01_andAllowsBrowserDownloadDecryption() = runTest {
+        val passphrase = "browser-download-passphrase".toCharArray()
+        val encryptedArchive = createPsmsbk01ArchiveBytes(
+            passphrase = passphrase,
+            messages = listOf(
+                SmsMessageRecord(
+                    address = "JD-IRCTC-T",
+                    timestampEpochMs = 1_764_920_000_000L,
+                    body = "PNR 8241937461 confirmed",
+                    category = "Transactions",
+                ),
             ),
         )
 
@@ -90,16 +130,18 @@ class StandardDriveSyncTest {
         // 5. Delete stale file response
         server.enqueue(MockResponse().setResponseCode(204))
 
+        val logger = RedactingPrivacySafeLogger()
         val client = OkHttpGoogleDriveSyncClient(
-            logger = RedactingPrivacySafeLogger(),
+            logger = logger,
             baseApiUrl = server.url("").toString().trimEnd('/'),
         )
 
-        val outcome = client.uploadEncryptedArchive(
+        val outcome = client.uploadEncryptedArchiveStream(
             accessToken = "ya29.test-drive-file-token",
             scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
             fileName = "sms-backup-20261205.psmsbak",
-            encryptedPsmsbakBytes = encryptedArchive,
+            archiveSizeBytes = encryptedArchive.size.toLong(),
+            openArchiveStream = { ByteArrayInputStream(encryptedArchive) },
             keepLastN = 2,
         )
 
@@ -117,29 +159,107 @@ class StandardDriveSyncTest {
 
         val uploadReq = server.takeRequest()
         val rawMultipartBytes = uploadReq.body.readByteArray()
-        val rawUtf8 = String(rawMultipartBytes, Charsets.ISO_8859_1)
-        assertTrue("Multipart upload must contain PSMSBAK1 magic header", rawUtf8.contains("PSMSBAK1"))
-        assertTrue("Plaintext SMS must never appear in upload body", !rawUtf8.contains("PNR 8241937461"))
+        val rawIso = String(rawMultipartBytes, Charsets.ISO_8859_1)
+        assertTrue("Multipart upload must contain PSMSBK01 magic header", rawIso.contains("PSMSBK01"))
+        assertTrue("Plaintext SMS must never appear in upload body", !rawIso.contains("PNR 8241937461"))
 
         // Simulate user downloading the uploaded .psmsbak bytes in a web browser and decrypting locally
-        val decrypted = PsmsbakArchiveCodec.decryptAndVerify(
+        val restoreStore = InMemorySmsRestoreStore()
+        val restoreManager = BackupRestoreManager(restoreStore, logger)
+        val restored = restoreManager.restoreFromArchiveBytes(
             archiveBytes = encryptedArchive,
-            credential = BackupUnlockCredential.Passphrase(passphrase),
+            credential = CoreUnlockCredential.Passphrase(passphrase),
+        ) as RestoreOutcome.Completed
+        assertEquals(1, restored.summary.messagesInserted)
+        assertEquals("PNR 8241937461 confirmed", restoreStore.currentMessages().single().body)
+    }
+
+    @Test
+    fun driveBlobsSubfolder_uploadsStreams_checksExistence_downloads_andPrunesUnreferencedBlobs() = runTest {
+        val rawAttachment = "secret-mms-photo-bytes-123456".toByteArray()
+        val sha256 = PartPayloadHasher.sha256Hex(rawAttachment)
+        val staleSha = "b".repeat(64)
+        val backupId = UUID.randomUUID()
+
+        val encryptedOut = ByteArrayOutputStream()
+        val encMeta = SidecarBlobCipher.encryptBlob(
+            plaintextInput = ByteArrayInputStream(rawAttachment),
+            ciphertextOutput = encryptedOut,
+            expectedSha256Hex = sha256,
+            backupId = backupId,
         )
-        assertEquals("PNR 8241937461 confirmed", decrypted.payload.messages.single().body)
+        val encryptedBlobBytes = encryptedOut.toByteArray()
+
+        val client = OkHttpGoogleDriveSyncClient(
+            logger = RedactingPrivacySafeLogger(),
+            baseApiUrl = server.url("").toString().trimEnd('/'),
+        )
+
+        // Upload blob: 1. root folder found, 2. blobs subfolder not found, 3. create blobs subfolder, 4. upload blob
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": [{"id": "root_1", "name": "PrivateSMS Backups"}]}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": []}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"id": "blobs_1", "name": "blobs"}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"id": "blob_file_1", "name": "$sha256.psmsblob"}"""))
+
+        val uploadOutcome = client.uploadEncryptedBlobStream(
+            accessToken = "ya29.token",
+            scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+            sha256Hex = sha256,
+            encryptedSizeBytes = encryptedBlobBytes.size.toLong(),
+            openBlobStream = { ByteArrayInputStream(encryptedBlobBytes) },
+        )
+        assertTrue(uploadOutcome is DriveUploadOutcome.Success)
+        assertEquals("blob_file_1", (uploadOutcome as DriveUploadOutcome.Success).fileId)
+
+        // Drain 4 upload requests and verify plaintext media never appears in upload body
+        server.takeRequest()
+        server.takeRequest()
+        server.takeRequest()
+        val blobUploadReq = server.takeRequest()
+        val uploadedBody = String(blobUploadReq.body.readByteArray(), Charsets.ISO_8859_1)
+        assertTrue(!uploadedBody.contains("secret-mms-photo-bytes"))
+
+        // Download blob & decrypt
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": [{"id": "root_1", "name": "PrivateSMS Backups"}]}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": [{"id": "blobs_1", "name": "blobs"}]}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": [{"id": "blob_file_1", "name": "$sha256.psmsblob"}]}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody(okio.Buffer().write(encryptedBlobBytes)))
+
+        val decryptedOut = ByteArrayOutputStream()
+        client.openRemoteBlobInputStream("ya29.token", DriveSyncScopeMode.DRIVE_FILE_VISIBLE, sha256).use { remoteIn ->
+            SidecarBlobCipher.decryptBlob(
+                ciphertextInput = remoteIn,
+                plaintextOutput = decryptedOut,
+                keyBase64 = encMeta.keyBase64,
+                expectedSha256Hex = sha256,
+                originBackupId = backupId,
+            )
+        }
+        assertArrayEquals(rawAttachment, decryptedOut.toByteArray())
+
+        // Prune unreferenced blobs: keep sha256, delete staleSha
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": [{"id": "root_1", "name": "PrivateSMS Backups"}]}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": [{"id": "blobs_1", "name": "blobs"}]}"""))
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"files": [{"id": "blob_file_1", "name": "$sha256.psmsblob"}, {"id": "blob_stale_2", "name": "$staleSha.psmsblob"}]}""",
+            ),
+        )
+        server.enqueue(MockResponse().setResponseCode(204))
+
+        val pruned = client.pruneUnreferencedBlobs(
+            accessToken = "ya29.token",
+            scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+            referencedBlobShas = setOf(sha256),
+        )
+        assertEquals(1, pruned)
     }
 
     @Test
     fun oauthErrors_invalidGrantAndClientUserMismatch_areClassifiedCleanly() = runTest {
-        val encryptedArchive = PsmsbakArchiveCodec.encryptArchive(
-            payload = BackupPayload(createdAtEpochMs = 1_764_928_800_000L, messages = emptyList()),
+        val encryptedArchive = createPsmsbk01ArchiveBytes(
             passphrase = "pass".toCharArray(),
-            kdfSpec = KdfSpec(
-                algorithm = KdfAlgorithm.ARGON2ID,
-                argon2MemoryKiB = KdfSpec.MIN_ARGON2_MEMORY_KIB,
-                argon2Iterations = KdfSpec.MIN_ARGON2_ITERATIONS,
-                argon2Parallelism = 1,
-            ),
+            messages = emptyList(),
         )
 
         val client = OkHttpGoogleDriveSyncClient(
@@ -151,11 +271,12 @@ class StandardDriveSyncTest {
             MockResponse().setResponseCode(400)
                 .setBody("""{"error": "invalid_grant", "error_description": "Token has been expired or revoked."}"""),
         )
-        val invalidGrantOutcome = client.uploadEncryptedArchive(
+        val invalidGrantOutcome = client.uploadEncryptedArchiveStream(
             accessToken = "expired-token",
             scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
             fileName = "backup.psmsbak",
-            encryptedPsmsbakBytes = encryptedArchive,
+            archiveSizeBytes = encryptedArchive.size.toLong(),
+            openArchiveStream = { ByteArrayInputStream(encryptedArchive) },
             keepLastN = 5,
         ) as DriveUploadOutcome.Failure
         assertEquals(DriveOAuthErrorType.INVALID_GRANT, invalidGrantOutcome.errorType)
@@ -164,11 +285,12 @@ class StandardDriveSyncTest {
             MockResponse().setResponseCode(403)
                 .setBody("""{"error": {"status": "PERMISSION_DENIED", "message": "client_user_mismatch: Package name and certificate fingerprint do not match"}}"""),
         )
-        val mismatchOutcome = client.uploadEncryptedArchive(
+        val mismatchOutcome = client.uploadEncryptedArchiveStream(
             accessToken = "wrong-keystore-token",
             scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
             fileName = "backup.psmsbak",
-            encryptedPsmsbakBytes = encryptedArchive,
+            archiveSizeBytes = encryptedArchive.size.toLong(),
+            openArchiveStream = { ByteArrayInputStream(encryptedArchive) },
             keepLastN = 5,
         ) as DriveUploadOutcome.Failure
         assertEquals(DriveOAuthErrorType.CLIENT_USER_MISMATCH, mismatchOutcome.errorType)

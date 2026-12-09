@@ -3,21 +3,41 @@ package com.mysmsapp.privatesms.feature.backup.drive
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.security.PrivacySafeLogger
+import com.mysmsapp.privatesms.feature.backup.CloudBackupDisabledException
+import java.io.InputStream
 
 class OfflineGoogleDriveSyncClient : DriveSyncClient {
     override val isSupportedInFlavor: Boolean = false
 
-    override suspend fun uploadEncryptedArchive(
+    override suspend fun uploadEncryptedArchiveStream(
         accessToken: String,
         scopeMode: DriveSyncScopeMode,
         fileName: String,
-        encryptedPsmsbakBytes: ByteArray,
+        archiveSizeBytes: Long,
+        openArchiveStream: () -> InputStream,
         keepLastN: Int,
-    ): DriveUploadOutcome {
-        return DriveUploadOutcome.Failure(
-            errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
-            diagnosticCode = "offline_flavor_disabled",
-        )
+    ): DriveUploadOutcome = DriveUploadOutcome.Failure(
+        errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+        diagnosticCode = "offline_flavor_disabled",
+    )
+
+    override suspend fun uploadEncryptedBlobStream(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        sha256Hex: String,
+        encryptedSizeBytes: Long,
+        openBlobStream: () -> InputStream,
+    ): DriveUploadOutcome = DriveUploadOutcome.Failure(
+        errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+        diagnosticCode = "offline_flavor_disabled",
+    )
+
+    override suspend fun openRemoteBlobInputStream(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        sha256Hex: String,
+    ): InputStream {
+        throw CloudBackupDisabledException("Google Drive is disabled in the offline build flavor")
     }
 }
 
