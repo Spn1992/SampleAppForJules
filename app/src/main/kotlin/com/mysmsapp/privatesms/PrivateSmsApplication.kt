@@ -3,6 +3,8 @@ package com.mysmsapp.privatesms
 import android.app.Application
 import android.os.Looper
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
+import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.feature.backup.BackupStagingCleaner
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
@@ -14,6 +16,12 @@ import kotlinx.coroutines.launch
 
 @HiltAndroidApp
 class PrivateSmsApplication : Application() {
+
+    @Inject
+    lateinit var onboardingStateStore: OnboardingStateStore
+
+    @Inject
+    lateinit var notificationDispatcher: SmsNotificationDispatcher
 
     @Inject
     lateinit var dispatcherProvider: DispatcherProvider
@@ -29,6 +37,9 @@ class PrivateSmsApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        if (::notificationDispatcher.isInitialized) {
+            notificationDispatcher.ensureChannelsRegistered()
+        }
         val ioDispatcher = if (::dispatcherProvider.isInitialized) {
             dispatcherProvider.io
         } else {
