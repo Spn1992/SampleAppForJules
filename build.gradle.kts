@@ -201,13 +201,78 @@ val verifyNative16KbAlignment by tasks.registering(VerifyNative16KbAlignmentTask
     reportFile.set(layout.buildDirectory.file("reports/native-alignment/16kb-alignment-report.txt"))
 }
 
+val verifyLoggingGuardrails by tasks.registering {
+    group = "verification"
+    description = "Verifies production sources do not use raw android.util.Log outside :core:logging, stdout/stderr prints, or sensitive printableCode/body logging."
+
+    doLast {
+        val rawLogCallRegex = Regex("""\bLog\s*\.\s*(?:v|d|i|w|e|wtf|println|getStackTraceString)\s*\(""")
+        val printlnCallRegex = Regex("""(?<![.\w])println\s*\(|System\.(?:out|err)\.print(?:ln)?\s*\(|\.printStackTrace\s*\(""")
+        val printableCodeInterpRegex = Regex("""\$\{?[^}\n]*\bprintableCode\b""")
+        val sensitiveLogArgRegex = Regex(
+            """(?i)\b(?:[A-Za-z0-9_]*log(?:ger)?|Log|println|print)\s*(?:\.\s*(?:v|d|i|w|e|wtf|info|warn|error|debug|verbose|record\w*))?\s*\([^;{}]{0,400}?(?:\bprintableCode\b|\.\s*body\b|\bsmsBody\b|\bmmsBody\b|\brawBody\b|\bmessageBody\b)"""
+        )
+
+        val violations = mutableListOf<String>()
+
+        subprojects.forEach { sub ->
+            val srcRoot = sub.file("src")
+            if (srcRoot.exists()) {
+                srcRoot.walkTopDown()
+                    .filter { it.isFile }
+                    .forEach { sourceFile ->
+                        val rel = sourceFile.relativeTo(sub.projectDir).invariantSeparatorsPath
+                        val isTestSource = rel.startsWith("src/test") || rel.startsWith("src/androidTest")
+
+                        if (!isTestSource && (sourceFile.extension == "kt" || sourceFile.extension == "java")) {
+                            val codeOnly = sourceFile.readText()
+                                .replace(Regex("/\\*[\\s\\S]*?\\*/"), "")
+                                .lines()
+                                .filterNot { it.trimStart().startsWith("//") }
+                                .joinToString("\n")
+
+                            if (sub.path != ":core:logging") {
+                                if (codeOnly.contains("import android.util.Log") ||
+                                    codeOnly.contains("android.util.Log.") ||
+                                    rawLogCallRegex.containsMatchIn(codeOnly)
+                                ) {
+                                    violations += "${sub.path}/$rel uses raw android.util.Log outside :core:logging"
+                                }
+                            }
+
+                            if (printlnCallRegex.containsMatchIn(codeOnly)) {
+                                violations += "${sub.path}/$rel uses forbidden stdout/stderr println or printStackTrace in production code"
+                            }
+
+                            if (printableCodeInterpRegex.containsMatchIn(codeOnly)) {
+                                violations += "${sub.path}/$rel interpolates RecoveryKey.printableCode into a String"
+                            }
+
+                            if (sensitiveLogArgRegex.containsMatchIn(codeOnly)) {
+                                violations += "${sub.path}/$rel logs sensitive printableCode or message body content"
+                            }
+                        }
+                    }
+            }
+        }
+
+        if (violations.isNotEmpty()) {
+            throw GradleException(
+                "Logging & PII guardrail check failed:\n" +
+                    violations.joinToString(separator = "\n") { " - $it" }
+            )
+        }
+    }
+}
+
 val verifyNetworkIsolation by tasks.registering {
     group = "verification"
-    description = "Verifies only :feature:backup (standard flavor) uses HTTP clients, network bytecode APIs, or INTERNET permission, and zero banned SDKs exist."
+    description = "Verifies only :feature:backup (standard flavor) uses HTTP clients, network bytecode APIs, or INTERNET permission, zero banned SDKs exist, and logging guardrails hold."
     dependsOn(
         "verifyResolvedDependencies",
         "verifyBytecodeIsolation",
         "verifyManifestPermissionsAndIsolation",
+        verifyLoggingGuardrails,
     )
 }
 
