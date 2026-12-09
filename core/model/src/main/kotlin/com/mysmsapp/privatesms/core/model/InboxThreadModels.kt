@@ -52,6 +52,7 @@ data class InboxThreadSummary(
     val isOtp: Boolean = false,
     val category: SmsCategory = SmsCategory.PERSONAL,
     val isStarred: Boolean = false,
+    val hasAutoPayNotice: Boolean = false,
 ) {
     val isUnread: Boolean
         get() = unreadCount > 0
