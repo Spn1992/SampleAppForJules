@@ -9,6 +9,7 @@ import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.artifacts.result.ResolvedComponentResult
 import org.gradle.api.artifacts.result.ResolvedDependencyResult
 import org.gradle.api.artifacts.result.UnresolvedDependencyResult
+import org.gradle.api.tasks.CacheableTask
 import org.w3c.dom.Element
 
 plugins {
@@ -37,6 +38,7 @@ dependencies {
     nativeAlignmentAudit(libs.litert)
 }
 
+@CacheableTask
 abstract class VerifyNative16KbAlignmentTask : DefaultTask() {
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
@@ -660,6 +662,7 @@ abstract class VerifyMergedManifestPermissionsTask : DefaultTask() {
             "android.permission.READ_EXTERNAL_STORAGE",
             "android.permission.WRITE_EXTERNAL_STORAGE",
             "android.permission.MANAGE_EXTERNAL_STORAGE",
+            "android.permission.NEARBY_WIFI_DEVICES",
             "android.permission.SYSTEM_ALERT_WINDOW",
             "android.permission.BIND_ACCESSIBILITY_SERVICE",
             "android.permission.MANAGE_ENHANCED_CONFIRMATION_STATES",
@@ -764,6 +767,9 @@ verifyNetworkIsolation.configure {
 tasks.named("check") {
     dependsOn(
         verifyNative16KbAlignment,
+        "verifyResolvedDependencies",
+        "verifyBytecodeIsolation",
+        "verifyManifestPermissionsAndIsolation",
         verifyNetworkIsolation,
         verifyLoggingGuardrails,
         verifyOfflineManifestNoInternet,

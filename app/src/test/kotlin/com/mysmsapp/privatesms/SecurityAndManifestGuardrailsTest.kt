@@ -10,6 +10,8 @@ import android.os.Build
 import android.provider.Telephony
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
+import javax.xml.XMLConstants
+import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -17,6 +19,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.w3c.dom.Element
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
@@ -30,20 +33,15 @@ class SecurityAndManifestGuardrailsTest {
             PackageManager.GET_PERMISSIONS,
         )
         val requestedPermissions = pkgInfo.requestedPermissions?.toSet().orEmpty()
-        val allowedForFlavor = allowedPermissionsForFlavor(
+        val allowedPermissions = allowedPermissionsForFlavor(
             packageName = context.packageName,
             offlineOnly = BuildConfig.OFFLINE_ONLY,
         )
 
-        val unexpectedPermissions = requestedPermissions - allowedForFlavor
-        assertTrue(
-            "Merged AndroidManifest contains unauthorized permissions outside docs/PERMISSIONS.md allowlist: $unexpectedPermissions",
-            unexpectedPermissions.isEmpty(),
-        )
-
-        STRICTLY_FORBIDDEN_PERMISSIONS.forEach { forbidden ->
+        // 1. Explicitly reject all 12+ unapproved / strictly forbidden permissions across standard and offline flavors.
+        for (forbidden in STRICTLY_FORBIDDEN_PERMISSIONS) {
             assertFalse(
-                "Strictly forbidden permission '$forbidden' must never appear in merged AndroidManifest",
+                "Permission '$forbidden' is strictly forbidden by docs/PERMISSIONS.md",
                 forbidden in requestedPermissions,
             )
             assertFalse(
@@ -56,6 +54,7 @@ class SecurityAndManifestGuardrailsTest {
             )
         }
 
+        // 2. Enforce closed flavor allowlist from docs/PERMISSIONS.md Section 2 + core-ktx dynamic receiver + WorkManager WAKE_LOCK.
         if (BuildConfig.OFFLINE_ONLY) {
             assertFalse(
                 "INTERNET permission is strictly forbidden in offline flavor",
@@ -76,6 +75,35 @@ class SecurityAndManifestGuardrailsTest {
                 Manifest.permission.ACCESS_NETWORK_STATE in requestedPermissions,
             )
         }
+
+        val unapprovedPermissions = requestedPermissions - allowedPermissions
+        assertTrue(
+            "Merged AndroidManifest for ${context.packageName} declares unapproved permissions outside docs/PERMISSIONS.md allowlist: $unapprovedPermissions",
+            unapprovedPermissions.isEmpty(),
+        )
+
+        // 3. Also verify every module source AndroidManifest.xml per XML DOM element so unapproved permissions
+        // or masked INTERNET tags added to any module manifest fail SecurityAndManifestGuardrailsTest directly.
+        val repoRoot = locateRepoRoot()
+        val moduleDirs = listOf("app", "domain", "core", "intelligence", "feature")
+            .map { File(repoRoot, it) }
+            .filter { it.exists() }
+        val manifestViolations = mutableListOf<String>()
+        for (top in moduleDirs) {
+            top.walkTopDown()
+                .onEnter { it.name != "build" }
+                .filter { it.isFile && it.name == "AndroidManifest.xml" }
+                .forEach { manifestFile ->
+                    val rel = manifestFile.relativeTo(repoRoot).invariantSeparatorsPath
+                    if (rel.contains("/src/test") || rel.contains("/src/androidTest")) return@forEach
+                    val isStandardBackup = rel == "feature/backup/src/standard/AndroidManifest.xml"
+                    manifestViolations += validateSourceManifestDom(manifestFile, rel, isStandardBackup)
+                }
+        }
+        assertTrue(
+            "Source AndroidManifest.xml XML DOM permission violations:\n${manifestViolations.joinToString("\n")}",
+            manifestViolations.isEmpty(),
+        )
 
         val allowBackup = (context.applicationInfo.flags and ApplicationInfo.FLAG_ALLOW_BACKUP) != 0
         assertFalse("android:allowBackup must be false (SPEC.md Section 5.3)", allowBackup)
@@ -295,11 +323,60 @@ class SecurityAndManifestGuardrailsTest {
             ).isNotEmpty(),
         )
     }
-
     private fun locateRepoRoot(): File =
         generateSequence(File(System.getProperty("user.dir") ?: ".")) { it.parentFile }
             .firstOrNull { File(it, "settings.gradle.kts").exists() }
             ?: error("Could not locate repository root")
+
+    private fun validateSourceManifestDom(
+        manifestFile: File,
+        displayPath: String,
+        isStandardBackup: Boolean,
+    ): List<String> {
+        val factory = DocumentBuilderFactory.newInstance().apply {
+            isNamespaceAware = true
+            isXIncludeAware = false
+            isExpandEntityReferences = false
+            setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
+            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+            setFeature("http://xml.org/sax/features/external-general-entities", false)
+            setFeature("http://xml.org/sax/features/external-parameter-entities", false)
+        }
+        val doc = manifestFile.inputStream().use { factory.newDocumentBuilder().parse(it) }
+        val violations = mutableListOf<String>()
+        val allNodes = doc.getElementsByTagName("*")
+        for (i in 0 until allNodes.length) {
+            val el = allNodes.item(i) as? Element ?: continue
+            val tag = el.localName ?: el.tagName
+            if (tag != "uses-permission" && tag != "uses-permission-sdk-23") continue
+
+            val perm = el.getAttributeNS(ANDROID_NS, "name")
+                .ifBlank { el.getAttribute("android:name") }
+                .trim()
+            val toolsNode = el.getAttributeNS(TOOLS_NS, "node")
+                .ifBlank { el.getAttribute("tools:node") }
+                .trim()
+            val isRemove = toolsNode.split(',').map { it.trim() }.any {
+                it.equals("remove", ignoreCase = true) || it.equals("removeAll", ignoreCase = true)
+            }
+            if (isRemove) continue
+
+            when {
+                perm in STRICTLY_FORBIDDEN_PERMISSIONS -> {
+                    violations += "$displayPath: <$tag> declares strictly forbidden permission '$perm'"
+                }
+                perm in STANDARD_BACKUP_NETWORK_PERMISSIONS -> {
+                    if (!isStandardBackup) {
+                        violations += "$displayPath: <$tag> grants '$perm' outside feature/backup/src/standard/AndroidManifest.xml"
+                    }
+                }
+                perm !in BASE_APPROVED_PERMISSIONS -> {
+                    violations += "$displayPath: <$tag> declares unapproved permission '$perm'"
+                }
+            }
+        }
+        return violations
+    }
 
     private fun locateProductionSourceDirs(repoRoot: File): List<File> =
         listOf("app", "domain", "core", "intelligence", "feature")
@@ -358,20 +435,10 @@ class SecurityAndManifestGuardrailsTest {
     }
 
     companion object {
-        private val RAW_LOG_CALL_REGEX = Regex(
-            """\bLog\s*\.\s*(?:v|d|i|w|e|wtf|println|getStackTraceString)\s*\("""
-        )
-        private val PRINTLN_CALL_REGEX = Regex(
-            """(?<![.\w])println\s*\(|System\.(?:out|err)\.print(?:ln)?\s*\(|\.printStackTrace\s*\("""
-        )
-        private val PRINTABLE_CODE_INTERP_REGEX = Regex(
-            """\$\{?[^}\n]*\bprintableCode\b"""
-        )
-        private val SENSITIVE_LOG_ARG_REGEX = Regex(
-            """(?i)\b(?:[A-Za-z0-9_]*log(?:ger)?|Log|println|print)\s*(?:\.\s*(?:v|d|i|w|e|wtf|info|warn|error|debug|verbose|record\w*))?\s*\([^;{}]{0,400}?(?:\bprintableCode\b|\.\s*body\b|\bsmsBody\b|\bmmsBody\b|\brawBody\b|\bmessageBody\b)"""
-        )
+        private const val ANDROID_NS = "http://schemas.android.com/apk/res/android"
+        private const val TOOLS_NS = "http://schemas.android.com/tools"
 
-        val COMMON_ALLOWED_PERMISSIONS: Set<String> = setOf(
+        private val BASE_APPROVED_PERMISSIONS = setOf(
             Manifest.permission.READ_SMS,
             Manifest.permission.SEND_SMS,
             Manifest.permission.RECEIVE_SMS,
@@ -386,15 +453,18 @@ class SecurityAndManifestGuardrailsTest {
             Manifest.permission.VIBRATE,
             Manifest.permission.USE_BIOMETRIC,
             Manifest.permission.FOREGROUND_SERVICE,
+        )
+
+        private val MERGED_TRANSITIVE_PERMISSIONS = setOf(
             Manifest.permission.WAKE_LOCK,
         )
 
-        val STANDARD_ONLY_NETWORK_PERMISSIONS: Set<String> = setOf(
+        private val STANDARD_BACKUP_NETWORK_PERMISSIONS = setOf(
             Manifest.permission.INTERNET,
             Manifest.permission.ACCESS_NETWORK_STATE,
         )
 
-        val STRICTLY_FORBIDDEN_PERMISSIONS: Set<String> = setOf(
+        private val STRICTLY_FORBIDDEN_PERMISSIONS = setOf(
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.ACCESS_COARSE_LOCATION,
             Manifest.permission.ACCESS_BACKGROUND_LOCATION,
@@ -406,10 +476,28 @@ class SecurityAndManifestGuardrailsTest {
             Manifest.permission.READ_EXTERNAL_STORAGE,
             Manifest.permission.WRITE_EXTERNAL_STORAGE,
             Manifest.permission.MANAGE_EXTERNAL_STORAGE,
+            Manifest.permission.NEARBY_WIFI_DEVICES,
             Manifest.permission.SYSTEM_ALERT_WINDOW,
             Manifest.permission.BIND_ACCESSIBILITY_SERVICE,
             "android.permission.MANAGE_ENHANCED_CONFIRMATION_STATES",
         )
+
+        private val RAW_LOG_CALL_REGEX = Regex(
+            """\bLog\s*\.\s*(?:v|d|i|w|e|wtf|println|getStackTraceString)\s*\("""
+        )
+        private val PRINTLN_CALL_REGEX = Regex(
+            """(?<![.\w])println\s*\(|System\.(?:out|err)\.print(?:ln)?\s*\(|\.printStackTrace\s*\("""
+        )
+        private val PRINTABLE_CODE_INTERP_REGEX = Regex(
+            """\$\{?[^}\n]*\bprintableCode\b"""
+        )
+        private val SENSITIVE_LOG_ARG_REGEX = Regex(
+            """(?i)\b(?:[A-Za-z0-9_]*log(?:ger)?|Log|println|print)\s*(?:\.\s*(?:v|d|i|w|e|wtf|info|warn|error|debug|verbose|record\w*))?\s*\([^;{}]{0,400}?(?:\bprintableCode\b|\.\s*body\b|\bsmsBody\b|\bmmsBody\b|\brawBody\b|\bmessageBody\b)"""
+        )
+
+        val COMMON_ALLOWED_PERMISSIONS: Set<String> = BASE_APPROVED_PERMISSIONS + MERGED_TRANSITIVE_PERMISSIONS
+
+        val STANDARD_ONLY_NETWORK_PERMISSIONS: Set<String> = STANDARD_BACKUP_NETWORK_PERMISSIONS
 
         fun allowedPermissionsForFlavor(
             packageName: String,

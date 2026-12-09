@@ -17,6 +17,7 @@ class JvmLibraryConventionPlugin : Plugin<Project> {
             pluginManager.apply("org.jetbrains.kotlin.jvm")
             if (path != ":lint-checks") {
                 pluginManager.apply("com.android.lint")
+                pluginManager.apply("privatesms.isolation.verification")
             }
 
             extensions.configure<JavaPluginExtension> {

@@ -35,15 +35,18 @@ jobs:
       - name: Make scripts executable
         run: chmod +x gradlew scripts/ci/verify_restricted_onboarding.sh
 
-      - name: Verify network isolation, 16 KB alignment, merged manifests, and assemble flavors
+      - name: Verify dependency graphs, bytecode, manifests, network isolation, 16 KB alignment, and assemble flavors
         run: |
           ./gradlew \
-            verifyNetworkIsolation \
-            verifyNative16KbAlignment \
+            verifyResolvedDependencies \
+            verifyBytecodeIsolation \
             :app:processOfflineDebugManifest \
             :app:processOfflineReleaseManifest \
             :app:processStandardDebugManifest \
             :app:processStandardReleaseManifest \
+            verifyManifestPermissionsAndIsolation \
+            verifyNetworkIsolation \
+            verifyNative16KbAlignment \
             verifyOfflineManifestNoInternet \
             :app:assembleStandardDebug \
             :app:assembleOfflineDebug \
