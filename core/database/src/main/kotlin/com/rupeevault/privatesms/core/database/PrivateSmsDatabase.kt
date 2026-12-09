@@ -13,6 +13,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import androidx.room.TypeConverters
+import androidx.room.Upsert
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
@@ -27,23 +28,46 @@ import javax.crypto.spec.GCMParameterSpec
 
 @Dao
 interface PassbookDao {
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertSmsMessages(messages: List<SmsMessageMetaEntity>)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertAccounts(accounts: List<FinancialAccountEntity>)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertTransactions(transactions: List<FinancialTransactionEntity>)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertReminders(reminders: List<SmartReminderEntity>)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertUserOverride(override: UserTransactionOverrideEntity)
 
     @Query("SELECT * FROM sms_message_meta ORDER BY timestampEpochMillis DESC")
     fun observeAllMessages(): Flow<List<SmsMessageMetaEntity>>
+
+    @Query("SELECT * FROM sms_message_meta ORDER BY timestampEpochMillis DESC")
+    suspend fun getAllMessagesSnapshot(): List<SmsMessageMetaEntity>
+
+    @Query(
+        """
+        SELECT * FROM sms_message_meta
+        WHERE previewBody LIKE '%' || :query || '%' COLLATE NOCASE
+           OR senderAddress LIKE '%' || :query || '%' COLLATE NOCASE
+           OR smsId LIKE '%' || :query || '%' COLLATE NOCASE
+        ORDER BY timestampEpochMillis DESC
+        """
+    )
+    fun searchMessages(query: String): Flow<List<SmsMessageMetaEntity>>
+
+    @Query(
+        """
+        SELECT * FROM sms_message_meta
+        WHERE senderAddress = :senderAddress COLLATE NOCASE
+        ORDER BY timestampEpochMillis ASC
+        """
+    )
+    fun observeMessagesBySender(senderAddress: String): Flow<List<SmsMessageMetaEntity>>
 
     @Query("SELECT * FROM financial_accounts ORDER BY accountKind ASC, displayName ASC")
     fun observeAccounts(): Flow<List<FinancialAccountEntity>>
@@ -78,9 +102,6 @@ interface PassbookDao {
         """
     )
     suspend fun searchMessagesFts(ftsQuery: String): List<SmsMessageMetaEntity>
-
-    @Query("SELECT * FROM sms_message_meta ORDER BY timestampEpochMillis DESC")
-    suspend fun getAllMessagesSnapshot(): List<SmsMessageMetaEntity>
 
     @Query(
         """

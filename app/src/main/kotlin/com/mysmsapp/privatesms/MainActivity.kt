@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Sms
@@ -94,7 +95,6 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.PrivateSmsTheme
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -103,6 +103,7 @@ import com.mysmsapp.privatesms.core.model.ExtractedOtp
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
+import com.mysmsapp.privatesms.core.model.IntelligenceCapabilityFlags
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
@@ -156,6 +157,7 @@ object InboxTestTags {
     const val LOADING_GATE = "main_onboarding_loading_gate"
     const val OPEN_SETTINGS_BUTTON = "inbox_open_settings_button"
     const val SORTING_STATUS_CARD = "inbox_sorting_status_card"
+    const val CAPABILITY_INFO_CARD = "inbox_capability_info_card"
     const val NEW_MESSAGE_FAB = "inbox_new_message_fab"
     const val THREADS_LIST = "inbox_threads_list"
     const val EMPTY_STATE = "inbox_empty_state"
@@ -243,15 +245,15 @@ class MainActivity : ComponentActivity() {
                     ) {}
                 } else {
                     val navController = rememberNavController()
-                    val passbookViewModel = remember {
-                        PassbookViewModel(repository = offlinePassbookRepository)
-                    }
-                    val passbookState by passbookViewModel.uiState.collectAsState()
+                    val passbookViewModel: PassbookViewModel = hiltViewModel()
+                    val passbookState by passbookViewModel.uiState.collectAsStateWithLifecycle()
+                    val capabilities = IntelligenceCapabilityFlags.ReleaseDefault
 
                     LaunchedEffect(liveMessages) {
-                        passbookViewModel.updateLiveMessages(liveMessages)
+                        if (liveMessages.isNotEmpty()) {
+                            passbookViewModel.updateLiveMessages(liveMessages)
+                        }
                     }
-
                     val startDestination = remember {
                         if (onboardingState == OnboardingCompletionState.Completed) {
                             AppRoutes.INBOX
@@ -370,6 +372,7 @@ class MainActivity : ComponentActivity() {
                                 activeSection = activeSection,
                                 onSelectSection = { activeSection = it },
                                 passbookState = passbookState,
+                                capabilities = capabilities,
                                 onToggleHideBalances = passbookViewModel::toggleHideBalances,
                                 onToggleFinanceLock = passbookViewModel::toggleFinanceLock,
                                 onSelectTransaction = passbookViewModel::selectTransaction,
@@ -601,9 +604,9 @@ private fun MainWorkspaceShell(
     recentOtps: List<ExtractedOtp> = emptyList(),
     onCopyOtp: (ExtractedOtp, Boolean) -> Unit = { _, _ -> },
     onSearchFts: suspend (String) -> List<SmsMessageRecord> = { emptyList() },
+    capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
     onOpenComposeClick: () -> Unit = {},
-    onOpenSampleConversationClick: () -> Unit = {},
-    onOpenThreadClick: (InboxThreadSummary) -> Unit = { onOpenSampleConversationClick() },
+    onOpenThreadClick: (InboxThreadSummary) -> Unit = {},
 ) {
     var searchQuery by remember { mutableStateOf("") }
 
@@ -658,9 +661,9 @@ private fun MainWorkspaceShell(
                             threads = threads,
                             recentOtps = recentOtps,
                             onCopyOtp = onCopyOtp,
+                            capabilities = capabilities,
                             onOpenSettingsClick = onOpenSettingsClick,
                             onOpenComposeClick = onOpenComposeClick,
-                            onOpenSampleConversationClick = onOpenSampleConversationClick,
                             onOpenThreadClick = onOpenThreadClick,
                         )
                     }
@@ -680,6 +683,7 @@ private fun MainWorkspaceShell(
 
                 PrimarySectionTab.REMINDERS -> RemindersScreen(
                     reminders = passbookState.allReminders,
+                    capabilities = capabilities,
                     onOpenSourceSms = { smsId ->
                         onHighlightSms(smsId)
                         onSelectSection(PrimarySectionTab.MESSAGES)
@@ -713,6 +717,7 @@ fun InboxHomeScreen(
     threads: List<InboxThreadSummary> = emptyList(),
     recentOtps: List<ExtractedOtp> = emptyList(),
     onCopyOtp: (ExtractedOtp, Boolean) -> Unit = { _, _ -> },
+    capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
     onOpenComposeClick: () -> Unit = {},
     onOpenThreadClick: (InboxThreadSummary) -> Unit = { onOpenSampleConversationClick() },
     modifier: Modifier = Modifier,
@@ -836,6 +841,11 @@ fun InboxHomeScreen(
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                         .testTag(InboxTestTags.EMPTY_STATE),
                 )
+                if (capabilities.hasUpcomingGatedCapabilities) {
+                    InboxCapabilityNoticeCard(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
             } else {
                 LazyColumn(
                     modifier = Modifier
@@ -856,6 +866,13 @@ fun InboxHomeScreen(
                         if (index < visibleThreads.lastIndex) {
                             HorizontalDivider(
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                            )
+                        }
+                    }
+                    if (capabilities.hasUpcomingGatedCapabilities) {
+                        item(key = "gated_capabilities_notice") {
+                            InboxCapabilityNoticeCard(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                             )
                         }
                     }
@@ -1020,6 +1037,40 @@ private fun RecentOtpsStrip(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun InboxCapabilityNoticeCard(
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag(InboxTestTags.CAPABILITY_INFO_CARD),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Info,
+                contentDescription = null,
+                modifier = Modifier
+                    .padding(top = 1.dp)
+                    .size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "OTP strip, travel reminders, and extended scam shield are coming in a future update. Only TRAI sorting, Passbook, and AutoPay reminders are active now.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -1376,6 +1427,7 @@ private fun InboxThreadRow(
 
             val hasBadges = thread.isOtp ||
                 thread.smartTags.isNotEmpty() ||
+                thread.hasAutoPayNotice ||
                 thread.simBadgeLabel != null ||
                 thread.mmsDownloadState == MmsDownloadState.RETRYABLE_FAILURE
             if (hasBadges) {
@@ -1416,6 +1468,14 @@ private fun InboxThreadRow(
                             text = "Bill",
                             backgroundColor = Color(0xFFE3E8FF),
                             contentColor = Color(0xFF1E3A8A),
+                            bold = true,
+                        )
+                    }
+                    if (thread.hasAutoPayNotice) {
+                        InboxThreadBadge(
+                            text = "AutoPay",
+                            backgroundColor = Color(0xFFFFDCC3),
+                            contentColor = Color(0xFF6E3900),
                             bold = true,
                         )
                     }

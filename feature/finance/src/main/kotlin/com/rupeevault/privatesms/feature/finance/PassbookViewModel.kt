@@ -1,6 +1,7 @@
 package com.rupeevault.privatesms.feature.finance
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.intelligence.extractors.SmartReminderExtractor
 import com.rupeevault.privatesms.core.database.OfflinePassbookRepository
 import com.rupeevault.privatesms.core.model.FinancialTransaction
@@ -12,12 +13,14 @@ import com.rupeevault.privatesms.core.model.SmartReminderItem
 import com.rupeevault.privatesms.core.model.SmsMessageRecord
 import com.rupeevault.privatesms.core.model.UserTransactionOverride
 import com.rupeevault.privatesms.intelligence.extractors.PassbookLedgerEngine
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -30,7 +33,7 @@ data class PassbookUiState(
     val selectedTransactionId: String? = null,
     val highlightedSmsId: String? = null,
     val referenceTimeMillis: Long = System.currentTimeMillis(),
-    val userOverrides: Map<String, UserTransactionOverride> = emptyMap()
+    val userOverrides: Map<String, UserTransactionOverride> = emptyMap(),
 ) {
     val allReminders: List<SmartReminderItem>
         get() = (summary.syncedReminders + extractedReminders)
@@ -48,16 +51,28 @@ data class PassbookUiState(
         }
 }
 
+@HiltViewModel
 class PassbookViewModel(
     initialMessages: List<SmsMessageRecord> = emptyList(),
-    initialReferenceTimeMillis: Long = System.currentTimeMillis(),
+    initialReferenceTimeMillis: Long = initialMessages.maxOfOrNull { it.timestampEpochMillis }
+        ?: System.currentTimeMillis(),
     private val monthLabelOverride: String? = null,
     private val engine: PassbookLedgerEngine = PassbookLedgerEngine(),
     private val reminderExtractor: SmartReminderExtractor = SmartReminderExtractor(),
-    private val repository: OfflinePassbookRepository? = null
+    private val repository: OfflinePassbookRepository? = null,
 ) : ViewModel() {
 
-    private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    @Inject
+    constructor(
+        repository: OfflinePassbookRepository,
+    ) : this(
+        initialMessages = emptyList(),
+        initialReferenceTimeMillis = System.currentTimeMillis(),
+        monthLabelOverride = null,
+        engine = PassbookLedgerEngine(),
+        reminderExtractor = SmartReminderExtractor(),
+        repository = repository,
+    )
 
     private val _uiState: MutableStateFlow<PassbookUiState> = MutableStateFlow(
         PassbookUiState(
@@ -66,11 +81,11 @@ class PassbookViewModel(
                 messages = initialMessages,
                 userOverrides = emptyMap(),
                 referenceTimeEpochMillis = initialReferenceTimeMillis,
-                monthLabelOverride = monthLabelOverride
+                monthLabelOverride = monthLabelOverride,
             ),
             extractedReminders = reminderExtractor.extractAll(initialMessages),
-            referenceTimeMillis = initialReferenceTimeMillis
-        )
+            referenceTimeMillis = initialReferenceTimeMillis,
+        ),
     )
     val uiState: StateFlow<PassbookUiState> = _uiState.asStateFlow()
 
@@ -79,19 +94,30 @@ class PassbookViewModel(
             persistSnapshotAsync(_uiState.value)
         }
         repository?.let { repo ->
-            bgScope.launch {
-                val savedOverrides = repo.getUserOverridesSnapshot()
-                if (savedOverrides.isNotEmpty()) {
+            viewModelScope.launch {
+                combine(
+                    repo.observeAllMessages(),
+                    repo.observeUserOverrides(),
+                ) { messages, overrides ->
+                    messages to overrides
+                }.collect { (messages, overrides) ->
+                    val effectiveRefTime = messages.maxOfOrNull { it.timestampEpochMillis }
+                        ?: System.currentTimeMillis()
+                    val extracted = reminderExtractor.extractAll(messages)
+                    val summary = engine.processCorpus(
+                        messages = messages,
+                        userOverrides = overrides,
+                        referenceTimeEpochMillis = effectiveRefTime,
+                        monthLabelOverride = monthLabelOverride,
+                    )
                     _uiState.update { current ->
-                        val mergedOverrides = savedOverrides + current.userOverrides
+                        val mergedReminders = mergeExtractedReminders(current.extractedReminders, extracted)
                         current.copy(
-                            userOverrides = mergedOverrides,
-                            summary = engine.processCorpus(
-                                messages = current.messages,
-                                userOverrides = mergedOverrides,
-                                referenceTimeEpochMillis = current.referenceTimeMillis,
-                                monthLabelOverride = monthLabelOverride
-                            )
+                            messages = messages,
+                            summary = summary,
+                            extractedReminders = mergedReminders,
+                            referenceTimeMillis = effectiveRefTime,
+                            userOverrides = overrides,
                         )
                     }
                 }
@@ -101,36 +127,45 @@ class PassbookViewModel(
 
     fun updateLiveMessages(
         messages: List<SmsMessageRecord>,
-        referenceTimeMillis: Long = System.currentTimeMillis()
+        referenceTimeMillis: Long = messages.maxOfOrNull { it.timestampEpochMillis }
+            ?: System.currentTimeMillis(),
     ) {
         val extracted = reminderExtractor.extractAll(messages)
         _uiState.update { current ->
-            val preservedStatuses = current.extractedReminders.associateBy { it.reminderId }
-            val mergedReminders = extracted.map { item ->
-                val prev = preservedStatuses[item.reminderId]
-                if (prev != null && prev.confirmationStatus != ReminderConfirmationStatus.NEEDS_CONFIRMATION) {
-                    item.copy(
-                        confirmationStatus = prev.confirmationStatus,
-                        state = prev.state
-                    )
-                } else {
-                    item
-                }
-            }
+            val mergedReminders = mergeExtractedReminders(current.extractedReminders, extracted)
             val nextSummary = engine.processCorpus(
                 messages = messages,
                 userOverrides = current.userOverrides,
                 referenceTimeEpochMillis = referenceTimeMillis,
-                monthLabelOverride = monthLabelOverride
+                monthLabelOverride = monthLabelOverride,
             )
             current.copy(
                 messages = messages,
                 summary = nextSummary,
                 extractedReminders = mergedReminders,
-                referenceTimeMillis = referenceTimeMillis
+                referenceTimeMillis = referenceTimeMillis,
             )
         }
         persistSnapshotAsync(_uiState.value)
+    }
+
+    fun searchMessages(query: String): Flow<List<SmsMessageRecord>> {
+        val repo = repository
+        if (repo != null) {
+            return repo.searchMessages(query)
+        }
+        val trimmed = query.trim()
+        return _uiState.map { state ->
+            if (trimmed.isEmpty()) {
+                state.messages
+            } else {
+                state.messages.filter {
+                    it.body.contains(trimmed, ignoreCase = true) ||
+                        it.senderAddress.contains(trimmed, ignoreCase = true) ||
+                        it.smsId.contains(trimmed, ignoreCase = true)
+                }
+            }
+        }
     }
 
     fun confirmReminder(reminderId: String) {
@@ -140,20 +175,20 @@ class PassbookViewModel(
                     if (item.reminderId == reminderId) {
                         item.copy(
                             confirmationStatus = ReminderConfirmationStatus.CONFIRMED,
-                            state = ReminderLifecycleState.ACTIVE
+                            state = ReminderLifecycleState.ACTIVE,
                         )
                     } else {
                         item
                     }
-                }
+                },
             )
         }
         repository?.let { repo ->
-            bgScope.launch {
+            viewModelScope.launch {
                 repo.updateReminderConfirmation(
                     reminderId = reminderId,
                     confirmationStatus = ReminderConfirmationStatus.CONFIRMED,
-                    state = ReminderLifecycleState.ACTIVE
+                    state = ReminderLifecycleState.ACTIVE,
                 )
             }
         }
@@ -166,20 +201,20 @@ class PassbookViewModel(
                     if (item.reminderId == reminderId) {
                         item.copy(
                             confirmationStatus = ReminderConfirmationStatus.DISMISSED,
-                            state = ReminderLifecycleState.DISMISSED
+                            state = ReminderLifecycleState.DISMISSED,
                         )
                     } else {
                         item
                     }
-                }
+                },
             )
         }
         repository?.let { repo ->
-            bgScope.launch {
+            viewModelScope.launch {
                 repo.updateReminderConfirmation(
                     reminderId = reminderId,
                     confirmationStatus = ReminderConfirmationStatus.DISMISSED,
-                    state = ReminderLifecycleState.DISMISSED
+                    state = ReminderLifecycleState.DISMISSED,
                 )
             }
         }
@@ -207,11 +242,11 @@ class PassbookViewModel(
                 messages = current.messages,
                 userOverrides = current.userOverrides,
                 referenceTimeEpochMillis = epochMillis,
-                monthLabelOverride = monthLabelOverride
+                monthLabelOverride = monthLabelOverride,
             )
             current.copy(
                 referenceTimeMillis = epochMillis,
-                summary = recomputed
+                summary = recomputed,
             )
         }
     }
@@ -219,14 +254,14 @@ class PassbookViewModel(
     fun applyTransactionOverride(
         transactionId: String,
         newState: FinancialTransactionState,
-        newMerchantName: String?
+        newMerchantName: String?,
     ) {
-        val now = _uiState.value.referenceTimeMillis
+        val now = System.currentTimeMillis()
         val override = UserTransactionOverride(
             transactionId = transactionId,
             overriddenState = newState,
             overriddenMerchantName = newMerchantName?.trim()?.takeIf { it.isNotEmpty() },
-            updatedAtEpochMillis = now
+            updatedAtEpochMillis = now,
         )
         _uiState.update { current ->
             val nextOverrides = current.userOverrides + (transactionId to override)
@@ -234,35 +269,53 @@ class PassbookViewModel(
                 messages = current.messages,
                 userOverrides = nextOverrides,
                 referenceTimeEpochMillis = current.referenceTimeMillis,
-                monthLabelOverride = monthLabelOverride
+                monthLabelOverride = monthLabelOverride,
             )
             current.copy(
                 userOverrides = nextOverrides,
-                summary = nextSummary
+                summary = nextSummary,
             )
         }
 
         repository?.let { repo ->
-            bgScope.launch {
+            viewModelScope.launch {
                 repo.saveUserOverride(transactionId, newState, newMerchantName, now)
                 repo.persistComputedLedger(
                     messages = _uiState.value.messages,
                     summary = _uiState.value.summary,
                     nowMillis = now,
-                    extraReminders = _uiState.value.extractedReminders
+                    extraReminders = _uiState.value.extractedReminders,
                 )
+            }
+        }
+    }
+
+    private fun mergeExtractedReminders(
+        existing: List<SmartReminderItem>,
+        extracted: List<SmartReminderItem>,
+    ): List<SmartReminderItem> {
+        val preservedStatuses = existing.associateBy { it.reminderId }
+        return extracted.map { item ->
+            val prev = preservedStatuses[item.reminderId]
+            if (prev != null && prev.confirmationStatus != ReminderConfirmationStatus.NEEDS_CONFIRMATION) {
+                item.copy(
+                    confirmationStatus = prev.confirmationStatus,
+                    state = prev.state,
+                )
+            } else {
+                item
             }
         }
     }
 
     private fun persistSnapshotAsync(state: PassbookUiState) {
         repository?.let { repo ->
-            bgScope.launch {
+            viewModelScope.launch {
                 repo.persistComputedLedger(
                     messages = state.messages,
                     summary = state.summary,
                     nowMillis = state.referenceTimeMillis,
-                    extraReminders = state.extractedReminders
+                    extraReminders = state.extractedReminders,
                 )
             }
         }

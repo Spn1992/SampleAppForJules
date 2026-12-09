@@ -88,6 +88,7 @@ data class InboxThreadSummary(
     val phishingWarningTitle: String? = null,
     val phishingWarningDescription: String? = null,
     val latestMessageId: String? = null,
+    val hasAutoPayNotice: Boolean = false,
 ) {
     val isUnread: Boolean
         get() = unreadCount > 0

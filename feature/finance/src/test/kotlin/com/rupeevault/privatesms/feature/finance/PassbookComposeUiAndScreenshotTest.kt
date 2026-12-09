@@ -179,7 +179,7 @@ class PassbookComposeUiAndScreenshotTest {
         val viewModel = PassbookViewModel(
             initialMessages = SamplePassbookCorpus.fifteenSmsBenchmarkCorpus(),
             initialReferenceTimeMillis = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS,
-            monthLabelOverride = "Nov 2026"
+            monthLabelOverride = "Nov 2026",
         )
         composeRule.setContent {
             RupeeVaultTheme {

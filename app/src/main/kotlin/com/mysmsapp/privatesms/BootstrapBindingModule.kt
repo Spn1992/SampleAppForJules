@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms
 
 import com.mysmsapp.privatesms.core.model.DistributionFlavor
+import com.mysmsapp.privatesms.core.telephony.TelephonySmsBatchIngestor
 import com.mysmsapp.privatesms.domain.BootstrapMetadata
 import com.mysmsapp.privatesms.domain.BootstrapRepository
 import com.mysmsapp.privatesms.feature.backup.BackupTransportPolicy
@@ -34,4 +35,10 @@ abstract class BootstrapBindingModule {
     @Binds
     @Singleton
     abstract fun bindBootstrapRepository(impl: AppBootstrapRepository): BootstrapRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindTelephonySmsBatchIngestor(
+        impl: SqlCipherTelephonySmsBatchIngestor,
+    ): TelephonySmsBatchIngestor
 }

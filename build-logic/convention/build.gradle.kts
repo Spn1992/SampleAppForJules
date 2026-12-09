@@ -54,5 +54,9 @@ gradlePlugin {
             id = "privatesms.jvm.library"
             implementationClass = "JvmLibraryConventionPlugin"
         }
+        register("isolationVerification") {
+            id = "privatesms.isolation.verification"
+            implementationClass = "IsolationVerificationConventionPlugin"
+        }
     }
 }

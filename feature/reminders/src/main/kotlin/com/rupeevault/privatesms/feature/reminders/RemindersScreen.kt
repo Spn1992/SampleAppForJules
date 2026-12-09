@@ -9,10 +9,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -29,6 +31,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.model.IntelligenceCapabilityFlags
 import com.rupeevault.privatesms.core.common.InrCurrencyFormatter
 import com.rupeevault.privatesms.core.common.SmsDateFormatter
 import com.rupeevault.privatesms.core.designsystem.PassbookColors
@@ -37,40 +40,46 @@ import com.rupeevault.privatesms.core.model.ReminderConfirmationStatus
 import com.rupeevault.privatesms.core.model.ReminderLifecycleState
 import com.rupeevault.privatesms.core.model.SmartReminderItem
 
+object RemindersTestTags {
+    const val EMPTY_STATE = "reminders_empty_state"
+    const val CAPABILITY_NOTICE = "reminders_capability_notice"
+}
+
 @Composable
 fun RemindersScreen(
     reminders: List<SmartReminderItem>,
     onOpenSourceSms: (String) -> Unit,
     onConfirmReminder: (String) -> Unit = {},
     onDismissReminder: (String) -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
 ) {
     Column(
         modifier = modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(
                 imageVector = Icons.Outlined.NotificationsActive,
                 contentDescription = null,
-                tint = PassbookColors.Primary
+                tint = PassbookColors.Primary,
             )
             Column {
                 Text(
                     text = "Smart Reminders",
                     modifier = Modifier.semantics { heading() },
                     style = MaterialTheme.typography.headlineSmall,
-                    color = PassbookColors.OnSurface
+                    color = PassbookColors.OnSurface,
                 )
                 Text(
                     text = "AutoPay notices, utility bills, train PNRs, flights, deliveries & appointments",
                     style = MaterialTheme.typography.bodySmall,
-                    color = PassbookColors.OnSurfaceVariant
+                    color = PassbookColors.OnSurfaceVariant,
                 )
             }
         }
@@ -82,22 +91,29 @@ fun RemindersScreen(
                 border = BorderStroke(1.dp, PassbookColors.OutlineVariant.copy(alpha = 0.6f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("reminders_empty_state")
+                    .testTag(RemindersTestTags.EMPTY_STATE),
             ) {
                 Column(
                     modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
                         text = "No upcoming reminders",
                         style = MaterialTheme.typography.titleMedium,
-                        color = PassbookColors.OnSurface
+                        color = PassbookColors.OnSurface,
                     )
                     Text(
                         text = "AutoPay pre-debit notices, utility bills, train PNRs, flights, deliveries, and appointments from your SMS appear here automatically.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = PassbookColors.OnSurfaceVariant
+                        color = PassbookColors.OnSurfaceVariant,
                     )
+                    if (!capabilities.nonAutoPayTravelAndBillRemindersEnabled) {
+                        Text(
+                            text = "Utility bill, train/flight travel, delivery, and appointment reminders are coming in a future update.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PassbookColors.OnSurfaceVariant,
+                        )
+                    }
                 }
             }
         } else {
@@ -107,32 +123,32 @@ fun RemindersScreen(
                         item.confirmationStatus == ReminderConfirmationStatus.NEEDS_CONFIRMATION -> Triple(
                             PassbookColors.TertiaryFixed,
                             PassbookColors.OnTertiaryFixedVariant,
-                            "Confirm · ${item.category.displayLabel}"
+                            "Confirm · ${item.category.displayLabel}",
                         )
                         item.category != ReminderCategory.AUTOPAY -> Triple(
                             PassbookColors.PrimaryFixed,
                             PassbookColors.OnPrimaryFixedVariant,
-                            item.category.displayLabel
+                            item.category.displayLabel,
                         )
                         item.state == ReminderLifecycleState.ACTIVE -> Triple(
                             PassbookColors.TertiaryFixed,
                             PassbookColors.OnTertiaryFixedVariant,
-                            "Upcoming 24h Notice"
+                            "Upcoming 24h Notice",
                         )
                         item.state == ReminderLifecycleState.COMPLETED -> Triple(
                             PassbookColors.PrimaryFixed,
                             PassbookColors.OnPrimaryFixedVariant,
-                            "Settled via RRN"
+                            "Settled via RRN",
                         )
                         item.state == ReminderLifecycleState.EXPIRED -> Triple(
                             PassbookColors.SurfaceContainer,
                             PassbookColors.OnSurfaceVariant,
-                            "Expired (48h Opt-Out)"
+                            "Expired (48h Opt-Out)",
                         )
                         else -> Triple(
                             PassbookColors.SurfaceContainer,
                             PassbookColors.OnSurfaceVariant,
-                            "Dismissed"
+                            "Dismissed",
                         )
                     }
 
@@ -143,30 +159,30 @@ fun RemindersScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { onOpenSourceSms(item.sourceSmsId) }
-                            .testTag("reminder_card_${item.reminderId}")
+                            .testTag("reminder_card_${item.reminderId}"),
                     ) {
                         Column(
                             modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.Top
+                                verticalAlignment = Alignment.Top,
                             ) {
                                 Column(
                                     modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     Text(
                                         text = item.title,
                                         style = MaterialTheme.typography.titleMedium,
-                                        color = PassbookColors.OnSurface
+                                        color = PassbookColors.OnSurface,
                                     )
                                     Text(
                                         text = "${item.provider} · ${SmsDateFormatter.formatDayMonth(item.dueAtEpochMillis)}",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = PassbookColors.OnSurfaceVariant
+                                        color = PassbookColors.OnSurfaceVariant,
                                     )
                                     val detailLine = item.umnOrMandateRef?.let { umn ->
                                         "Mandate $umn · Tap for source SMS (${item.sourceSmsId})"
@@ -179,18 +195,18 @@ fun RemindersScreen(
                                         Text(
                                             text = detailLine,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = PassbookColors.OnSurfaceVariant
+                                            color = PassbookColors.OnSurfaceVariant,
                                         )
                                     }
                                     Surface(
                                         shape = RoundedCornerShape(50),
-                                        color = badgeBg
+                                        color = badgeBg,
                                     ) {
                                         Text(
                                             text = badgeLabel,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = badgeFg,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                         )
                                     }
                                 }
@@ -198,7 +214,7 @@ fun RemindersScreen(
                                     Text(
                                         text = InrCurrencyFormatter.formatRupeesFromPaise(item.amountPaise),
                                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = PassbookColors.OnSurface
+                                        color = PassbookColors.OnSurface,
                                     )
                                 }
                             }
@@ -206,7 +222,7 @@ fun RemindersScreen(
                             if (item.confirmationStatus == ReminderConfirmationStatus.NEEDS_CONFIRMATION) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Button(
                                         onClick = { onConfirmReminder(item.reminderId) },
@@ -215,8 +231,8 @@ fun RemindersScreen(
                                             .testTag("confirm_reminder_${item.reminderId}"),
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = PassbookColors.Primary,
-                                            contentColor = PassbookColors.OnPrimary
-                                        )
+                                            contentColor = PassbookColors.OnPrimary,
+                                        ),
                                     ) {
                                         Text("Confirm")
                                     }
@@ -224,11 +240,42 @@ fun RemindersScreen(
                                         onClick = { onDismissReminder(item.reminderId) },
                                         modifier = Modifier
                                             .heightIn(min = 48.dp)
-                                            .testTag("dismiss_reminder_${item.reminderId}")
+                                            .testTag("dismiss_reminder_${item.reminderId}"),
                                     ) {
                                         Text("Dismiss")
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+
+                if (!capabilities.nonAutoPayTravelAndBillRemindersEnabled) {
+                    item(key = "autopay_scope_notice") {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = PassbookColors.SurfaceContainerLowest,
+                            border = BorderStroke(1.dp, PassbookColors.OutlineVariant.copy(alpha = 0.6f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag(RemindersTestTags.CAPABILITY_NOTICE),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Info,
+                                    contentDescription = null,
+                                    tint = PassbookColors.OnSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = "Only RBI AutoPay pre-debit notices are active in this release. Travel, utility bill, delivery, and appointment reminders are coming in a future update.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = PassbookColors.OnSurfaceVariant,
+                                )
                             }
                         }
                     }
