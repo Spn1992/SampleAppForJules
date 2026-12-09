@@ -48,6 +48,7 @@ dependencies {
     api(project(":core:telephony"))
     api(project(":core:model"))
     api(project(":core:security"))
+    implementation(project(":core:database"))
     implementation(project(":core:logging"))
 
     implementation(libs.androidx.activity.compose)

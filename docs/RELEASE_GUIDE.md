@@ -33,9 +33,9 @@ Before producing any release APK or AAB:
    ```bash
    ./gradlew --dependency-verification=strict check test --max-workers=2
    ```
-2. **Verify Release R8 Shrinking, Narrow Tink Seeds & Metadata Stripping**:
+2. **Verify Release R8 Shrinking, Narrow Tink Seeds, Log Stripping & Metadata Stripping**:
    - `isMinifyEnabled = true` and `isShrinkResources = true` are active on `release` buildTypes in `AndroidApplicationConventionPlugin`, with `dependenciesInfo.includeInApk = false`, `dependenciesInfo.includeInBundle = false`, and `vcsInfo.include = false` omitting `sdkDependencyData.pb` and `META-INF/version-control-info.textproto`.
-   - `app/proguard-rules.pro` strips `android.util.Log.d` and `Log.v` via `-assumenosideeffects` while `core/security/consumer-rules.pro` scopes Tink keeps narrowly to registered key managers and active protobuf messages.
+   - `core/logging/consumer-rules.pro` and `app/proguard-rules.pro` strip `PrivacySafeLogger` logcat calls and non-fatal `android.util.Log` (`v`, `d`, `i`, `w`, `e`) via `-assumenosideeffects` while preserving SQLCipher JNI bindings, and `core/security/consumer-rules.pro` scopes Tink keeps narrowly to registered key managers and active protobuf messages.
 3. **Verify `offline` Release APK Contains Zero Network Permissions**:
    ```bash
    $ANDROID_HOME/build-tools/35.0.0/aapt2 dump permissions app/build/outputs/apk/offline/release/app-offline-release*.apk
