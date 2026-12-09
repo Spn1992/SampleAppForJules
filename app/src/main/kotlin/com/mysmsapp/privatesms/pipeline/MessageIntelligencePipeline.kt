@@ -10,6 +10,8 @@ import com.mysmsapp.privatesms.core.database.PipelinePassbookOverrideEntity
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideEntity
 import com.mysmsapp.privatesms.core.logging.AppLogger
+import com.mysmsapp.privatesms.core.logging.LogAttributeValue
+import com.mysmsapp.privatesms.core.logging.LogEvent
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.GeneralSmartReminderCategory
 import com.mysmsapp.privatesms.core.model.IncomingSms
@@ -640,9 +642,14 @@ class MessageIntelligencePipeline @Inject constructor(
     }
 
     private fun logPluginError(pluginId: String, error: Throwable?) {
-        appLogger.warn(
+        appLogger.error(
             tag = "MessagePipeline",
-            event = "Plugin $pluginId threw ${error?.javaClass?.simpleName ?: "Exception"}; message kept visible in All Messages",
+            event = LogEvent.CLASSIFICATION_RECORDED,
+            throwable = error,
+            attributes = mapOf(
+                "plugin_error" to LogAttributeValue.of(true),
+                "plugin_id_hash" to LogAttributeValue.of(pluginId.hashCode()),
+            ),
         )
     }
 

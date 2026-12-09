@@ -8,6 +8,8 @@ import androidx.work.testing.TestListenableWorkerBuilder
 import com.mysmsapp.privatesms.core.database.IndexingCheckpointEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.logging.AppLogger
+import com.mysmsapp.privatesms.core.logging.LogAttributeValue
+import com.mysmsapp.privatesms.core.logging.LogEvent
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.IntelligencePluginKind
@@ -463,8 +465,21 @@ class MessageIntelligencePipelineTest {
 
     private class RecordingAppLogger : AppLogger {
         val events = mutableListOf<String>()
-        override fun info(tag: String, event: String) { events += "$tag:$event" }
-        override fun warn(tag: String, event: String) { events += "$tag:$event" }
-        override fun error(tag: String, event: String, throwableClass: String?) { events += "$tag:$event" }
+        override fun info(tag: String, event: LogEvent, attributes: Map<String, LogAttributeValue>) {
+            events += "$tag:${event.code}:$attributes"
+        }
+
+        override fun warn(tag: String, event: LogEvent, attributes: Map<String, LogAttributeValue>) {
+            events += "$tag:${event.code}:$attributes"
+        }
+
+        override fun error(
+            tag: String,
+            event: LogEvent,
+            throwable: Throwable?,
+            attributes: Map<String, LogAttributeValue>,
+        ) {
+            events += "$tag:${event.code}:${throwable?.javaClass?.simpleName}:$attributes"
+        }
     }
 }

@@ -86,7 +86,7 @@
                 <data android:scheme="mmsto" />
             </intent-filter>
         </service>
-        <!-- Disable default WorkManagerInitializer so PrivateSmsApplication supplies PrivateSmsWorkerFactory -->
+        <!-- Disable default WorkManagerInitializer so PrivateSmsApplication provides PrivateSmsWorkerFactory and BackupWorkerFactory -->
         <provider
             android:name="androidx.startup.InitializationProvider"
             android:authorities="${applicationId}.androidx-startup"

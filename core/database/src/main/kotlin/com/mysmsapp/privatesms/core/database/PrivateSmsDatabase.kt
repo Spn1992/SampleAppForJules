@@ -285,6 +285,21 @@ object DatabaseModule {
     }
 
     @Provides
+    @Singleton
+    fun provideSmsAppDatabase(
+        @ApplicationContext context: Context,
+        keyProvider: DatabaseKeyProvider,
+    ): SmsAppDatabase {
+        require(!keyProvider.policy.userAuthenticationRequired) {
+            "Refusing to open SQLCipher database with an authentication-bound master key."
+        }
+        return SmsAppDatabase.buildEncrypted(
+            context = context,
+            passphraseBytes = keyProvider.getOrCreateDatabaseKey(),
+        )
+    }
+
+    @Provides
     fun provideAppMetadataDao(database: PrivateSmsDatabase): AppMetadataDao = database.appMetadataDao()
 
     @Provides
