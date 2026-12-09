@@ -1,0 +1,103 @@
+package com.mysmsapp.privatesms.core.security
+
+import java.io.File
+import java.nio.charset.StandardCharsets
+import java.security.GeneralSecurityException
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+
+class KeystoreBackupCredentialStoreTest {
+
+    @TempDir
+    lateinit var tempDir: File
+
+    private fun testWrappingKey(): SecretKey =
+        KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+
+    @Test
+    fun `credential wrapping key policy enforces unattended non-biometric AES-256-GCM`() {
+        val policy = BackupCredentialKeyPolicy()
+        assertFalse(policy.userAuthenticationRequired)
+        assertEquals(256, policy.keySizeBits)
+        assertEquals(128, policy.gcmTagLengthBits)
+        assertTrue(policy.preferStrongBoxWhenAvailable)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            BackupCredentialKeyPolicy(userAuthenticationRequired = true)
+        }
+    }
+
+    @Test
+    fun `encrypts secrets with Tink Aead in noBackupDir without storing plaintext and rejects tampering`() {
+        val wrappingKey = testWrappingKey()
+        val store = KeystoreBackupCredentialStore(
+            noBackupDir = tempDir,
+            wrappingKeyProvider = { wrappingKey },
+        )
+
+        val passphrase = "super-secret-backup-passphrase".toCharArray()
+        val recoveryKey = "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ-2345-6789"
+        val oauthToken = "ya29.a0AfH6SM_test_drive_token_12345"
+
+        store.setPassphraseChars(passphrase)
+        store.setPrintableRecoveryKey(recoveryKey)
+        store.setDriveAccessToken(oauthToken)
+
+        // Verify raw ciphertext files on disk contain zero plaintext secrets.
+        val keysetFile = File(tempDir, KeystoreBackupCredentialStore.WRAPPED_KEYSET_FILE_NAME)
+        val secretsFile = File(tempDir, KeystoreBackupCredentialStore.ENCRYPTED_SECRETS_FILE_NAME)
+        assertTrue(keysetFile.exists())
+        assertTrue(secretsFile.exists())
+        val rawSecretsText = String(secretsFile.readBytes(), StandardCharsets.UTF_8)
+        assertFalse(rawSecretsText.contains("super-secret-backup-passphrase"))
+        assertFalse(rawSecretsText.contains(recoveryKey))
+        assertFalse(rawSecretsText.contains(oauthToken))
+
+        // Re-open with a brand new store instance to verify persistence across restarts.
+        val reopened = KeystoreBackupCredentialStore(
+            noBackupDir = tempDir,
+            wrappingKeyProvider = { wrappingKey },
+        )
+        assertArrayEquals(passphrase, reopened.getPassphraseChars())
+        assertEquals(recoveryKey, reopened.getPrintableRecoveryKey())
+        assertEquals(oauthToken, reopened.getDriveAccessToken())
+
+        // Tampering with ciphertext must fail AEAD authentication.
+        val tampered = secretsFile.readBytes().also { bytes ->
+            bytes[bytes.lastIndex] = (bytes.last().toInt() xor 0xFF).toByte()
+        }
+        secretsFile.writeBytes(tampered)
+        assertThrows(GeneralSecurityException::class.java) {
+            reopened.getPassphraseChars()
+        }
+    }
+
+    @Test
+    fun `migrateIfAbsent seals missing fields without overwriting existing encrypted secrets`() {
+        val wrappingKey = testWrappingKey()
+        val store = KeystoreBackupCredentialStore(
+            noBackupDir = tempDir,
+            wrappingKeyProvider = { wrappingKey },
+        )
+
+        store.setPassphraseChars("already-encrypted-pass".toCharArray())
+        store.migrateIfAbsent(
+            BackupCredentialsSnapshot(
+                passphrase = "legacy-passphrase",
+                printableRecoveryKey = "LEGACY-RECOVERY-KEY-1234",
+                driveAccessToken = "legacy-oauth-token",
+            ),
+        )
+
+        assertArrayEquals("already-encrypted-pass".toCharArray(), store.getPassphraseChars())
+        assertEquals("LEGACY-RECOVERY-KEY-1234", store.getPrintableRecoveryKey())
+        assertEquals("legacy-oauth-token", store.getDriveAccessToken())
+    }
+}
