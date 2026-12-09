@@ -46,7 +46,7 @@ class RedactingPrivacySafeLogger : PrivacySafeLogger {
 
     private val phoneOrOtpRegex = Regex("""(\+?\d[\d\s\-]{3,}\d)|(\b\d{4,8}\b)""")
     private val currencyAmountRegex = Regex("""(?i)(₹|\$|rs\.?|inr|usd)\s*[\d,]+(\.\d+)?""")
-    private val recoveryKeyRegex = Regex("""\b[A-Z2-9]{4}(-[A-Z2-9]{4}){3,}\b""")
+    private val recoveryKeyRegex = Regex("""\b[A-Z0-9]{4}(-[A-Z0-9]{4}){3,}\b""")
 
     fun recordedEntries(): List<SafeLogEntry> = entries.toList()
 
