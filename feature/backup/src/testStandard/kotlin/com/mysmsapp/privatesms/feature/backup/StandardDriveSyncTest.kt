@@ -65,7 +65,7 @@ class StandardDriveSyncTest {
         val backupId = UUID.randomUUID()
         engine.createAndVerifyBackup(
             destinationStore = store,
-            passphrase = passphrase,
+            passphrase = passphrase.copyOf(),
             recoveryKey = RecoveryKey.generate(),
             argon2Config = testArgon2Config,
             backupId = backupId,

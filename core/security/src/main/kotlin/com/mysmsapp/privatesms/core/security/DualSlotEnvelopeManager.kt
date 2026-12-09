@@ -21,6 +21,8 @@ import java.nio.charset.StandardCharsets
 import java.security.GeneralSecurityException
 import java.security.SecureRandom
 import java.util.UUID
+import javax.inject.Inject
+import javax.inject.Singleton
 
 enum class UnlockSlot(val slotNumber: Int) {
     PASSPHRASE_SLOT_1(1),
@@ -53,10 +55,17 @@ class OpenedBackupEnvelope(
  * 4. Unwraps from either slot via [TinkProtoKeysetFormat.parseEncryptedKeyset] and verifies the
  *    header HMAC-SHA256 commitment tag before returning the [StreamingAead] primitive.
  */
+@Singleton
 class DualSlotEnvelopeManager(
     private val keyDerivation: BackupKeyDerivation = BackupKeyDerivation(),
     private val secureRandom: SecureRandom = SecureRandom(),
 ) {
+    @Inject
+    constructor(keyDerivation: BackupKeyDerivation) : this(
+        keyDerivation = keyDerivation,
+        secureRandom = SecureRandom(),
+    )
+
     init {
         TinkInitializer.ensureRegistered()
     }
@@ -67,6 +76,7 @@ class DualSlotEnvelopeManager(
         argon2Config: Argon2idConfig = Argon2idConfig(),
         backupId: UUID = UUID.randomUUID(),
         createdAtEpochMillis: Long = System.currentTimeMillis(),
+        kdfFallbackPolicy: KdfFallbackPolicy = KdfFallbackPolicy.STRICT_ARGON2ID,
     ): CreatedBackupEnvelope {
         TinkInitializer.ensureRegistered()
 
@@ -85,6 +95,7 @@ class DualSlotEnvelopeManager(
             passphrase = passphrase,
             salt = slot1Salt,
             argon2Config = argon2Config,
+            kdfFallbackPolicy = kdfFallbackPolicy,
         )
         var slot2KekBytes: ByteArray? = null
         try {

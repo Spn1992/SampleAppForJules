@@ -31,7 +31,6 @@ import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileInputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.PushbackInputStream
@@ -319,9 +318,9 @@ class BackupRestoreManager(
         blobSource: SidecarBlobSource?,
         stagingDirectory: File?,
     ): RestoreOutcome {
-        val streamingCredential = when (credential) {
+        fun createStreamingCredential(): StreamingUnlockCredential = when (credential) {
             is CoreBackupUnlockCredential.Passphrase ->
-                StreamingUnlockCredential.Passphrase(credential.value)
+                StreamingUnlockCredential.Passphrase(credential.value.copyOf())
             is CoreBackupUnlockCredential.RecoveryKey ->
                 StreamingUnlockCredential.PrintableRecoveryKey(credential.formattedKey)
         }
@@ -338,33 +337,34 @@ class BackupRestoreManager(
         }
 
         try {
-            return streamingEngine.restoreBackup(
+            val existingMessages = store.currentMessages()
+            val existingByFingerprint = HashMap<String, SmsMessageRecord>(existingMessages.size * 2)
+            val existingIndexByFingerprint = HashMap<String, Int>(existingMessages.size * 2)
+            val existingBySlot = HashMap<String, SmsMessageRecord>(existingMessages.size * 2)
+            val existingIndexBySlot = HashMap<String, Int>(existingMessages.size * 2)
+
+            existingMessages.forEachIndexed { idx, msg ->
+                val fp = MessageDeduplicator.messageFingerprint(msg)
+                val slot = MessageDeduplicator.slotIdentityKey(msg)
+                existingByFingerprint[fp] = msg
+                existingIndexByFingerprint[fp] = idx
+                existingBySlot[slot] = msg
+                existingIndexBySlot[slot] = idx
+            }
+
+            // Scan pass (zero-disk-plaintext): authenticate archive, detect SMS conflicts, and build
+            // the compact sidecar blob reference table before applying any mutations.
+            var schemaVersion = BackupPayload.CURRENT_SCHEMA_VERSION
+            var totalSmsInArchive = 0
+            var conflictingCount = 0
+            val blobTable = LinkedHashMap<String, SidecarBlobReference>()
+
+            val verifiedPayloadSha256 = streamingEngine.restoreBackup(
                 sourceStore = sourceStore,
-                credential = streamingCredential,
+                credential = createStreamingCredential(),
                 stagingDirectory = effectiveStagingDir,
-            ) { verifiedStream, metadata ->
-                val existingMessages = store.currentMessages()
-                val existingByFingerprint = HashMap<String, SmsMessageRecord>(existingMessages.size * 2)
-                val existingIndexByFingerprint = HashMap<String, Int>(existingMessages.size * 2)
-                val existingBySlot = HashMap<String, SmsMessageRecord>(existingMessages.size * 2)
-                val existingIndexBySlot = HashMap<String, Int>(existingMessages.size * 2)
-
-                existingMessages.forEachIndexed { idx, msg ->
-                    val fp = MessageDeduplicator.messageFingerprint(msg)
-                    val slot = MessageDeduplicator.slotIdentityKey(msg)
-                    existingByFingerprint[fp] = msg
-                    existingIndexByFingerprint[fp] = idx
-                    existingBySlot[slot] = msg
-                    existingIndexBySlot[slot] = idx
-                }
-
-                // Pass 1: Scan verified staging NDJSON for conflicts and build the compact blob reference table.
-                var schemaVersion = BackupPayload.CURRENT_SCHEMA_VERSION
-                var totalSmsInArchive = 0
-                var conflictingCount = 0
-                val blobTable = LinkedHashMap<String, SidecarBlobReference>()
-
-                BackupArchiveNdjsonCodec.forEachRecord(verifiedStream) { record ->
+            ) { verifiedScanStream, scanMetadata ->
+                BackupArchiveNdjsonCodec.forEachRecord(verifiedScanStream) { record ->
                     when (record) {
                         is NdjsonArchiveRecord.Header -> schemaVersion = record.schemaVersion
                         is NdjsonArchiveRecord.Sms -> {
@@ -384,26 +384,30 @@ class BackupRestoreManager(
                         else -> Unit
                     }
                 }
+                scanMetadata.plaintextSha256Hex
+            }
 
-                if (conflictingCount > 0 &&
-                    conflictPolicy == ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION
-                ) {
-                    logger.warn(
-                        event = "restore_confirmation_required",
-                        attributes = mapOf("archiveCount" to totalSmsInArchive.toString()),
-                    )
-                    return@restoreBackup RestoreOutcome.ConfirmationRequired(
-                        conflictingMessageCount = conflictingCount,
-                        totalArchiveMessages = totalSmsInArchive,
-                        verifiedPayloadSha256 = metadata.plaintextSha256Hex,
-                    )
-                }
+            if (conflictingCount > 0 &&
+                conflictPolicy == ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION
+            ) {
+                logger.warn(
+                    event = "restore_confirmation_required",
+                    attributes = mapOf("archiveCount" to totalSmsInArchive.toString()),
+                )
+                return RestoreOutcome.ConfirmationRequired(
+                    conflictingMessageCount = conflictingCount,
+                    totalArchiveMessages = totalSmsInArchive,
+                    verifiedPayloadSha256 = verifiedPayloadSha256,
+                )
+            }
 
-                // Rewind the verified staging FileInputStream to offset 0 for Pass 2 application.
-                val fis = verifiedStream as? FileInputStream
-                    ?: throw IllegalStateException("Expected seekable staging FileInputStream")
-                fis.channel.position(0L)
-
+            // Apply pass (zero-disk-plaintext): re-stream verified NDJSON pinned to the scanned SHA-256.
+            return streamingEngine.restoreBackup(
+                sourceStore = sourceStore,
+                credential = createStreamingCredential(),
+                stagingDirectory = effectiveStagingDir,
+                expectedPlaintextSha256Hex = verifiedPayloadSha256,
+            ) { verifiedStream, metadata ->
                 val mergedMessages = existingMessages.toMutableList()
                 var insertedCount = 0
                 var duplicatesSkipped = 0
@@ -427,7 +431,7 @@ class BackupRestoreManager(
                 val incomingReminders = ArrayList<ReminderRecord>()
                 val incomingFinance = ArrayList<FinanceTransactionRecord>()
 
-                BackupArchiveNdjsonCodec.forEachRecord(fis) { record ->
+                BackupArchiveNdjsonCodec.forEachRecord(verifiedStream) { record ->
                     when (record) {
                         is NdjsonArchiveRecord.Sms -> {
                             val incoming = record.record

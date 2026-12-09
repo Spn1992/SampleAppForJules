@@ -534,7 +534,7 @@ class SafBackupStorage(
         val summary = try {
             streamingEngine.createAndVerifyBackup(
                 destinationStore = store,
-                passphrase = passphrase,
+                passphrase = passphrase.copyOf(),
                 recoveryKey = recoveryKey,
                 argon2Config = argon2Config,
                 backupId = backupId,
