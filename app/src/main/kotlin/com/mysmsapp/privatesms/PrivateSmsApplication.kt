@@ -7,11 +7,17 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.os.UserManager
+import androidx.work.Configuration
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ReconcileReason
+import com.mysmsapp.privatesms.feature.backup.worker.BackupWorkerFactory
+import dagger.Lazy
 import dagger.hilt.android.HiltAndroidApp
+import java.io.File
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 import javax.inject.Inject
 import javax.inject.Provider
 import kotlinx.coroutines.CoroutineScope
@@ -20,7 +26,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 @HiltAndroidApp
-class PrivateSmsApplication : Application() {
+class PrivateSmsApplication : Application(), Configuration.Provider {
 
     @Inject
     lateinit var scheduleCoordinator: DirectBootScheduleCoordinator
@@ -30,6 +36,18 @@ class PrivateSmsApplication : Application() {
 
     @Inject
     lateinit var notificationDispatcher: SmsNotificationDispatcher
+
+    @Inject
+    lateinit var backupWorkerFactory: Lazy<BackupWorkerFactory>
+
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder()
+            .setWorkerFactory(backupWorkerFactory.get())
+            .build()
+
+    internal var startupCleanupExecutor: Executor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "privatesms-legacy-temp-sweeper").apply { isDaemon = true }
+    }
 
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -44,6 +62,12 @@ class PrivateSmsApplication : Application() {
                         scheduleCoordinator.reconcileAll(ReconcileReason.USER_UNLOCKED)
                     }
                 }
+                val dirsToSweep = runCatching { listOfNotNull(cacheDir, filesDir) }.getOrDefault(emptyList())
+                if (dirsToSweep.isNotEmpty()) {
+                    startupCleanupExecutor.execute {
+                        sweepLegacyBackupTempFiles(dirsToSweep)
+                    }
+                }
             }
         }
     }
@@ -56,8 +80,16 @@ class PrivateSmsApplication : Application() {
         val userUnlocked = runCatching {
             getSystemService(UserManager::class.java)?.isUserUnlocked ?: true
         }.getOrDefault(true)
-        if (userUnlocked && ::onboardingStateStoreProvider.isInitialized) {
-            runCatching { onboardingStateStoreProvider.get() }
+        if (userUnlocked) {
+            if (::onboardingStateStoreProvider.isInitialized) {
+                runCatching { onboardingStateStoreProvider.get() }
+            }
+            val dirsToSweep = runCatching { listOfNotNull(cacheDir, filesDir) }.getOrDefault(emptyList())
+            if (dirsToSweep.isNotEmpty()) {
+                startupCleanupExecutor.execute {
+                    sweepLegacyBackupTempFiles(dirsToSweep)
+                }
+            }
         }
         registerUserUnlockedHydrationReceiver()
         if (::scheduleCoordinator.isInitialized) {
@@ -79,5 +111,34 @@ class PrivateSmsApplication : Application() {
                 registerReceiver(userUnlockedReceiver, filter)
             }
         }
+    }
+
+    companion object {
+        private const val LEGACY_RESTORE_PREFIX = "verified-restore-"
+        private const val CIPHERTEXT_CACHE_PREFIX = "ciphertext-cache-"
+        private const val TMP_SUFFIX = ".tmp"
+
+        /**
+         * Recursively deletes legacy `verified-restore-*.tmp` and `ciphertext-cache-*.tmp`
+         * staging artifacts under the given app-private directories.
+         */
+        fun sweepLegacyBackupTempFiles(directories: List<File>): Int {
+            var deletedCount = 0
+            for (root in directories) {
+                if (!root.exists() || !root.isDirectory) continue
+                root.walkTopDown()
+                    .filter { it.isFile && isLegacyBackupTempFile(it.name) }
+                    .forEach { file ->
+                        if (file.delete()) {
+                            deletedCount++
+                        }
+                    }
+            }
+            return deletedCount
+        }
+
+        internal fun isLegacyBackupTempFile(fileName: String): Boolean =
+            fileName.endsWith(TMP_SUFFIX) &&
+                (fileName.startsWith(LEGACY_RESTORE_PREFIX) || fileName.startsWith(CIPHERTEXT_CACHE_PREFIX))
     }
 }
