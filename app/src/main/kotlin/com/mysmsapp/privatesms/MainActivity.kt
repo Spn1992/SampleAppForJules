@@ -84,12 +84,9 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import androidx.work.WorkManager
-import com.mysmsapp.privatesms.core.database.DualDatabaseBackupCoordinator
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
-import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.ComposeDraftPayload
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
@@ -104,16 +101,8 @@ import com.mysmsapp.privatesms.core.telephony.OnboardingCompletionState
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.domain.GetBootstrapMetadataUseCase
-import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClientFactory
-import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
-import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
-import com.mysmsapp.privatesms.feature.backup.saf.AndroidDocumentFileTreeGateway
-import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsRoute
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
-import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
-import com.mysmsapp.privatesms.feature.backup.worker.BackupScheduler
-import com.mysmsapp.privatesms.feature.backup.worker.SharedPrefsBackupConfigRepository
 import com.mysmsapp.privatesms.feature.compose.ComposeDestination
 import com.mysmsapp.privatesms.feature.compose.ComposeRoute
 import com.mysmsapp.privatesms.feature.compose.ComposeViewModel
@@ -135,7 +124,6 @@ import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.runBlocking
 
 object AppRoutes {
     const val ONBOARDING = "onboarding"
@@ -183,51 +171,12 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var backgroundInboxSorter: BackgroundInboxSorter
 
-    @Inject
-    lateinit var privacySafeLogger: PrivacySafeLogger
-
-    @Inject
-    lateinit var dualDatabaseBackupCoordinator: DualDatabaseBackupCoordinator
-
     private val pendingComposeDraft = MutableStateFlow<ComposeDraftPayload?>(null)
 
     private val newIntentListener = Consumer<Intent> { incoming ->
         extractComposeDraftFromActivityIntent(incoming)?.let { draft ->
             pendingComposeDraft.value = draft
         }
-    }
-
-    private val backupViewModel: BackupSettingsViewModel by lazy {
-        val logger = privacySafeLogger
-        val configRepo = SharedPrefsBackupConfigRepository(
-            context = applicationContext,
-            payloadProvider = { now ->
-                runBlocking { dualDatabaseBackupCoordinator.captureCoordinatedSnapshot(now) }
-            },
-        )
-        val safStorage = SafBackupStorage(
-            gateway = AndroidDocumentFileTreeGateway(applicationContext),
-            logger = logger,
-        )
-        val driveClient = DriveSyncClientFactory.create(logger)
-        val orchestrator = BackupOrchestrator(
-            configRepository = configRepo,
-            safStorage = safStorage,
-            driveSyncClient = driveClient,
-            logger = logger,
-        )
-        val restoreManager = BackupRestoreManager(
-            store = InMemorySmsRestoreStore(),
-            logger = logger,
-        )
-        BackupSettingsViewModel(
-            configRepository = configRepo,
-            orchestrator = orchestrator,
-            restoreManager = restoreManager,
-            onScheduleUpdated = { schedule ->
-                BackupScheduler.applySchedule(WorkManager.getInstance(applicationContext), schedule)
-            },
-        )
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -485,8 +434,9 @@ class MainActivity : ComponentActivity() {
                         }
 
                         composable(AppRoutes.BACKUP) {
+                            val vm: BackupSettingsViewModel = hiltViewModel()
                             BackupSettingsRoute(
-                                viewModel = backupViewModel,
+                                viewModel = vm,
                                 onNavigateBack = { navController.popBackStack() },
                             )
                         }

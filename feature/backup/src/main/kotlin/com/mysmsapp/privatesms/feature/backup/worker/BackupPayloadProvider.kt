@@ -1,0 +1,228 @@
+package com.mysmsapp.privatesms.feature.backup.worker
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.database.Cursor
+import android.provider.Telephony
+import androidx.core.content.ContextCompat
+import com.mysmsapp.privatesms.core.database.PassbookDatabase
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.model.BackupPayload
+import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
+import com.mysmsapp.privatesms.core.model.ReminderRecord
+import com.mysmsapp.privatesms.core.model.SenderRuleRecord
+import com.mysmsapp.privatesms.core.model.SmsMessageRecord
+import com.mysmsapp.privatesms.core.model.TransactionDirection
+import com.mysmsapp.privatesms.core.model.UserTransactionOverrideRecord
+import dagger.hilt.android.qualifiers.ApplicationContext
+import javax.inject.Inject
+import javax.inject.Provider
+import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+
+fun interface BackupPayloadProvider {
+    fun collectPayload(nowEpochMs: Long): BackupPayload
+}
+
+/**
+ * Production [BackupPayloadProvider] that reads SMS rows from [Telephony.Sms],
+ * sender rules and classification metadata from [PrivateSmsDatabase], and
+ * finance passbook transactions, reminders, and user overrides from [PassbookDatabase].
+ */
+@Singleton
+class DeviceBackupPayloadProvider @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val privateSmsDatabaseProvider: Provider<PrivateSmsDatabase>,
+    private val passbookDatabaseProvider: Provider<PassbookDatabase>,
+) : BackupPayloadProvider {
+
+    private data class DatabaseSnapshot(
+        val senderRules: List<SenderRuleRecord>,
+        val financeTransactions: List<FinanceTransactionRecord>,
+        val reminders: List<ReminderRecord>,
+        val transactionOverrides: List<UserTransactionOverrideRecord>,
+        val auditByMessageId: Map<String, com.mysmsapp.privatesms.core.database.ClassificationAuditEntity>,
+    )
+
+    override fun collectPayload(nowEpochMs: Long): BackupPayload {
+        if (!hasReadSmsPermission()) {
+            throw SecurityException(
+                "SMS read permission (READ_SMS) is required to back up messages. " +
+                    "Grant SMS permission or set MySMSApp as the default SMS app and try again.",
+            )
+        }
+
+        val privateDb = privateSmsDatabaseProvider.get()
+        val passbookDb = passbookDatabaseProvider.get()
+        val snapshot = runBlocking(Dispatchers.IO) {
+            val rules = privateDb.scopedMoveRuleDao().getAllRules().map { entity ->
+                SenderRuleRecord(
+                    senderPattern = entity.normalizedSender,
+                    targetCategory = entity.targetCategory,
+                    updatedAtEpochMs = entity.updatedAtEpochMs,
+                )
+            }
+            val audits = privateDb.classificationAuditDao()
+                .getAllReachableInAllMessages()
+                .associateBy { it.messageId }
+            val passbookDao = passbookDb.passbookDao()
+            val finance = passbookDao.getTransactionsSnapshot().map { entity ->
+                FinanceTransactionRecord(
+                    id = entity.id,
+                    institution = entity.institution,
+                    isCredit = entity.direction == TransactionDirection.CREDIT,
+                    amountMinorUnits = entity.amountPaise,
+                    currency = "INR",
+                    maskedAccountLast4 = entity.last4,
+                    timestampEpochMs = entity.occurredAtEpochMillis,
+                    sourceMessageFingerprint = entity.sourceSmsId,
+                )
+            }
+            val reminders = passbookDao.getRemindersSnapshot().map { entity ->
+                ReminderRecord(
+                    id = entity.reminderId,
+                    title = entity.title,
+                    dueEpochMs = entity.dueAtEpochMillis,
+                    amountMinorUnits = entity.amountPaise,
+                    sourceMessageFingerprint = entity.sourceSmsId,
+                )
+            }
+            val overrides = passbookDao.getOverridesSnapshot().map { entity ->
+                UserTransactionOverrideRecord(
+                    transactionId = entity.transactionId,
+                    overriddenState = entity.overriddenState?.name,
+                    overriddenMerchantName = entity.overriddenMerchantName,
+                    updatedAtEpochMs = entity.updatedAtEpochMillis,
+                )
+            }
+            DatabaseSnapshot(
+                senderRules = rules,
+                financeTransactions = finance,
+                reminders = reminders,
+                transactionOverrides = overrides,
+                auditByMessageId = audits,
+            )
+        }
+
+        val messages = readTelephonySmsMessages().map { record ->
+            val audit = record.providerMessageId?.let { snapshot.auditByMessageId[it.toString()] }
+            if (audit != null) {
+                val parsedLabels = audit.labelsCsv
+                    .split(",")
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                record.copy(
+                    category = audit.category,
+                    labels = parsedLabels,
+                )
+            } else {
+                record
+            }
+        }
+
+        return BackupPayload(
+            createdAtEpochMs = nowEpochMs,
+            messages = messages,
+            senderRules = snapshot.senderRules,
+            reminders = snapshot.reminders,
+            financeTransactions = snapshot.financeTransactions,
+            transactionOverrides = snapshot.transactionOverrides,
+        )
+    }
+
+    private fun hasReadSmsPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_SMS,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun readTelephonySmsMessages(): List<SmsMessageRecord> {
+        val cursor = try {
+            context.contentResolver.query(
+                Telephony.Sms.CONTENT_URI,
+                SMS_PROJECTION,
+                null,
+                null,
+                "${Telephony.Sms.DATE} ASC",
+            )
+        } catch (_: IllegalArgumentException) {
+            context.contentResolver.query(
+                Telephony.Sms.CONTENT_URI,
+                null,
+                null,
+                null,
+                null,
+            )
+        } ?: return emptyList()
+
+        val results = ArrayList<SmsMessageRecord>()
+        cursor.use { c ->
+            while (c.moveToNext()) {
+                val id = c.getLongOrNull(Telephony.Sms._ID)
+                val address = c.getStringOrEmpty(Telephony.Sms.ADDRESS).trim()
+                val body = c.getStringOrEmpty(Telephony.Sms.BODY)
+                val date = c.getLongOrDefault(Telephony.Sms.DATE, 0L)
+                val dateSent = c.getLongOrDefault(Telephony.Sms.DATE_SENT, 0L)
+                val effectiveDate = if (date > 0L) date else dateSent
+                val messageType = c.getIntOrDefault(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_INBOX)
+                val isIncoming = messageType != Telephony.Sms.MESSAGE_TYPE_SENT &&
+                    messageType != Telephony.Sms.MESSAGE_TYPE_OUTBOX &&
+                    messageType != Telephony.Sms.MESSAGE_TYPE_QUEUED &&
+                    messageType != Telephony.Sms.MESSAGE_TYPE_FAILED
+                val subId = c.getIntOrDefault(Telephony.Sms.SUBSCRIPTION_ID, 1)
+                val locked = c.getIntOrDefault(Telephony.Sms.LOCKED, 0) != 0
+
+                results += SmsMessageRecord(
+                    address = address,
+                    timestampEpochMs = effectiveDate,
+                    body = body,
+                    isIncoming = isIncoming,
+                    simSlot = if (subId >= 0) subId else 1,
+                    isStarred = locked,
+                    providerMessageId = id,
+                )
+            }
+        }
+        return results
+    }
+
+    companion object {
+        private val SMS_PROJECTION = arrayOf(
+            Telephony.Sms._ID,
+            Telephony.Sms.ADDRESS,
+            Telephony.Sms.BODY,
+            Telephony.Sms.DATE,
+            Telephony.Sms.DATE_SENT,
+            Telephony.Sms.TYPE,
+            Telephony.Sms.SUBSCRIPTION_ID,
+            Telephony.Sms.LOCKED,
+        )
+
+        private fun Cursor.getStringOrEmpty(column: String): String {
+            val idx = getColumnIndex(column)
+            if (idx < 0 || isNull(idx)) return ""
+            return getString(idx).orEmpty()
+        }
+
+        private fun Cursor.getLongOrDefault(column: String, default: Long): Long {
+            val idx = getColumnIndex(column)
+            if (idx < 0 || isNull(idx)) return default
+            return getLong(idx)
+        }
+
+        private fun Cursor.getLongOrNull(column: String): Long? {
+            val idx = getColumnIndex(column)
+            if (idx < 0 || isNull(idx)) return null
+            return getLong(idx)
+        }
+
+        private fun Cursor.getIntOrDefault(column: String, default: Int): Int {
+            val idx = getColumnIndex(column)
+            if (idx < 0 || isNull(idx)) return default
+            return getInt(idx)
+        }
+    }
+}

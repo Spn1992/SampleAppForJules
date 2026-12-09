@@ -8,6 +8,7 @@ import com.mysmsapp.privatesms.core.model.ReminderRecord
 import com.mysmsapp.privatesms.core.model.RestoreSummary
 import com.mysmsapp.privatesms.core.model.SenderRuleRecord
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
+import com.mysmsapp.privatesms.core.model.UserTransactionOverrideRecord
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
@@ -24,6 +25,8 @@ interface SmsRestoreStore {
     fun replaceReminders(reminders: List<ReminderRecord>)
     fun currentFinanceTransactions(): List<FinanceTransactionRecord>
     fun replaceFinanceTransactions(transactions: List<FinanceTransactionRecord>)
+    fun currentTransactionOverrides(): List<UserTransactionOverrideRecord> = emptyList()
+    fun replaceTransactionOverrides(overrides: List<UserTransactionOverrideRecord>) {}
 }
 
 class InMemorySmsRestoreStore(
@@ -243,6 +246,13 @@ class BackupRestoreManager(
         val existingFinanceIds = store.currentFinanceTransactions().map { it.id }.toSet()
         val newFinance = payload.financeTransactions.filter { it.id !in existingFinanceIds }
         store.replaceFinanceTransactions(store.currentFinanceTransactions() + newFinance)
+
+        if (payload.transactionOverrides.isNotEmpty()) {
+            val mergedOverrides = (store.currentTransactionOverrides() + payload.transactionOverrides)
+                .groupBy { it.transactionId }
+                .map { (_, candidates) -> candidates.maxBy { it.updatedAtEpochMs } }
+            store.replaceTransactionOverrides(mergedOverrides)
+        }
 
         logger.info(
             event = "restore_completed",
