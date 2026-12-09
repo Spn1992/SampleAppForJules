@@ -131,6 +131,9 @@ data class StreamingEncryptionResult(
     val mmsCount: Int,
     val attachmentPartCount: Int,
     val slot1BackendUsed: KdfBackend,
+    val senderRuleCount: Int = 0,
+    val reminderCount: Int = 0,
+    val financeRecordCount: Int = 0,
 )
 
 data class VerifiedArchiveStreamResult(
@@ -429,6 +432,9 @@ object PsmsbakArchiveCodec {
                 mmsCount = mmsCount,
                 attachmentPartCount = attachmentPartCount,
                 slot1BackendUsed = derivedSlot1.backendUsed,
+                senderRuleCount = senderRuleCount,
+                reminderCount = reminderCount,
+                financeRecordCount = financeCount,
             )
         } finally {
             SecretMemory.zeroize(derivedSlot1.kekBytes)
