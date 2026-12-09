@@ -26,6 +26,7 @@ import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
+import java.io.InputStream
 import java.security.MessageDigest
 import java.util.Base64
 import kotlinx.coroutines.test.runTest
@@ -108,10 +109,11 @@ class VaultBackupAndRestoreTest {
                 accessToken: String,
                 scopeMode: DriveSyncScopeMode,
                 fileName: String,
-                encryptedPsmsbakBytes: ByteArray,
+                archiveSizeBytes: Long,
+                openArchiveStream: () -> InputStream,
                 keepLastN: Int,
             ): DriveUploadOutcome {
-                mirroredDriveBytes = encryptedPsmsbakBytes.copyOf()
+                mirroredDriveBytes = openArchiveStream().use { it.readBytes() }
                 return DriveUploadOutcome.Success(
                     fileId = "drive-file-vault-1",
                     folderId = "drive-folder-1",
@@ -187,7 +189,8 @@ class VaultBackupAndRestoreTest {
         assertTrue(backupReport.driveMirrored)
         assertEquals(1, backupReport.safResult.retainedArchiveCount)
 
-        val safBytes = safGateway.readArchive(treeUri, backupReport.safResult.writtenEntry.name)
+        val safBytes = safGateway.openArchiveInputStream(treeUri, backupReport.safResult.writtenEntry.name)
+            .use { it.readBytes() }
         assertArrayEquals("SAF and Drive archives must share identical E2E encrypted bytes", safBytes, mirroredDriveBytes)
 
         // Verify raw ciphertext on disk never leaks cleartext vaulted body
