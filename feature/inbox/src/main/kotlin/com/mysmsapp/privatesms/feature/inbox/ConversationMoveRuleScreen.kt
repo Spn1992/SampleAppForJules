@@ -25,23 +25,31 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,7 +71,8 @@ import com.mysmsapp.privatesms.core.model.TraiHeaderInfo
 enum class ActiveSheetMode {
     NONE,
     MOVE_AND_SET_RULE,
-    WHY_IS_THIS_HERE
+    WHY_IS_THIS_HERE,
+    PHISHING_WHY
 }
 
 data class ConversationMoveUiState(
@@ -90,13 +99,20 @@ fun ConversationMoveRuleScreen(
     onApplyScopedMove: () -> Unit = {},
     onJustThisMessageClick: () -> Unit = {},
     onOpenWhyIsThisHere: () -> Unit = {},
+    onOpenPhishingWhy: () -> Unit = {},
     onEditRuleFromWhySheet: () -> Unit = {},
     onDeleteActiveRule: (String) -> Unit = {},
     onDismissSheet: () -> Unit = {},
+    onCopySafeUrl: ((String) -> Unit)? = null,
+    onSendReply: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
     val selectedItem = state.selectedItem
+    var pendingConfirmationUrl by remember { mutableStateOf<String?>(null) }
+    var replyDraft by remember { mutableStateOf("") }
+    val activePhishingBanner = state.messages
+        .firstNotNullOfOrNull { it.decision.phishingBanner }
 
     Box(
         modifier = modifier
@@ -135,11 +151,12 @@ fun ConversationMoveRuleScreen(
                     }
                 }
 
-                // Requirement 2: Phishing banner when OTP or banking text arrives on -P
-                val activePhishingBanner = state.messages
-                    .firstNotNullOfOrNull { it.decision.phishingBanner }
+                // Requirement 2 & 8: Phishing banner with explicit Why explanation trigger
                 if (activePhishingBanner != null) {
-                    PromotionalPhishingWarningBanner(banner = activePhishingBanner)
+                    PromotionalPhishingWarningBanner(
+                        banner = activePhishingBanner,
+                        onWhyClick = onOpenPhishingWhy
+                    )
                 }
 
                 for (item in state.messages) {
@@ -148,8 +165,55 @@ fun ConversationMoveRuleScreen(
                     IncomingSmsBubble(
                         item = item,
                         isHighlighted = isHighlighted,
-                        onClick = { onSelectMessage(item.sms.messageId) }
+                        onClick = { onSelectMessage(item.sms.messageId) },
+                        onUrlTap = { url -> pendingConfirmationUrl = url }
                     )
+                }
+            }
+
+            if (onSendReply != null) {
+                Surface(
+                    color = colors.surfaceContainerLowest,
+                    shadowElevation = 4.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = replyDraft,
+                            onValueChange = { replyDraft = it },
+                            placeholder = { Text("Reply via SMS") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("conversation_reply_input")
+                        )
+                        Button(
+                            onClick = {
+                                val text = replyDraft.trim()
+                                if (text.isNotEmpty()) {
+                                    onSendReply(text)
+                                    replyDraft = ""
+                                }
+                            },
+                            enabled = replyDraft.isNotBlank(),
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("conversation_reply_send_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = "Send reply",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -191,8 +255,77 @@ fun ConversationMoveRuleScreen(
                     )
                 }
 
+                ActiveSheetMode.PHISHING_WHY -> {
+                    val banner = activePhishingBanner ?: selectedItem.decision.phishingBanner
+                    if (banner != null) {
+                        PhishingWhySheetContent(
+                            senderDisplay = state.threadHeader.rawSender,
+                            banner = banner,
+                            onCloseClick = onDismissSheet,
+                            modifier = Modifier.align(Alignment.BottomCenter)
+                        )
+                    }
+                }
+
                 ActiveSheetMode.NONE -> Unit
             }
+        }
+
+        pendingConfirmationUrl?.let { url ->
+            AlertDialog(
+                onDismissRequest = { pendingConfirmationUrl = null },
+                modifier = Modifier.testTag("link_confirmation_dialog"),
+                title = {
+                    Text(
+                        text = "Inspect link before opening",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Auto-linking is disabled for unknown or flagged senders to protect you from phishing.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant
+                        )
+                        Surface(
+                            color = colors.surfaceContainerLow,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = url,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                color = colors.onSurface,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            onCopySafeUrl?.invoke(url)
+                            pendingConfirmationUrl = null
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("link_confirmation_copy_button")
+                    ) {
+                        Text("Copy URL")
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { pendingConfirmationUrl = null },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("link_confirmation_cancel_button")
+                    ) {
+                        Text("Cancel")
+                    }
+                }
+            )
         }
     }
 }
@@ -256,6 +389,7 @@ private fun ConversationTopBar(
 @Composable
 fun PromotionalPhishingWarningBanner(
     banner: PhishingBanner,
+    onWhyClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
@@ -270,17 +404,18 @@ fun PromotionalPhishingWarningBanner(
         Row(
             modifier = Modifier.padding(12.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.Top
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = Icons.Outlined.WarningAmber,
                 contentDescription = "Phishing warning",
                 tint = colors.error,
-                modifier = Modifier
-                    .size(22.dp)
-                    .padding(top = 1.dp)
+                modifier = Modifier.size(22.dp)
             )
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
                 Text(
                     text = banner.title,
                     style = MaterialTheme.typography.titleSmall,
@@ -292,6 +427,102 @@ fun PromotionalPhishingWarningBanner(
                     color = colors.onErrorContainer
                 )
             }
+            if (onWhyClick != null) {
+                TextButton(
+                    onClick = onWhyClick,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("phishing_why_button")
+                ) {
+                    Text(
+                        text = "Why",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.error
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhishingWhySheetContent(
+    senderDisplay: String,
+    banner: PhishingBanner,
+    onCloseClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        color = colors.surfaceContainerLowest,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shadowElevation = 12.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("phishing_why_sheet")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(top = 12.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .width(32.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(colors.outlineVariant)
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Why this message is flagged",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = colors.onSurface
+                )
+                IconButton(
+                    onClick = onCloseClick,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Close",
+                        tint = colors.onSurfaceVariant
+                    )
+                }
+            }
+
+            WhySignalDetailRow(
+                label = "On-Device Scam Signal ($senderDisplay)",
+                primaryValue = banner.title,
+                secondaryValue = banner.description,
+                testTag = "phishing_why_detail_row"
+            )
+
+            WhySignalDetailRow(
+                label = "Link & Ledger Protection",
+                primaryValue = "Auto-links disabled & excluded from Passbook",
+                secondaryValue = "Links in flagged or unknown-sender messages require explicit inspection before copying and are never opened automatically.",
+                testTag = "phishing_why_protection_row"
+            )
+
+            Button(
+                onClick = onCloseClick,
+                shape = CircleShape,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("phishing_why_dismiss_button")
+            ) {
+                Text("Got it")
+            }
         }
     }
 }
@@ -300,7 +531,8 @@ fun PromotionalPhishingWarningBanner(
 private fun IncomingSmsBubble(
     item: EvaluatedSmsMessage,
     isHighlighted: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onUrlTap: (String) -> Unit = {}
 ) {
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(
@@ -338,6 +570,44 @@ private fun IncomingSmsBubble(
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurface
             )
+
+            val shouldGateLinks = (item.isUnknownSender || item.decision.phishingBanner != null) &&
+                item.extractedUrls.isNotEmpty()
+            if (shouldGateLinks) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (url in item.extractedUrls) {
+                        Surface(
+                            onClick = { onUrlTap(url) },
+                            color = colors.errorContainer.copy(alpha = 0.6f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, colors.error.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("gated_link_${item.sms.messageId}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Link,
+                                    contentDescription = "Inspect link",
+                                    tint = colors.error,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Inspect link: $url",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.onErrorContainer,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

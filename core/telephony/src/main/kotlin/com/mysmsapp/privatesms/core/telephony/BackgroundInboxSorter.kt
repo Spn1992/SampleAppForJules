@@ -105,8 +105,59 @@ class ContentResolverTelephonyInboxCounter(
     }
 }
 
+/**
+ * Public read-only snapshot of an Android Telephony SMS or MMS row produced by batched cursor
+ * ingestion for on-device classification, OTP/reminder/Passbook extraction, and SQLCipher indexing.
+ */
+data class RawTelephonyMessage(
+    val rowId: Long,
+    val threadId: Long,
+    val sender: String,
+    val body: String,
+    val timestampEpochMs: Long,
+    val isRead: Boolean,
+    val subId: Int,
+    val isMms: Boolean,
+    val mmsDownloadState: MmsDownloadState,
+) {
+    val stableMessageId: String
+        get() = if (isMms) "mms_$rowId" else "sms_$rowId"
+
+    val groupingKey: String
+        get() = if (threadId > 0L) {
+            "thread:$threadId"
+        } else {
+            "sender:${ContentResolverTelephonyInboxThreadLoader.normalizeSenderForGrouping(sender)}"
+        }
+}
+
+/**
+ * Optional on-device intelligence hook invoked by [DefaultBackgroundInboxSorter] during batched
+ * Telephony ingestion so `:app` can run classification, OTP, reminder, scam, and Passbook engines
+ * without introducing circular dependencies in `:core:telephony`.
+ */
+interface TelephonyMessageIngestionHook {
+    suspend fun onBatchIngested(batch: List<RawTelephonyMessage>) {}
+
+    suspend fun onIngestionCompleted(
+        allMessages: List<RawTelephonyMessage>,
+        baseThreads: List<InboxThreadSummary>,
+    ): List<InboxThreadSummary> = baseThreads
+}
+
+object NoOpTelephonyMessageIngestionHook : TelephonyMessageIngestionHook
+
 interface TelephonyInboxThreadLoader {
     suspend fun loadThreadsReadOnly(): List<InboxThreadSummary>
+
+    suspend fun loadMessagesBatchedReadOnly(
+        batchSize: Int = 250,
+        onBatch: suspend (batch: List<RawTelephonyMessage>, processedSoFar: Int) -> Unit = { _, _ -> },
+    ): Pair<List<RawTelephonyMessage>, List<InboxThreadSummary>> {
+        return emptyList<RawTelephonyMessage>() to loadThreadsReadOnly()
+    }
+
+    suspend fun deleteSmsByIdIfAuthorized(rowId: Long): Boolean = false
 }
 
 object EmptyTelephonyInboxThreadLoader : TelephonyInboxThreadLoader {
@@ -130,25 +181,87 @@ class ContentResolverTelephonyInboxThreadLoader(
         ioDispatcher = Dispatchers.IO,
     )
 
-    override suspend fun loadThreadsReadOnly(): List<InboxThreadSummary> = withContext(ioDispatcher) {
-        if (!accessGuard.canReadHistoricalTelephony()) {
-            return@withContext emptyList()
-        }
-        val rawMessages = ArrayList<RawProviderMessage>()
-        rawMessages += querySmsMessagesSafely()
-        rawMessages += queryMmsMessagesSafely()
-        if (rawMessages.isEmpty()) return@withContext emptyList()
+    override suspend fun loadThreadsReadOnly(): List<InboxThreadSummary> =
+        loadMessagesBatchedReadOnly().second
 
+    override suspend fun loadMessagesBatchedReadOnly(
+        batchSize: Int,
+        onBatch: suspend (batch: List<RawTelephonyMessage>, processedSoFar: Int) -> Unit,
+    ): Pair<List<RawTelephonyMessage>, List<InboxThreadSummary>> = withContext(ioDispatcher) {
+        if (!accessGuard.canReadHistoricalTelephony()) {
+            return@withContext emptyList<RawTelephonyMessage>() to emptyList()
+        }
+        val effectiveBatchSize = batchSize.coerceAtLeast(1)
+        val rawMessages = ArrayList<RawTelephonyMessage>()
+        val pendingBatch = ArrayList<RawTelephonyMessage>(effectiveBatchSize)
+        var processed = 0
+
+        suspend fun emitRow(msg: RawTelephonyMessage) {
+            rawMessages += msg
+            pendingBatch += msg
+            processed += 1
+            if (pendingBatch.size >= effectiveBatchSize) {
+                val toEmit = ArrayList(pendingBatch)
+                pendingBatch.clear()
+                onBatch(toEmit, processed)
+            }
+        }
+
+        for (sms in querySmsMessagesSafely()) {
+            if (!accessGuard.canReadHistoricalTelephony()) {
+                return@withContext emptyList<RawTelephonyMessage>() to emptyList()
+            }
+            emitRow(sms)
+        }
+        for (mms in queryMmsMessagesSafely()) {
+            if (!accessGuard.canReadHistoricalTelephony()) {
+                return@withContext emptyList<RawTelephonyMessage>() to emptyList()
+            }
+            emitRow(mms)
+        }
+        if (pendingBatch.isNotEmpty()) {
+            val toEmit = ArrayList(pendingBatch)
+            pendingBatch.clear()
+            onBatch(toEmit, processed)
+        }
+
+        if (rawMessages.isEmpty()) {
+            return@withContext emptyList<RawTelephonyMessage>() to emptyList()
+        }
+
+        val threads = buildThreadSummaries(rawMessages)
+        rawMessages to threads
+    }
+
+    override suspend fun deleteSmsByIdIfAuthorized(rowId: Long): Boolean = withContext(ioDispatcher) {
+        if (rowId <= 0L || !accessGuard.canReadHistoricalTelephony()) {
+            return@withContext false
+        }
+        return@withContext try {
+            val deleted = context.contentResolver.delete(
+                Telephony.Sms.CONTENT_URI,
+                "${Telephony.Sms._ID} = ?",
+                arrayOf(rowId.toString()),
+            )
+            deleted > 0
+        } catch (_: SecurityException) {
+            false
+        } catch (_: IllegalArgumentException) {
+            false
+        }
+    }
+
+    private fun buildThreadSummaries(rawMessages: List<RawTelephonyMessage>): List<InboxThreadSummary> {
         val nowMs = System.currentTimeMillis()
-        rawMessages
+        return rawMessages
             .groupBy { msg -> msg.groupingKey }
             .map { (groupKey, messages) ->
                 val latest = messages.maxWith(
-                    compareBy<RawProviderMessage> { it.timestampEpochMs }.thenBy { it.rowId },
+                    compareBy<RawTelephonyMessage> { it.timestampEpochMs }.thenBy { it.rowId },
                 )
                 val unreadCount = messages.count { !it.isRead }
-                val otpDetected = messages.any { NotificationChannelRouter.isOtpMessage(it.snippet) } ||
-                    NotificationChannelRouter.isOtpMessage(latest.snippet)
+                val otpDetected = messages.any { NotificationChannelRouter.isOtpMessage(it.body) } ||
+                    NotificationChannelRouter.isOtpMessage(latest.body)
                 val senderTitle = latest.sender.ifBlank { "Unknown sender" }
                 InboxThreadSummary(
                     threadKey = groupKey,
@@ -156,7 +269,7 @@ class ContentResolverTelephonyInboxThreadLoader(
                     senderAddress = senderTitle,
                     displayTitle = senderTitle,
                     avatarInitials = computeAvatarInitials(senderTitle),
-                    snippet = latest.snippet,
+                    snippet = latest.body,
                     isMms = latest.isMms,
                     mmsDownloadState = latest.mmsDownloadState,
                     timestampEpochMs = latest.timestampEpochMs,
@@ -164,14 +277,15 @@ class ContentResolverTelephonyInboxThreadLoader(
                     unreadCount = unreadCount,
                     simBadgeLabel = SubscriptionIdExtractor.formatSimBadgeLabel(latest.subId),
                     isOtp = otpDetected,
-                    category = inferLightweightCategory(senderTitle, latest.snippet, otpDetected),
+                    category = inferLightweightCategory(senderTitle, latest.body, otpDetected),
+                    latestMessageId = latest.stableMessageId,
                 )
             }
             .sortedByDescending { it.timestampEpochMs }
     }
 
-    private fun querySmsMessagesSafely(): List<RawProviderMessage> {
-        val results = ArrayList<RawProviderMessage>()
+    private fun querySmsMessagesSafely(): List<RawTelephonyMessage> {
+        val results = ArrayList<RawTelephonyMessage>()
         try {
             context.contentResolver.query(
                 Telephony.Sms.CONTENT_URI,
@@ -193,11 +307,11 @@ class ContentResolverTelephonyInboxThreadLoader(
                     }
                     val readFlag = cursor.getIntOrDefault(Telephony.Sms.READ, 1) != 0
                     val subId = cursor.getIntOrDefault(Telephony.Sms.SUBSCRIPTION_ID, -1)
-                    results += RawProviderMessage(
+                    results += RawTelephonyMessage(
                         rowId = rowId,
                         threadId = threadId,
                         sender = address,
-                        snippet = body,
+                        body = body,
                         timestampEpochMs = effectiveDate,
                         isRead = readFlag,
                         subId = subId,
@@ -214,8 +328,8 @@ class ContentResolverTelephonyInboxThreadLoader(
         return results
     }
 
-    private fun queryMmsMessagesSafely(): List<RawProviderMessage> {
-        val results = ArrayList<RawProviderMessage>()
+    private fun queryMmsMessagesSafely(): List<RawTelephonyMessage> {
+        val results = ArrayList<RawTelephonyMessage>()
         try {
             context.contentResolver.query(
                 Telephony.Mms.CONTENT_URI,
@@ -251,11 +365,11 @@ class ContentResolverTelephonyInboxThreadLoader(
                         downloadState = downloadState,
                     )
 
-                    results += RawProviderMessage(
+                    results += RawTelephonyMessage(
                         rowId = mmsId,
                         threadId = threadId,
                         sender = sender,
-                        snippet = snippet,
+                        body = snippet,
                         timestampEpochMs = effectiveDate,
                         isRead = readFlag,
                         subId = subId,
@@ -398,25 +512,6 @@ class ContentResolverTelephonyInboxThreadLoader(
         }
     }
 
-    private data class RawProviderMessage(
-        val rowId: Long,
-        val threadId: Long,
-        val sender: String,
-        val snippet: String,
-        val timestampEpochMs: Long,
-        val isRead: Boolean,
-        val subId: Int,
-        val isMms: Boolean,
-        val mmsDownloadState: MmsDownloadState,
-    ) {
-        val groupingKey: String
-            get() = if (threadId > 0L) {
-                "thread:$threadId"
-            } else {
-                "sender:${normalizeSenderForGrouping(sender)}"
-            }
-    }
-
     companion object {
         private const val MMS_ADDR_TYPE_FROM = 137 // PduHeaders.FROM (0x89)
         private const val MMS_MESSAGE_TYPE_NOTIFICATION_IND = 130 // 0x82
@@ -536,6 +631,7 @@ interface BackgroundInboxSorter {
     val sortingState: StateFlow<InboxSortingState>
     val threads: StateFlow<List<InboxThreadSummary>>
         get() = MutableStateFlow(emptyList())
+    fun setIngestionHook(hook: TelephonyMessageIngestionHook) {}
     fun syncAuthorizationState()
     fun startInitialSortIfAuthorized()
     fun refreshInboxIfAuthorized() {}
@@ -570,6 +666,9 @@ class DefaultBackgroundInboxSorter(
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private var activeSortJob: Job? = null
 
+    @Volatile
+    private var ingestionHook: TelephonyMessageIngestionHook = NoOpTelephonyMessageIngestionHook
+
     private val _sortingState = MutableStateFlow<InboxSortingState>(
         InboxSortingState.BlockedUntilOnboardingComplete,
     )
@@ -577,6 +676,10 @@ class DefaultBackgroundInboxSorter(
 
     private val _threads = MutableStateFlow<List<InboxThreadSummary>>(emptyList())
     override val threads: StateFlow<List<InboxThreadSummary>> = _threads.asStateFlow()
+
+    override fun setIngestionHook(hook: TelephonyMessageIngestionHook) {
+        ingestionHook = hook
+    }
 
     override fun syncAuthorizationState() {
         if (!onboardingStateStore.isOnboardingCompletedSync()) {
@@ -623,17 +726,29 @@ class DefaultBackgroundInboxSorter(
                 syncAuthorizationState()
                 return@launch
             }
-            val loadedThreads = threadLoader.loadThreadsReadOnly()
+            val hook = ingestionHook
+            val (rawMessages, baseThreads) = threadLoader.loadMessagesBatchedReadOnly(
+                batchSize = DEFAULT_BATCH_SIZE,
+                onBatch = { batch, processedSoFar ->
+                    hook.onBatchIngested(batch)
+                    _sortingState.value = InboxSortingState.SortingInBackground(
+                        processedMessages = processedSoFar,
+                        totalMessages = maxOf(total, processedSoFar),
+                    )
+                },
+            )
             if (!accessGuard.canReadHistoricalTelephony()) {
                 syncAuthorizationState()
                 return@launch
             }
-            _threads.value = loadedThreads
+            val enrichedThreads = hook.onIngestionCompleted(rawMessages, baseThreads)
+            _threads.value = enrichedThreads
+            val effectiveTotal = maxOf(total, rawMessages.size)
             _sortingState.value = InboxSortingState.SortingInBackground(
-                processedMessages = total,
-                totalMessages = total,
+                processedMessages = effectiveTotal,
+                totalMessages = effectiveTotal,
             )
-            _sortingState.value = InboxSortingState.UpToDate(categorizedMessages = total)
+            _sortingState.value = InboxSortingState.UpToDate(categorizedMessages = effectiveTotal)
         }
     }
 
@@ -648,13 +763,26 @@ class DefaultBackgroundInboxSorter(
                 return@launch
             }
             val total = inboxCounter.countInboxMessagesReadOnly()
-            val loadedThreads = threadLoader.loadThreadsReadOnly()
+            val hook = ingestionHook
+            val (rawMessages, baseThreads) = threadLoader.loadMessagesBatchedReadOnly(
+                batchSize = DEFAULT_BATCH_SIZE,
+                onBatch = { batch, _ ->
+                    hook.onBatchIngested(batch)
+                },
+            )
             if (!accessGuard.canReadHistoricalTelephony()) {
                 syncAuthorizationState()
                 return@launch
             }
-            _threads.value = loadedThreads
-            _sortingState.value = InboxSortingState.UpToDate(categorizedMessages = total)
+            val enrichedThreads = hook.onIngestionCompleted(rawMessages, baseThreads)
+            _threads.value = enrichedThreads
+            _sortingState.value = InboxSortingState.UpToDate(
+                categorizedMessages = maxOf(total, rawMessages.size),
+            )
         }
+    }
+
+    companion object {
+        const val DEFAULT_BATCH_SIZE: Int = 250
     }
 }

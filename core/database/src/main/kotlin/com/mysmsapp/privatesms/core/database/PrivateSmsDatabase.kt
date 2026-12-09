@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.core.database
 
 import android.content.Context
+import android.os.Build
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
@@ -13,6 +14,7 @@ import androidx.room.RoomDatabase
 import androidx.room.Upsert
 import androidx.room.migration.Migration
 import com.mysmsapp.privatesms.core.security.DatabaseKeyProvider
+import com.rupeevault.privatesms.core.database.OfflinePassbookRepository
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -94,4 +96,69 @@ object DatabaseModule {
 
     @Provides
     fun provideAppMetadataDao(database: PrivateSmsDatabase): AppMetadataDao = database.appMetadataDao()
+
+    @Provides
+    @Singleton
+    fun provideSmsAppDatabase(
+        @ApplicationContext context: Context,
+        keyProvider: DatabaseKeyProvider,
+    ): SmsAppDatabase {
+        require(!keyProvider.policy.userAuthenticationRequired) {
+            "Refusing to open SQLCipher database with an authentication-bound master key."
+        }
+        return if (isRobolectricRuntime()) {
+            Room.inMemoryDatabaseBuilder(context, SmsAppDatabase::class.java)
+                .allowMainThreadQueries()
+                .setQueryExecutor(Runnable::run)
+                .setTransactionExecutor(Runnable::run)
+                .build()
+        } else {
+            val rawKeyBytes = keyProvider.getOrCreateDatabaseKey()
+            SmsAppDatabase.buildEncrypted(context, rawKeyBytes)
+        }
+    }
+
+    @Provides
+    @Singleton
+    fun provideScopedInboxRepository(
+        database: SmsAppDatabase,
+    ): ScopedInboxRepository = ScopedInboxRepository(database = database)
+
+    @Provides
+    @Singleton
+    fun providePassbookDatabase(
+        @ApplicationContext context: Context,
+        keyProvider: DatabaseKeyProvider,
+    ): com.rupeevault.privatesms.core.database.PrivateSmsDatabase {
+        require(!keyProvider.policy.userAuthenticationRequired) {
+            "Refusing to open SQLCipher database with an authentication-bound master key."
+        }
+        return if (isRobolectricRuntime()) {
+            Room.inMemoryDatabaseBuilder(
+                context,
+                com.rupeevault.privatesms.core.database.PrivateSmsDatabase::class.java,
+            )
+                .allowMainThreadQueries()
+                .setQueryExecutor(Runnable::run)
+                .setTransactionExecutor(Runnable::run)
+                .build()
+        } else {
+            System.loadLibrary("sqlcipher")
+            val rawKeyBytes = keyProvider.getOrCreateDatabaseKey()
+            val factory = SupportOpenHelperFactory(rawKeyBytes)
+            com.rupeevault.privatesms.core.database.PrivateSmsDatabase.buildEncrypted(
+                context = context,
+                openHelperFactory = factory,
+            )
+        }
+    }
+
+    @Provides
+    @Singleton
+    fun provideOfflinePassbookRepository(
+        database: com.rupeevault.privatesms.core.database.PrivateSmsDatabase,
+    ): OfflinePassbookRepository = OfflinePassbookRepository(dao = database.passbookDao())
+
+    private fun isRobolectricRuntime(): Boolean =
+        Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
 }

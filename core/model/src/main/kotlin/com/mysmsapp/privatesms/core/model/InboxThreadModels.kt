@@ -33,6 +33,38 @@ data class ComposeDraftPayload(
 )
 
 /**
+ * Extracted one-time password card displayed in the Recent OTPs strip (last 10 minutes).
+ * Never auto-copied; user must explicitly tap Copy or Copy & Delete.
+ */
+data class ExtractedOtp(
+    val messageId: String,
+    val rawSmsRowId: Long? = null,
+    val senderAddress: String,
+    val serviceName: String,
+    val code: String,
+    val formattedCode: String,
+    val receivedAtEpochMs: Long,
+    val expiresAtEpochMs: Long,
+) {
+    fun remainingMinutes(nowEpochMs: Long): Int {
+        val remainingMs = (expiresAtEpochMs - nowEpochMs).coerceAtLeast(0L)
+        return ((remainingMs + 59_999L) / 60_000L).toInt()
+    }
+
+    fun isActiveAt(nowEpochMs: Long): Boolean = nowEpochMs <= expiresAtEpochMs
+}
+
+/**
+ * Smart intelligence badge displayed on conversation thread rows in the Inbox.
+ */
+enum class ThreadSmartTag(val label: String) {
+    PASSBOOK("Passbook"),
+    REMINDER("Reminder"),
+    BILL("Bill"),
+    OTP("OTP"),
+}
+
+/**
  * Unified conversation thread summary rendered by `InboxHomeScreen` from Android's
  * `Telephony.Sms.CONTENT_URI` and `Telephony.Mms.CONTENT_URI` providers.
  */
@@ -52,6 +84,10 @@ data class InboxThreadSummary(
     val isOtp: Boolean = false,
     val category: SmsCategory = SmsCategory.PERSONAL,
     val isStarred: Boolean = false,
+    val smartTags: List<ThreadSmartTag> = emptyList(),
+    val phishingWarningTitle: String? = null,
+    val phishingWarningDescription: String? = null,
+    val latestMessageId: String? = null,
 ) {
     val isUnread: Boolean
         get() = unreadCount > 0

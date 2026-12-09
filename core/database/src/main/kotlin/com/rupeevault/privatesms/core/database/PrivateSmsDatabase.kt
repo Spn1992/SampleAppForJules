@@ -63,17 +63,55 @@ interface PassbookDao {
     @Query("SELECT * FROM user_transaction_overrides")
     suspend fun getOverridesSnapshot(): List<UserTransactionOverrideEntity>
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSearchIndex(entries: List<SmsSearchFtsEntity>)
+
+    @Query("DELETE FROM sms_search_fts")
+    suspend fun clearSearchIndex()
+
+    @Query(
+        """
+        SELECT sms_message_meta.* FROM sms_message_meta
+        INNER JOIN sms_search_fts ON sms_message_meta.smsId = sms_search_fts.smsId
+        WHERE sms_search_fts MATCH :ftsQuery
+        ORDER BY sms_message_meta.timestampEpochMillis DESC
+        """
+    )
+    suspend fun searchMessagesFts(ftsQuery: String): List<SmsMessageMetaEntity>
+
+    @Query("SELECT * FROM sms_message_meta ORDER BY timestampEpochMillis DESC")
+    suspend fun getAllMessagesSnapshot(): List<SmsMessageMetaEntity>
+
+    @Query(
+        """
+        UPDATE smart_reminders
+        SET confirmationStatus = :confirmationStatus, state = :state, updatedAt = :updatedAt
+        WHERE reminderId = :reminderId
+        """
+    )
+    suspend fun updateReminderConfirmation(
+        reminderId: String,
+        confirmationStatus: String,
+        state: String,
+        updatedAt: Long
+    )
+
     @Transaction
     suspend fun replaceDerivedSnapshot(
         messages: List<SmsMessageMetaEntity>,
         accounts: List<FinancialAccountEntity>,
         transactions: List<FinancialTransactionEntity>,
-        reminders: List<SmartReminderEntity>
+        reminders: List<SmartReminderEntity>,
+        searchEntries: List<SmsSearchFtsEntity> = emptyList()
     ) {
         upsertSmsMessages(messages)
         upsertAccounts(accounts)
         upsertTransactions(transactions)
         upsertReminders(reminders)
+        if (searchEntries.isNotEmpty()) {
+            clearSearchIndex()
+            upsertSearchIndex(searchEntries)
+        }
     }
 }
 
@@ -83,9 +121,10 @@ interface PassbookDao {
         FinancialAccountEntity::class,
         FinancialTransactionEntity::class,
         UserTransactionOverrideEntity::class,
-        SmartReminderEntity::class
+        SmartReminderEntity::class,
+        SmsSearchFtsEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 @TypeConverters(PassbookTypeConverters::class)
@@ -107,6 +146,67 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE VIRTUAL TABLE IF NOT EXISTS `sms_search_fts` USING FTS4(
+                        `smsId` TEXT NOT NULL,
+                        `senderAddress` TEXT NOT NULL,
+                        `body` TEXT NOT NULL,
+                        `amountText` TEXT NOT NULL,
+                        `rrn` TEXT NOT NULL,
+                        `umn` TEXT NOT NULL,
+                        `category` TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `smart_reminders_v3` (
+                        `reminderId` TEXT NOT NULL,
+                        `sourceSmsId` TEXT NOT NULL,
+                        `linkedTransactionId` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `provider` TEXT NOT NULL,
+                        `amountPaise` INTEGER NOT NULL,
+                        `dueAtEpochMillis` INTEGER NOT NULL,
+                        `umnOrMandateRef` TEXT,
+                        `accountLast4` TEXT,
+                        `state` TEXT NOT NULL,
+                        `category` TEXT NOT NULL DEFAULT 'AUTOPAY',
+                        `confirmationStatus` TEXT NOT NULL DEFAULT 'AUTO_CREATED',
+                        `referenceCode` TEXT,
+                        `subtitle` TEXT,
+                        `confidence` REAL NOT NULL DEFAULT 0.95,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`reminderId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `smart_reminders_v3` (
+                        `reminderId`, `sourceSmsId`, `linkedTransactionId`, `title`, `provider`,
+                        `amountPaise`, `dueAtEpochMillis`, `umnOrMandateRef`, `accountLast4`,
+                        `state`, `createdAt`, `updatedAt`
+                    )
+                    SELECT
+                        `reminderId`, `sourceSmsId`, `linkedTransactionId`, `title`, `provider`,
+                        `amountPaise`, `dueAtEpochMillis`, `umnOrMandateRef`, `accountLast4`,
+                        `state`, `createdAt`, `updatedAt`
+                    FROM `smart_reminders`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `smart_reminders`")
+                db.execSQL("ALTER TABLE `smart_reminders_v3` RENAME TO `smart_reminders`")
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_smart_reminders_linkedTransactionId` ON `smart_reminders` (`linkedTransactionId`)"
+                )
+            }
+        }
+
         fun buildEncrypted(
             context: Context,
             openHelperFactory: SupportSQLiteOpenHelper.Factory? = null
@@ -118,7 +218,7 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
             }
             return Room.databaseBuilder(context, PrivateSmsDatabase::class.java, DB_NAME)
                 .openHelperFactory(factory)
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
         }
     }

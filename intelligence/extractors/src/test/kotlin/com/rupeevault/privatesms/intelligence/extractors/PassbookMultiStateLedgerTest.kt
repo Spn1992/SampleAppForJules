@@ -275,7 +275,7 @@ class PassbookMultiStateLedgerTest {
             }
             summary.syncedReminders.forEach { rem ->
                 assertFalse("Leak in reminder: $rem", rem.toString().contains(secret))
-                assertEquals(4, rem.accountLast4.length)
+                assertEquals(4, rem.accountLast4?.length)
             }
         }
 

@@ -154,4 +154,83 @@ class OfflinePassbookRepositoryTest {
             )
         }
     }
+
+    @Test
+    fun `offline FTS4 search indexes and retrieves messages by sender, body, amount, RRN, UMN, and category`() = runTest {
+        val sms1 = SmsMessageRecord(
+            smsId = "fts-1",
+            senderAddress = "VM-HDFCBK-T",
+            body = "Rs. 1,450.00 debited from A/c XX4821 via UPI to Metro Mart. RRN 412345678901.",
+            timestampEpochMillis = 1_765_000_000_000L,
+            category = "Transactions"
+        )
+        val sms2 = SmsMessageRecord(
+            smsId = "fts-2",
+            senderAddress = "AD-HDFCBK-T",
+            body = "Pre-debit notice: Rs. 649.00 for Netflix AutoPay UMN99887766.",
+            timestampEpochMillis = 1_765_000_100_000L,
+            category = "Transactions"
+        )
+        val txn1 = FinancialTransaction(
+            id = "txn_fts_1",
+            sourceSmsId = "fts-1",
+            accountId = "bank_hdfc_4821",
+            institution = "HDFC Bank",
+            accountKind = AccountKind.BANK_ACCOUNT,
+            last4 = "4821",
+            state = FinancialTransactionState.POSTED_EXPENSE,
+            rrn = "412345678901",
+            merchantRaw = "Metro Mart",
+            merchantNormalized = "metromart",
+            merchantDisplayName = "Metro Mart",
+            amountPaise = 145_000L,
+            occurredAtEpochMillis = 1_765_000_000_000L,
+            paymentRail = PaymentRail.UPI,
+            direction = TransactionDirection.DEBIT
+        )
+        val txn2 = FinancialTransaction(
+            id = "txn_fts_2",
+            sourceSmsId = "fts-2",
+            accountId = "bank_hdfc_4821",
+            institution = "HDFC Bank",
+            accountKind = AccountKind.BANK_ACCOUNT,
+            last4 = "4821",
+            state = FinancialTransactionState.UPCOMING_MANDATE,
+            mandateStatus = MandateLifecycleStatus.OPEN,
+            umnOrMandateRef = "UMN99887766",
+            merchantRaw = "Netflix",
+            merchantNormalized = "netflix",
+            merchantDisplayName = "Netflix",
+            amountPaise = 64_900L,
+            occurredAtEpochMillis = 1_765_000_100_000L,
+            paymentRail = PaymentRail.UPI_AUTOPAY,
+            direction = TransactionDirection.NOTICE
+        )
+        val summary = MonthlyPassbookSummary(
+            monthLabel = "Dec 2026",
+            netSpendPaise = 145_000L,
+            settledExpenseCount = 1,
+            excludedInternalTransferPaise = 0L,
+            excludedMandateCapPaise = 0L,
+            expiredOptOutMandatePaise = 0L,
+            supersededNoticeCount = 0,
+            expiredNoticeCount = 0,
+            accounts = emptyList(),
+            openUpcomingMandates = listOf(txn2),
+            expiredMandates = emptyList(),
+            mandateRegistrations = emptyList(),
+            settledActivity = listOf(txn1),
+            allTransactions = listOf(txn1, txn2),
+            syncedReminders = emptyList(),
+            spendChartBuckets = emptyList()
+        )
+
+        repository.persistComputedLedger(listOf(sms1, sms2), summary, nowMillis = 1_765_000_200_000L)
+
+        assertEquals(listOf("fts-1"), repository.searchMessagesFts("412345678901").map { it.smsId })
+        assertEquals(listOf("fts-2"), repository.searchMessagesFts("UMN99887766").map { it.smsId })
+        assertEquals(listOf("fts-1"), repository.searchMessagesFts("Metro").map { it.smsId })
+        assertEquals(listOf("fts-1"), repository.searchMessagesFts("1,450.00").map { it.smsId })
+        assertEquals(2, repository.searchMessagesFts("Transactions").size)
+    }
 }

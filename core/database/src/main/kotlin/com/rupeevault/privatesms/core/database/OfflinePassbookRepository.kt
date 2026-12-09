@@ -1,8 +1,12 @@
 package com.rupeevault.privatesms.core.database
 
+import com.rupeevault.privatesms.core.common.InrCurrencyFormatter
 import com.rupeevault.privatesms.core.common.SafeLogger
 import com.rupeevault.privatesms.core.model.FinancialTransactionState
 import com.rupeevault.privatesms.core.model.MonthlyPassbookSummary
+import com.rupeevault.privatesms.core.model.ReminderConfirmationStatus
+import com.rupeevault.privatesms.core.model.ReminderLifecycleState
+import com.rupeevault.privatesms.core.model.SmartReminderItem
 import com.rupeevault.privatesms.core.model.SmsMessageRecord
 import com.rupeevault.privatesms.core.model.UserTransactionOverride
 import kotlinx.coroutines.flow.Flow
@@ -10,7 +14,7 @@ import kotlinx.coroutines.flow.map
 
 /**
  * Offline repository persisting derived multi-state Passbook rows, source SMS links,
- * Smart Reminders, and local user overrides in the SQLCipher-backed Room database.
+ * Smart Reminders, SQLCipher FTS search index, and local user overrides in Room/SQLCipher.
  */
 class OfflinePassbookRepository(
     private val dao: PassbookDao,
@@ -25,10 +29,45 @@ class OfflinePassbookRepository(
             list.associate { entity -> entity.transactionId to entity.toDomain() }
         }
 
+    fun observeReminders(): Flow<List<SmartReminderItem>> =
+        dao.observeReminders().map { list -> list.map { it.toDomain() } }
+
+    suspend fun getUserOverridesSnapshot(): Map<String, UserTransactionOverride> =
+        dao.getOverridesSnapshot().associate { it.transactionId to it.toDomain() }
+
+    /**
+     * Executes an offline SQLCipher FTS4 query across sender, body, amount, RRN, UMN, and category.
+     * Never logs the user's search query.
+     */
+    suspend fun searchMessagesFts(rawQuery: String): List<SmsMessageRecord> {
+        val trimmed = rawQuery.trim()
+        if (trimmed.isEmpty()) {
+            return dao.getAllMessagesSnapshot().map { it.toDomain() }
+        }
+        val ftsQuery = buildSafeFtsMatchQuery(trimmed)
+        if (ftsQuery.isEmpty()) {
+            return emptyList()
+        }
+        return runCatching {
+            dao.searchMessagesFts(ftsQuery).map { it.toDomain() }
+        }.getOrElse {
+            // Fallback safe in-memory filter if FTS token syntax is rejected by SQLite
+            dao.getAllMessagesSnapshot()
+                .map { it.toDomain() }
+                .filter { msg ->
+                    msg.body.contains(trimmed, ignoreCase = true) ||
+                        msg.senderAddress.contains(trimmed, ignoreCase = true) ||
+                        msg.category.contains(trimmed, ignoreCase = true) ||
+                        msg.smsId.contains(trimmed, ignoreCase = true)
+                }
+        }
+    }
+
     suspend fun persistComputedLedger(
         messages: List<SmsMessageRecord>,
         summary: MonthlyPassbookSummary,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        extraReminders: List<SmartReminderItem> = emptyList()
     ) {
         val smsEntities = messages.map { sms ->
             SmsMessageMetaEntity(
@@ -95,7 +134,8 @@ class OfflinePassbookRepository(
             )
         }
 
-        val reminderEntities = summary.syncedReminders.map { rem ->
+        val combinedReminders = (summary.syncedReminders + extraReminders).distinctBy { it.reminderId }
+        val reminderEntities = combinedReminders.map { rem ->
             SmartReminderEntity(
                 reminderId = rem.reminderId,
                 sourceSmsId = rem.sourceSmsId,
@@ -107,8 +147,34 @@ class OfflinePassbookRepository(
                 umnOrMandateRef = rem.umnOrMandateRef,
                 accountLast4 = rem.accountLast4,
                 state = rem.state,
+                category = rem.category,
+                confirmationStatus = rem.confirmationStatus,
+                referenceCode = rem.referenceCode,
+                subtitle = rem.subtitle,
+                confidence = rem.confidence,
                 createdAt = nowMillis,
                 updatedAt = nowMillis
+            )
+        }
+
+        val txnsBySmsId = summary.allTransactions.groupBy { it.sourceSmsId }
+        val searchEntries = messages.map { sms ->
+            val linkedTxns = txnsBySmsId[sms.smsId].orEmpty()
+            val amountText = linkedTxns.joinToString(" ") { txn ->
+                val rupees = txn.amountPaise / 100L
+                "${InrCurrencyFormatter.formatRupeesFromPaise(txn.amountPaise)} $rupees"
+            }
+            val rrnText = linkedTxns.mapNotNull { it.rrn }.distinct().joinToString(" ")
+            val umnText = linkedTxns.mapNotNull { it.umnOrMandateRef }.distinct().joinToString(" ")
+            val categoryText = (listOf(sms.category) + linkedTxns.map { it.state.name }).distinct().joinToString(" ")
+            SmsSearchFtsEntity(
+                smsId = sms.smsId,
+                senderAddress = sms.senderAddress,
+                body = sms.body,
+                amountText = amountText,
+                rrn = rrnText,
+                umn = umnText,
+                category = categoryText
             )
         }
 
@@ -116,9 +182,24 @@ class OfflinePassbookRepository(
             messages = smsEntities,
             accounts = accountEntities,
             transactions = txnEntities,
-            reminders = reminderEntities
+            reminders = reminderEntities,
+            searchEntries = searchEntries
         )
         logger.info("passbook_snapshot_persisted", mapOf("status" to "ok"))
+    }
+
+    suspend fun updateReminderConfirmation(
+        reminderId: String,
+        confirmationStatus: ReminderConfirmationStatus,
+        state: ReminderLifecycleState,
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        dao.updateReminderConfirmation(
+            reminderId = reminderId,
+            confirmationStatus = confirmationStatus.name,
+            state = state.name,
+            updatedAt = nowMillis
+        )
     }
 
     suspend fun saveUserOverride(
@@ -136,5 +217,17 @@ class OfflinePassbookRepository(
             )
         )
         logger.info("passbook_override_saved", mapOf("overridden" to "true"))
+    }
+
+    companion object {
+        private val FTS_TOKEN_CLEANER = Regex("""[^\p{L}\p{N}]+""")
+
+        internal fun buildSafeFtsMatchQuery(rawQuery: String): String {
+            val tokens = FTS_TOKEN_CLEANER.split(rawQuery.trim())
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+            if (tokens.isEmpty()) return ""
+            return tokens.joinToString(" ") { "$it*" }
+        }
     }
 }

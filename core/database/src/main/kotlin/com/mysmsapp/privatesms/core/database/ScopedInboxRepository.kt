@@ -13,23 +13,27 @@ import com.mysmsapp.privatesms.intelligence.extractors.PassbookExtractor
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import com.mysmsapp.privatesms.intelligence.rules.SmsTemplateNormalizer
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
+import com.mysmsapp.privatesms.intelligence.scam.ScamSignalDetector
 import java.util.UUID
 
 data class EvaluatedSmsMessage(
     val sms: IncomingSms,
     val decision: ClassificationDecision,
-    val passbookEntry: PassbookEntry?
+    val passbookEntry: PassbookEntry?,
+    val extractedUrls: List<String> = emptyList(),
+    val isUnknownSender: Boolean = false
 )
 
 /**
  * Coordinates deterministic SMS scoring, scoped user Move rules, Passbook ledger gating,
- * and privacy-safe persistence in Room/SQLCipher.
+ * scam/phishing detection, and privacy-safe persistence in Room/SQLCipher.
  */
 class ScopedInboxRepository(
     private val database: SmsAppDatabase,
     val diagnosticLogger: DiagnosticLogger = PrivacySafeLogger(),
     private val scorer: JointSmsScorer = JointSmsScorer(diagnosticLogger = diagnosticLogger),
-    private val passbookExtractor: PassbookExtractor = PassbookExtractor(scorer)
+    private val passbookExtractor: PassbookExtractor = PassbookExtractor(scorer),
+    private val scamDetector: ScamSignalDetector = ScamSignalDetector()
 ) {
 
     suspend fun evaluateAndPersistBatch(
@@ -41,13 +45,25 @@ class ScopedInboxRepository(
             .getAllOverrides()
             .associate { it.messageId to it.toModel() }
 
-        val decisions = messages.map { sms ->
-            sms to scorer.classify(
+        val evaluatedRaw = messages.map { sms ->
+            val baseDecision = scorer.classify(
                 sms = sms,
                 scopedRules = rules,
                 singleMessageOverrides = overrides
             )
+            val scamAssessment = scamDetector.analyze(sms)
+            val effectiveDecision = if (baseDecision.phishingBanner == null && scamAssessment.isSuspicious) {
+                baseDecision.copy(
+                    phishingBanner = scamAssessment.toPhishingBanner(),
+                    passbookEligible = false,
+                )
+            } else {
+                baseDecision
+            }
+            Triple(sms, effectiveDecision, scamAssessment)
         }
+
+        val decisions = evaluatedRaw.map { it.first to it.second }
 
         val auditRecords = decisions.map { (_, decision) ->
             ClassificationAuditEntity.fromDecision(decision, nowEpochMs)
@@ -68,11 +84,13 @@ class ScopedInboxRepository(
             }
         }
 
-        return decisions.map { (sms, decision) ->
+        return evaluatedRaw.map { (sms, decision, scam) ->
             EvaluatedSmsMessage(
                 sms = sms,
                 decision = decision,
-                passbookEntry = validPassbookByMsgId[sms.messageId]
+                passbookEntry = validPassbookByMsgId[sms.messageId],
+                extractedUrls = scam.extractedUrls,
+                isUnknownSender = scam.isUnknownSender
             )
         }
     }

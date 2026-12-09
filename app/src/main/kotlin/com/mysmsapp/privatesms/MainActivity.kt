@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms
 
 import android.content.Intent
 import android.database.ContentObserver
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -33,6 +34,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Settings
@@ -41,6 +44,10 @@ import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Sms
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -48,10 +55,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -59,6 +68,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,13 +100,14 @@ import com.mysmsapp.privatesms.core.designsystem.PrivateSmsTheme
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.ComposeDraftPayload
+import com.mysmsapp.privatesms.core.model.ExtractedOtp
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
-import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.model.ThreadSmartTag
 import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.OnboardingCompletionState
@@ -124,10 +135,9 @@ import com.mysmsapp.privatesms.feature.onboarding.OnboardingViewModel
 import com.mysmsapp.privatesms.feature.settings.LostDefaultSmsBanner
 import com.mysmsapp.privatesms.feature.settings.SettingsRoute
 import com.mysmsapp.privatesms.feature.settings.SettingsViewModel
-import com.mysmsapp.privatesms.intelligence.extractors.PassbookExtractor
-import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
-import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
+import com.rupeevault.privatesms.core.database.OfflinePassbookRepository
 import com.rupeevault.privatesms.core.designsystem.PassbookColors
+import com.rupeevault.privatesms.core.model.SmsMessageRecord
 import com.rupeevault.privatesms.feature.finance.PassbookScreen
 import com.rupeevault.privatesms.feature.finance.PassbookUiState
 import com.rupeevault.privatesms.feature.finance.PassbookViewModel
@@ -136,14 +146,20 @@ import com.rupeevault.privatesms.feature.reminders.RemindersScreen
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 object AppRoutes {
     const val ONBOARDING = "onboarding"
     const val INBOX = "inbox"
     const val CONVERSATION = "conversation"
+    const val CONVERSATION_ARG_THREAD_KEY = "threadKey"
+    const val CONVERSATION_PATTERN = "conversation/{$CONVERSATION_ARG_THREAD_KEY}"
     const val COMPOSE = ComposeDestination.ROUTE
     const val SETTINGS = "settings"
     const val BACKUP = "backup"
+
+    fun conversationRoute(threadKey: String): String =
+        "$CONVERSATION/${Uri.encode(threadKey)}"
 }
 
 object InboxTestTags {
@@ -153,12 +169,23 @@ object InboxTestTags {
     const val NEW_MESSAGE_FAB = "inbox_new_message_fab"
     const val THREADS_LIST = "inbox_threads_list"
     const val EMPTY_STATE = "inbox_empty_state"
+    const val RECENT_OTPS_SECTION = "inbox_recent_otps_section"
+    const val OFFLINE_SEARCH_INPUT = "offline_search_input"
 
     fun filterChip(tab: InboxFilterTab): String =
         "inbox_filter_chip_${tab.name.lowercase()}"
 
     fun threadRow(threadKey: String): String =
         "inbox_thread_$threadKey"
+
+    fun otpCopyButton(messageId: String): String =
+        "otp_copy_$messageId"
+
+    fun otpCopyDeleteButton(messageId: String): String =
+        "otp_copy_delete_$messageId"
+
+    fun inboxPhishingWhyButton(threadKey: String): String =
+        "inbox_phishing_why_$threadKey"
 }
 
 enum class PrimarySectionTab(val label: String) {
@@ -182,6 +209,12 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var backgroundInboxSorter: BackgroundInboxSorter
+
+    @Inject
+    lateinit var liveInboxCoordinator: LiveInboxIntelligenceCoordinator
+
+    @Inject
+    lateinit var offlinePassbookRepository: OfflinePassbookRepository
 
     private val pendingComposeDraft = MutableStateFlow<ComposeDraftPayload?>(null)
 
@@ -222,6 +255,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        backgroundInboxSorter.setIngestionHook(liveInboxCoordinator)
         val bootstrapMetadata = getBootstrapMetadataUseCase()
 
         extractComposeDraftFromActivityIntent(intent)?.let { draft ->
@@ -233,6 +267,9 @@ class MainActivity : ComponentActivity() {
             MySmsTheme {
                 val onboardingState by onboardingStateStore.completionState.collectAsStateWithLifecycle()
                 val composeDraft by pendingComposeDraft.collectAsStateWithLifecycle()
+                val liveMessages by liveInboxCoordinator.liveMessages.collectAsStateWithLifecycle()
+                val recentOtps by liveInboxCoordinator.recentOtps.collectAsStateWithLifecycle()
+                val coroutineScope = rememberCoroutineScope()
 
                 // Hold NavHost creation until OnboardingCompletionState leaves Loading (Requirement 14)
                 if (onboardingState == OnboardingCompletionState.Loading) {
@@ -244,8 +281,15 @@ class MainActivity : ComponentActivity() {
                     ) {}
                 } else {
                     val navController = rememberNavController()
-                    val passbookViewModel = remember { PassbookViewModel() }
+                    val passbookViewModel = remember {
+                        PassbookViewModel(repository = offlinePassbookRepository)
+                    }
                     val passbookState by passbookViewModel.uiState.collectAsState()
+
+                    LaunchedEffect(liveMessages) {
+                        passbookViewModel.updateLiveMessages(liveMessages)
+                    }
+
                     val startDestination = remember {
                         if (onboardingState == OnboardingCompletionState.Completed) {
                             AppRoutes.INBOX
@@ -346,6 +390,21 @@ class MainActivity : ComponentActivity() {
                                 isSmsRoleHeld = isRoleHeld,
                                 sortingState = sortState,
                                 threads = threads,
+                                recentOtps = recentOtps,
+                                onCopyOtp = { otp, deleteAfterCopy ->
+                                    coroutineScope.launch {
+                                        liveInboxCoordinator.copyOtpToClipboard(
+                                            otp = otp,
+                                            deleteAfterCopy = deleteAfterCopy,
+                                        )
+                                        if (deleteAfterCopy) {
+                                            backgroundInboxSorter.refreshInboxIfAuthorized()
+                                        }
+                                    }
+                                },
+                                onSearchFts = { query ->
+                                    liveInboxCoordinator.searchOfflineFts(query)
+                                },
                                 activeSection = activeSection,
                                 onSelectSection = { activeSection = it },
                                 passbookState = passbookState,
@@ -353,6 +412,8 @@ class MainActivity : ComponentActivity() {
                                 onToggleFinanceLock = passbookViewModel::toggleFinanceLock,
                                 onSelectTransaction = passbookViewModel::selectTransaction,
                                 onApplyOverride = passbookViewModel::applyTransactionOverride,
+                                onConfirmReminder = passbookViewModel::confirmReminder,
+                                onDismissReminder = passbookViewModel::dismissReminder,
                                 onHighlightSms = passbookViewModel::highlightSourceSms,
                                 onOpenSettingsClick = {
                                     navController.navigate(AppRoutes.SETTINGS)
@@ -360,11 +421,8 @@ class MainActivity : ComponentActivity() {
                                 onOpenComposeClick = {
                                     navController.navigate(ComposeDestination.ROUTE)
                                 },
-                                onOpenSampleConversationClick = {
-                                    navController.navigate(AppRoutes.CONVERSATION)
-                                },
-                                onOpenThreadClick = {
-                                    navController.navigate(AppRoutes.CONVERSATION)
+                                onOpenThreadClick = { thread ->
+                                    navController.navigate(AppRoutes.conversationRoute(thread.threadKey))
                                 },
                             )
                         }
@@ -397,72 +455,118 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
-                        composable(AppRoutes.CONVERSATION) {
+                        composable(
+                            route = AppRoutes.CONVERSATION_PATTERN,
+                            arguments = listOf(
+                                navArgument(AppRoutes.CONVERSATION_ARG_THREAD_KEY) {
+                                    type = NavType.StringType
+                                },
+                            ),
+                        ) { backStackEntry ->
+                            val encodedKey = backStackEntry.arguments
+                                ?.getString(AppRoutes.CONVERSATION_ARG_THREAD_KEY)
+                                .orEmpty()
+                            val threadKey = remember(encodedKey) { Uri.decode(encodedKey) }
+                            val threadVersion by liveInboxCoordinator.threadVersion.collectAsStateWithLifecycle()
+
                             PrivateSmsTheme {
-                                val initialEvaluated = remember {
-                                    val scorer = JointSmsScorer()
-                                    val extractor = PassbookExtractor(scorer)
-                                    listOf(
-                                        IncomingSms(
-                                            messageId = "msg-debit-1",
-                                            sender = "AX-HDFCBK-S",
-                                            body = "HDFC Bank Credit Card XX4821 used for INR 18,450.00 at AMAZON. To check EMI eligibility log on hdfcbk.io/emi T&C Apply",
-                                            timestampEpochMs = 1_764_920_040_000L,
-                                            formattedTime = "10:14 AM",
-                                        ),
-                                        IncomingSms(
-                                            messageId = "msg-loan-2",
-                                            sender = "AX-HDFCBK-S",
-                                            body = "Dear Customer, Pre-approved Personal Loan of Rs. 5,00,000 on A/c XX1902. Check eligibility: hdfcbk.io/pl",
-                                            timestampEpochMs = 1_764_925_320_000L,
-                                            formattedTime = "11:42 AM",
-                                        ),
-                                    ).map { sms ->
-                                        val decision = scorer.classify(sms)
-                                        EvaluatedSmsMessage(
-                                            sms = sms,
-                                            decision = decision,
-                                            passbookEntry = extractor.extract(sms, decision),
-                                        )
-                                    }
+                                val (header, evaluatedMessages) = remember(threadKey, threadVersion) {
+                                    liveInboxCoordinator.getThreadMessages(threadKey)
                                 }
 
-                                var uiState by remember {
-                                    mutableStateOf(
-                                        ConversationMoveUiState(
-                                            threadHeader = TraiHeaderParser.parse("AX-HDFCBK-S"),
-                                            messages = initialEvaluated,
-                                            selectedMessageId = "msg-loan-2",
-                                            activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
-                                            selectedDestination = SmsCategory.PROMOTIONS,
-                                            selectedScope = RuleScope.SIMILAR_MESSAGES,
-                                        ),
-                                    )
+                                var selectedMessageId by remember(threadKey) {
+                                    mutableStateOf(evaluatedMessages.lastOrNull()?.sms?.messageId)
                                 }
+                                var activeSheetMode by remember(threadKey) {
+                                    mutableStateOf(ActiveSheetMode.NONE)
+                                }
+                                var selectedDestination by remember(threadKey) {
+                                    mutableStateOf(SmsCategory.PROMOTIONS)
+                                }
+                                var selectedScope by remember(threadKey) {
+                                    mutableStateOf(RuleScope.SIMILAR_MESSAGES)
+                                }
+
+                                val uiState = ConversationMoveUiState(
+                                    threadHeader = header,
+                                    messages = evaluatedMessages,
+                                    selectedMessageId = selectedMessageId
+                                        ?: evaluatedMessages.lastOrNull()?.sms?.messageId,
+                                    activeSheetMode = activeSheetMode,
+                                    selectedDestination = selectedDestination,
+                                    selectedScope = selectedScope,
+                                )
 
                                 ConversationMoveRuleScreen(
                                     state = uiState,
                                     onBackClick = { navController.popBackStack() },
                                     onSelectMessage = { id ->
-                                        uiState = uiState.copy(
-                                            selectedMessageId = id,
-                                            activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
-                                        )
+                                        selectedMessageId = id
+                                        activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE
                                     },
                                     onSelectDestination = { dest ->
-                                        uiState = uiState.copy(selectedDestination = dest)
+                                        selectedDestination = dest
                                     },
                                     onSelectScope = { scope ->
-                                        uiState = uiState.copy(selectedScope = scope)
+                                        selectedScope = scope
+                                    },
+                                    onApplyScopedMove = {
+                                        val anchor = uiState.selectedItem?.sms ?: return@ConversationMoveRuleScreen
+                                        coroutineScope.launch {
+                                            liveInboxCoordinator.applyScopedMove(
+                                                threadKey = threadKey,
+                                                anchorSms = anchor,
+                                                targetCategory = selectedDestination,
+                                                scope = selectedScope,
+                                            )
+                                            activeSheetMode = ActiveSheetMode.NONE
+                                            backgroundInboxSorter.refreshInboxIfAuthorized()
+                                        }
+                                    },
+                                    onJustThisMessageClick = {
+                                        val anchor = uiState.selectedItem?.sms ?: return@ConversationMoveRuleScreen
+                                        coroutineScope.launch {
+                                            liveInboxCoordinator.applyScopedMove(
+                                                threadKey = threadKey,
+                                                anchorSms = anchor,
+                                                targetCategory = selectedDestination,
+                                                scope = RuleScope.JUST_THIS_MESSAGE,
+                                            )
+                                            activeSheetMode = ActiveSheetMode.NONE
+                                            backgroundInboxSorter.refreshInboxIfAuthorized()
+                                        }
                                     },
                                     onOpenWhyIsThisHere = {
-                                        uiState = uiState.copy(activeSheetMode = ActiveSheetMode.WHY_IS_THIS_HERE)
+                                        activeSheetMode = ActiveSheetMode.WHY_IS_THIS_HERE
+                                    },
+                                    onOpenPhishingWhy = {
+                                        activeSheetMode = ActiveSheetMode.PHISHING_WHY
                                     },
                                     onEditRuleFromWhySheet = {
-                                        uiState = uiState.copy(activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE)
+                                        activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE
+                                    },
+                                    onDeleteActiveRule = { ruleId ->
+                                        coroutineScope.launch {
+                                            liveInboxCoordinator.deleteScopedRule(
+                                                threadKey = threadKey,
+                                                ruleId = ruleId,
+                                            )
+                                            activeSheetMode = ActiveSheetMode.NONE
+                                            backgroundInboxSorter.refreshInboxIfAuthorized()
+                                        }
                                     },
                                     onDismissSheet = {
-                                        uiState = uiState.copy(activeSheetMode = ActiveSheetMode.NONE)
+                                        activeSheetMode = ActiveSheetMode.NONE
+                                    },
+                                    onCopySafeUrl = { url ->
+                                        liveInboxCoordinator.copyUrlToClipboard(url)
+                                    },
+                                    onSendReply = { body ->
+                                        liveInboxCoordinator.sendReply(
+                                            recipient = header.rawSender,
+                                            body = body,
+                                        )
+                                        backgroundInboxSorter.refreshInboxIfAuthorized()
                                     },
                                 )
                             }
@@ -526,9 +630,14 @@ private fun MainWorkspaceShell(
     onToggleFinanceLock: () -> Unit,
     onSelectTransaction: (String?) -> Unit,
     onApplyOverride: (String, com.rupeevault.privatesms.core.model.FinancialTransactionState, String?) -> Unit,
+    onConfirmReminder: (String) -> Unit = {},
+    onDismissReminder: (String) -> Unit = {},
     onHighlightSms: (String?) -> Unit,
     onOpenSettingsClick: () -> Unit,
     threads: List<InboxThreadSummary> = emptyList(),
+    recentOtps: List<ExtractedOtp> = emptyList(),
+    onCopyOtp: (ExtractedOtp, Boolean) -> Unit = { _, _ -> },
+    onSearchFts: suspend (String) -> List<SmsMessageRecord> = { emptyList() },
     onOpenComposeClick: () -> Unit = {},
     onOpenSampleConversationClick: () -> Unit = {},
     onOpenThreadClick: (InboxThreadSummary) -> Unit = { onOpenSampleConversationClick() },
@@ -584,6 +693,8 @@ private fun MainWorkspaceShell(
                             isSmsRoleHeld = isSmsRoleHeld,
                             sortingState = sortingState,
                             threads = threads,
+                            recentOtps = recentOtps,
+                            onCopyOtp = onCopyOtp,
                             onOpenSettingsClick = onOpenSettingsClick,
                             onOpenComposeClick = onOpenComposeClick,
                             onOpenSampleConversationClick = onOpenSampleConversationClick,
@@ -605,17 +716,20 @@ private fun MainWorkspaceShell(
                 )
 
                 PrimarySectionTab.REMINDERS -> RemindersScreen(
-                    reminders = passbookState.summary.syncedReminders,
+                    reminders = passbookState.allReminders,
                     onOpenSourceSms = { smsId ->
                         onHighlightSms(smsId)
                         onSelectSection(PrimarySectionTab.MESSAGES)
                     },
+                    onConfirmReminder = onConfirmReminder,
+                    onDismissReminder = onDismissReminder,
                 )
 
                 PrimarySectionTab.SEARCH -> OfflineSearchTab(
                     state = passbookState,
                     query = searchQuery,
                     onQueryChange = { searchQuery = it },
+                    onSearchFts = onSearchFts,
                     onOpenSourceSms = { smsId ->
                         onHighlightSms(smsId)
                         onSelectSection(PrimarySectionTab.MESSAGES)
@@ -634,11 +748,14 @@ fun InboxHomeScreen(
     onOpenSettingsClick: () -> Unit,
     onOpenSampleConversationClick: () -> Unit = {},
     threads: List<InboxThreadSummary> = emptyList(),
+    recentOtps: List<ExtractedOtp> = emptyList(),
+    onCopyOtp: (ExtractedOtp, Boolean) -> Unit = { _, _ -> },
     onOpenComposeClick: () -> Unit = {},
     onOpenThreadClick: (InboxThreadSummary) -> Unit = { onOpenSampleConversationClick() },
     modifier: Modifier = Modifier,
 ) {
     var selectedTab by remember { mutableStateOf(InboxFilterTab.ALL_MESSAGES) }
+    var phishingWhyThread by remember { mutableStateOf<InboxThreadSummary?>(null) }
     val visibleThreads = remember(threads, selectedTab) {
         threads.filter { it.matchesFilter(selectedTab) }
     }
@@ -740,6 +857,14 @@ fun InboxHomeScreen(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
 
+            if (recentOtps.isNotEmpty() && selectedTab == InboxFilterTab.ALL_MESSAGES) {
+                RecentOtpsStrip(
+                    otps = recentOtps,
+                    onCopyOtp = onCopyOtp,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
+
             if (visibleThreads.isEmpty()) {
                 InboxEmptyThreadsCard(
                     selectedTab = selectedTab,
@@ -763,11 +888,171 @@ fun InboxHomeScreen(
                             thread = thread,
                             paletteIndex = index,
                             onClick = { onOpenThreadClick(thread) },
+                            onPhishingWhyClick = { phishingWhyThread = thread },
                         )
                         if (index < visibleThreads.lastIndex) {
                             HorizontalDivider(
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
                             )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    phishingWhyThread?.let { flaggedThread ->
+        AlertDialog(
+            onDismissRequest = { phishingWhyThread = null },
+            modifier = Modifier.testTag("inbox_phishing_why_dialog"),
+            title = {
+                Text(
+                    text = flaggedThread.phishingWarningTitle ?: "Possible phishing detected",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            },
+            text = {
+                Text(
+                    text = flaggedThread.phishingWarningDescription
+                        ?: "This message triggered on-device scam heuristics. Auto-linking is disabled.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        phishingWhyThread = null
+                        onOpenThreadClick(flaggedThread)
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Inspect thread")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { phishingWhyThread = null },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Close")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun RecentOtpsStrip(
+    otps: List<ExtractedOtp>,
+    onCopyOtp: (ExtractedOtp, Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val nowMs = System.currentTimeMillis()
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag(InboxTestTags.RECENT_OTPS_SECTION),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = "Recent OTPs",
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            otps.take(4).forEach { otp ->
+                val remainingMins = otp.remainingMinutes(nowMs)
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                    shadowElevation = 2.dp,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = otp.serviceName,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                            ) {
+                                Text(
+                                    text = "Expires in ${remainingMins}m",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = otp.formattedCode,
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Button(
+                                onClick = { onCopyOtp(otp, false) },
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                ),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag(InboxTestTags.otpCopyButton(otp.messageId)),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ContentCopy,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = "Copy",
+                                    modifier = Modifier.padding(start = 6.dp),
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = { onCopyOtp(otp, true) },
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag(InboxTestTags.otpCopyDeleteButton(otp.messageId)),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.DeleteOutline,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = "Copy & Delete",
+                                    modifier = Modifier.padding(start = 6.dp),
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
                         }
                     }
                 }
@@ -781,19 +1066,30 @@ private fun OfflineSearchTab(
     state: PassbookUiState,
     query: String,
     onQueryChange: (String) -> Unit,
+    onSearchFts: suspend (String) -> List<SmsMessageRecord> = { emptyList() },
     onOpenSourceSms: (String) -> Unit,
 ) {
-    val filtered = remember(state.messages, query) {
+    var ftsResults by remember { mutableStateOf<List<SmsMessageRecord>?>(null) }
+
+    LaunchedEffect(query, state.messages) {
         if (query.isBlank()) {
-            state.messages
+            ftsResults = state.messages
         } else {
-            state.messages.filter {
-                it.body.contains(query, ignoreCase = true) ||
-                    it.senderAddress.contains(query, ignoreCase = true) ||
-                    it.smsId.contains(query, ignoreCase = true)
+            val dbMatches = onSearchFts(query)
+            ftsResults = if (dbMatches.isNotEmpty()) {
+                dbMatches
+            } else {
+                state.messages.filter {
+                    it.body.contains(query, ignoreCase = true) ||
+                        it.senderAddress.contains(query, ignoreCase = true) ||
+                        it.category.contains(query, ignoreCase = true) ||
+                        it.smsId.contains(query, ignoreCase = true)
+                }
             }
         }
     }
+
+    val filtered = ftsResults ?: state.messages
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -805,7 +1101,9 @@ private fun OfflineSearchTab(
             onValueChange = onQueryChange,
             label = { Text("Offline Search (RRN, UMN, Merchant, Sender)") },
             singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(InboxTestTags.OFFLINE_SEARCH_INPUT),
         )
         AllMessagesScreen(
             messages = filtered,
@@ -1000,6 +1298,7 @@ private fun InboxThreadRow(
     thread: InboxThreadSummary,
     paletteIndex: Int,
     onClick: () -> Unit,
+    onPhishingWhyClick: () -> Unit = {},
 ) {
     val (avatarBg, avatarFg) = avatarPaletteFor(paletteIndex)
 
@@ -1113,19 +1412,47 @@ private fun InboxThreadRow(
             }
 
             val hasBadges = thread.isOtp ||
+                thread.smartTags.isNotEmpty() ||
                 thread.simBadgeLabel != null ||
                 thread.mmsDownloadState == MmsDownloadState.RETRYABLE_FAILURE
             if (hasBadges) {
                 Row(
-                    modifier = Modifier.padding(top = 4.dp),
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (thread.isOtp) {
+                    val showOtpTag = thread.isOtp || thread.smartTags.contains(ThreadSmartTag.OTP)
+                    if (showOtpTag) {
                         InboxThreadBadge(
                             text = "OTP",
                             backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
                             contentColor = MaterialTheme.colorScheme.primary,
+                            bold = true,
+                        )
+                    }
+                    if (thread.smartTags.contains(ThreadSmartTag.PASSBOOK)) {
+                        InboxThreadBadge(
+                            text = "Passbook",
+                            backgroundColor = Color(0xFFD7F4EB),
+                            contentColor = Color(0xFF00513D),
+                            bold = true,
+                        )
+                    }
+                    if (thread.smartTags.contains(ThreadSmartTag.REMINDER)) {
+                        InboxThreadBadge(
+                            text = "Reminder",
+                            backgroundColor = Color(0xFFFFEFC7),
+                            contentColor = Color(0xFF6B4700),
+                            bold = true,
+                        )
+                    }
+                    if (thread.smartTags.contains(ThreadSmartTag.BILL)) {
+                        InboxThreadBadge(
+                            text = "Bill",
+                            backgroundColor = Color(0xFFE3E8FF),
+                            contentColor = Color(0xFF1E3A8A),
                             bold = true,
                         )
                     }
@@ -1144,6 +1471,51 @@ private fun InboxThreadRow(
                             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             bold = false,
                         )
+                    }
+                }
+            }
+
+            if (thread.phishingWarningTitle != null) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.WarningAmber,
+                            contentDescription = "Phishing warning",
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = thread.phishingWarningTitle!!,
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        TextButton(
+                            onClick = onPhishingWhyClick,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(InboxTestTags.inboxPhishingWhyButton(thread.threadKey)),
+                        ) {
+                            Text(
+                                text = "Why",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
                     }
                 }
             }

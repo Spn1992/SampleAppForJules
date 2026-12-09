@@ -6,6 +6,11 @@ package com.mysmsapp.privatesms.intelligence.scam
  */
 enum class ScamSignalSeverity {
     BOOTSTRAP_READY,
+    NONE,
+    LOW,
+    MEDIUM,
+    HIGH,
+    CRITICAL,
 }
 
 interface ScamSignalBoundary {

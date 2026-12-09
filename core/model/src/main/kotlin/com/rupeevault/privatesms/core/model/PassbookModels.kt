@@ -130,20 +130,41 @@ enum class ReminderLifecycleState {
     DISMISSED
 }
 
+enum class ReminderCategory(val displayLabel: String) {
+    AUTOPAY("AutoPay"),
+    BILL("Bill"),
+    TRAIN("Train PNR"),
+    FLIGHT("Flight"),
+    DELIVERY("Delivery"),
+    APPOINTMENT("Appointment")
+}
+
+enum class ReminderConfirmationStatus {
+    AUTO_CREATED,
+    NEEDS_CONFIRMATION,
+    CONFIRMED,
+    DISMISSED
+}
+
 data class SmartReminderItem(
     val reminderId: String,
     val sourceSmsId: String,
     val linkedTransactionId: String,
     val title: String,
     val provider: String,
-    val amountPaise: Long,
+    val amountPaise: Long = 0L,
     val dueAtEpochMillis: Long,
-    val umnOrMandateRef: String?,
-    val accountLast4: String,
-    val state: ReminderLifecycleState
+    val umnOrMandateRef: String? = null,
+    val accountLast4: String? = null,
+    val state: ReminderLifecycleState,
+    val category: ReminderCategory = ReminderCategory.AUTOPAY,
+    val confirmationStatus: ReminderConfirmationStatus = ReminderConfirmationStatus.AUTO_CREATED,
+    val referenceCode: String? = null,
+    val subtitle: String? = null,
+    val confidence: Float = 0.95f
 ) {
     init {
-        AccountMaskValidator.requireMaskedLast4(accountLast4)
+        accountLast4?.let { AccountMaskValidator.requireMaskedLast4(it) }
     }
 }
 

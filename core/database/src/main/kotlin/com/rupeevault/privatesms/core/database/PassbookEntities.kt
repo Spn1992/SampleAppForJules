@@ -2,6 +2,7 @@ package com.rupeevault.privatesms.core.database
 
 import androidx.room.Entity
 import androidx.room.ForeignKey
+import androidx.room.Fts4
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.TypeConverter
@@ -12,6 +13,8 @@ import com.rupeevault.privatesms.core.model.FinancialTransaction
 import com.rupeevault.privatesms.core.model.FinancialTransactionState
 import com.rupeevault.privatesms.core.model.MandateLifecycleStatus
 import com.rupeevault.privatesms.core.model.PaymentRail
+import com.rupeevault.privatesms.core.model.ReminderCategory
+import com.rupeevault.privatesms.core.model.ReminderConfirmationStatus
 import com.rupeevault.privatesms.core.model.ReminderLifecycleState
 import com.rupeevault.privatesms.core.model.SmartReminderItem
 import com.rupeevault.privatesms.core.model.SmsMessageRecord
@@ -57,7 +60,37 @@ class PassbookTypeConverters {
     @TypeConverter
     fun toReminderState(value: String): ReminderLifecycleState =
         ReminderLifecycleState.valueOf(value)
+
+    @TypeConverter
+    fun fromReminderCategory(value: ReminderCategory): String = value.name
+
+    @TypeConverter
+    fun toReminderCategory(value: String): ReminderCategory =
+        runCatching { ReminderCategory.valueOf(value) }.getOrDefault(ReminderCategory.AUTOPAY)
+
+    @TypeConverter
+    fun fromReminderConfirmationStatus(value: ReminderConfirmationStatus): String = value.name
+
+    @TypeConverter
+    fun toReminderConfirmationStatus(value: String): ReminderConfirmationStatus =
+        runCatching { ReminderConfirmationStatus.valueOf(value) }
+            .getOrDefault(ReminderConfirmationStatus.AUTO_CREATED)
 }
+
+/**
+ * SQLCipher FTS4 virtual table backing Offline Search across sender, body, amount, RRN, UMN, and category.
+ */
+@Fts4
+@Entity(tableName = "sms_search_fts")
+data class SmsSearchFtsEntity(
+    val smsId: String,
+    val senderAddress: String,
+    val body: String,
+    val amountText: String,
+    val rrn: String,
+    val umn: String,
+    val category: String
+)
 
 /**
  * Derived message metadata referencing Android's Telephony SMS provider ID so every message
@@ -238,13 +271,18 @@ data class SmartReminderEntity(
     val amountPaise: Long,
     val dueAtEpochMillis: Long,
     val umnOrMandateRef: String?,
-    val accountLast4: String,
+    val accountLast4: String?,
     val state: ReminderLifecycleState,
+    val category: ReminderCategory = ReminderCategory.AUTOPAY,
+    val confirmationStatus: ReminderConfirmationStatus = ReminderConfirmationStatus.AUTO_CREATED,
+    val referenceCode: String? = null,
+    val subtitle: String? = null,
+    val confidence: Float = 0.95f,
     val createdAt: Long,
     val updatedAt: Long
 ) {
     init {
-        AccountMaskValidator.requireMaskedLast4(accountLast4)
+        accountLast4?.let { AccountMaskValidator.requireMaskedLast4(it) }
     }
 
     fun toDomain(): SmartReminderItem = SmartReminderItem(
@@ -257,6 +295,11 @@ data class SmartReminderEntity(
         dueAtEpochMillis = dueAtEpochMillis,
         umnOrMandateRef = umnOrMandateRef,
         accountLast4 = accountLast4,
-        state = state
+        state = state,
+        category = category,
+        confirmationStatus = confirmationStatus,
+        referenceCode = referenceCode,
+        subtitle = subtitle,
+        confidence = confidence
     )
 }

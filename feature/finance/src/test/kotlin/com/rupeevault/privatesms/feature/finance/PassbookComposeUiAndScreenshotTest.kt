@@ -63,7 +63,11 @@ class PassbookComposeUiAndScreenshotTest {
 
     @Test
     fun `renders Passbook screen, captures screenshots, links to source SMS, and updates spend chart on reclassification`() {
-        val viewModel = PassbookViewModel()
+        val viewModel = PassbookViewModel(
+            initialMessages = SamplePassbookCorpus.fifteenSmsBenchmarkCorpus(),
+            initialReferenceTimeMillis = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS,
+            monthLabelOverride = "Nov 2026",
+        )
         var navigatedSmsId: String? = null
 
         composeRule.setContent {
@@ -172,7 +176,11 @@ class PassbookComposeUiAndScreenshotTest {
 
     @Test
     fun `captures Smart Reminders synced from AutoPay notices`() {
-        val viewModel = PassbookViewModel()
+        val viewModel = PassbookViewModel(
+            initialMessages = SamplePassbookCorpus.fifteenSmsBenchmarkCorpus(),
+            initialReferenceTimeMillis = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS,
+            monthLabelOverride = "Nov 2026"
+        )
         composeRule.setContent {
             RupeeVaultTheme {
                 val uiState by viewModel.uiState.collectAsState()
