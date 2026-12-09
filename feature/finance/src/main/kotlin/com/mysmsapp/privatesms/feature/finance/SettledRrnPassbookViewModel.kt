@@ -218,6 +218,29 @@ class SettledRrnPassbookViewModel(
         }
     }
 
+    fun replaceMessages(
+        newMessages: List<IncomingSms>,
+        newMonthLabelOverride: String? = monthLabelOverride,
+    ) {
+        _uiState.update { current ->
+            val distinct = newMessages.distinctBy { it.messageId }
+            if (distinct == current.messages && current.summary.monthLabel == newMonthLabelOverride) {
+                return@update current
+            }
+            val recomputed = ledgerEngine.summarize(
+                messages = distinct,
+                savedRules = current.savedRules,
+                monthLabelOverride = newMonthLabelOverride,
+            )
+            persistSummaryAsync(recomputed)
+            current.copy(
+                messages = distinct,
+                viewerMessages = distinct.map(::toViewerRecord),
+                summary = recomputed,
+            )
+        }
+    }
+
     private fun findTransaction(sourceSmsIdOrTxnId: String): SettledFinancialTransaction? {
         val rows = _uiState.value.summary.allLedgerRows
         return rows.firstOrNull {
