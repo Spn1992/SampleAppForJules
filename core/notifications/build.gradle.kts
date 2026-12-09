@@ -9,4 +9,8 @@ android {
 
 dependencies {
     implementation(project(":core:model"))
+    implementation(libs.androidx.core.ktx)
+
+    testImplementation(libs.androidx.test.core)
+    testImplementation(libs.robolectric)
 }
