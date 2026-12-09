@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms
 
+import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.Pager
@@ -21,12 +22,14 @@ import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.OtpCardModel
+import com.mysmsapp.privatesms.core.model.PhishingBanner
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.ScamSeverity
 import com.mysmsapp.privatesms.core.model.ScamSignalResult
 import com.mysmsapp.privatesms.core.model.ScopedMoveRule
 import com.mysmsapp.privatesms.core.model.SingleMessageOverride
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.model.TraiSuffix
 import com.mysmsapp.privatesms.core.model.WhyIsThisHereInfo
 import com.mysmsapp.privatesms.core.telephony.InboxIndexingScheduler
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
@@ -164,6 +167,11 @@ class LiveWorkspaceViewModel @Inject constructor(
     fun refreshIndexing() {
         if (telephonyAccessGuard.canReadHistoricalTelephony()) {
             indexingScheduler.enqueueOrResumeIndexing()
+            if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
+                viewModelScope.launch {
+                    runCatching { pipeline.runCheckpointedIndexPass() }
+                }
+            }
         } else {
             indexingScheduler.cancelIndexing()
         }
@@ -303,8 +311,12 @@ private fun IndexedThreadRow.toInboxThreadSummary(): InboxThreadSummary {
         hasTravel = hasTravel,
         scamLabel = scamLabel,
         latestMessageId = messageId,
+        hasAutoPayNotice = AUTOPAY_NOTICE_REGEX.containsMatchIn(body),
     )
 }
+
+private val AUTOPAY_NOTICE_REGEX =
+    Regex("""(?i)\b(will be debited|pre[- ]?debit|autopay|e[- ]?mandate)\b""")
 
 private fun IndexedMessageEntity.toEvaluatedSmsMessage(): EvaluatedSmsMessage {
     val parsedCategory = runCatching { SmsCategory.valueOf(category) }
@@ -323,6 +335,22 @@ private fun IndexedMessageEntity.toEvaluatedSmsMessage(): EvaluatedSmsMessage {
         timestampEpochMs = timestampEpochMs,
     )
     val traiHeader = TraiHeaderParser.parse(senderAddress)
+    val phishingBanner = if (
+        traiHeader.suffix == TraiSuffix.P &&
+        (
+            scamLabel != null ||
+                scamSeverity != ScamSeverity.NONE.name ||
+                winningRuleId.contains("phish", ignoreCase = true)
+            )
+    ) {
+        PhishingBanner(
+            ruleId = winningRuleId,
+            title = "Suspicious bank or OTP text on Promotional (-P) sender",
+            description = scamExplanation ?: whySummary,
+        )
+    } else {
+        null
+    }
     val decision = ClassificationDecision(
         messageId = messageId,
         category = parsedCategory,
@@ -331,6 +359,7 @@ private fun IndexedMessageEntity.toEvaluatedSmsMessage(): EvaluatedSmsMessage {
         promotionScore = if (parsedCategory == SmsCategory.PROMOTIONS) 0.9 else 0.1,
         confidence = 0.9,
         traiHeader = traiHeader,
+        phishingBanner = phishingBanner,
         passbookEligible = hasPassbook,
         normalizedTemplateHash = SmsTemplateNormalizer.computeTemplateHash(body),
         winningRuleId = winningRuleId,

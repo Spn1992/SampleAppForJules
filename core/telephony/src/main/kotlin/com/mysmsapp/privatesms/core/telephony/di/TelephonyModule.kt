@@ -18,6 +18,16 @@ import com.mysmsapp.privatesms.core.telephony.custody.AndroidSmsTransportGateway
 import com.mysmsapp.privatesms.core.telephony.custody.MobileDataAvailabilityChecker
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
 import com.mysmsapp.privatesms.core.telephony.custody.SystemMobileDataAvailabilityChecker
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.AndroidMmsCarrierConfigResolver
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
+import com.mysmsapp.privatesms.core.telephony.mms.persistence.AndroidMmsProviderPersistenceAdapter
+import com.mysmsapp.privatesms.core.telephony.mms.persistence.MmsProviderPersistenceAdapter
+import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsStagedFilePruneScheduler
+import com.mysmsapp.privatesms.core.telephony.mms.staging.WorkManagerMmsStagedFilePruneScheduler
+import com.mysmsapp.privatesms.core.telephony.mms.transport.AndroidMmsSmsManagerGateway
+import com.mysmsapp.privatesms.core.telephony.mms.transport.DefaultMmsTransportCoordinator
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSmsManagerGateway
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -69,6 +79,36 @@ abstract class TelephonyModule {
     abstract fun bindBackgroundInboxSorter(
         impl: DefaultBackgroundInboxSorter,
     ): BackgroundInboxSorter
+
+    @Binds
+    @Singleton
+    abstract fun bindMmsSmsManagerGateway(
+        impl: AndroidMmsSmsManagerGateway,
+    ): MmsSmsManagerGateway
+
+    @Binds
+    @Singleton
+    abstract fun bindMmsCarrierConfigResolver(
+        impl: AndroidMmsCarrierConfigResolver,
+    ): MmsCarrierConfigResolver
+
+    @Binds
+    @Singleton
+    abstract fun bindMmsStagedFilePruneScheduler(
+        impl: WorkManagerMmsStagedFilePruneScheduler,
+    ): MmsStagedFilePruneScheduler
+
+    @Binds
+    @Singleton
+    abstract fun bindMmsProviderPersistenceAdapter(
+        impl: AndroidMmsProviderPersistenceAdapter,
+    ): MmsProviderPersistenceAdapter
+
+    @Binds
+    @Singleton
+    abstract fun bindMmsTransportCoordinator(
+        impl: DefaultMmsTransportCoordinator,
+    ): MmsTransportCoordinator
 
     @Binds
     @Singleton

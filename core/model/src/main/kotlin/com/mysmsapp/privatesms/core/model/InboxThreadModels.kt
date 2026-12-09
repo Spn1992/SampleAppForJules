@@ -56,6 +56,7 @@ data class InboxThreadSummary(
     val hasTravel: Boolean = false,
     val scamLabel: String? = null,
     val latestMessageId: String? = null,
+    val hasAutoPayNotice: Boolean = false,
 ) {
     val isUnread: Boolean
         get() = unreadCount > 0

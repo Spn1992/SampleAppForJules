@@ -8,10 +8,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -20,15 +22,22 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.model.GeneralSmartReminder
 import com.mysmsapp.privatesms.core.model.GeneralSmartReminderCategory
+import com.mysmsapp.privatesms.core.model.IntelligenceCapabilityFlags
 import com.rupeevault.privatesms.core.common.InrCurrencyFormatter
 import com.rupeevault.privatesms.core.common.SmsDateFormatter
 import com.rupeevault.privatesms.core.designsystem.PassbookColors
 import com.rupeevault.privatesms.core.model.ReminderLifecycleState
 import com.rupeevault.privatesms.core.model.SmartReminderItem
+
+object RemindersTestTags {
+    const val EMPTY_STATE = "reminders_empty_state"
+    const val CAPABILITY_NOTICE = "reminders_capability_notice"
+}
 
 @Composable
 fun RemindersScreen(
@@ -36,32 +45,33 @@ fun RemindersScreen(
     onOpenSourceSms: (String) -> Unit,
     modifier: Modifier = Modifier,
     generalReminders: List<GeneralSmartReminder> = emptyList(),
+    capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
 ) {
     Column(
         modifier = modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(
                 imageVector = Icons.Outlined.NotificationsActive,
                 contentDescription = null,
-                tint = PassbookColors.Primary
+                tint = PassbookColors.Primary,
             )
             Column {
                 Text(
                     text = "Smart Reminders",
                     style = MaterialTheme.typography.headlineSmall,
-                    color = PassbookColors.OnSurface
+                    color = PassbookColors.OnSurface,
                 )
                 Text(
                     text = "Synced offline from AutoPay, bills, travel PNR, flights, deliveries & appointments",
                     style = MaterialTheme.typography.bodySmall,
-                    color = PassbookColors.OnSurfaceVariant
+                    color = PassbookColors.OnSurfaceVariant,
                 )
             }
         }
@@ -69,198 +79,247 @@ fun RemindersScreen(
         if (reminders.isEmpty() && generalReminders.isEmpty()) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = PassbookColors.SurfaceContainer,
-                modifier = Modifier.fillMaxWidth(),
+                color = PassbookColors.SurfaceContainerLowest,
+                border = BorderStroke(1.dp, PassbookColors.OutlineVariant.copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag(RemindersTestTags.EMPTY_STATE),
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = "No upcoming reminders yet",
+                        text = if (capabilities.nonAutoPayTravelAndBillRemindersEnabled) {
+                            "No upcoming reminders yet"
+                        } else {
+                            "No RBI AutoPay notices yet"
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         color = PassbookColors.OnSurface,
                     )
                     Text(
-                        text = "AutoPay notices, bills, IRCTC train PNRs, flights, deliveries, and appointments detected offline will appear here.",
+                        text = if (capabilities.nonAutoPayTravelAndBillRemindersEnabled) {
+                            "AutoPay notices, bills, IRCTC train PNRs, flights, deliveries, and appointments detected offline will appear here."
+                        } else {
+                            "Only 24-hour RBI AutoPay pre-debit notices are active in this release. When a bank SMS warns of an upcoming AutoPay debit, it appears here automatically."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = PassbookColors.OnSurfaceVariant,
                     )
-                }
-            }
-        }
-
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(reminders, key = { it.reminderId }) { item ->
-                val (badgeBg, badgeFg, badgeLabel) = when (item.state) {
-                    ReminderLifecycleState.ACTIVE -> Triple(
-                        PassbookColors.TertiaryFixed,
-                        PassbookColors.OnTertiaryFixedVariant,
-                        "Upcoming 24h Notice"
-                    )
-                    ReminderLifecycleState.COMPLETED -> Triple(
-                        PassbookColors.PrimaryFixed,
-                        PassbookColors.OnPrimaryFixedVariant,
-                        "Settled via RRN"
-                    )
-                    ReminderLifecycleState.EXPIRED -> Triple(
-                        PassbookColors.SurfaceContainer,
-                        PassbookColors.OnSurfaceVariant,
-                        "Expired (48h Opt-Out)"
-                    )
-                    ReminderLifecycleState.DISMISSED -> Triple(
-                        PassbookColors.SurfaceContainer,
-                        PassbookColors.OnSurfaceVariant,
-                        "Dismissed"
-                    )
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = PassbookColors.SurfaceContainerLowest,
-                    border = BorderStroke(1.dp, PassbookColors.OutlineVariant.copy(alpha = 0.6f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onOpenSourceSms(item.sourceSmsId) }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = item.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = PassbookColors.OnSurface
-                            )
-                            Text(
-                                text = "${item.provider} · Scheduled ${SmsDateFormatter.formatDayMonth(item.dueAtEpochMillis)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = PassbookColors.OnSurfaceVariant
-                            )
-                            item.umnOrMandateRef?.let { umn ->
-                                Text(
-                                    text = "Mandate $umn · Tap for source SMS (${item.sourceSmsId})",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = PassbookColors.OnSurfaceVariant
-                                )
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = badgeBg
-                            ) {
-                                Text(
-                                    text = badgeLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = badgeFg,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
+                    if (!capabilities.nonAutoPayTravelAndBillRemindersEnabled) {
                         Text(
-                            text = InrCurrencyFormatter.formatRupeesFromPaise(item.amountPaise),
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                            color = PassbookColors.OnSurface
+                            text = "Utility bill, train/flight travel, delivery, and appointment reminders are coming in a future update.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PassbookColors.OnSurfaceVariant,
                         )
                     }
                 }
             }
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(reminders, key = { it.reminderId }) { item ->
+                    val (badgeBg, badgeFg, badgeLabel) = when (item.state) {
+                        ReminderLifecycleState.ACTIVE -> Triple(
+                            PassbookColors.TertiaryFixed,
+                            PassbookColors.OnTertiaryFixedVariant,
+                            "Upcoming 24h Notice",
+                        )
+                        ReminderLifecycleState.COMPLETED -> Triple(
+                            PassbookColors.PrimaryFixed,
+                            PassbookColors.OnPrimaryFixedVariant,
+                            "Settled via RRN",
+                        )
+                        ReminderLifecycleState.EXPIRED -> Triple(
+                            PassbookColors.SurfaceContainer,
+                            PassbookColors.OnSurfaceVariant,
+                            "Expired (48h Opt-Out)",
+                        )
+                        ReminderLifecycleState.DISMISSED -> Triple(
+                            PassbookColors.SurfaceContainer,
+                            PassbookColors.OnSurfaceVariant,
+                            "Dismissed",
+                        )
+                    }
 
-            items(generalReminders, key = { "general_${it.reminderId}" }) { card ->
-                val (badgeBg, badgeFg, categoryLabel) = when (card.category) {
-                    GeneralSmartReminderCategory.AUTOPAY -> Triple(
-                        PassbookColors.TertiaryFixed,
-                        PassbookColors.OnTertiaryFixedVariant,
-                        "AutoPay Notice",
-                    )
-                    GeneralSmartReminderCategory.BILL -> Triple(
-                        PassbookColors.TertiaryFixed,
-                        PassbookColors.OnTertiaryFixedVariant,
-                        "Bill Due",
-                    )
-                    GeneralSmartReminderCategory.TRAIN_PNR -> Triple(
-                        PassbookColors.PrimaryFixed,
-                        PassbookColors.OnPrimaryFixedVariant,
-                        "Travel · Train PNR",
-                    )
-                    GeneralSmartReminderCategory.FLIGHT -> Triple(
-                        PassbookColors.PrimaryFixed,
-                        PassbookColors.OnPrimaryFixedVariant,
-                        "Travel · Flight",
-                    )
-                    GeneralSmartReminderCategory.DELIVERY -> Triple(
-                        PassbookColors.SurfaceContainer,
-                        PassbookColors.OnSurfaceVariant,
-                        "Delivery",
-                    )
-                    GeneralSmartReminderCategory.APPOINTMENT -> Triple(
-                        PassbookColors.PrimaryContainer,
-                        PassbookColors.OnPrimaryContainer,
-                        "Appointment",
-                    )
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = PassbookColors.SurfaceContainerLowest,
-                    border = BorderStroke(1.dp, PassbookColors.OutlineVariant.copy(alpha = 0.6f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onOpenSourceSms(card.sourceSmsId) },
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Top,
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = PassbookColors.SurfaceContainerLowest,
+                        border = BorderStroke(1.dp, PassbookColors.OutlineVariant.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenSourceSms(item.sourceSmsId) },
                     ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Top,
                         ) {
-                            Text(
-                                text = card.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = PassbookColors.OnSurface,
-                            )
-                            Text(
-                                text = "${card.provider} · ${SmsDateFormatter.formatDayMonth(card.dueAtEpochMillis)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = PassbookColors.OnSurfaceVariant,
-                            )
-                            val detailParts = listOfNotNull(
-                                card.pnrOrRef?.let { "Ref $it" },
-                                card.secondaryInfo,
-                                "v${card.rulePackVersion}",
-                            )
-                            if (detailParts.isNotEmpty()) {
-                                Text(
-                                    text = detailParts.joinToString(" · "),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = PassbookColors.OnSurfaceVariant,
-                                )
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = badgeBg,
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Text(
-                                    text = categoryLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = badgeFg,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    text = item.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = PassbookColors.OnSurface,
                                 )
+                                Text(
+                                    text = "${item.provider} · Scheduled ${SmsDateFormatter.formatDayMonth(item.dueAtEpochMillis)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = PassbookColors.OnSurfaceVariant,
+                                )
+                                item.umnOrMandateRef?.let { umn ->
+                                    Text(
+                                        text = "Mandate $umn · Tap for source SMS (${item.sourceSmsId})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = PassbookColors.OnSurfaceVariant,
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = badgeBg,
+                                ) {
+                                    Text(
+                                        text = badgeLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = badgeFg,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    )
+                                }
                             }
-                        }
-                        card.amountPaise?.let { paise ->
                             Text(
-                                text = InrCurrencyFormatter.formatRupeesFromPaise(paise),
+                                text = InrCurrencyFormatter.formatRupeesFromPaise(item.amountPaise),
                                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                                 color = PassbookColors.OnSurface,
                             )
+                        }
+                    }
+                }
+
+                items(generalReminders, key = { "general_${it.reminderId}" }) { card ->
+                    val (badgeBg, badgeFg, categoryLabel) = when (card.category) {
+                        GeneralSmartReminderCategory.AUTOPAY -> Triple(
+                            PassbookColors.TertiaryFixed,
+                            PassbookColors.OnTertiaryFixedVariant,
+                            "AutoPay Notice",
+                        )
+                        GeneralSmartReminderCategory.BILL -> Triple(
+                            PassbookColors.TertiaryFixed,
+                            PassbookColors.OnTertiaryFixedVariant,
+                            "Bill Due",
+                        )
+                        GeneralSmartReminderCategory.TRAIN_PNR -> Triple(
+                            PassbookColors.PrimaryFixed,
+                            PassbookColors.OnPrimaryFixedVariant,
+                            "Travel · Train PNR",
+                        )
+                        GeneralSmartReminderCategory.FLIGHT -> Triple(
+                            PassbookColors.PrimaryFixed,
+                            PassbookColors.OnPrimaryFixedVariant,
+                            "Travel · Flight",
+                        )
+                        GeneralSmartReminderCategory.DELIVERY -> Triple(
+                            PassbookColors.SurfaceContainer,
+                            PassbookColors.OnSurfaceVariant,
+                            "Delivery",
+                        )
+                        GeneralSmartReminderCategory.APPOINTMENT -> Triple(
+                            PassbookColors.PrimaryContainer,
+                            PassbookColors.OnPrimaryContainer,
+                            "Appointment",
+                        )
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = PassbookColors.SurfaceContainerLowest,
+                        border = BorderStroke(1.dp, PassbookColors.OutlineVariant.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenSourceSms(card.sourceSmsId) },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = card.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = PassbookColors.OnSurface,
+                                )
+                                Text(
+                                    text = "${card.provider} · ${SmsDateFormatter.formatDayMonth(card.dueAtEpochMillis)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = PassbookColors.OnSurfaceVariant,
+                                )
+                                val detailParts = listOfNotNull(
+                                    card.pnrOrRef?.let { "Ref $it" },
+                                    card.secondaryInfo,
+                                    "v${card.rulePackVersion}",
+                                )
+                                if (detailParts.isNotEmpty()) {
+                                    Text(
+                                        text = detailParts.joinToString(" · "),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = PassbookColors.OnSurfaceVariant,
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = badgeBg,
+                                ) {
+                                    Text(
+                                        text = categoryLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = badgeFg,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                            card.amountPaise?.let { paise ->
+                                Text(
+                                    text = InrCurrencyFormatter.formatRupeesFromPaise(paise),
+                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = PassbookColors.OnSurface,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (!capabilities.nonAutoPayTravelAndBillRemindersEnabled) {
+                    item(key = "autopay_scope_notice") {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = PassbookColors.SurfaceContainerLowest,
+                            border = BorderStroke(1.dp, PassbookColors.OutlineVariant.copy(alpha = 0.6f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag(RemindersTestTags.CAPABILITY_NOTICE),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Info,
+                                    contentDescription = null,
+                                    tint = PassbookColors.OnSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = "Only RBI AutoPay pre-debit notices are active in this release. Travel, utility bill, delivery, and appointment reminders are coming in a future update.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = PassbookColors.OnSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
