@@ -14,19 +14,20 @@
     - Verifies `VaultAuthSessionManager` PBKDF2-HMAC-SHA256 PIN verification, exponential lockout backoff, and dual-slot Argon2id/recovery-key backup envelope wrapping.
   - **`:core:database` (`DatabaseBootstrapTest`, `DatabaseMigrationTest`)**:
     - Verifies `ALLOW_DESTRUCTIVE_MIGRATION == false` and validates Room `MIGRATION_1_2` upgrading schema v1 to v2 while preserving existing rows.
-  - **`:core:telephony` (`VaultTrashStateMachineIntegrationTest`, `TelephonyGuardAndInstallSourceTest`, `EpochMillisAndRetentionTest`, `MmsTimestampProviderRobolectricTest`)**:
+  - **`:core:telephony` (`VaultTrashStateMachineIntegrationTest`, `TelephonyGuardAndInstallSourceTest`, `EpochMillisAndRetentionTest`, `MmsTimestampProviderRobolectricTest`, `MmsPduCodecGoldenTest`, `MmsPduCodecFuzzTest`, `MmsStagingAndLifecycleRobolectricTest`, `MmsTransportAndProviderRobolectricTest`)**:
     - Simulates AOSP `TelephonyProvider` (`sms`, `pdu`, `addr`, `part`, `_data`) including `MmsProvider` cascade deletes on `pdu` removal.
     - Exercises all 8 state transitions (`PROVIDER_BACKED <-> VAULT_OWNED`, `PROVIDER_BACKED <-> TRASH_OWNED`, `VAULT_OWNED <-> TRASH_OWNED`, `TRASH_OWNED -> PURGED`, `VAULT_OWNED -> PURGED`) for both SMS and Group MMS with SMIL + multiple binary attachments, verifying byte-for-byte restoration and zero cleartext left in `TelephonyProvider`.
     - Injects `IOException` mid-attachment encryption and asserts `TelephonyProvider` rows and media remain 100% untouched.
     - Triggers `TelephonyContentObserver` + `TelephonySyncReconciler` and asserts `SuppressionTombstoneEntity` prevents pruning of `VAULT_OWNED` and `TRASH_OWNED` items while pruning externally deleted `PROVIDER_BACKED` rows.
     - Runs `TrashPurgeWorker` at `+30 days` and asserts expired `TRASH_OWNED` rows and `.tink` files are purged without touching `TelephonyProvider`.
+    - Verifies clean-room `WAP-209`/`WAP-230` MMS PDU round-trips, UTF-8/UTF-16 Indian scripts, SMIL XML generation, Jio/Airtel/Vi/BSNL gateway fixtures, 1,000+ malformed/length-bomb fuzz vectors, single-file `FileProvider` staging & immediate `PendingIntent` deletion, `WorkManager` orphan pruning, dual-SIM `SmsManager` routing, `Telephony.Mms` (`/addr`, `/part`) persistence, and carrier size-cap enforcement.
   - **`:feature:onboarding` (`OnboardingViewModelTest`, `OnboardingComposeUiAndScreenshotTest`, `RestrictedSettingsInstrumentationTest` + `verify_restricted_onboarding.sh --self-test`)**:
     - Verifies restricted-settings unlock state machine, 48dp touch targets, and TalkBack semantics across standard and sideloaded flows.
   - **`:feature:backup` (`StreamingBackupIntegrationTest`, `EncryptedBackupVaultTrashTest`, `MmsRestoreFingerprintRobolectricTest`, `BackupTransportPolicyTest`)**:
     - Verifies constant-heap streaming encryption (260 MiB under `-Xmx256m`), canonical SMS/MMS restore deduplication, and SAF + HTTPS Google Drive (`appDataFolder`) E2EE backup/restore round-trip of `VAULT_OWNED` and `TRASH_OWNED` SMS + Group MMS attachments without writing cleartext to `TelephonyProvider`.
   - **`:feature:settings` (`VaultAndRecycleBinComposeUiAndScreenshotTest`, `SettingsRecoveryTest`)**:
     - Interactive Compose UI + Roborazzi tests for `Vault & Recycle Bin`, `Private Vault` (`FLAG_SECURE` verified), `Recycle Bin`, `DefaultSmsRoleBanner`, lost-role Settings recovery, and guided *"Restore hidden messages before switching default SMS app"* offboarding flow.
-  - **`:core:logging` (`SensitiveDataRedactorTest`)** & remaining `:core:*`, `:domain`, `:intelligence:*`, and `:feature:*` contract tests.
+  - **`:core:logging` (`SensitiveDataRedactorTest`, `PrivacySafeLoggerTest`)** & remaining `:core:*`, `:domain`, `:intelligence:*`, and `:feature:*` contract tests.
 - **Planned Unit Suites (Phases 4–5)**:
   - TRAI `-P/-S/-T/-G` header parser & 5-layer classification determinism.
   - OTP extraction precision (positive 4–8 char codes vs negative amounts, dates, mobile numbers, account digits, 10-digit PNRs).

@@ -32,7 +32,6 @@ dependencies {
     api(project(":core:telephony"))
     implementation(project(":core:security"))
     implementation(project(":core:database"))
-    implementation(project(":feature:backup"))
     implementation(project(":feature:inbox"))
 
     implementation(libs.androidx.activity.compose)

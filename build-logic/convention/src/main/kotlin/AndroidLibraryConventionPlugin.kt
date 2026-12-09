@@ -16,6 +16,8 @@ class AndroidLibraryConventionPlugin : Plugin<Project> {
                 configureKotlinAndroid(this)
                 defaultConfig.consumerProguardFiles("consumer-rules.pro")
             }
+
+            pluginManager.apply("privatesms.isolation.verification")
         }
     }
 }

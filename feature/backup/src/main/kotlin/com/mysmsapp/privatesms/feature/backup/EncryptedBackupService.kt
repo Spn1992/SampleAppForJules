@@ -30,7 +30,6 @@ import java.io.DataOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.net.URL
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
@@ -40,7 +39,6 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
-import javax.net.ssl.HttpsURLConnection
 
 data class BackupVerificationSummary(
     val totalMessagesBackedUp: Int,
@@ -72,64 +70,6 @@ interface DriveAppDataTransport {
     fun downloadBackupBlob(fileId: String, bearerAccessToken: String): ByteArray
 }
 
-class HttpsDriveAppDataTransport : DriveAppDataTransport {
-    override fun uploadBackupBlob(
-        fileName: String,
-        ciphertext: ByteArray,
-        bearerAccessToken: String,
-    ): String {
-        val boundary = "privatesms_${UUID.randomUUID()}"
-        val url = URL("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart")
-        val conn = (url.openConnection() as HttpsURLConnection).apply {
-            requestMethod = "POST"
-            doOutput = true
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            setRequestProperty("Authorization", "Bearer $bearerAccessToken")
-            setRequestProperty("Content-Type", "multipart/related; boundary=$boundary")
-        }
-        try {
-            val metadataJson = JSONObject()
-                .put("name", fileName)
-                .put("parents", JSONArray().put("appDataFolder"))
-                .toString()
-            conn.outputStream.use { out ->
-                out.write("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".encodeToByteArray())
-                out.write(metadataJson.encodeToByteArray())
-                out.write("\r\n--$boundary\r\nContent-Type: application/octet-stream\r\n\r\n".encodeToByteArray())
-                out.write(ciphertext)
-                out.write("\r\n--$boundary--\r\n".encodeToByteArray())
-                out.flush()
-            }
-            if (conn.responseCode !in 200..299) {
-                throw IOException("Drive appDataFolder upload failed with HTTP ${conn.responseCode}")
-            }
-            val responseBody = conn.inputStream.bufferedReader().use { it.readText() }
-            return JSONObject(responseBody).getString("id")
-        } finally {
-            conn.disconnect()
-        }
-    }
-
-    override fun downloadBackupBlob(fileId: String, bearerAccessToken: String): ByteArray {
-        val url = URL("https://www.googleapis.com/drive/v3/files/$fileId?alt=media")
-        val conn = (url.openConnection() as HttpsURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            setRequestProperty("Authorization", "Bearer $bearerAccessToken")
-        }
-        try {
-            if (conn.responseCode !in 200..299) {
-                throw IOException("Drive appDataFolder download failed with HTTP ${conn.responseCode}")
-            }
-            return conn.inputStream.use { it.readBytes() }
-        } finally {
-            conn.disconnect()
-        }
-    }
-}
-
 /**
  * End-to-end encrypted backup & restore service (`SPEC.md` Section 4.11) covering:
  * - Local Storage Access Framework (`SAF`) files (`Uri` / `OutputStream`)
@@ -142,7 +82,7 @@ class EncryptedBackupService(
     private val dao: VaultTrashDao,
     private val providerGateway: TelephonyProviderGateway,
     private val attachmentCrypto: TinkStreamingAttachmentCrypto,
-    private val driveTransport: DriveAppDataTransport = HttpsDriveAppDataTransport(),
+    private val driveTransport: DriveAppDataTransport = createDefaultDriveAppDataTransport(),
     private val pbkdf2Iterations: Int = DEFAULT_PBKDF2_ITERATIONS,
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
 ) {

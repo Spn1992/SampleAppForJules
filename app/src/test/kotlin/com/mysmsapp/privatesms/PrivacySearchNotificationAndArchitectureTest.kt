@@ -185,9 +185,11 @@ class PrivacySearchNotificationAndArchitectureTest {
             "android.permission.ACCESS_NETWORK_STATE",
             "android.permission.FOREGROUND_SERVICE",
         )
-        val declaredPermissions = Regex("""<uses-permission\s+android:name="([^"]+)"""")
+        val declaredPermissions = Regex("""<uses-permission\b([^>]*)>""")
             .findAll(mainManifest)
             .map { it.groupValues[1] }
+            .filterNot { attrs -> attrs.contains("""tools:node="remove"""") }
+            .mapNotNull { attrs -> Regex("""android:name="([^"]+)"""").find(attrs)?.groupValues?.get(1) }
             .toList()
         val unapproved = declaredPermissions.filter { it !in allowedPermissions }
         assertTrue("Unapproved Android permissions declared: $unapproved", unapproved.isEmpty())
