@@ -11,6 +11,8 @@
   - `SensitiveDataRedactorTest` (`:core:logging`): Verifies OTPs, phone numbers, currency amounts, and emails are scrubbed before logging.
   - `DatabaseBootstrapTest` (`:core:database`): Verifies `ALLOW_DESTRUCTIVE_MIGRATION == false`.
   - `CoreModelsTest`, `AppResultTest`, `NotificationChannelSpecTest`, `GetBootstrapMetadataUseCaseTest`, `BackupTransportPolicyTest`, and intelligence/feature contract tests across all 27 modules.
+  - `MmsPduCodecGoldenTest` & `MmsPduCodecFuzzTest` (`:core:telephony`): Verifies clean-room `WAP-209` (`Send.req`, `Send.conf`, `Notification.ind`, `NotifyResp.ind`, `Retrieve.conf`, `Acknowledge.ind`, `Delivery.ind`) and `WAP-230` WSP round-trips, UTF-8/UTF-16 Indian scripts, SMIL XML generation, Jio/Airtel/Vi/BSNL gateway fixtures, and 1,000+ malformed/length-bomb fuzz inputs with strict memory bounds.
+  - `MmsStagingAndLifecycleRobolectricTest` & `MmsTransportAndProviderRobolectricTest` (`:core:telephony`): Verifies single-file `FileProvider` staging & immediate `PendingIntent` deletion, `WorkManager` orphan pruning, dual-SIM `SmsManager` routing, `Telephony.Mms` (`/addr`, `/part`) persistence, carrier size-cap enforcement, `MMS_ERROR_*` actionable error states, and zero PII in logs.
 - **Planned Unit Suites (Phases 3–6)**:
   - TRAI `-P/-S/-T/-G` header parser & 5-layer classification determinism.
   - OTP extraction precision (positive 4–8 char codes vs negative amounts, dates, mobile numbers, account digits, 10-digit PNRs).

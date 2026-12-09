@@ -38,6 +38,7 @@ abstract class StandardBackupTransportModule {
     companion object {
         @Provides
         @Singleton
+        @DriveBackupHttpClient
         fun provideDriveBackupHttpClient(): OkHttpClient =
             OkHttpClient.Builder()
                 // HTTPS TLS only; cleartext traffic strictly forbidden (SPEC Section 5.3)
@@ -51,7 +52,7 @@ abstract class StandardBackupTransportModule {
         @Singleton
         fun provideDriveSyncClient(
             logger: PrivacySafeLogger,
-            httpClient: OkHttpClient,
+            @DriveBackupHttpClient httpClient: OkHttpClient,
         ): DriveSyncClient = OkHttpGoogleDriveSyncClient(
             logger = logger,
             httpClient = httpClient,
