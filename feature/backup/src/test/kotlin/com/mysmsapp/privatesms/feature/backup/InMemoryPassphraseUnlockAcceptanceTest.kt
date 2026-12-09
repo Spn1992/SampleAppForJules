@@ -29,6 +29,7 @@ import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.notifications.AndroidSmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.notifications.NotificationChannelRouter
 import com.mysmsapp.privatesms.core.security.BackupPassphraseSession
+import com.mysmsapp.privatesms.core.security.BackupStreamSource
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.BiometricPassphraseVault
 import com.mysmsapp.privatesms.core.security.BiometricUnlockResult
@@ -50,6 +51,7 @@ import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import com.mysmsapp.privatesms.feature.backup.worker.BackupWorkerFactory
 import com.mysmsapp.privatesms.feature.backup.worker.ScheduledBackupWorker
 import com.mysmsapp.privatesms.feature.backup.worker.SharedPrefsBackupConfigRepository
+import java.io.ByteArrayOutputStream
 import javax.crypto.Cipher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -248,12 +250,15 @@ class InMemoryPassphraseUnlockAcceptanceTest {
 
         val passphrase = "real-payload-passphrase".toCharArray()
         val recoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
-        val archiveBytes = PsmsbakArchiveCodec.encryptArchive(
-            payload = payload,
-            passphrase = passphrase,
-            printableRecoveryKey = recoveryKey,
-            kdfSpec = fastKdfSpec,
-        )
+        val archiveBytes = ByteArrayOutputStream().also { out ->
+            PsmsbakArchiveCodec.encryptArchiveStream(
+                source = BackupStreamSource.fromPayload(payload),
+                outputStream = out,
+                passphrase = passphrase,
+                printableRecoveryKey = recoveryKey,
+                kdfSpec = fastKdfSpec,
+            )
+        }.toByteArray()
 
         // Wipe provider and create fresh target DB simulating restore on a clean device.
         smsProvider.clear()
@@ -365,7 +370,7 @@ class InMemoryPassphraseUnlockAcceptanceTest {
         assertEquals(1, archives.size)
 
         // 4. Selecting an archive for restore prompts for passphrase or recovery key.
-        val archiveBytes = safStorage.readBackup(safUri, archives.first().uriString)
+        val archiveBytes = safStorage.openBackupStream(safUri, archives.first().uriString).use { it.readBytes() }
         viewModel.onRestoreArchiveSelected(archiveBytes)
         val restorePrompt = viewModel.uiState.value.passphrasePrompt
         assertNotNull(restorePrompt)
