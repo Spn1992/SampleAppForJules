@@ -9,6 +9,7 @@ import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.core.security.BackupEnvelopeHeader
 import com.mysmsapp.privatesms.core.security.DerivedSlot1Kek
 import com.mysmsapp.privatesms.core.security.DualSlotEnvelopeManager
+import com.mysmsapp.privatesms.core.security.KdfFallbackPolicy
 import com.mysmsapp.privatesms.core.security.OpenedBackupEnvelope
 import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.core.security.SecretMemory
@@ -19,6 +20,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.FilterInputStream
 import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -42,6 +44,8 @@ data class CompletedBackupSummary(
     val slot1KdfAlgorithm: Slot1KdfAlgorithm,
     val slot1BackendUsed: DerivedSlot1Kek.Backend,
     val storageKind: BackupStorageKind,
+    val snapshotFileName: String? = null,
+    val prunedSnapshotCount: Int = 0,
 )
 
 data class BackupVerificationResult(
@@ -75,27 +79,31 @@ data class RestoredBackupMetadata(
 
 fun interface BackupArchiveRestorer<T> {
     /**
-     * Invoked ONLY after the entire encrypted backup stream has completed authenticated decryption
-     * through `StreamingAead.newDecryptingStream` without truncation or tag mismatch.
+     * Invoked ONLY after Pass 1 has authenticated 100% of ciphertext segments and Tink's final
+     * end-of-stream tag in RAM, and runs inside a reversible transaction during Pass 2.
      */
     @Throws(IOException::class)
     fun applyVerifiedArchive(verifiedArchiveStream: InputStream, metadata: RestoredBackupMetadata): T
 }
 
 /**
- * Streaming end-to-end backup encryption, transactional staged verification, and ephemeral-encrypted
- * pre-verified restore engine.
- *
- * - Pipes backup archives through Tink `StreamingAead.newEncryptingStream` in 1 MiB (`1,048,576`-byte)
- *   buffers matching `AES256_GCM_HKDF_1MB` into a staged write handle, closing `newEncryptingStream`
- *   only when `plaintextArchiveSource` reaches clean EOF so source `IOException` never seals a valid
- *   `0x01` final segment tag.
- * - Verifies newly staged backups via `StreamingAead.newDecryptingStream` + `SHA-256` before atomic
- *   commit/rename, and re-verifies SAF/cloud destinations post-commit.
- * - Re-encrypts authenticated restore streams on the fly under an ephemeral in-memory-only
- *   `AES256_GCM_HKDF_1MB` `StreamingAead` key into `noBackupFilesDir/verified-restore-<uuid>.enc.tmp`
- *   and stream-decrypts into [BackupArchiveRestorer] so process death (`SIGKILL`) never strands
- *   plaintext SMS, OTP, or vault bytes on disk.
+ * Reversible transaction boundary (e.g., Room `runInTransaction` + Telephony rollback) wrapping
+ * Pass 2 of [StreamingBackupEngine.restoreBackup]. If Pass 2 detects a byte-count or SHA-256
+ * mismatch caused by external ciphertext mutation, throwing aborts and rolls back all writes.
+ */
+interface RestoreTransactionRunner {
+    fun <T> runInTransaction(block: () -> T): T
+
+    companion object {
+        val NO_OP: RestoreTransactionRunner = object : RestoreTransactionRunner {
+            override fun <T> runInTransaction(block: () -> T): T = block()
+        }
+    }
+}
+
+/**
+ * Streaming end-to-end backup encryption, transactional staged verification, versioned SAF
+ * rotation, and zero-disk-plaintext restore engine.
  */
 @Singleton
 class StreamingBackupEngine(
@@ -103,7 +111,6 @@ class StreamingBackupEngine(
     private val allowCloudBackup: Boolean = BuildConfig.ALLOW_CLOUD_BACKUP,
     private val defaultStagingDirectory: File? = null,
 ) {
-
     @Inject
     constructor(
         envelopeManager: DualSlotEnvelopeManager,
@@ -125,12 +132,16 @@ class StreamingBackupEngine(
         argon2Config: Argon2idConfig = Argon2idConfig(),
         backupId: UUID = UUID.randomUUID(),
         createdAtEpochMillis: Long = System.currentTimeMillis(),
+        kdfFallbackPolicy: KdfFallbackPolicy = KdfFallbackPolicy.STRICT_ARGON2ID,
+        keepLastN: Int = DEFAULT_KEEP_LAST_N,
         onPlaintextBytesEncrypted: ((Long) -> Unit)? = null,
     ): CompletedBackupSummary {
         val passphraseCopy = passphrase.copyOf()
         val buffer = ByteArray(STREAM_BUFFER_SIZE_BYTES)
         var stagedWrite: StagedBackupWrite? = null
         var committed = false
+        val versionedStore = destinationStore as? VersionedBackupArtifactStore
+        var versionedStageActive = false
 
         try {
             enforceTransportPolicy(destinationStore)
@@ -141,10 +152,94 @@ class StreamingBackupEngine(
                 argon2Config = argon2Config,
                 backupId = backupId,
                 createdAtEpochMillis = createdAtEpochMillis,
+                kdfFallbackPolicy = kdfFallbackPolicy,
             )
 
             val expectedDigestCalculator = MessageDigest.getInstance(SHA256_ALGORITHM)
             var plaintextBytesEncrypted = 0L
+
+            if (versionedStore != null) {
+                versionedStore.beginStagedBackup(
+                    backupId = createdEnvelope.header.backupId,
+                    createdAtEpochMillis = createdEnvelope.header.createdAtEpochMillis,
+                )
+                versionedStageActive = true
+
+                versionedStore.openOutputStream().use { rawDestinationOut ->
+                    rawDestinationOut.write(createdEnvelope.header.rawHeaderBytes)
+                    val nonClosingOut = NonClosingOutputStream(rawDestinationOut)
+                    val encryptingStream = createdEnvelope.streamingAead
+                        .newEncryptingStream(nonClosingOut, createdEnvelope.associatedData)
+                    var sourceCompletedCleanly = false
+                    try {
+                        while (true) {
+                            val read = plaintextArchiveSource.read(buffer)
+                            if (read < 0) {
+                                sourceCompletedCleanly = true
+                                break
+                            }
+                            if (read == 0) continue
+                            expectedDigestCalculator.update(buffer, 0, read)
+                            encryptingStream.write(buffer, 0, read)
+                            plaintextBytesEncrypted += read
+                            onPlaintextBytesEncrypted?.invoke(plaintextBytesEncrypted)
+                        }
+                    } finally {
+                        if (sourceCompletedCleanly) {
+                            encryptingStream.close()
+                        }
+                    }
+                    rawDestinationOut.flush()
+                }
+
+                val expectedPlaintextSha256 = expectedDigestCalculator.digest()
+
+                val stagedVerification = versionedStore.openStagedInputStream().use { stagedStream ->
+                    verifyBackupStreamInternal(
+                        encryptedInputStream = stagedStream,
+                        passphraseOverride = passphraseCopy,
+                        recoveryKeyOverride = null,
+                    )
+                }
+                assertVerificationMatches(
+                    verification = stagedVerification,
+                    expectedBackupId = createdEnvelope.header.backupId,
+                    expectedPlaintextBytes = plaintextBytesEncrypted,
+                    expectedPlaintextSha256 = expectedPlaintextSha256,
+                )
+
+                val committedSnapshot = versionedStore.commitStagedBackup()
+                versionedStageActive = false
+                committed = true
+
+                val verification = versionedStore.openInputStream().use { committedStream ->
+                    verifyBackupStreamInternal(
+                        encryptedInputStream = committedStream,
+                        passphraseOverride = passphraseCopy,
+                        recoveryKeyOverride = null,
+                    )
+                }
+                assertVerificationMatches(
+                    verification = verification,
+                    expectedBackupId = createdEnvelope.header.backupId,
+                    expectedPlaintextBytes = plaintextBytesEncrypted,
+                    expectedPlaintextSha256 = expectedPlaintextSha256,
+                )
+
+                val prunedCount = versionedStore.pruneSnapshots(keepLastN)
+                return CompletedBackupSummary(
+                    backupId = createdEnvelope.header.backupId,
+                    createdAtEpochMillis = createdEnvelope.header.createdAtEpochMillis,
+                    plaintextByteCount = plaintextBytesEncrypted,
+                    plaintextSha256Hex = verification.plaintextSha256Hex,
+                    headerLengthBytes = createdEnvelope.header.totalLengthBytes,
+                    slot1KdfAlgorithm = createdEnvelope.header.slot1KdfSpec.algorithm,
+                    slot1BackendUsed = createdEnvelope.slot1BackendUsed,
+                    storageKind = destinationStore.storageKind,
+                    snapshotFileName = committedSnapshot.displayName,
+                    prunedSnapshotCount = prunedCount,
+                )
+            }
 
             val activeStage = destinationStore.beginStagedWrite()
             stagedWrite = activeStage
@@ -189,10 +284,10 @@ class StreamingBackupEngine(
                     recoveryKeyOverride = null,
                 )
             }
-            assertVerificationMatchesExpected(
+            assertVerificationMatches(
                 verification = stagedVerification,
                 expectedBackupId = createdEnvelope.header.backupId,
-                expectedPlaintextByteCount = plaintextBytesEncrypted,
+                expectedPlaintextBytes = plaintextBytesEncrypted,
                 expectedPlaintextSha256 = expectedPlaintextSha256,
             )
 
@@ -206,10 +301,10 @@ class StreamingBackupEngine(
                             recoveryKeyOverride = null,
                         )
                     }
-                    assertVerificationMatchesExpected(
+                    assertVerificationMatches(
                         verification = committedVerification,
                         expectedBackupId = createdEnvelope.header.backupId,
-                        expectedPlaintextByteCount = plaintextBytesEncrypted,
+                        expectedPlaintextBytes = plaintextBytesEncrypted,
                         expectedPlaintextSha256 = expectedPlaintextSha256,
                     )
                 }
@@ -233,6 +328,9 @@ class StreamingBackupEngine(
         } catch (t: Throwable) {
             if (!committed && stagedWrite != null) {
                 runCatching { destinationStore.abortStagedWrite(stagedWrite) }
+            }
+            if (versionedStageActive && versionedStore != null) {
+                runCatching { versionedStore.abortStagedBackup() }
             }
             throw t
         } finally {
@@ -277,14 +375,15 @@ class StreamingBackupEngine(
     }
 
     /**
-     * Authenticates every 1 MiB segment and final EOF tag of [sourceStore] through `newDecryptingStream`,
-     * re-encrypting on the fly under an ephemeral in-memory `AES256_GCM_HKDF_1MB` `StreamingAead` key
-     * into `verified-restore-<uuid>.enc.tmp` inside [stagingDirectory] (`noBackupFilesDir`) BEFORE
-     * stream-decrypting into [restorer].
-     *
-     * Any wrong passphrase/recovery key, header bit flip, ciphertext bit flip, or truncated stream
-     * fails inside `newDecryptingStream` and wipes the staging file before [restorer] executes;
-     * `SIGKILL` mid-restore leaves only unreadable ciphertext whose RAM-only key has vanished.
+     * Pre-verified zero-disk-plaintext streaming restore:
+     * - When [transactionRunner] is provided or reading from [BackupStorageKind.GOOGLE_DRIVE_APPDATA],
+     *   runs a two-pass `StreamingAead` restore (caching only encrypted ciphertext in
+     *   `ciphertext-cache-*.tmp` for cloud stores) with Pass 2 running inside [transactionRunner]
+     *   and verifying exact byte count and `SHA-256` against Pass 1.
+     * - For local single-pass restores with [RestoreTransactionRunner.NO_OP], re-encrypts the
+     *   authenticated stream on the fly under an ephemeral RAM-only `AES256_GCM_HKDF_1MB` key
+     *   into `verified-restore-<uuid>.enc.tmp` inside [stagingDirectory] (`noBackupFilesDir`)
+     *   and stream-decrypts into [restorer], zero-wiping the staging file in `finally`.
      */
     @Throws(IOException::class, GeneralSecurityException::class)
     fun <T> restoreBackup(
@@ -294,8 +393,22 @@ class StreamingBackupEngine(
             "stagingDirectory (noBackupFilesDir) must be provided when StreamingBackupEngine is not constructed with Context"
         },
         expectedPlaintextSha256Hex: String? = null,
+        transactionRunner: RestoreTransactionRunner = RestoreTransactionRunner.NO_OP,
         restorer: BackupArchiveRestorer<T>,
     ): T {
+        if (transactionRunner !== RestoreTransactionRunner.NO_OP ||
+            sourceStore.storageKind == BackupStorageKind.GOOGLE_DRIVE_APPDATA
+        ) {
+            return restoreBackupTwoPass(
+                sourceStore = sourceStore,
+                credential = credential,
+                stagingDirectory = stagingDirectory,
+                expectedPlaintextSha256Hex = expectedPlaintextSha256Hex,
+                transactionRunner = transactionRunner,
+                restorer = restorer,
+            )
+        }
+
         val passphraseCopy = (credential as? BackupUnlockCredential.Passphrase)?.chars?.copyOf()
         val recoveryKey = (credential as? BackupUnlockCredential.PrintableRecoveryKey)?.recoveryKey
         val buffer = ByteArray(STREAM_BUFFER_SIZE_BYTES)
@@ -411,22 +524,157 @@ class StreamingBackupEngine(
         }
     }
 
+    private fun <T> restoreBackupTwoPass(
+        sourceStore: BackupArtifactStore,
+        credential: BackupUnlockCredential,
+        stagingDirectory: File,
+        expectedPlaintextSha256Hex: String?,
+        transactionRunner: RestoreTransactionRunner,
+        restorer: BackupArchiveRestorer<T>,
+    ): T {
+        val passphraseCopy = (credential as? BackupUnlockCredential.Passphrase)?.chars?.copyOf()
+        val recoveryKey = (credential as? BackupUnlockCredential.PrintableRecoveryKey)?.recoveryKey
+        var cloudCiphertextCache: File? = null
+        try {
+            enforceTransportPolicy(sourceStore)
+
+            if (sourceStore.storageKind == BackupStorageKind.GOOGLE_DRIVE_APPDATA) {
+                stagingDirectory.mkdirs()
+                val cacheFile = File(stagingDirectory, "$CIPHERTEXT_CACHE_PREFIX${UUID.randomUUID()}$TMP_SUFFIX")
+                cloudCiphertextCache = cacheFile
+                val copyBuffer = ByteArray(STREAM_BUFFER_SIZE_BYTES)
+                try {
+                    sourceStore.openInputStream().use { remoteCiphertext ->
+                        FileOutputStream(cacheFile, false).use { cacheOut ->
+                            FileDescriptorSyncHelper.truncateToZero(cacheOut.fd, cacheOut)
+                            while (true) {
+                                val read = remoteCiphertext.read(copyBuffer)
+                                if (read < 0) break
+                                if (read == 0) continue
+                                cacheOut.write(copyBuffer, 0, read)
+                            }
+                            cacheOut.flush()
+                            FileDescriptorSyncHelper.fsync(cacheOut.fd)
+                        }
+                    }
+                } finally {
+                    SecretMemory.zeroize(copyBuffer)
+                }
+            }
+
+            val openCiphertextStream: () -> InputStream = {
+                val cached = cloudCiphertextCache
+                if (cached != null) FileInputStream(cached) else sourceStore.openInputStream()
+            }
+
+            val pass1Header: BackupEnvelopeHeader
+            val pass1UnlockedSlot: UnlockSlot
+            val pass1PlaintextBytes: Long
+            val pass1Sha256: ByteArray
+            val pass1Sha256Hex: String
+
+            val pass1Buffer = ByteArray(STREAM_BUFFER_SIZE_BYTES)
+            try {
+                openCiphertextStream().use { encryptedStream ->
+                    pass1Header = BackupEnvelopeHeader.readFrom(encryptedStream)
+                    val opened = unlockEnvelopeWithCopiedSecret(
+                        header = pass1Header,
+                        passphraseCopy = passphraseCopy,
+                        recoveryKey = recoveryKey,
+                    )
+                    pass1UnlockedSlot = opened.unlockedSlot
+                    val digestCalculator = MessageDigest.getInstance(SHA256_ALGORITHM)
+                    var plaintextBytes = 0L
+
+                    opened.streamingAead
+                        .newDecryptingStream(encryptedStream, opened.associatedData)
+                        .use { decryptingStream ->
+                            while (true) {
+                                val read = decryptingStream.read(pass1Buffer)
+                                if (read < 0) break
+                                if (read == 0) continue
+                                digestCalculator.update(pass1Buffer, 0, read)
+                                plaintextBytes += read
+                            }
+                        }
+
+                    pass1PlaintextBytes = plaintextBytes
+                    pass1Sha256 = digestCalculator.digest()
+                    pass1Sha256Hex = pass1Sha256.toHexLower()
+                }
+            } finally {
+                SecretMemory.zeroize(pass1Buffer)
+            }
+
+            if (expectedPlaintextSha256Hex != null &&
+                !SecretMemory.constantTimeEquals(
+                    expectedPlaintextSha256Hex.lowercase().encodeToByteArray(),
+                    pass1Sha256Hex.encodeToByteArray(),
+                )
+            ) {
+                throw GeneralSecurityException(
+                    "Restore verification failed: decrypted archive SHA-256 does not match expected checksum"
+                )
+            }
+
+            val metadata = RestoredBackupMetadata(
+                backupId = pass1Header.backupId,
+                createdAtEpochMillis = pass1Header.createdAtEpochMillis,
+                unlockedSlot = pass1UnlockedSlot,
+                plaintextByteCount = pass1PlaintextBytes,
+                plaintextSha256Hex = pass1Sha256Hex,
+            )
+
+            return transactionRunner.runInTransaction {
+                openCiphertextStream().use { pass2CiphertextStream ->
+                    val pass2Header = BackupEnvelopeHeader.readFrom(pass2CiphertextStream)
+                    if (!SecretMemory.constantTimeEquals(pass1Header.rawHeaderBytes, pass2Header.rawHeaderBytes)) {
+                        throw GeneralSecurityException(
+                            "Pass 2 restore aborted: backup envelope header mutated between Pass 1 and Pass 2"
+                        )
+                    }
+                    val openedPass2 = unlockEnvelopeWithCopiedSecret(
+                        header = pass2Header,
+                        passphraseCopy = passphraseCopy,
+                        recoveryKey = recoveryKey,
+                    )
+                    openedPass2.streamingAead
+                        .newDecryptingStream(pass2CiphertextStream, openedPass2.associatedData)
+                        .use { pass2DecryptingStream ->
+                            val verifyingStream = Pass2VerifyingInputStream(
+                                delegate = pass2DecryptingStream,
+                                expectedPlaintextBytes = pass1PlaintextBytes,
+                                expectedPlaintextSha256 = pass1Sha256,
+                            )
+                            val result = restorer.applyVerifiedArchive(verifyingStream, metadata)
+                            verifyingStream.finishAndVerify()
+                            result
+                        }
+                }
+            }
+        } finally {
+            SecretMemory.zeroize(passphraseCopy)
+            zeroizeCredential(credential)
+            cloudCiphertextCache?.let(BackupStagingCleaner::secureZeroWipeAndDelete)
+        }
+    }
+
     private fun verifyBackupStreamInternal(
         encryptedInputStream: InputStream,
         passphraseOverride: CharArray?,
         recoveryKeyOverride: RecoveryKey?,
     ): BackupVerificationResult {
-        val header = BackupEnvelopeHeader.readFrom(encryptedInputStream)
-        val opened = unlockEnvelopeWithCopiedSecret(
-            header = header,
-            passphraseCopy = passphraseOverride,
-            recoveryKey = recoveryKeyOverride,
-        )
-        val digestCalculator = MessageDigest.getInstance(SHA256_ALGORITHM)
         val buffer = ByteArray(STREAM_BUFFER_SIZE_BYTES)
-        var totalPlaintextBytes = 0L
-
         try {
+            val header = BackupEnvelopeHeader.readFrom(encryptedInputStream)
+            val opened = unlockEnvelopeWithCopiedSecret(
+                header = header,
+                passphraseCopy = passphraseOverride,
+                recoveryKey = recoveryKeyOverride,
+            )
+            val digestCalculator = MessageDigest.getInstance(SHA256_ALGORITHM)
+            var totalPlaintextBytes = 0L
+
             opened.streamingAead
                 .newDecryptingStream(encryptedInputStream, opened.associatedData)
                 .use { decryptingStream ->
@@ -438,40 +686,44 @@ class StreamingBackupEngine(
                         totalPlaintextBytes += read
                     }
                 }
+
+            val sha256 = digestCalculator.digest()
+            return BackupVerificationResult(
+                backupId = header.backupId,
+                createdAtEpochMillis = header.createdAtEpochMillis,
+                unlockedSlot = opened.unlockedSlot,
+                plaintextByteCount = totalPlaintextBytes,
+                plaintextSha256 = sha256,
+                plaintextSha256Hex = sha256.toHexLower(),
+            )
         } finally {
             SecretMemory.zeroize(buffer)
         }
-
-        val sha256 = digestCalculator.digest()
-        return BackupVerificationResult(
-            backupId = header.backupId,
-            createdAtEpochMillis = header.createdAtEpochMillis,
-            unlockedSlot = opened.unlockedSlot,
-            plaintextByteCount = totalPlaintextBytes,
-            plaintextSha256 = sha256,
-            plaintextSha256Hex = sha256.toHexLower(),
-        )
     }
 
-    private fun assertVerificationMatchesExpected(
+    private fun assertVerificationMatches(
         verification: BackupVerificationResult,
         expectedBackupId: UUID,
-        expectedPlaintextByteCount: Long,
+        expectedPlaintextBytes: Long,
         expectedPlaintextSha256: ByteArray,
+        onMismatch: (() -> Unit)? = null,
     ) {
         if (verification.backupId != expectedBackupId) {
+            onMismatch?.invoke()
             throw GeneralSecurityException(
                 "Post-backup verification failed: header backupId mismatch " +
                     "(expected $expectedBackupId, got ${verification.backupId})"
             )
         }
-        if (verification.plaintextByteCount != expectedPlaintextByteCount) {
+        if (verification.plaintextByteCount != expectedPlaintextBytes) {
+            onMismatch?.invoke()
             throw GeneralSecurityException(
                 "Post-backup verification failed: plaintext byte count mismatch " +
-                    "(expected $expectedPlaintextByteCount, got ${verification.plaintextByteCount})"
+                    "(expected $expectedPlaintextBytes, got ${verification.plaintextByteCount})"
             )
         }
         if (!SecretMemory.constantTimeEquals(expectedPlaintextSha256, verification.plaintextSha256)) {
+            onMismatch?.invoke()
             throw GeneralSecurityException(
                 "Post-backup verification failed: decrypted SHA-256 digest does not match source archive"
             )
@@ -509,6 +761,12 @@ class StreamingBackupEngine(
         }
     }
 
+    private fun zeroizeCredentialIfPassphrase(credential: BackupUnlockCredential) {
+        if (credential is BackupUnlockCredential.Passphrase) {
+            credential.zeroize()
+        }
+    }
+
     private fun enforceTransportPolicy(store: BackupArtifactStore) {
         if (store.storageKind == BackupStorageKind.GOOGLE_DRIVE_APPDATA && !allowCloudBackup) {
             throw CloudBackupDisabledException(
@@ -517,6 +775,78 @@ class StreamingBackupEngine(
         }
     }
 
+    private class Pass2VerifyingInputStream(
+        delegate: InputStream,
+        private val expectedPlaintextBytes: Long,
+        private val expectedPlaintextSha256: ByteArray,
+    ) : FilterInputStream(delegate) {
+        private val digestCalculator = MessageDigest.getInstance(SHA256_ALGORITHM)
+        private var bytesRead: Long = 0L
+        private var eofReached: Boolean = false
+        private var verified: Boolean = false
+
+        override fun read(): Int {
+            val value = `in`.read()
+            if (value < 0) {
+                eofReached = true
+                verifyAtEof()
+                return -1
+            }
+            digestCalculator.update(value.toByte())
+            bytesRead++
+            return value
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            val count = `in`.read(b, off, len)
+            if (count < 0) {
+                eofReached = true
+                verifyAtEof()
+                return -1
+            }
+            if (count > 0) {
+                digestCalculator.update(b, off, count)
+                bytesRead += count
+            }
+            return count
+        }
+
+        fun finishAndVerify() {
+            if (!eofReached) {
+                val drainBuffer = ByteArray(DRAIN_BUFFER_BYTES)
+                try {
+                    while (true) {
+                        val read = read(drainBuffer, 0, drainBuffer.size)
+                        if (read < 0) break
+                    }
+                } finally {
+                    SecretMemory.zeroize(drainBuffer)
+                }
+            }
+            verifyAtEof()
+        }
+
+        private fun verifyAtEof() {
+            if (verified) return
+            verified = true
+            if (bytesRead != expectedPlaintextBytes) {
+                throw GeneralSecurityException(
+                    "Pass 2 restore aborted: plaintext byte count mismatch " +
+                        "(expected $expectedPlaintextBytes, got $bytesRead)"
+                )
+            }
+            val actualDigest = digestCalculator.digest()
+            if (!SecretMemory.constantTimeEquals(expectedPlaintextSha256, actualDigest)) {
+                throw GeneralSecurityException(
+                    "Pass 2 restore aborted: plaintext SHA-256 mismatch due to ciphertext mutation"
+                )
+            }
+        }
+
+        companion object {
+            private const val DRAIN_BUFFER_BYTES = 65_536
+        }
+    }
     private class NonClosingOutputStream(out: OutputStream) : FilterOutputStream(out) {
         override fun write(b: ByteArray, off: Int, len: Int) {
             out.write(b, off, len)
@@ -529,6 +859,10 @@ class StreamingBackupEngine(
 
     companion object {
         const val STREAM_BUFFER_SIZE_BYTES = 1_048_576 // 1 MiB matching AES256_GCM_HKDF_1MB
+        const val DEFAULT_KEEP_LAST_N = 3
+        const val LEGACY_VERIFIED_RESTORE_PREFIX = "verified-restore-"
+        const val CIPHERTEXT_CACHE_PREFIX = "ciphertext-cache-"
+        const val TMP_SUFFIX = ".tmp"
         private const val SHA256_ALGORITHM = "SHA-256"
         private val EPHEMERAL_SECURE_RANDOM = SecureRandom()
         private val EPHEMERAL_RESTORE_AAD_DOMAIN =

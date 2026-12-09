@@ -14,11 +14,13 @@ object BackupStagingCleaner {
 
     private const val ZERO_WIPE_CHUNK_BYTES = 65_536
     const val VERIFIED_RESTORE_PREFIX = "verified-restore-"
+    const val CIPHERTEXT_CACHE_PREFIX = "ciphertext-cache-"
     const val PART_INFIX = ".part-"
     const val PART_SUFFIX = ".part"
 
     fun isOrphanedStagingFileName(fileName: String): Boolean =
         fileName.startsWith(VERIFIED_RESTORE_PREFIX) ||
+            fileName.startsWith(CIPHERTEXT_CACHE_PREFIX) ||
             fileName.contains(PART_INFIX) ||
             fileName.endsWith(PART_SUFFIX)
 

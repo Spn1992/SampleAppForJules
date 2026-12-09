@@ -15,10 +15,22 @@ import javax.crypto.spec.PBEKeySpec
 import javax.inject.Inject
 import javax.inject.Singleton
 
-class Argon2DerivationFailedException(
+enum class KdfFallbackPolicy {
+    STRICT_ARGON2ID,
+    USER_CONSENTED_PBKDF2_ONCE,
+}
+
+open class Argon2DerivationFailedException(
     message: String,
     cause: Throwable? = null,
 ) : GeneralSecurityException(message, cause)
+
+class LowMemoryKdfFallbackRequiredException(
+    val requestedMemoryKiB: Int,
+    val recommendedRetryMemoryKiB: Int = Argon2idConfig.MIN_MEMORY_KIB,
+    message: String = "Argon2id key derivation failed for $requestedMemoryKiB KiB; explicit user consent is required for 16 MiB Argon2id retry or one-time PBKDF2 fallback",
+    cause: Throwable? = null,
+) : Argon2DerivationFailedException(message, cause)
 
 enum class Slot1KdfAlgorithm(val id: Byte) {
     ARGON2ID_V13(1),
@@ -188,9 +200,11 @@ object BouncyCastleArgon2Engine : Argon2idEngine {
 /**
  * Derives 256-bit Key Encryption Keys (KEKs) for both backup envelope slots:
  * - Slot 1 (new backups): User passphrase + 16-byte random salt via native `Argon2Kt`
- *   (RFC 9106 Argon2id v1.3), falling back on [LinkageError] only to pure-JVM BouncyCastle
- *   `Argon2BytesGenerator`, and failing closed with [Argon2DerivationFailedException] if
- *   Argon2id cannot execute (never silently downgrading new backups to PBKDF2).
+ *   (RFC 9106 Argon2id v1.3), falling back on [LinkageError] or [OutOfMemoryError] to pure-JVM
+ *   BouncyCastle `Argon2BytesGenerator`, and failing closed with [Argon2DerivationFailedException] /
+ *   [LowMemoryKdfFallbackRequiredException] under [KdfFallbackPolicy.STRICT_ARGON2ID] (never silently
+ *   downgrading new backups to PBKDF2 unless explicit [KdfFallbackPolicy.USER_CONSENTED_PBKDF2_ONCE]
+ *   consent is supplied).
  * - Slot 1 (legacy read-only unlock): Unlocks existing `ARGON2ID_V13` or legacy
  *   600,000+-iteration `PBKDF2_HMAC_SHA256` backup headers.
  * - Slot 2: Printable 256-bit [RecoveryKey] + 16-byte random salt via `HKDF-SHA256`.
@@ -218,6 +232,7 @@ class BackupKeyDerivation(
         passphrase: CharArray,
         salt: ByteArray,
         argon2Config: Argon2idConfig = Argon2idConfig(),
+        kdfFallbackPolicy: KdfFallbackPolicy = KdfFallbackPolicy.STRICT_ARGON2ID,
     ): DerivedSlot1Kek {
         val passphraseCopy = passphrase.copyOf()
         var passwordUtf8: ByteArray? = null
@@ -229,8 +244,8 @@ class BackupKeyDerivation(
             passwordUtf8 = encodedUtf8
 
             // Tier 1: Native Android JNI Argon2Kt (16 KB ELF aligned).
-            // Catch ONLY LinkageError to fall through to pure-JVM BouncyCastle Argon2id.
-            val nativeLinkageError: LinkageError
+            // Fall through to pure-JVM BouncyCastle Argon2id only on LinkageError or OutOfMemoryError.
+            val nativeFailure: Throwable
             try {
                 val kek = nativeArgon2Engine.derive(encodedUtf8, salt, argon2Config, KEK_LENGTH_BYTES)
                 return DerivedSlot1Kek(
@@ -245,7 +260,10 @@ class BackupKeyDerivation(
                 )
             } catch (e: LinkageError) {
                 // Expected on non-Android host JVMs or devices where native JNI fails to load.
-                nativeLinkageError = e
+                nativeFailure = e
+            } catch (e: OutOfMemoryError) {
+                // Fall through to pure-JVM RFC 9106 Argon2id implementation (or low-memory fallback).
+                nativeFailure = e
             } catch (e: Argon2DerivationFailedException) {
                 throw e
             } catch (t: Throwable) {
@@ -256,8 +274,7 @@ class BackupKeyDerivation(
             }
 
             // Tier 2: Pure-JVM BouncyCastle Argon2BytesGenerator (RFC 9106 byte-identical to Argon2Kt).
-            // Fail closed with Argon2DerivationFailedException if Argon2id fails (e.g. OutOfMemoryError).
-            try {
+            val jvmFailure: Throwable = try {
                 val kek = jvmArgon2Engine.derive(encodedUtf8, salt, argon2Config, KEK_LENGTH_BYTES)
                 return DerivedSlot1Kek(
                     kekBytes = kek,
@@ -272,14 +289,32 @@ class BackupKeyDerivation(
             } catch (e: Argon2DerivationFailedException) {
                 throw e
             } catch (t: Throwable) {
-                if (t !== nativeLinkageError) {
-                    t.addSuppressed(nativeLinkageError)
+                if (t !== nativeFailure) {
+                    t.addSuppressed(nativeFailure)
                 }
-                throw Argon2DerivationFailedException(
-                    "Argon2id Slot 1 key derivation failed in pure-JVM engine; refusing silent PBKDF2 downgrade",
-                    t,
+                t
+            }
+
+            // Tier 3: Never silently downgrade to PBKDF2 unless user explicitly consented for this backup.
+            if (kdfFallbackPolicy != KdfFallbackPolicy.USER_CONSENTED_PBKDF2_ONCE) {
+                throw LowMemoryKdfFallbackRequiredException(
+                    requestedMemoryKiB = argon2Config.memoryKiB,
+                    recommendedRetryMemoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
+                    cause = jvmFailure,
                 )
             }
+
+            val kek = derivePbkdf2HmacSha256(passphraseCopy, salt, pbkdf2Iterations)
+            return DerivedSlot1Kek(
+                kekBytes = kek,
+                kdfSpec = Slot1KdfSpec(
+                    algorithm = Slot1KdfAlgorithm.PBKDF2_HMAC_SHA256,
+                    memoryKiB = 0,
+                    iterations = pbkdf2Iterations,
+                    parallelism = 1,
+                ),
+                backendUsed = DerivedSlot1Kek.Backend.PBKDF2_HMAC_SHA256,
+            )
         } finally {
             SecretMemory.zeroize(passwordUtf8)
             SecretMemory.zeroize(passphraseCopy)
@@ -305,11 +340,13 @@ class BackupKeyDerivation(
                     )
                     val passwordUtf8 = SecretMemory.charArrayToUtf8Bytes(passphraseCopy)
                     try {
-                        val nativeLinkageError: LinkageError
+                        val nativeFailure: Throwable
                         try {
                             return nativeArgon2Engine.derive(passwordUtf8, salt, config, KEK_LENGTH_BYTES)
                         } catch (e: LinkageError) {
-                            nativeLinkageError = e
+                            nativeFailure = e
+                        } catch (e: OutOfMemoryError) {
+                            nativeFailure = e
                         } catch (e: Argon2DerivationFailedException) {
                             throw e
                         } catch (t: Throwable) {
@@ -324,8 +361,8 @@ class BackupKeyDerivation(
                         } catch (e: Argon2DerivationFailedException) {
                             throw e
                         } catch (fallbackError: Throwable) {
-                            if (fallbackError !== nativeLinkageError) {
-                                fallbackError.addSuppressed(nativeLinkageError)
+                            if (fallbackError !== nativeFailure) {
+                                fallbackError.addSuppressed(nativeFailure)
                             }
                             throw Argon2DerivationFailedException(
                                 "Failed to derive Argon2id Slot 1 KEK across native and JVM providers",

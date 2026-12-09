@@ -13,6 +13,8 @@ import android.telephony.SmsManager
 import android.telephony.SmsMessage
 import android.telephony.SubscriptionManager
 import com.mysmsapp.privatesms.core.logging.AppLogger
+import com.mysmsapp.privatesms.core.logging.LogAttributeValue
+import com.mysmsapp.privatesms.core.logging.LogEvent
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
@@ -226,7 +228,11 @@ class InboundSmsPersistenceHandler @Inject constructor(
         }
 
         val insertedUri = context.contentResolver.insert(Telephony.Sms.Inbox.CONTENT_URI, values)
-        logger.info("InboundSmsCustody", "Persisted inbound SMS segments=${messages.size}")
+        logger.info(
+            "InboundSmsCustody",
+            LogEvent.INBOUND_SMS_PERSISTED,
+            mapOf("segments" to LogAttributeValue.of(messages.size)),
+        )
         notificationDispatcher.notifyIncomingSms(
             messageUri = insertedUri,
             sender = sender,
@@ -357,14 +363,18 @@ class InboundMmsPersistenceHandler @Inject constructor(
                 markMmsDownloadRetryable(mmsId)
                 logger.warn(
                     "InboundMmsCustody",
-                    "MMS download initiation deferred for retry",
+                    LogEvent.INBOUND_MMS_DOWNLOAD_DEFERRED,
                 )
             }
         }
 
         logger.info(
             "InboundMmsCustody",
-            "Persisted NotificationInd downloadTriggered=$downloadTriggered retryPending=$retryablePending",
+            LogEvent.INBOUND_MMS_PERSISTED,
+            mapOf(
+                "downloadTriggered" to LogAttributeValue.of(downloadTriggered),
+                "retryPending" to LogAttributeValue.of(retryablePending),
+            ),
         )
         notificationDispatcher.notifyIncomingMms(
             mmsUri = mmsUri,
@@ -480,7 +490,7 @@ class OutboundSmsCustodyHandler @Inject constructor(
                 if (sentUri != null) {
                     sentUris += sentUri
                 }
-                logger.info("OutboundSmsCustody", "Dispatched and persisted Sent SMS")
+                logger.info("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_DISPATCHED)
             } catch (e: Exception) {
                 val failedUri = insertProviderSmsRow(
                     targetUri = TelephonyCustodyContract.SMS_FAILED_CONTENT_URI,
@@ -493,7 +503,7 @@ class OutboundSmsCustodyHandler @Inject constructor(
                 if (failedUri != null) {
                     failedUris += failedUri
                 }
-                logger.error("OutboundSmsCustody", "Failed to dispatch outbound SMS", e.javaClass.simpleName)
+                logger.error("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_FAILED, throwable = e)
                 notificationDispatcher.notifyFailedMessage(
                     messageUri = failedUri,
                     recipient = recipient,

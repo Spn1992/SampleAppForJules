@@ -70,7 +70,6 @@ class DualSlotEnvelopeManager(
         keyDerivation = BackupKeyDerivation(),
         secureRandom = SecureRandom(),
     )
-
     init {
         TinkInitializer.ensureRegistered()
     }
@@ -81,6 +80,7 @@ class DualSlotEnvelopeManager(
         argon2Config: Argon2idConfig = Argon2idConfig(),
         backupId: UUID = UUID.randomUUID(),
         createdAtEpochMillis: Long = System.currentTimeMillis(),
+        kdfFallbackPolicy: KdfFallbackPolicy = KdfFallbackPolicy.STRICT_ARGON2ID,
     ): CreatedBackupEnvelope {
         TinkInitializer.ensureRegistered()
         val passphraseCopy = passphrase.copyOf()
@@ -102,6 +102,7 @@ class DualSlotEnvelopeManager(
                 passphrase = passphraseCopy,
                 salt = slot1Salt,
                 argon2Config = argon2Config,
+                kdfFallbackPolicy = kdfFallbackPolicy,
             )
             derivedSlot1 = slot1Result
 

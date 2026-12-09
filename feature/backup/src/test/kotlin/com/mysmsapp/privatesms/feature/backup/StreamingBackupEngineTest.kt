@@ -4,8 +4,13 @@ import com.mysmsapp.privatesms.core.security.Argon2DerivationFailedException
 import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.core.security.Argon2idEngine
 import com.mysmsapp.privatesms.core.security.BackupKeyDerivation
+import com.mysmsapp.privatesms.core.security.BouncyCastleArgon2Engine
+import com.mysmsapp.privatesms.core.security.DerivedSlot1Kek
 import com.mysmsapp.privatesms.core.security.DualSlotEnvelopeManager
+import com.mysmsapp.privatesms.core.security.KdfFallbackPolicy
+import com.mysmsapp.privatesms.core.security.LowMemoryKdfFallbackRequiredException
 import com.mysmsapp.privatesms.core.security.RecoveryKey
+import com.mysmsapp.privatesms.core.security.Slot1KdfAlgorithm
 import com.mysmsapp.privatesms.core.security.UnlockSlot
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -26,7 +31,9 @@ import java.io.RandomAccessFile
 import java.nio.charset.StandardCharsets
 import java.security.GeneralSecurityException
 import java.security.MessageDigest
+import java.util.UUID
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.min
 
@@ -72,7 +79,6 @@ class StreamingBackupEngineTest {
             )
         }
         assertTrue(passphrase.all { it == '\u0000' }, "Caller passphrase must be zeroized after createAndVerifyBackup")
-
         assertEquals(totalBytes, summary.plaintextByteCount)
         assertTrue(backupFile.length() > totalBytes, "Encrypted backup must exceed plaintext size due to header + GCM tags")
 
@@ -85,7 +91,7 @@ class StreamingBackupEngineTest {
         assertEquals(totalBytes, recoveryVerification.plaintextByteCount)
         assertEquals(summary.plaintextSha256Hex, recoveryVerification.plaintextSha256Hex)
 
-        // Restore using Recovery Key and stream-hash the verified archive without holding 260 MiB in RAM
+        // Restore using Recovery Key via ephemeral encrypted staging without writing any plaintext to disk
         val restoredDigestHex = engine.restoreBackup(
             sourceStore = store,
             credential = BackupUnlockCredential.PrintableRecoveryKey(recoveryKey),
@@ -114,7 +120,7 @@ class StreamingBackupEngineTest {
         }
 
         assertEquals(summary.plaintextSha256Hex, restoredDigestHex)
-        assertTrue(stagingDir.listFiles().isNullOrEmpty(), "Temporary restore staging files must be deleted")
+        assertTrue(!stagingDir.exists() || stagingDir.listFiles().isNullOrEmpty(), "Zero temp files may exist after restore")
     }
 
     @Test
@@ -199,7 +205,7 @@ class StreamingBackupEngineTest {
         }
 
         assertEquals(0, dbRowsWritten.get(), "Zero database rows may be written when credentials fail")
-        assertTrue(stagingDir.listFiles().isNullOrEmpty())
+        assertTrue(!stagingDir.exists() || stagingDir.listFiles().isNullOrEmpty())
     }
 
     @Test
@@ -260,7 +266,7 @@ class StreamingBackupEngineTest {
             )
             assertTrue(attemptCred.chars.all { it == '\u0000' })
             assertEquals(0, dbRowsWritten.get(), "Zero DB rows may be written on truncated stream ($cutLength bytes)")
-            assertTrue(stagingDir.listFiles().isNullOrEmpty(), "Staging file must be cleaned up after truncation failure")
+            assertTrue(!stagingDir.exists() || stagingDir.listFiles().isNullOrEmpty(), "Zero temp files after truncation failure")
         }
     }
 
@@ -324,7 +330,7 @@ class StreamingBackupEngineTest {
             )
             assertTrue(attemptCred.chars.all { it == '\u0000' })
             assertEquals(0, dbRowsWritten.get(), "Zero DB rows may be written on bit flip at offset $offset")
-            assertTrue(stagingDir.listFiles().isNullOrEmpty(), "Staging file must be cleaned up after bit-flip failure")
+            assertTrue(!stagingDir.exists() || stagingDir.listFiles().isNullOrEmpty(), "Zero temp files after bit-flip failure")
         }
     }
 
@@ -714,6 +720,327 @@ class StreamingBackupEngineTest {
         val sweptCount = BackupStagingCleaner.sweepDirectory(noBackupFilesDir)
         assertEquals(orphanedFiles.size, sweptCount)
         assertTrue(noBackupFilesDir.listFiles().isNullOrEmpty())
+    }
+
+    @Test
+    fun `VersionedSafDirectoryBackupStore retains 3 newest verified snapshots and preserves all 3 when 5th fails`(
+        @TempDir tempDir: File,
+    ) {
+        val safDir = File(tempDir, "saf-tree")
+        val treeOps = LocalDirectorySafTreeOps(safDir)
+        val store = VersionedSafDirectoryBackupStore(treeOps)
+        val engine = StreamingBackupEngine(allowCloudBackup = false)
+        val rawPassphrase = "versioned-saf-passphrase"
+        val recoveryKey = RecoveryKey.generate()
+
+        val createdNames = mutableListOf<String>()
+        val baseEpochMs = 1_764_900_000_000L
+
+        // Create 4 backups with keepLastN = 3 -> oldest is pruned, 3 newest retained
+        for (i in 1..4) {
+            val payload = "Snapshot payload #$i".encodeToByteArray()
+            val summary = engine.createAndVerifyBackup(
+                plaintextArchiveSource = ByteArrayInputStream(payload),
+                destinationStore = store,
+                passphrase = rawPassphrase.toCharArray(),
+                recoveryKey = recoveryKey,
+                argon2Config = testArgon2Config,
+                backupId = UUID.randomUUID(),
+                createdAtEpochMillis = baseEpochMs + i * 60_000L,
+                keepLastN = 3,
+            )
+            assertTrue(summary.snapshotFileName!!.startsWith("backup-"))
+            assertTrue(summary.snapshotFileName!!.endsWith(".psmsbak"))
+            createdNames.add(summary.snapshotFileName!!)
+            if (i <= 3) {
+                assertEquals(0, summary.prunedSnapshotCount)
+            } else {
+                assertEquals(1, summary.prunedSnapshotCount)
+            }
+        }
+
+        val retainedAfter4 = store.listVerifiedSnapshots()
+        assertEquals(3, retainedAfter4.size, "Expected 3 retained snapshots for keepLastN = 3")
+        assertEquals(
+            createdNames.takeLast(3).reversed(),
+            retainedAfter4.map { it.displayName },
+            "Oldest snapshot must be pruned and 3 newest retained",
+        )
+        assertTrue(
+            safDir.listFiles().orEmpty().none { it.name.endsWith(".tmp") },
+            "No .tmp files should remain after successful backups",
+        )
+
+        // 5th backup throws IOException mid-stream -> .tmp must be deleted without sealing a tag and all 3 prior snapshots stay intact!
+        val failingSource = object : InputStream() {
+            private var emitted = 0
+            override fun read(): Int = throw IOException("Simulated source read failure")
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (emitted == 0) {
+                    val chunk = "partial-unsealed-chunk".encodeToByteArray()
+                    System.arraycopy(chunk, 0, b, off, chunk.size)
+                    emitted += chunk.size
+                    return chunk.size
+                }
+                throw IOException("Simulated disk/cursor failure mid-backup")
+            }
+        }
+
+        assertThrows(IOException::class.java) {
+            engine.createAndVerifyBackup(
+                plaintextArchiveSource = failingSource,
+                destinationStore = store,
+                passphrase = rawPassphrase.toCharArray(),
+                recoveryKey = recoveryKey,
+                argon2Config = testArgon2Config,
+                createdAtEpochMillis = baseEpochMs + 5 * 60_000L,
+                keepLastN = 3,
+            )
+        }
+
+        val retainedAfter5thFailure = store.listVerifiedSnapshots()
+        assertEquals(3, retainedAfter5thFailure.size, "All 3 prior verified snapshots must remain intact after 5th fails")
+        assertEquals(retainedAfter4.map { it.displayName }, retainedAfter5thFailure.map { it.displayName })
+        assertTrue(
+            safDir.listFiles().orEmpty().none { it.name.endsWith(".tmp") },
+            "Failed backup .tmp artifact must be deleted",
+        )
+    }
+
+    @Test
+    fun `Single-URI SAF overwrite with wt and ftruncate leaves zero trailing stale bytes`(
+        @TempDir tempDir: File,
+    ) {
+        val targetFile = File(tempDir, "single-uri-saf.psmsbak")
+        val store = LocalFileBackupStore(targetFile)
+        val engine = StreamingBackupEngine(allowCloudBackup = false)
+        val rawPassphrase = "truncate-test-passphrase"
+        val recoveryKey = RecoveryKey.generate()
+
+        // First write a large 512 KiB archive
+        val largePayload = ByteArray(512 * 1024) { (it % 251).toByte() }
+        engine.createAndVerifyBackup(
+            plaintextArchiveSource = ByteArrayInputStream(largePayload),
+            destinationStore = store,
+            passphrase = rawPassphrase.toCharArray(),
+            recoveryKey = recoveryKey,
+            argon2Config = testArgon2Config,
+        )
+        val largeEncryptedSize = targetFile.length()
+
+        // Overwrite the SAME file with a tiny 128-byte archive
+        val smallPayload = "tiny-overwritten-archive".encodeToByteArray()
+        val smallSummary = engine.createAndVerifyBackup(
+            plaintextArchiveSource = ByteArrayInputStream(smallPayload),
+            destinationStore = store,
+            passphrase = rawPassphrase.toCharArray(),
+            recoveryKey = recoveryKey,
+            argon2Config = testArgon2Config,
+        )
+        val smallEncryptedSize = targetFile.length()
+
+        assertTrue(
+            smallEncryptedSize < largeEncryptedSize / 10,
+            "Truncated overwrite must shrink file without trailing stale bytes (was $largeEncryptedSize, now $smallEncryptedSize)",
+        )
+        assertEquals(smallPayload.size.toLong(), smallSummary.plaintextByteCount)
+
+        val restored = engine.restoreBackup(
+            sourceStore = store,
+            credential = BackupUnlockCredential.Passphrase(rawPassphrase.toCharArray()),
+            stagingDirectory = File(tempDir, "staging"),
+        ) { stream, _ -> stream.readBytes() }
+        assertArrayEquals(smallPayload, restored)
+    }
+
+    @Test
+    fun `Simulated OutOfMemoryError pauses with LowMemoryKdfFallbackRequiredException until user chooses 16 MiB Argon2id or PBKDF2 once`(
+        @TempDir tempDir: File,
+    ) {
+        val oomOn64MiB = Argon2idEngine { passwordUtf8, salt, config, outputLength ->
+            if (config.memoryKiB >= Argon2idConfig.DEFAULT_MEMORY_KIB) {
+                throw OutOfMemoryError("Simulated 64 MiB OOM in BouncyCastleArgon2Engine")
+            }
+            BouncyCastleArgon2Engine.derive(passwordUtf8, salt, config, outputLength)
+        }
+        val alwaysOom = Argon2idEngine { _, _, _, _ ->
+            throw OutOfMemoryError("Simulated total Argon2id OOM")
+        }
+
+        val kdfWith64MiBOom = BackupKeyDerivation(
+            nativeArgon2Engine = alwaysOom,
+            jvmArgon2Engine = oomOn64MiB,
+        )
+        val engine64Oom = StreamingBackupEngine(
+            envelopeManager = DualSlotEnvelopeManager(keyDerivation = kdfWith64MiBOom),
+            allowCloudBackup = false,
+        )
+
+        val safDir = File(tempDir, "saf-oom")
+        val store = VersionedSafDirectoryBackupStore(LocalDirectorySafTreeOps(safDir))
+        val rawPassphrase = "oom-consent-passphrase"
+        val recoveryKey = RecoveryKey.generate()
+        val payload = "Urgent backup payload".encodeToByteArray()
+
+        // Default 64 MiB + STRICT_ARGON2ID throws LowMemoryKdfFallbackRequiredException
+        val oomPassphrase = rawPassphrase.toCharArray()
+        assertThrows(LowMemoryKdfFallbackRequiredException::class.java) {
+            engine64Oom.createAndVerifyBackup(
+                plaintextArchiveSource = ByteArrayInputStream(payload),
+                destinationStore = store,
+                passphrase = oomPassphrase,
+                recoveryKey = recoveryKey,
+                argon2Config = Argon2idConfig(), // 64 MiB
+            )
+        }
+        assertTrue(oomPassphrase.all { it == '\u0000' }, "Passphrase must be zeroized even when KDF throws")
+        assertTrue(store.listVerifiedSnapshots().isEmpty(), "No snapshot should be written on OOM pause")
+
+        // User selects 16 MiB Argon2id retry -> succeeds under STRICT_ARGON2ID
+        val retry16Summary = engine64Oom.createAndVerifyBackup(
+            plaintextArchiveSource = ByteArrayInputStream(payload),
+            destinationStore = store,
+            passphrase = rawPassphrase.toCharArray(),
+            recoveryKey = recoveryKey,
+            argon2Config = Argon2idConfig(memoryKiB = Argon2idConfig.MIN_MEMORY_KIB),
+            kdfFallbackPolicy = KdfFallbackPolicy.STRICT_ARGON2ID,
+        )
+        assertEquals(Slot1KdfAlgorithm.ARGON2ID_V13, retry16Summary.slot1KdfAlgorithm)
+        assertEquals(DerivedSlot1Kek.Backend.BOUNCYCASTLE_ARGON2ID, retry16Summary.slot1BackendUsed)
+
+        // When even 16 MiB Argon2id OOMs, user selects one-time PBKDF2 consent -> succeeds with PBKDF2_HMAC_SHA256
+        val totalOomEngine = StreamingBackupEngine(
+            envelopeManager = DualSlotEnvelopeManager(
+                keyDerivation = BackupKeyDerivation(
+                    nativeArgon2Engine = alwaysOom,
+                    jvmArgon2Engine = alwaysOom,
+                ),
+            ),
+            allowCloudBackup = false,
+        )
+        val pbkdf2Summary = totalOomEngine.createAndVerifyBackup(
+            plaintextArchiveSource = ByteArrayInputStream(payload),
+            destinationStore = store,
+            passphrase = rawPassphrase.toCharArray(),
+            recoveryKey = recoveryKey,
+            argon2Config = testArgon2Config,
+            kdfFallbackPolicy = KdfFallbackPolicy.USER_CONSENTED_PBKDF2_ONCE,
+        )
+        assertEquals(Slot1KdfAlgorithm.PBKDF2_HMAC_SHA256, pbkdf2Summary.slot1KdfAlgorithm)
+        assertEquals(DerivedSlot1Kek.Backend.PBKDF2_HMAC_SHA256, pbkdf2Summary.slot1BackendUsed)
+    }
+
+    @Test
+    fun `Pass 2 detects external ciphertext mutation between Pass 1 and Pass 2 and rolls back transaction`(
+        @TempDir tempDir: File,
+    ) {
+        val engine = StreamingBackupEngine(allowCloudBackup = true)
+        val rawPassphrase = "two-pass-mutation-passphrase"
+        val recoveryKey = RecoveryKey.generate()
+        val stagingDir = File(tempDir, "staging")
+
+        val fileA = File(tempDir, "archive-a.psmsbak")
+        val fileB = File(tempDir, "archive-b.psmsbak")
+        engine.createAndVerifyBackup(
+            plaintextArchiveSource = ByteArrayInputStream("Original SMS archive A".encodeToByteArray()),
+            destinationStore = LocalFileBackupStore(fileA),
+            passphrase = rawPassphrase.toCharArray(),
+            recoveryKey = recoveryKey,
+            argon2Config = testArgon2Config,
+        )
+        engine.createAndVerifyBackup(
+            plaintextArchiveSource = ByteArrayInputStream("Swapped SMS archive B".encodeToByteArray()),
+            destinationStore = LocalFileBackupStore(fileB),
+            passphrase = rawPassphrase.toCharArray(),
+            recoveryKey = recoveryKey,
+            argon2Config = testArgon2Config,
+        )
+
+        // Store returns valid archive A on Pass 1, then externally mutated archive B on Pass 2!
+        val openCount = AtomicInteger(0)
+        val mutatingStore = object : BackupArtifactStore {
+            override val storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF
+            override fun openOutputStream() = throw UnsupportedOperationException()
+            override fun openInputStream(): InputStream =
+                if (openCount.getAndIncrement() == 0) fileA.inputStream() else fileB.inputStream()
+        }
+
+        val committed = AtomicBoolean(false)
+        val rolledBack = AtomicBoolean(false)
+        val txRunner = object : RestoreTransactionRunner {
+            override fun <T> runInTransaction(block: () -> T): T {
+                return try {
+                    val res = block()
+                    committed.set(true)
+                    res
+                } catch (t: Throwable) {
+                    rolledBack.set(true)
+                    throw t
+                }
+            }
+        }
+
+        val restorePassphrase = rawPassphrase.toCharArray()
+        assertThrows(GeneralSecurityException::class.java) {
+            engine.restoreBackup(
+                sourceStore = mutatingStore,
+                credential = BackupUnlockCredential.Passphrase(restorePassphrase),
+                stagingDirectory = stagingDir,
+                transactionRunner = txRunner,
+            ) { stream, _ ->
+                stream.readBytes()
+            }
+        }
+
+        assertFalse(committed.get(), "Transaction must NOT commit when Pass 2 detects mutation")
+        assertTrue(rolledBack.get(), "Transaction MUST roll back when Pass 2 detects mutation")
+        assertTrue(restorePassphrase.all { it == '\u0000' }, "Passphrase must be zeroized after aborted restore")
+        assertTrue(!stagingDir.exists() || stagingDir.listFiles().isNullOrEmpty(), "Zero plaintext temp files on disk")
+    }
+
+    @Test
+    fun `Cloud restore caches only encrypted ciphertext bytes and deletes cache in finally`(
+        @TempDir tempDir: File,
+    ) {
+        val engine = StreamingBackupEngine(allowCloudBackup = true)
+        val rawPassphrase = "cloud-ciphertext-cache-passphrase"
+        val recoveryKey = RecoveryKey.generate()
+        val secretPlaintext = "UNIQUE-OTP-918273-NEVER-ON-DISK".encodeToByteArray()
+        val stagingDir = File(tempDir, "cloud-staging")
+
+        val driveBytes = ByteArrayOutputStream()
+        val driveStore = GoogleDriveAppDataBackupStore(
+            uploadSinkOpener = {
+                driveBytes.reset()
+                driveBytes
+            },
+            downloadSourceOpener = { ByteArrayInputStream(driveBytes.toByteArray()) },
+        )
+
+        engine.createAndVerifyBackup(
+            plaintextArchiveSource = ByteArrayInputStream(secretPlaintext),
+            destinationStore = driveStore,
+            passphrase = rawPassphrase.toCharArray(),
+            recoveryKey = recoveryKey,
+            argon2Config = testArgon2Config,
+        )
+
+        val restored = engine.restoreBackup(
+            sourceStore = driveStore,
+            credential = BackupUnlockCredential.Passphrase(rawPassphrase.toCharArray()),
+            stagingDirectory = stagingDir,
+        ) { verifiedStream, _ ->
+            // Verify only encrypted ciphertext-cache-*.tmp exists mid-restore and contains ZERO plaintext!
+            val files = stagingDir.listFiles().orEmpty()
+            assertEquals(1, files.size)
+            assertTrue(files[0].name.startsWith(StreamingBackupEngine.CIPHERTEXT_CACHE_PREFIX))
+            val cachedText = files[0].readBytes().toString(Charsets.ISO_8859_1)
+            assertFalse(cachedText.contains("UNIQUE-OTP-918273-NEVER-ON-DISK"))
+            verifiedStream.readBytes()
+        }
+
+        assertArrayEquals(secretPlaintext, restored)
+        assertTrue(stagingDir.listFiles().isNullOrEmpty(), "Ciphertext cache file must be deleted in finally")
     }
 
     object SigkillRestoreChildRunner {

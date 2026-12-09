@@ -120,7 +120,7 @@ class DualSlotEnvelopeAndKdfTest {
         )
         assertEquals(0, outputBuffer.size(), "Zero PBKDF2_HMAC_SHA256 header bytes may be written when Argon2id OOMs")
 
-        // Non-LinkageError on nativeArgon2Engine must also fail closed without falling through to PBKDF2 or JVM fallback.
+        // Non-LinkageError/non-OOM exception on nativeArgon2Engine must also fail closed without invoking JVM fallback.
         var jvmFallbackInvoked = false
         val runtimeFailureNativeKdf = BackupKeyDerivation(
             nativeArgon2Engine = Argon2idEngine { _, _, _, _ ->
@@ -138,7 +138,79 @@ class DualSlotEnvelopeAndKdfTest {
                 argon2Config = fastTestArgon2Config,
             )
         }
-        assertFalse(jvmFallbackInvoked, "Only LinkageError on Argon2KtNativeEngine may fall back to BouncyCastle")
+        assertFalse(jvmFallbackInvoked, "Unexpected native runtime error must fail closed without falling back to BouncyCastle")
+        SecretMemory.zeroize(passphrase)
+    }
+
+    @Test
+    fun `Slot 1 KDF throws LowMemoryKdfFallbackRequiredException under STRICT_ARGON2ID and allows 16 MiB retry or consented PBKDF2 once`() {
+        val oomOn64MiB = Argon2idEngine { passwordUtf8, salt, config, outputLength ->
+            if (config.memoryKiB >= Argon2idConfig.DEFAULT_MEMORY_KIB) {
+                throw OutOfMemoryError("Simulated 64 MiB Argon2id OOM on constrained device")
+            }
+            BouncyCastleArgon2Engine.derive(passwordUtf8, salt, config, outputLength)
+        }
+        val alwaysFailingArgon2 = Argon2idEngine { _, _, _, _ ->
+            throw OutOfMemoryError("Simulated Argon2id OOM across all memory tiers")
+        }
+
+        val partialOomKdf = BackupKeyDerivation(
+            nativeArgon2Engine = alwaysFailingArgon2,
+            jvmArgon2Engine = oomOn64MiB,
+            pbkdf2Iterations = 600_000,
+        )
+        val partialOomManager = DualSlotEnvelopeManager(keyDerivation = partialOomKdf)
+        val passphrase = "fallback-passphrase-नमस्ते".toCharArray()
+        val recoveryKey = RecoveryKey.generate()
+
+        // Default STRICT_ARGON2ID must pause with LowMemoryKdfFallbackRequiredException instead of silently downgrading
+        val exception = assertThrows(LowMemoryKdfFallbackRequiredException::class.java) {
+            partialOomManager.createEnvelope(
+                passphrase = passphrase,
+                recoveryKey = recoveryKey,
+                argon2Config = Argon2idConfig(), // 64 MiB default
+            )
+        }
+        assertEquals(Argon2idConfig.DEFAULT_MEMORY_KIB, exception.requestedMemoryKiB)
+        assertEquals(Argon2idConfig.MIN_MEMORY_KIB, exception.recommendedRetryMemoryKiB)
+
+        // Retrying with 16 MiB Argon2id succeeds under STRICT_ARGON2ID
+        val retried16MiB = partialOomManager.createEnvelope(
+            passphrase = passphrase,
+            recoveryKey = recoveryKey,
+            argon2Config = fastTestArgon2Config,
+            kdfFallbackPolicy = KdfFallbackPolicy.STRICT_ARGON2ID,
+        )
+        assertEquals(Slot1KdfAlgorithm.ARGON2ID_V13, retried16MiB.header.slot1KdfSpec.algorithm)
+        assertEquals(Argon2idConfig.MIN_MEMORY_KIB, retried16MiB.header.slot1KdfSpec.memoryKiB)
+
+        // When Argon2id fails completely, STRICT_ARGON2ID still throws; USER_CONSENTED_PBKDF2_ONCE uses PBKDF2
+        val totalOomKdf = BackupKeyDerivation(
+            nativeArgon2Engine = alwaysFailingArgon2,
+            jvmArgon2Engine = alwaysFailingArgon2,
+            pbkdf2Iterations = 600_000,
+        )
+        val totalOomManager = DualSlotEnvelopeManager(keyDerivation = totalOomKdf)
+        assertThrows(LowMemoryKdfFallbackRequiredException::class.java) {
+            totalOomManager.createEnvelope(
+                passphrase = passphrase,
+                recoveryKey = recoveryKey,
+                argon2Config = fastTestArgon2Config,
+            )
+        }
+
+        val consentedPbkdf2 = totalOomManager.createEnvelope(
+            passphrase = passphrase,
+            recoveryKey = recoveryKey,
+            argon2Config = fastTestArgon2Config,
+            kdfFallbackPolicy = KdfFallbackPolicy.USER_CONSENTED_PBKDF2_ONCE,
+        )
+        assertEquals(Slot1KdfAlgorithm.PBKDF2_HMAC_SHA256, consentedPbkdf2.header.slot1KdfSpec.algorithm)
+        assertEquals(600_000, consentedPbkdf2.header.slot1KdfSpec.iterations)
+        assertEquals(DerivedSlot1Kek.Backend.PBKDF2_HMAC_SHA256, consentedPbkdf2.slot1BackendUsed)
+
+        val opened = totalOomManager.unwrapWithPassphrase(consentedPbkdf2.header, passphrase)
+        assertEquals(UnlockSlot.PASSPHRASE_SLOT_1, opened.unlockedSlot)
         SecretMemory.zeroize(passphrase)
     }
 
