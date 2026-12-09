@@ -20,16 +20,74 @@ import javax.inject.Singleton
  */
 object SensitiveDataRedactor {
     private val emailRegex = Regex("[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}")
-    private val currencyRegex = Regex("(?i)(?:rs\\.?|inr|₹|\\$)\\s*[0-9,]+(?:\\.[0-9]{1,2})?")
-    private val phoneOrLongDigitsRegex = Regex("(?:\\+?\\d[\\d\\s\\-]{7,}\\d)")
+    private val recoveryKeyRegex = Regex("\\b[A-Z2-9]{4}(-[A-Z2-9]{4}){3,}\\b")
+    private val currencyRegex = Regex("(?i)(?:rs\\.?|inr|₹|\\$|usd)\\s*[0-9,]+(?:\\.[0-9]{1,2})?")
+    private val phoneOrLongDigitsRegex = Regex("\\+?\\d[\\d\\s\\-]{7,}\\d")
     private val otpNumericRegex = Regex("\\b\\d{4,8}\\b")
+
+    private val forbiddenKeyFragments = listOf(
+        "body",
+        "message",
+        "sms",
+        "text",
+        "phone",
+        "address",
+        "sender",
+        "recipient",
+        "otp",
+        "code",
+        "balance",
+        "amount",
+        "limit",
+        "merchant",
+        "payee",
+        "account",
+        "card",
+        "pan",
+        "passphrase",
+        "password",
+        "secret",
+        "recovery",
+        "token",
+    )
+
+    private val allowedNumericKeys = setOf(
+        "archiveCount",
+        "rotatedCount",
+        "sizeBytes",
+        "daysRemaining",
+        "statusCode",
+        "schemaVersion",
+        "insertedCount",
+        "duplicatesSkipped",
+    )
 
     fun redact(raw: String): String =
         raw
             .replace(emailRegex, "[REDACTED_EMAIL]")
+            .replace(recoveryKeyRegex, "[REDACTED_KEY]")
             .replace(currencyRegex, "[REDACTED_AMOUNT]")
             .replace(phoneOrLongDigitsRegex, "[REDACTED_NUMBER]")
             .replace(otpNumericRegex, "[REDACTED_CODE]")
+
+    fun redactAttribute(key: String, rawValue: String): String {
+        val lowerKey = key.lowercase(Locale.ROOT)
+        if (forbiddenKeyFragments.any { lowerKey.contains(it) }) {
+            return "[REDACTED]"
+        }
+        if (key in allowedNumericKeys && rawValue.all { it.isDigit() }) {
+            return rawValue
+        }
+        return redact(rawValue)
+    }
+}
+
+data class SafeLogEntry(
+    val level: LogLevel,
+    val event: String,
+    val attributes: Map<String, String>,
+) {
+    enum class LogLevel { INFO, WARN, ERROR }
 }
 
 /**
@@ -75,6 +133,10 @@ interface AppLogger {
     fun info(tag: String, event: String)
     fun warn(tag: String, event: String)
     fun error(tag: String, event: String, throwableClass: String? = null)
+
+    fun info(event: String, attributes: Map<String, String> = emptyMap())
+    fun warn(event: String, attributes: Map<String, String> = emptyMap())
+    fun error(event: String, attributes: Map<String, String> = emptyMap())
 }
 
 interface DiagnosticLogger {
@@ -87,18 +149,50 @@ interface DiagnosticLogger {
 @Singleton
 class PrivacySafeLogger @Inject constructor() : AppLogger, DiagnosticLogger {
     private val buffer = CopyOnWriteArrayList<ClassificationAuditLogEntry>()
+    private val structuredEntries = CopyOnWriteArrayList<SafeLogEntry>()
 
     override fun info(tag: String, event: String) {
-        Log.i(sanitizeTag(tag), SensitiveDataRedactor.redact(event))
+        runCatching { Log.i(sanitizeTag(tag), SensitiveDataRedactor.redact(event)) }
     }
 
     override fun warn(tag: String, event: String) {
-        Log.w(sanitizeTag(tag), SensitiveDataRedactor.redact(event))
+        runCatching { Log.w(sanitizeTag(tag), SensitiveDataRedactor.redact(event)) }
     }
 
     override fun error(tag: String, event: String, throwableClass: String?) {
         val suffix = throwableClass?.let { " (exception=$it)" }.orEmpty()
-        Log.e(sanitizeTag(tag), SensitiveDataRedactor.redact(event) + suffix)
+        runCatching { Log.e(sanitizeTag(tag), SensitiveDataRedactor.redact(event) + suffix) }
+    }
+
+    override fun info(event: String, attributes: Map<String, String>) {
+        val entry = recordStructured(SafeLogEntry.LogLevel.INFO, event, attributes)
+        runCatching { Log.i(STRUCTURED_TAG, "${entry.event} attrs=${entry.attributes}") }
+    }
+
+    override fun warn(event: String, attributes: Map<String, String>) {
+        val entry = recordStructured(SafeLogEntry.LogLevel.WARN, event, attributes)
+        runCatching { Log.w(STRUCTURED_TAG, "${entry.event} attrs=${entry.attributes}") }
+    }
+
+    override fun error(event: String, attributes: Map<String, String>) {
+        val entry = recordStructured(SafeLogEntry.LogLevel.ERROR, event, attributes)
+        runCatching { Log.e(STRUCTURED_TAG, "${entry.event} attrs=${entry.attributes}") }
+    }
+
+    fun recordedEntries(): List<SafeLogEntry> = structuredEntries.toList()
+
+    private fun recordStructured(
+        level: SafeLogEntry.LogLevel,
+        event: String,
+        attributes: Map<String, String>,
+    ): SafeLogEntry {
+        val safeEvent = SensitiveDataRedactor.redact(event)
+        val safeAttributes = attributes.mapValues { (key, value) ->
+            SensitiveDataRedactor.redactAttribute(key, value)
+        }
+        val entry = SafeLogEntry(level = level, event = safeEvent, attributes = safeAttributes)
+        structuredEntries.add(entry)
+        return entry
     }
 
     override fun recordClassification(decision: ClassificationDecision, latencyMicros: Long) {
@@ -123,9 +217,14 @@ class PrivacySafeLogger @Inject constructor() : AppLogger, DiagnosticLogger {
 
     override fun clear() {
         buffer.clear()
+        structuredEntries.clear()
     }
 
     private fun sanitizeTag(tag: String): String = tag.take(23)
+
+    companion object {
+        private const val STRUCTURED_TAG = "MySMSApp"
+    }
 }
 
 @Module

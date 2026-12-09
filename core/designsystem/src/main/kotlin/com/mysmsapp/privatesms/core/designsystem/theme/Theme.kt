@@ -1,15 +1,27 @@
 package com.mysmsapp.privatesms.core.designsystem.theme
 
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+
+enum class ThemePreference {
+    SYSTEM,
+    LIGHT,
+    DARK,
+    AMOLED,
+}
 
 val StitchTealPrimary = Color(0xFF005050)
 val StitchTealPrimaryContainer = Color(0xFF006A6A)
@@ -28,6 +40,15 @@ val StitchOnSurfaceVariant = Color(0xFF3E4948)
 val StitchOutline = Color(0xFF6E7979)
 val StitchOutlineVariant = Color(0xFFBEC9C8)
 
+val TabularDisplayStyle = TextStyle(
+    fontFamily = FontFamily.SansSerif,
+    fontWeight = FontWeight.Bold,
+    fontSize = 28.sp,
+    lineHeight = 36.sp,
+    letterSpacing = (-0.5).sp,
+    fontFeatureSettings = "tnum",
+)
+
 private val LightColors = lightColorScheme(
     primary = StitchTealPrimary,
     onPrimary = Color.White,
@@ -37,10 +58,10 @@ private val LightColors = lightColorScheme(
     onSecondary = Color.White,
     secondaryContainer = StitchSecondaryContainer,
     onSecondaryContainer = StitchOnSecondaryVariant,
-    tertiary = Color(0xFF334863),
+    tertiary = Color(0xFF6E5E0D),
     onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFD2E4FF),
-    onTertiaryContainer = Color(0xFF031C35),
+    tertiaryContainer = Color(0xFFFBF1CA),
+    onTertiaryContainer = Color(0xFF534600),
     background = StitchSurface,
     onBackground = StitchOnSurface,
     surface = StitchSurface,
@@ -69,6 +90,10 @@ private val DarkColors = darkColorScheme(
     onSecondary = Color(0xFF1C3435),
     secondaryContainer = Color(0xFF324B4B),
     onSecondaryContainer = StitchSecondaryContainer,
+    tertiary = Color(0xFFDCC66E),
+    onTertiary = Color(0xFF3B2F00),
+    tertiaryContainer = Color(0xFF534600),
+    onTertiaryContainer = Color(0xFFF9E287),
     background = Color(0xFF121413),
     onBackground = Color(0xFFE2E3E0),
     surface = Color(0xFF121413),
@@ -82,56 +107,86 @@ private val DarkColors = darkColorScheme(
     surfaceContainerHighest = Color(0xFF333634),
     outline = Color(0xFF889392),
     outlineVariant = Color(0xFF3F4948),
+    error = Color(0xFFFFB4AB),
+    onError = Color(0xFF690005),
+    errorContainer = Color(0xFF93000A),
+    onErrorContainer = Color(0xFFFFDAD6),
+)
+
+private val AmoledColors = DarkColors.copy(
+    background = Color.Black,
+    surface = Color.Black,
+    surfaceContainerLowest = Color.Black,
+    surfaceContainerLow = Color(0xFF0C0E0D),
+    surfaceContainer = Color(0xFF121413),
+    surfaceContainerHigh = Color(0xFF1A1C1B),
+    surfaceContainerHighest = Color(0xFF222524),
 )
 
 private val MySmsTypography = Typography(
     headlineMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
         fontSize = 24.sp,
         lineHeight = 32.sp,
         fontWeight = FontWeight.SemiBold,
         letterSpacing = (-0.2).sp,
     ),
     headlineSmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
         fontSize = 20.sp,
         lineHeight = 28.sp,
         fontWeight = FontWeight.SemiBold,
     ),
     titleLarge = TextStyle(
+        fontFamily = FontFamily.SansSerif,
         fontSize = 18.sp,
         lineHeight = 24.sp,
         fontWeight = FontWeight.SemiBold,
     ),
     titleMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
         fontSize = 16.sp,
         lineHeight = 22.sp,
         fontWeight = FontWeight.SemiBold,
     ),
+    titleSmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+        fontWeight = FontWeight.SemiBold,
+    ),
     bodyLarge = TextStyle(
+        fontFamily = FontFamily.SansSerif,
         fontSize = 16.sp,
         lineHeight = 24.sp,
         fontWeight = FontWeight.Normal,
     ),
     bodyMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
         fontSize = 14.sp,
         lineHeight = 20.sp,
         fontWeight = FontWeight.Normal,
     ),
     bodySmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
         fontSize = 12.sp,
         lineHeight = 16.sp,
         fontWeight = FontWeight.Normal,
     ),
     labelLarge = TextStyle(
+        fontFamily = FontFamily.SansSerif,
         fontSize = 14.sp,
         lineHeight = 20.sp,
         fontWeight = FontWeight.Medium,
     ),
     labelMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
         fontSize = 12.sp,
         lineHeight = 16.sp,
         fontWeight = FontWeight.Medium,
     ),
     labelSmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
         fontSize = 11.sp,
         lineHeight = 14.sp,
         fontWeight = FontWeight.Medium,
@@ -141,10 +196,30 @@ private val MySmsTypography = Typography(
 @Composable
 fun MySmsTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    themePreference: ThemePreference? = null,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
+    val systemDark = isSystemInDarkTheme()
+    val useDark = when (themePreference) {
+        ThemePreference.SYSTEM -> systemDark
+        ThemePreference.LIGHT -> false
+        ThemePreference.DARK, ThemePreference.AMOLED -> true
+        null -> darkTheme
+    }
+
+    val context = LocalContext.current
+    val colorScheme = when {
+        themePreference == ThemePreference.AMOLED -> AmoledColors
+        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+            if (useDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        }
+        useDark -> DarkColors
+        else -> LightColors
+    }
+
     MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
+        colorScheme = colorScheme,
         typography = MySmsTypography,
         content = content,
     )
