@@ -8,7 +8,7 @@ import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.KdfAlgorithm
 import com.mysmsapp.privatesms.core.security.KdfSpec
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
-import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
 import com.mysmsapp.privatesms.feature.backup.drive.OkHttpGoogleDriveSyncClient
@@ -91,7 +91,7 @@ class StandardDriveSyncTest {
         server.enqueue(MockResponse().setResponseCode(204))
 
         val client = OkHttpGoogleDriveSyncClient(
-            logger = RedactingPrivacySafeLogger(),
+            logger = PrivacySafeLogger(),
             baseApiUrl = server.url("").toString().trimEnd('/'),
         )
 
@@ -143,7 +143,7 @@ class StandardDriveSyncTest {
         )
 
         val client = OkHttpGoogleDriveSyncClient(
-            logger = RedactingPrivacySafeLogger(),
+            logger = PrivacySafeLogger(),
             baseApiUrl = server.url("").toString().trimEnd('/'),
         )
 

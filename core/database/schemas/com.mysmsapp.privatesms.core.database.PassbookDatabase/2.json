@@ -1,0 +1,551 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 2,
+    "identityHash": "616f385dcf9aa34ebdf2c24c62136a90",
+    "entities": [
+      {
+        "tableName": "sms_message_meta",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`smsId` TEXT NOT NULL, `senderAddress` TEXT NOT NULL, `previewBody` TEXT NOT NULL, `timestampEpochMillis` INTEGER NOT NULL, `simSlot` INTEGER NOT NULL, `category` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`smsId`))",
+        "fields": [
+          {
+            "fieldPath": "smsId",
+            "columnName": "smsId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "senderAddress",
+            "columnName": "senderAddress",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "previewBody",
+            "columnName": "previewBody",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "timestampEpochMillis",
+            "columnName": "timestampEpochMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "simSlot",
+            "columnName": "simSlot",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "category",
+            "columnName": "category",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "createdAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updatedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "smsId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_sms_message_meta_timestampEpochMillis",
+            "unique": false,
+            "columnNames": [
+              "timestampEpochMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_sms_message_meta_timestampEpochMillis` ON `${TABLE_NAME}` (`timestampEpochMillis`)"
+          }
+        ]
+      },
+      {
+        "tableName": "financial_accounts",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`accountId` TEXT NOT NULL, `institution` TEXT NOT NULL, `displayName` TEXT NOT NULL, `accountKind` TEXT NOT NULL, `last4` TEXT NOT NULL, `reportedBalancePaise` INTEGER, `availableCreditLimitPaise` INTEGER, `cycleUpiSpendPaise` INTEGER NOT NULL, `lastSmsTimestampMillis` INTEGER NOT NULL, `lastSmsId` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`accountId`))",
+        "fields": [
+          {
+            "fieldPath": "accountId",
+            "columnName": "accountId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "institution",
+            "columnName": "institution",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "displayName",
+            "columnName": "displayName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "accountKind",
+            "columnName": "accountKind",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "last4",
+            "columnName": "last4",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "reportedBalancePaise",
+            "columnName": "reportedBalancePaise",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "availableCreditLimitPaise",
+            "columnName": "availableCreditLimitPaise",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "cycleUpiSpendPaise",
+            "columnName": "cycleUpiSpendPaise",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastSmsTimestampMillis",
+            "columnName": "lastSmsTimestampMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastSmsId",
+            "columnName": "lastSmsId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "createdAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updatedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "accountId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_financial_accounts_institution_last4_accountKind",
+            "unique": true,
+            "columnNames": [
+              "institution",
+              "last4",
+              "accountKind"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_financial_accounts_institution_last4_accountKind` ON `${TABLE_NAME}` (`institution`, `last4`, `accountKind`)"
+          }
+        ]
+      },
+      {
+        "tableName": "financial_transactions",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `sourceSmsId` TEXT NOT NULL, `pairedSourceSmsId` TEXT, `accountId` TEXT NOT NULL, `counterpartyAccountId` TEXT, `institution` TEXT NOT NULL, `accountKind` TEXT NOT NULL, `last4` TEXT NOT NULL, `counterpartyLast4` TEXT, `state` TEXT NOT NULL, `mandateStatus` TEXT NOT NULL, `supersededByTransactionId` TEXT, `matchedMandateId` TEXT, `umnOrMandateRef` TEXT, `rrn` TEXT, `merchantRaw` TEXT NOT NULL, `merchantNormalized` TEXT NOT NULL, `merchantDisplayName` TEXT NOT NULL, `amountPaise` INTEGER NOT NULL, `maxMandateCapPaise` INTEGER, `scheduledDebitEpochMillis` INTEGER, `occurredAtEpochMillis` INTEGER NOT NULL, `paymentRail` TEXT NOT NULL, `direction` TEXT NOT NULL, `reportedBalanceAfterPaise` INTEGER, `availableLimitAfterPaise` INTEGER, `confidence` REAL NOT NULL, `userOverridden` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`sourceSmsId`) REFERENCES `sms_message_meta`(`smsId`) ON UPDATE NO ACTION ON DELETE RESTRICT )",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sourceSmsId",
+            "columnName": "sourceSmsId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pairedSourceSmsId",
+            "columnName": "pairedSourceSmsId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "accountId",
+            "columnName": "accountId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "counterpartyAccountId",
+            "columnName": "counterpartyAccountId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "institution",
+            "columnName": "institution",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "accountKind",
+            "columnName": "accountKind",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "last4",
+            "columnName": "last4",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "counterpartyLast4",
+            "columnName": "counterpartyLast4",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "state",
+            "columnName": "state",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mandateStatus",
+            "columnName": "mandateStatus",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "supersededByTransactionId",
+            "columnName": "supersededByTransactionId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "matchedMandateId",
+            "columnName": "matchedMandateId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "umnOrMandateRef",
+            "columnName": "umnOrMandateRef",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "rrn",
+            "columnName": "rrn",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "merchantRaw",
+            "columnName": "merchantRaw",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "merchantNormalized",
+            "columnName": "merchantNormalized",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "merchantDisplayName",
+            "columnName": "merchantDisplayName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "amountPaise",
+            "columnName": "amountPaise",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "maxMandateCapPaise",
+            "columnName": "maxMandateCapPaise",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "scheduledDebitEpochMillis",
+            "columnName": "scheduledDebitEpochMillis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "occurredAtEpochMillis",
+            "columnName": "occurredAtEpochMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "paymentRail",
+            "columnName": "paymentRail",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "direction",
+            "columnName": "direction",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "reportedBalanceAfterPaise",
+            "columnName": "reportedBalanceAfterPaise",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "availableLimitAfterPaise",
+            "columnName": "availableLimitAfterPaise",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "confidence",
+            "columnName": "confidence",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "userOverridden",
+            "columnName": "userOverridden",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "createdAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updatedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_financial_transactions_sourceSmsId",
+            "unique": false,
+            "columnNames": [
+              "sourceSmsId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_financial_transactions_sourceSmsId` ON `${TABLE_NAME}` (`sourceSmsId`)"
+          },
+          {
+            "name": "index_financial_transactions_state_mandateStatus",
+            "unique": false,
+            "columnNames": [
+              "state",
+              "mandateStatus"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_financial_transactions_state_mandateStatus` ON `${TABLE_NAME}` (`state`, `mandateStatus`)"
+          },
+          {
+            "name": "index_financial_transactions_last4_merchantNormalized_amountPaise",
+            "unique": false,
+            "columnNames": [
+              "last4",
+              "merchantNormalized",
+              "amountPaise"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_financial_transactions_last4_merchantNormalized_amountPaise` ON `${TABLE_NAME}` (`last4`, `merchantNormalized`, `amountPaise`)"
+          },
+          {
+            "name": "index_financial_transactions_rrn",
+            "unique": false,
+            "columnNames": [
+              "rrn"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_financial_transactions_rrn` ON `${TABLE_NAME}` (`rrn`)"
+          },
+          {
+            "name": "index_financial_transactions_occurredAtEpochMillis",
+            "unique": false,
+            "columnNames": [
+              "occurredAtEpochMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_financial_transactions_occurredAtEpochMillis` ON `${TABLE_NAME}` (`occurredAtEpochMillis`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "sms_message_meta",
+            "onDelete": "RESTRICT",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "sourceSmsId"
+            ],
+            "referencedColumns": [
+              "smsId"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "user_transaction_overrides",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`transactionId` TEXT NOT NULL, `overriddenState` TEXT, `overriddenMerchantName` TEXT, `updatedAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`transactionId`))",
+        "fields": [
+          {
+            "fieldPath": "transactionId",
+            "columnName": "transactionId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "overriddenState",
+            "columnName": "overriddenState",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "overriddenMerchantName",
+            "columnName": "overriddenMerchantName",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "updatedAtEpochMillis",
+            "columnName": "updatedAtEpochMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "transactionId"
+          ]
+        }
+      },
+      {
+        "tableName": "smart_reminders",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`reminderId` TEXT NOT NULL, `sourceSmsId` TEXT NOT NULL, `linkedTransactionId` TEXT NOT NULL, `title` TEXT NOT NULL, `provider` TEXT NOT NULL, `amountPaise` INTEGER NOT NULL, `dueAtEpochMillis` INTEGER NOT NULL, `umnOrMandateRef` TEXT, `accountLast4` TEXT NOT NULL, `state` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`reminderId`))",
+        "fields": [
+          {
+            "fieldPath": "reminderId",
+            "columnName": "reminderId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sourceSmsId",
+            "columnName": "sourceSmsId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "linkedTransactionId",
+            "columnName": "linkedTransactionId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "provider",
+            "columnName": "provider",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "amountPaise",
+            "columnName": "amountPaise",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dueAtEpochMillis",
+            "columnName": "dueAtEpochMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "umnOrMandateRef",
+            "columnName": "umnOrMandateRef",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "accountLast4",
+            "columnName": "accountLast4",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "state",
+            "columnName": "state",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "createdAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updatedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "reminderId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_smart_reminders_linkedTransactionId",
+            "unique": true,
+            "columnNames": [
+              "linkedTransactionId"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_smart_reminders_linkedTransactionId` ON `${TABLE_NAME}` (`linkedTransactionId`)"
+          }
+        ]
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '616f385dcf9aa34ebdf2c24c62136a90')"
+    ]
+  }
+}

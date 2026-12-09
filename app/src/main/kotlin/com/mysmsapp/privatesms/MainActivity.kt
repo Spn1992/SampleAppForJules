@@ -85,11 +85,13 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import androidx.work.WorkManager
+import com.mysmsapp.privatesms.core.database.DualDatabaseBackupCoordinator
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
-import com.mysmsapp.privatesms.core.designsystem.PrivateSmsTheme
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.ComposeDraftPayload
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
@@ -97,7 +99,6 @@ import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
-import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.OnboardingCompletionState
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
@@ -116,26 +117,25 @@ import com.mysmsapp.privatesms.feature.backup.worker.SharedPrefsBackupConfigRepo
 import com.mysmsapp.privatesms.feature.compose.ComposeDestination
 import com.mysmsapp.privatesms.feature.compose.ComposeRoute
 import com.mysmsapp.privatesms.feature.compose.ComposeViewModel
+import com.mysmsapp.privatesms.feature.finance.PassbookScreen
+import com.mysmsapp.privatesms.feature.finance.PassbookUiState
+import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
 import com.mysmsapp.privatesms.feature.inbox.ActiveSheetMode
+import com.mysmsapp.privatesms.feature.inbox.AllMessagesScreen
 import com.mysmsapp.privatesms.feature.inbox.ConversationMoveRuleScreen
 import com.mysmsapp.privatesms.feature.inbox.ConversationMoveUiState
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingRoute
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingViewModel
+import com.mysmsapp.privatesms.feature.reminders.RemindersScreen
 import com.mysmsapp.privatesms.feature.settings.LostDefaultSmsBanner
 import com.mysmsapp.privatesms.feature.settings.SettingsRoute
 import com.mysmsapp.privatesms.feature.settings.SettingsViewModel
-import com.mysmsapp.privatesms.intelligence.extractors.PassbookExtractor
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
-import com.rupeevault.privatesms.core.designsystem.PassbookColors
-import com.rupeevault.privatesms.feature.finance.PassbookScreen
-import com.rupeevault.privatesms.feature.finance.PassbookUiState
-import com.rupeevault.privatesms.feature.finance.PassbookViewModel
-import com.rupeevault.privatesms.feature.inbox.AllMessagesScreen
-import com.rupeevault.privatesms.feature.reminders.RemindersScreen
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
 
 object AppRoutes {
     const val ONBOARDING = "onboarding"
@@ -183,6 +183,12 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var backgroundInboxSorter: BackgroundInboxSorter
 
+    @Inject
+    lateinit var privacySafeLogger: PrivacySafeLogger
+
+    @Inject
+    lateinit var dualDatabaseBackupCoordinator: DualDatabaseBackupCoordinator
+
     private val pendingComposeDraft = MutableStateFlow<ComposeDraftPayload?>(null)
 
     private val newIntentListener = Consumer<Intent> { incoming ->
@@ -192,8 +198,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private val backupViewModel: BackupSettingsViewModel by lazy {
-        val logger = RedactingPrivacySafeLogger()
-        val configRepo = SharedPrefsBackupConfigRepository(applicationContext)
+        val logger = privacySafeLogger
+        val configRepo = SharedPrefsBackupConfigRepository(
+            context = applicationContext,
+            payloadProvider = { now ->
+                runBlocking { dualDatabaseBackupCoordinator.captureCoordinatedSnapshot(now) }
+            },
+        )
         val safStorage = SafBackupStorage(
             gateway = AndroidDocumentFileTreeGateway(applicationContext),
             logger = logger,
@@ -244,7 +255,7 @@ class MainActivity : ComponentActivity() {
                     ) {}
                 } else {
                     val navController = rememberNavController()
-                    val passbookViewModel = remember { PassbookViewModel() }
+                    val passbookViewModel: PassbookViewModel = hiltViewModel()
                     val passbookState by passbookViewModel.uiState.collectAsState()
                     val startDestination = remember {
                         if (onboardingState == OnboardingCompletionState.Completed) {
@@ -398,74 +409,70 @@ class MainActivity : ComponentActivity() {
                         }
 
                         composable(AppRoutes.CONVERSATION) {
-                            PrivateSmsTheme {
-                                val initialEvaluated = remember {
-                                    val scorer = JointSmsScorer()
-                                    val extractor = PassbookExtractor(scorer)
-                                    listOf(
-                                        IncomingSms(
-                                            messageId = "msg-debit-1",
-                                            sender = "AX-HDFCBK-S",
-                                            body = "HDFC Bank Credit Card XX4821 used for INR 18,450.00 at AMAZON. To check EMI eligibility log on hdfcbk.io/emi T&C Apply",
-                                            timestampEpochMs = 1_764_920_040_000L,
-                                            formattedTime = "10:14 AM",
-                                        ),
-                                        IncomingSms(
-                                            messageId = "msg-loan-2",
-                                            sender = "AX-HDFCBK-S",
-                                            body = "Dear Customer, Pre-approved Personal Loan of Rs. 5,00,000 on A/c XX1902. Check eligibility: hdfcbk.io/pl",
-                                            timestampEpochMs = 1_764_925_320_000L,
-                                            formattedTime = "11:42 AM",
-                                        ),
-                                    ).map { sms ->
-                                        val decision = scorer.classify(sms)
-                                        EvaluatedSmsMessage(
-                                            sms = sms,
-                                            decision = decision,
-                                            passbookEntry = extractor.extract(sms, decision),
-                                        )
-                                    }
-                                }
-
-                                var uiState by remember {
-                                    mutableStateOf(
-                                        ConversationMoveUiState(
-                                            threadHeader = TraiHeaderParser.parse("AX-HDFCBK-S"),
-                                            messages = initialEvaluated,
-                                            selectedMessageId = "msg-loan-2",
-                                            activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
-                                            selectedDestination = SmsCategory.PROMOTIONS,
-                                            selectedScope = RuleScope.SIMILAR_MESSAGES,
-                                        ),
+                            val initialEvaluated = remember {
+                                val scorer = JointSmsScorer()
+                                listOf(
+                                    IncomingSms(
+                                        messageId = "msg-debit-1",
+                                        sender = "AX-HDFCBK-S",
+                                        body = "HDFC Bank Credit Card XX4821 used for INR 18,450.00 at AMAZON. To check EMI eligibility log on hdfcbk.io/emi T&C Apply",
+                                        timestampEpochMs = 1_764_920_040_000L,
+                                        formattedTime = "10:14 AM",
+                                    ),
+                                    IncomingSms(
+                                        messageId = "msg-loan-2",
+                                        sender = "AX-HDFCBK-S",
+                                        body = "Dear Customer, Pre-approved Personal Loan of Rs. 5,00,000 on A/c XX1902. Check eligibility: hdfcbk.io/pl",
+                                        timestampEpochMs = 1_764_925_320_000L,
+                                        formattedTime = "11:42 AM",
+                                    ),
+                                ).map { sms ->
+                                    val decision = scorer.classify(sms)
+                                    EvaluatedSmsMessage(
+                                        sms = sms,
+                                        decision = decision,
                                     )
                                 }
+                            }
 
-                                ConversationMoveRuleScreen(
-                                    state = uiState,
-                                    onBackClick = { navController.popBackStack() },
-                                    onSelectMessage = { id ->
-                                        uiState = uiState.copy(
-                                            selectedMessageId = id,
-                                            activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
-                                        )
-                                    },
-                                    onSelectDestination = { dest ->
-                                        uiState = uiState.copy(selectedDestination = dest)
-                                    },
-                                    onSelectScope = { scope ->
-                                        uiState = uiState.copy(selectedScope = scope)
-                                    },
-                                    onOpenWhyIsThisHere = {
-                                        uiState = uiState.copy(activeSheetMode = ActiveSheetMode.WHY_IS_THIS_HERE)
-                                    },
-                                    onEditRuleFromWhySheet = {
-                                        uiState = uiState.copy(activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE)
-                                    },
-                                    onDismissSheet = {
-                                        uiState = uiState.copy(activeSheetMode = ActiveSheetMode.NONE)
-                                    },
+                            var uiState by remember {
+                                mutableStateOf(
+                                    ConversationMoveUiState(
+                                        threadHeader = TraiHeaderParser.parse("AX-HDFCBK-S"),
+                                        messages = initialEvaluated,
+                                        selectedMessageId = "msg-loan-2",
+                                        activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
+                                        selectedDestination = SmsCategory.PROMOTIONS,
+                                        selectedScope = RuleScope.SIMILAR_MESSAGES,
+                                    ),
                                 )
                             }
+
+                            ConversationMoveRuleScreen(
+                                state = uiState,
+                                onBackClick = { navController.popBackStack() },
+                                onSelectMessage = { id ->
+                                    uiState = uiState.copy(
+                                        selectedMessageId = id,
+                                        activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
+                                    )
+                                },
+                                onSelectDestination = { dest ->
+                                    uiState = uiState.copy(selectedDestination = dest)
+                                },
+                                onSelectScope = { scope ->
+                                    uiState = uiState.copy(selectedScope = scope)
+                                },
+                                onOpenWhyIsThisHere = {
+                                    uiState = uiState.copy(activeSheetMode = ActiveSheetMode.WHY_IS_THIS_HERE)
+                                },
+                                onEditRuleFromWhySheet = {
+                                    uiState = uiState.copy(activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE)
+                                },
+                                onDismissSheet = {
+                                    uiState = uiState.copy(activeSheetMode = ActiveSheetMode.NONE)
+                                },
+                            )
                         }
 
                         composable(AppRoutes.SETTINGS) {
@@ -478,12 +485,10 @@ class MainActivity : ComponentActivity() {
                         }
 
                         composable(AppRoutes.BACKUP) {
-                            PrivateSmsTheme(useBackupPalette = true) {
-                                BackupSettingsRoute(
-                                    viewModel = backupViewModel,
-                                    onNavigateBack = { navController.popBackStack() },
-                                )
-                            }
+                            BackupSettingsRoute(
+                                viewModel = backupViewModel,
+                                onNavigateBack = { navController.popBackStack() },
+                            )
                         }
                     }
                 }
@@ -525,7 +530,7 @@ private fun MainWorkspaceShell(
     onToggleHideBalances: () -> Unit,
     onToggleFinanceLock: () -> Unit,
     onSelectTransaction: (String?) -> Unit,
-    onApplyOverride: (String, com.rupeevault.privatesms.core.model.FinancialTransactionState, String?) -> Unit,
+    onApplyOverride: (String, FinancialTransactionState, String?) -> Unit,
     onHighlightSms: (String?) -> Unit,
     onOpenSettingsClick: () -> Unit,
     threads: List<InboxThreadSummary> = emptyList(),
@@ -821,7 +826,7 @@ private fun PrimaryBottomNavigation(
     onSelectTab: (PrimarySectionTab) -> Unit,
 ) {
     Surface(
-        color = PassbookColors.SurfaceContainerLowest,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
         shadowElevation = 2.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -871,8 +876,8 @@ private fun BottomNavPill(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val bgColor = if (selected) PassbookColors.PrimaryContainer else Color.Transparent
-    val fgColor = if (selected) PassbookColors.OnPrimaryContainer else PassbookColors.OnSurfaceVariant
+    val bgColor = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
+    val fgColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
 
     Column(
         modifier = Modifier

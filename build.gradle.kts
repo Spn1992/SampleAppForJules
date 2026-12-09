@@ -350,8 +350,78 @@ val verifyOfflineManifestNoInternet by tasks.registering {
     }
 }
 
+val verifyArchitectureBoundaries by tasks.registering {
+    group = "verification"
+    description = "Verifies zero com.rupeevault namespaces, exportSchema = true on all Room @Database classes, Hilt injection for every @Database, zero SqlCipherKeyManager references, and zero fallbackToDestructiveMigration calls."
+
+    doLast {
+        val violations = mutableListOf<String>()
+        val databaseClasses = mutableListOf<Pair<String, String>>() // simpleName to relPath
+        val hiltProvidedTypes = mutableSetOf<String>()
+
+        val dbClassRegex = Regex("""@Database\s*\([\s\S]*?\)\s*(?:@\w+(?:\([^)]*\))?\s*)*abstract\s+class\s+(\w+)\s*:\s*RoomDatabase""")
+        val providesReturnRegex = Regex("""@Provides[\s\S]*?fun\s+\w+\s*\([^)]*\)\s*:\s*(\w+)""")
+
+        subprojects.forEach { sub ->
+            val srcRoot = sub.file("src")
+            if (!srcRoot.exists()) return@forEach
+
+            srcRoot.walkTopDown()
+                .filter { it.isFile && (it.extension == "kt" || it.extension == "java") }
+                .forEach { sourceFile ->
+                    val rel = "${sub.path}/${sourceFile.relativeTo(sub.projectDir).invariantSeparatorsPath}"
+                    val isTestSource = rel.contains("/src/test/") || rel.contains("/src/androidTest/")
+                    val text = sourceFile.readText()
+                    val codeOnly = text
+                        .replace(Regex("""/\*[\s\S]*?\*/"""), "")
+                        .lines()
+                        .filterNot { it.trimStart().startsWith("//") }
+                        .joinToString("\n")
+
+                    if (rel.contains("rupeevault", ignoreCase = true) || codeOnly.contains("com.rupeevault")) {
+                        violations += "$rel contains forbidden com.rupeevault namespace/path"
+                    }
+
+                    if (!isTestSource) {
+                        if (Regex("""exportSchema\s*=\s*false""").containsMatchIn(codeOnly)) {
+                            violations += "$rel sets exportSchema = false (all Room @Database classes must export versioned schemas)"
+                        }
+                        if (codeOnly.contains("fallbackToDestructiveMigration")) {
+                            violations += "$rel calls forbidden fallbackToDestructiveMigration"
+                        }
+                        if (codeOnly.contains("SqlCipherKeyManager") || codeOnly.contains("rupeevault_sqlcipher_master_v1")) {
+                            violations += "$rel references deprecated SqlCipherKeyManager / rupeevault_sqlcipher_master_v1"
+                        }
+
+                        dbClassRegex.findAll(codeOnly).forEach { match ->
+                            databaseClasses += match.groupValues[1] to rel
+                        }
+                        if (codeOnly.contains("@Module") && codeOnly.contains("@InstallIn")) {
+                            providesReturnRegex.findAll(codeOnly).forEach { match ->
+                                hiltProvidedTypes += match.groupValues[1]
+                            }
+                        }
+                    }
+                }
+        }
+
+        databaseClasses.forEach { (dbName, relPath) ->
+            if (dbName !in hiltProvidedTypes) {
+                violations += "$relPath defines @Database class '$dbName' without a Hilt @Module @Provides binding"
+            }
+        }
+
+        if (violations.isNotEmpty()) {
+            throw GradleException(
+                "Architecture boundary guardrail check failed:\n" +
+                    violations.joinToString(separator = "\n") { " - $it" },
+            )
+        }
+    }
+}
+
 tasks.named("check") {
-    dependsOn(verifyNative16KbAlignment, verifyNetworkIsolation)
+    dependsOn(verifyNative16KbAlignment, verifyNetworkIsolation, verifyArchitectureBoundaries)
 }
 
 subprojects {

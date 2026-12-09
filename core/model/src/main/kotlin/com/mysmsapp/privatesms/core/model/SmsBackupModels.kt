@@ -44,6 +44,14 @@ data class FinanceTransactionRecord(
 )
 
 @Serializable
+data class UserTransactionOverrideRecord(
+    val transactionId: String,
+    val overriddenState: String? = null,
+    val overriddenMerchantName: String? = null,
+    val updatedAtEpochMs: Long,
+)
+
+@Serializable
 data class BackupPayload(
     val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
     val createdAtEpochMs: Long,
@@ -52,6 +60,7 @@ data class BackupPayload(
     val senderRules: List<SenderRuleRecord> = emptyList(),
     val reminders: List<ReminderRecord> = emptyList(),
     val financeTransactions: List<FinanceTransactionRecord> = emptyList(),
+    val transactionOverrides: List<UserTransactionOverrideRecord> = emptyList(),
     val settings: Map<String, String> = emptyMap(),
 ) {
     companion object {

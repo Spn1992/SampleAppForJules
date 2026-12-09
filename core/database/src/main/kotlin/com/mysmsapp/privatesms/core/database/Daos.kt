@@ -50,18 +50,3 @@ interface ClassificationAuditDao {
     @Query("SELECT COUNT(*) FROM classification_audit_records")
     suspend fun countAll(): Int
 }
-
-@Dao
-interface PassbookDao {
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertIgnoreDuplicate(entity: PassbookEntryEntity): Long
-
-    @Query("DELETE FROM passbook_entries WHERE sourceMessageId = :sourceMessageId")
-    suspend fun deleteBySourceMessageId(sourceMessageId: String)
-
-    @Query("SELECT * FROM passbook_entries ORDER BY timestampEpochMs DESC")
-    suspend fun getAllEntries(): List<PassbookEntryEntity>
-
-    @Query("SELECT * FROM passbook_entries WHERE sourceMessageId = :sourceMessageId LIMIT 1")
-    suspend fun getBySourceMessageId(sourceMessageId: String): PassbookEntryEntity?
-}

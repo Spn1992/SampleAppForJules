@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.core.security
 
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
 import com.mysmsapp.privatesms.core.model.ReminderRecord
@@ -171,7 +172,7 @@ class PsmsbakArchiveSecurityTest {
 
     @Test
     fun privacySafeLogger_neverLogsBodiesPhoneNumbersOtpsBalancesPassphrasesOrRecoveryKeys() {
-        val logger = RedactingPrivacySafeLogger()
+        val logger = PrivacySafeLogger()
         val recoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
 
         logger.info(

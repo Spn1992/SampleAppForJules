@@ -4,24 +4,27 @@
 
 1. **System SMS/MMS Store (Source of Truth for Standard Messages)**:
    - Android's `Telephony.Sms` / `Telephony.Mms` / `Telephony.MmsSms` `ContentProvider` (`content://sms` and `content://mms`) remains the canonical store for standard SMS and MMS messages so switching default SMS apps never strands or loses messages (`SPEC.md` Section 4.1 & Section 6).
-2. **App-Managed Encrypted Databases (`privatesms_encrypted.db` & `SmsAppDatabase` in `:core:database`)**:
-   - Powered by **Room 2.7.1 + SQLCipher (`net.zetetic:sqlcipher-android` 4.17.0)** encrypted with a 256-bit `SecureRandom` key wrapped by Android Keystore AES-256-GCM (`userAuthenticationRequired = false` to prevent `KeyPermanentlyInvalidatedException` data loss).
-   - Stores derived metadata, classification audit records, scoped user `Move to` rules (with SHA-256 normalized template hashes), smart cards (OTPs, reminders, multi-state Passbook financial transactions & local overrides, offers), scheduled messages, search history, and private vault records.
+2. **App-Managed Encrypted Databases (`privatesms_encrypted.db` & `passbook_encrypted.db` in `:core:database`)**:
+   - Powered by **Room 2.7.1 + SQLCipher (`net.zetetic:sqlcipher-android` 4.17.0)** encrypted with a single shared 256-bit `SecureRandom` key wrapped by Android Keystore AES-256-GCM via `KeystoreDatabaseKeyManager` (`DatabaseKeyProvider`, `userAuthenticationRequired = false` to prevent `KeyPermanentlyInvalidatedException` data loss).
+   - Both databases are bound in Hilt `DatabaseModule` (`@Singleton`) and keep domain boundaries clean:
+     - **`PrivateSmsDatabase` (`privatesms_encrypted.db`, `version = 2`, `exportSchema = true`)**: Core app metadata (`app_metadata`), scoped user `Move to` rules (`scoped_move_rules` with SHA-256 normalized template hashes), single-message overrides (`single_message_overrides`), and privacy-safe classification audit records (`classification_audit_records`). Upgraded via explicit `DatabaseMigrations.MIGRATION_1_2`.
+     - **`PassbookDatabase` (`passbook_encrypted.db`, `version = 2`, `exportSchema = true`)**: Isolated financial ledger tables (`sms_message_meta`, `financial_accounts`, `financial_transactions`, `user_transaction_overrides`, `smart_reminders`) backing `OfflinePassbookRepository` and `PassbookViewModel`. Upgraded via explicit `PassbookDatabaseMigrations.MIGRATION_1_2` adding `pairedSourceSmsId`.
+   - Backup and restore snapshots are coordinated across both databases via `DualDatabaseBackupCoordinator` so encrypted `.psmsbak` backups always include scoped rules alongside financial transactions and local user overrides.
 3. **Strict `last4` Masking Invariant**:
-   - `FinancialAccountEntity`, `FinancialTransactionEntity`, `SmartReminderEntity`, and `PassbookEntryEntity` validate `last4` (`^\d{4}$` / `length <= 4`) on construction; full 12–16 digit PANs or bank account numbers are never stored.
+   - `FinancialAccountEntity`, `FinancialTransactionEntity`, and `SmartReminderEntity` validate `last4` (`^\d{4}$`) on construction; full 12–16 digit PANs or bank account numbers are never stored.
 4. **Plaintext Message Body Minimisation Audit (`SPEC.md` Section 6)**:
    - Standard `message_meta`, `scoped_move_rules`, and `classification_audit_records` rows reference Telephony provider/message IDs + canonical `SHA-256` `restore_fingerprint` / `normalizedTemplateHash` **without** duplicating raw message bodies across audit or analytics tables.
    - Plaintext message text exists inside the **SQLCipher-encrypted** database only where explicitly justified (`message_fts` `@Fts4` index for sub-50ms offline search, source-SMS preview reference in `sms_message_meta`, and Phase 6 `private_messages` vault).
 5. **Migration Safety Invariant**:
-   - `exportSchema = true` exports versioned JSON schemas into `core/database/schemas/`.
-   - `fallbackToDestructiveMigration` is **strictly forbidden** (`DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION = false`). Every schema version bump ships an explicit `Migration(n, n+1)` (such as `MIGRATION_1_2` adding `pairedSourceSmsId`) verified by unit/migration tests.
+   - `exportSchema = true` is enforced on every `@Database` class by `./gradlew verifyArchitectureBoundaries`, exporting versioned JSON schemas into `core/database/schemas/` for both `PrivateSmsDatabase` and `PassbookDatabase`.
+   - `fallbackToDestructiveMigration` is **strictly forbidden** (`DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION = false`, `PassbookDatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION = false`). Every schema version bump ships an explicit `Migration(n, n+1)` verified by unit/migration tests.
 
 ---
 
 ## 2. Implemented & Target Schema Overview
-- **Implemented in `:core:database`**:
-  - `PrivateSmsDatabase` (`version = 1`): `app_metadata` (`AppMetadataEntity`, `AppMetadataDao`) verifying end-to-end Room + KSP + SQLCipher wiring.
-  - `SmsAppDatabase` (`version = 1`): `scoped_move_rules`, `single_message_overrides`, `classification_audit_records`, and `passbook_entries` backing deterministic TRAI + intent classification, scoped `Move to` rules, and Passbook ledger gating.
+- **Implemented in `:core:database` (both Hilt-managed, sharing `KeystoreDatabaseKeyManager`)**:
+  - `PrivateSmsDatabase` (`privatesms_encrypted.db`, `version = 2`, `exportSchema = true`): `app_metadata` (`AppMetadataEntity`, `AppMetadataDao`), `scoped_move_rules` (`ScopedMoveRuleEntity`, `ScopedMoveRuleDao`), `single_message_overrides` (`SingleMessageOverrideEntity`, `SingleMessageOverrideDao`), and `classification_audit_records` (`ClassificationAuditEntity`, `ClassificationAuditDao`) backing deterministic TRAI + intent classification and scoped `Move to` rules.
+  - `PassbookDatabase` (`passbook_encrypted.db`, `version = 2`, `exportSchema = true`): `sms_message_meta`, `financial_accounts`, `financial_transactions`, `user_transaction_overrides`, and `smart_reminders` (`PassbookDao`, `OfflinePassbookRepository`) backing the multi-state Passbook ledger (`PassbookLedgerEngine`) and synced Smart Reminders.
 - **Designed Schema for All 25 Domain Entities (`SPEC.md` Section 6)**: Defined below with primary keys, foreign keys, indexes, normalized `EpochMillis` timestamps, validation constraints, and retention policies.
 
 ---

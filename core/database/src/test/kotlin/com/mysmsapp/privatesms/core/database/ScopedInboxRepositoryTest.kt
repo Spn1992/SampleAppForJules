@@ -19,13 +19,13 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class ScopedInboxRepositoryTest {
 
-    private lateinit var db: SmsAppDatabase
+    private lateinit var db: PrivateSmsDatabase
     private lateinit var repository: ScopedInboxRepository
 
     @Before
     fun setUp() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        db = SmsAppDatabase.buildInMemoryForTest(context)
+        db = PrivateSmsDatabase.buildInMemoryForTest(context)
         repository = ScopedInboxRepository(db)
     }
 
@@ -107,11 +107,10 @@ class ScopedInboxRepositoryTest {
         assertEquals(7, repository.filterAllMessagesView(evaluated).size)
         assertEquals(7, db.classificationAuditDao().getAllReachableInAllMessages().size)
 
-        // Passbook contains ONLY the single verified card debit
-        val passbookEntries = repository.getAllPassbookEntries()
-        assertEquals(1, passbookEntries.size)
-        assertEquals("msg-debit", passbookEntries.single().sourceMessageId)
-        assertEquals(1_845_000L, passbookEntries.single().amountPaise)
+        // Only the verified card debit is Passbook-eligible
+        val passbookEligibleMessages = evaluated.filter { it.decision.passbookEligible }
+        assertEquals(1, passbookEligibleMessages.size)
+        assertEquals("msg-debit", passbookEligibleMessages.single().sms.messageId)
 
         // Constraint 4: Audit & rule rows and diagnostic logs never contain raw SMS bodies, OTPs, or rupee amounts
         val rawRuleEntities = db.scopedMoveRuleDao().getAllRules()
