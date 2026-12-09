@@ -5,11 +5,15 @@ import android.database.Cursor
 import android.net.Uri
 import android.provider.BaseColumns
 import android.provider.Telephony
+import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
+import com.mysmsapp.privatesms.core.model.IncomingSms
+import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.NotificationChannelRouter
+import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.time.Instant
 import java.time.LocalDate
@@ -105,12 +109,45 @@ class ContentResolverTelephonyInboxCounter(
     }
 }
 
+data class IngestedTelephonyMessage(
+    val smsId: String,
+    val threadId: Long,
+    val senderAddress: String,
+    val body: String,
+    val timestampEpochMs: Long,
+    val formattedTime: String,
+    val simSlot: Int,
+    val isMms: Boolean,
+)
+
+/**
+ * Persists batched Telephony SMS/MMS snapshots into SQLCipher and scores them against
+ * persisted user scoped rules.
+ */
+interface TelephonySmsBatchIngestor {
+    suspend fun ingestBatch(
+        messages: List<IngestedTelephonyMessage>,
+    ): Map<String, ClassificationDecision>
+
+    suspend fun finalizePassbookSnapshot() {}
+}
+
+object NoOpTelephonySmsBatchIngestor : TelephonySmsBatchIngestor {
+    override suspend fun ingestBatch(
+        messages: List<IngestedTelephonyMessage>,
+    ): Map<String, ClassificationDecision> = emptyMap()
+}
+
 interface TelephonyInboxThreadLoader {
-    suspend fun loadThreadsReadOnly(): List<InboxThreadSummary>
+    suspend fun loadThreadsReadOnly(
+        onBatchProgress: (processed: Int, total: Int) -> Unit = { _, _ -> },
+    ): List<InboxThreadSummary>
 }
 
 object EmptyTelephonyInboxThreadLoader : TelephonyInboxThreadLoader {
-    override suspend fun loadThreadsReadOnly(): List<InboxThreadSummary> = emptyList()
+    override suspend fun loadThreadsReadOnly(
+        onBatchProgress: (processed: Int, total: Int) -> Unit,
+    ): List<InboxThreadSummary> = emptyList()
 }
 
 @Singleton
@@ -118,19 +155,28 @@ class ContentResolverTelephonyInboxThreadLoader(
     private val context: Context,
     private val accessGuard: TelephonyAccessGuard,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val scorer: JointSmsScorer = JointSmsScorer(),
+    private val batchIngestor: TelephonySmsBatchIngestor = NoOpTelephonySmsBatchIngestor,
+    private val batchSize: Int = DEFAULT_BATCH_SIZE,
 ) : TelephonyInboxThreadLoader {
 
     @Inject
     constructor(
         @ApplicationContext context: Context,
         accessGuard: TelephonyAccessGuard,
+        batchIngestor: TelephonySmsBatchIngestor,
     ) : this(
         context = context,
         accessGuard = accessGuard,
         ioDispatcher = Dispatchers.IO,
+        scorer = JointSmsScorer(),
+        batchIngestor = batchIngestor,
+        batchSize = DEFAULT_BATCH_SIZE,
     )
 
-    override suspend fun loadThreadsReadOnly(): List<InboxThreadSummary> = withContext(ioDispatcher) {
+    override suspend fun loadThreadsReadOnly(
+        onBatchProgress: (processed: Int, total: Int) -> Unit,
+    ): List<InboxThreadSummary> = withContext(ioDispatcher) {
         if (!accessGuard.canReadHistoricalTelephony()) {
             return@withContext emptyList()
         }
@@ -140,16 +186,69 @@ class ContentResolverTelephonyInboxThreadLoader(
         if (rawMessages.isEmpty()) return@withContext emptyList()
 
         val nowMs = System.currentTimeMillis()
+        val total = rawMessages.size
+        val decisionsById = HashMap<String, ClassificationDecision>(total)
+        val effectiveBatchSize = batchSize.coerceAtLeast(1)
+
+        var processed = 0
+        for (batch in rawMessages.chunked(effectiveBatchSize)) {
+            if (!accessGuard.canReadHistoricalTelephony()) {
+                return@withContext emptyList()
+            }
+            val ingestedBatch = batch.map { msg ->
+                val senderTitle = msg.sender.ifBlank { "Unknown sender" }
+                IngestedTelephonyMessage(
+                    smsId = msg.stableSmsId,
+                    threadId = msg.threadId,
+                    senderAddress = senderTitle,
+                    body = msg.snippet,
+                    timestampEpochMs = msg.timestampEpochMs,
+                    formattedTime = formatRelativeThreadTime(msg.timestampEpochMs, nowMs),
+                    simSlot = if (msg.subId >= 0) msg.subId else 0,
+                    isMms = msg.isMms,
+                )
+            }
+            val persistedDecisions = batchIngestor.ingestBatch(ingestedBatch)
+            for (item in ingestedBatch) {
+                val decision = persistedDecisions[item.smsId] ?: scorer.classify(
+                    IncomingSms(
+                        messageId = item.smsId,
+                        sender = item.senderAddress,
+                        body = item.body,
+                        timestampEpochMs = item.timestampEpochMs,
+                        formattedTime = item.formattedTime,
+                    ),
+                )
+                decisionsById[item.smsId] = decision
+            }
+            processed += batch.size
+            onBatchProgress(processed, total)
+        }
+
+        if (!accessGuard.canReadHistoricalTelephony()) {
+            return@withContext emptyList()
+        }
+        batchIngestor.finalizePassbookSnapshot()
+
         rawMessages
             .groupBy { msg -> msg.groupingKey }
             .map { (groupKey, messages) ->
                 val latest = messages.maxWith(
                     compareBy<RawProviderMessage> { it.timestampEpochMs }.thenBy { it.rowId },
                 )
+                val latestDecision = decisionsById[latest.stableSmsId]
                 val unreadCount = messages.count { !it.isRead }
-                val otpDetected = messages.any { NotificationChannelRouter.isOtpMessage(it.snippet) } ||
-                    NotificationChannelRouter.isOtpMessage(latest.snippet)
+                val otpDetected = messages.any { msg ->
+                    decisionsById[msg.stableSmsId]?.labels?.contains(MessageLabel.OTP) == true ||
+                        NotificationChannelRouter.isOtpMessage(msg.snippet)
+                }
+                val hasAutoPay = messages.any { msg ->
+                    decisionsById[msg.stableSmsId]?.labels?.contains(MessageLabel.MANDATE) == true ||
+                        AUTOPAY_PRE_DEBIT_REGEX.containsMatchIn(msg.snippet)
+                }
                 val senderTitle = latest.sender.ifBlank { "Unknown sender" }
+                val resolvedCategory = latestDecision?.category
+                    ?: inferLightweightCategory(senderTitle, otpDetected)
                 InboxThreadSummary(
                     threadKey = groupKey,
                     threadId = latest.threadId,
@@ -164,7 +263,8 @@ class ContentResolverTelephonyInboxThreadLoader(
                     unreadCount = unreadCount,
                     simBadgeLabel = SubscriptionIdExtractor.formatSimBadgeLabel(latest.subId),
                     isOtp = otpDetected,
-                    category = inferLightweightCategory(senderTitle, otpDetected),
+                    category = resolvedCategory,
+                    hasAutoPayNotice = hasAutoPay,
                 )
             }
             .sortedByDescending { it.timestampEpochMs }
@@ -415,9 +515,15 @@ class ContentResolverTelephonyInboxThreadLoader(
             } else {
                 "sender:${normalizeSenderForGrouping(sender)}"
             }
+
+        val stableSmsId: String
+            get() = if (isMms) "mms:$rowId" else "sms:$rowId"
     }
 
     companion object {
+        const val DEFAULT_BATCH_SIZE = 250
+        private val AUTOPAY_PRE_DEBIT_REGEX =
+            Regex("""(?i)\b(will be debited|pre[- ]?debit|autopay|e[- ]?mandate)\b""")
         private const val MMS_ADDR_TYPE_FROM = 137 // PduHeaders.FROM (0x89)
         private const val MMS_MESSAGE_TYPE_NOTIFICATION_IND = 130 // 0x82
         private const val MMS_STATUS_DOWNLOADING = 129 // 0x81
@@ -622,7 +728,14 @@ class DefaultBackgroundInboxSorter(
                 syncAuthorizationState()
                 return@launch
             }
-            val loadedThreads = threadLoader.loadThreadsReadOnly()
+            val loadedThreads = threadLoader.loadThreadsReadOnly { processed, batchTotal ->
+                if (accessGuard.canReadHistoricalTelephony()) {
+                    _sortingState.value = InboxSortingState.SortingInBackground(
+                        processedMessages = processed,
+                        totalMessages = batchTotal.coerceAtLeast(total),
+                    )
+                }
+            }
             if (!accessGuard.canReadHistoricalTelephony()) {
                 syncAuthorizationState()
                 return@launch

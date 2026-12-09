@@ -31,7 +31,7 @@ jobs:
         run: chmod +x gradlew scripts/ci/verify_restricted_onboarding.sh
 
       - name: Build standard and offline backup variants and APKs
-        run: ./gradlew verifyNetworkIsolation :app:assembleStandardDebug :app:assembleOfflineDebug :app:assembleStandardRelease :app:assembleOfflineRelease verifyNative16KbAlignment verifyOfflineManifestNoInternet --max-workers=2
+        run: ./gradlew verifyResolvedDependencies verifyBytecodeIsolation :app:processOfflineDebugManifest :app:processOfflineReleaseManifest :app:processStandardDebugManifest :app:processStandardReleaseManifest verifyManifestPermissionsAndIsolation verifyNetworkIsolation :app:assembleStandardDebug :app:assembleOfflineDebug :app:assembleStandardRelease :app:assembleOfflineRelease verifyNative16KbAlignment verifyOfflineManifestNoInternet --max-workers=2
 
       - name: Run standard and offline Android backup and app guardrail tests
         run: ./gradlew :domain:test :core:model:test :core:security:testStandardDebugUnitTest :feature:backup:testStandardDebugUnitTest :feature:backup:testOfflineDebugUnitTest :app:testStandardDebugUnitTest :app:testOfflineDebugUnitTest --max-workers=2 && ./gradlew --stop

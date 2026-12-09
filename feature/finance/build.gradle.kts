@@ -5,6 +5,12 @@ plugins {
 android {
     namespace = "com.mysmsapp.privatesms.feature.finance"
 
+    sourceSets {
+        getByName("testRelease") {
+            kotlin.srcDir(rootProject.file("intelligence/extractors/src/debug/kotlin"))
+        }
+    }
+
     testOptions {
         unitTests {
             isIncludeAndroidResources = true

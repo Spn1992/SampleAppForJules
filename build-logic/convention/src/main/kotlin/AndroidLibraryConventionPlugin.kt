@@ -29,6 +29,8 @@ class AndroidLibraryConventionPlugin : Plugin<Project> {
                     }
                 }
             }
+
+            pluginManager.apply("privatesms.isolation.verification")
         }
     }
 

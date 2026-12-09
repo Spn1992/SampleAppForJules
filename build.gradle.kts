@@ -8,6 +8,7 @@ import java.util.zip.ZipFile
 import javax.xml.parsers.DocumentBuilderFactory
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.result.ResolvedArtifactResult
+import org.gradle.api.tasks.CacheableTask
 import org.gradle.maven.MavenModule
 import org.gradle.maven.MavenPomArtifact
 import org.w3c.dom.Element
@@ -26,6 +27,7 @@ plugins {
     alias(libs.plugins.detekt)
 }
 
+@CacheableTask
 abstract class VerifyNative16KbAlignmentTask : DefaultTask() {
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
@@ -348,100 +350,31 @@ val verifyNative16KbAlignment by tasks.registering(VerifyNative16KbAlignmentTask
     reportFile.set(layout.buildDirectory.file("reports/native-alignment/16kb-alignment-report.txt"))
 }
 
-val verifyNetworkIsolation by tasks.registering {
+val verifyLoggingGuardrails by tasks.registering {
     group = "verification"
-    description = "Verifies only :feature:backup (standard flavor) uses HTTP clients or INTERNET permission, and zero banned SDKs exist."
+    description = "Verifies production sources do not use raw android.util.Log outside :core:logging, stdout/stderr prints, or sensitive printableCode/body logging."
 
     doLast {
-        val forbiddenHttpClientImports = listOf(
-            "import okhttp3.",
-            "import retrofit2.",
-            "import io.ktor.client.",
-            "import java.net.HttpURLConnection",
-            "import javax.net.ssl.HttpsURLConnection",
-            "import java.net.Socket",
-            "import com.android.volley.",
-            "import org.chromium.net.",
-        )
-        val forbiddenHttpClientDeps = listOf(
-            "libs.okhttp",
-            "okhttp3",
-            "retrofit",
-            "ktor-client",
-            "volley",
-            "cronet",
-            "google-api-client",
-        )
-        val globallyForbiddenLibs = listOf(
-            "firebase-analytics",
-            "play-services-ads",
-            "com.amplitude",
-            "com.mixpanel",
-            "com.segment",
-            "com.openai",
-            "com.google.ai.client.generativeai",
-            "com.anthropic",
+        val rawLogCallRegex = Regex("""\bLog\s*\.\s*(?:v|d|i|w|e|wtf|println|getStackTraceString)\s*\(""")
+        val printlnCallRegex = Regex("""(?<![.\w])println\s*\(|System\.(?:out|err)\.print(?:ln)?\s*\(|\.printStackTrace\s*\(""")
+        val printableCodeInterpRegex = Regex("""\$\{?[^}\n]*\bprintableCode\b""")
+        val sensitiveLogArgRegex = Regex(
+            """(?i)\b(?:[A-Za-z0-9_]*log(?:ger)?|Log|println|print)\s*(?:\.\s*(?:v|d|i|w|e|wtf|info|warn|error|debug|verbose|record\w*))?\s*\([^;{}]{0,400}?(?:\bprintableCode\b|\.\s*body\b|\bsmsBody\b|\bmmsBody\b|\brawBody\b|\bmessageBody\b)"""
         )
 
         val violations = mutableListOf<String>()
 
-        val rootCatalog = file("gradle/libs.versions.toml").readText()
-        globallyForbiddenLibs.forEach { banned ->
-            if (rootCatalog.contains(banned, ignoreCase = true)) {
-                violations += "gradle/libs.versions.toml contains forbidden telemetry/ad/cloud-AI library '$banned'"
-            }
-        }
-
         subprojects.forEach { sub ->
-            val buildFile = sub.file("build.gradle.kts")
-            if (buildFile.exists()) {
-                val buildContent = buildFile.readText()
-                globallyForbiddenLibs.forEach { banned ->
-                    if (buildContent.contains(banned, ignoreCase = true)) {
-                        violations += "${sub.path}/build.gradle.kts declares forbidden dependency '$banned'"
-                    }
-                }
-                if (sub.path != ":feature:backup") {
-                    forbiddenHttpClientDeps.forEach { dep ->
-                        if (buildContent.contains(dep)) {
-                            violations += "${sub.path}/build.gradle.kts declares HTTP client dependency '$dep' outside :feature:backup"
-                        }
-                    }
-                } else {
-                    // Even inside :feature:backup, HTTP client must be scoped to standard flavor only
-                    if (Regex("""(?<!standard)Implementation\s*\(\s*libs\.okhttp\s*\)""").containsMatchIn(buildContent)) {
-                        violations += ":feature:backup/build.gradle.kts must scope libs.okhttp to standardImplementation only"
-                    }
-                }
-            }
-
             val srcRoot = sub.file("src")
             if (srcRoot.exists()) {
-                val rawLogCallRegex = Regex("""\bLog\s*\.\s*(?:v|d|i|w|e|wtf|println|getStackTraceString)\s*\(""")
-                val printlnCallRegex = Regex("""(?<![.\w])println\s*\(|System\.(?:out|err)\.print(?:ln)?\s*\(|\.printStackTrace\s*\(""")
-                val printableCodeInterpRegex = Regex("""\$\{?[^}\n]*\bprintableCode\b""")
-                val sensitiveLogArgRegex = Regex(
-                    """(?i)\b(?:[A-Za-z0-9_]*log(?:ger)?|Log|println|print)\s*(?:\.\s*(?:v|d|i|w|e|wtf|info|warn|error|debug|verbose|record\w*))?\s*\([^;{}]{0,400}?(?:\bprintableCode\b|\.\s*body\b|\bsmsBody\b|\bmmsBody\b|\brawBody\b|\bmessageBody\b)"""
-                )
-
                 srcRoot.walkTopDown()
                     .filter { it.isFile }
                     .forEach { sourceFile ->
                         val rel = sourceFile.relativeTo(sub.projectDir).invariantSeparatorsPath
                         val isTestSource = rel.startsWith("src/test") || rel.startsWith("src/androidTest")
-                        val isOfflineSource = rel.startsWith("src/offline/")
-                        val text = sourceFile.readText()
 
                         if (!isTestSource && (sourceFile.extension == "kt" || sourceFile.extension == "java")) {
-                            if (sub.path != ":feature:backup" || isOfflineSource) {
-                                forbiddenHttpClientImports.forEach { imp ->
-                                    if (text.contains(imp)) {
-                                        violations += "${sub.path}/$rel imports forbidden HTTP client '$imp'"
-                                    }
-                                }
-                            }
-
-                            val codeOnly = text
+                            val codeOnly = sourceFile.readText()
                                 .replace(Regex("/\\*[\\s\\S]*?\\*/"), "")
                                 .lines()
                                 .filterNot { it.trimStart().startsWith("//") }
@@ -468,84 +401,34 @@ val verifyNetworkIsolation by tasks.registering {
                                 violations += "${sub.path}/$rel logs sensitive printableCode or message body content"
                             }
                         }
-
-                        if (!isTestSource && sourceFile.name == "AndroidManifest.xml") {
-                            val declaresInternetGrant = text.contains("android.permission.INTERNET") &&
-                                !text.contains("tools:node=\"remove\"")
-                            if (declaresInternetGrant && (sub.path != ":feature:backup" || !rel.startsWith("src/standard/"))) {
-                                violations += "${sub.path}/$rel declares android.permission.INTERNET outside :feature:backup/src/standard"
-                            }
-                        }
                     }
             }
         }
 
         if (violations.isNotEmpty()) {
             throw GradleException(
-                "Network & dependency isolation check failed:\n" +
+                "Logging & PII guardrail check failed:\n" +
                     violations.joinToString(separator = "\n") { " - $it" }
             )
         }
     }
 }
 
+val verifyNetworkIsolation by tasks.registering {
+    group = "verification"
+    description = "Verifies only :feature:backup (standard flavor) uses HTTP clients, network bytecode APIs, or INTERNET permission, zero banned SDKs exist, and logging guardrails hold."
+    dependsOn(
+        "verifyResolvedDependencies",
+        "verifyBytecodeIsolation",
+        "verifyManifestPermissionsAndIsolation",
+        verifyLoggingGuardrails,
+    )
+}
+
 val verifyOfflineManifestNoInternet by tasks.registering {
     group = "verification"
-    description = "Verifies merged offlineDebug and offlineRelease manifests contain zero network permissions while standardDebug and standardRelease include backup network permission."
-    dependsOn(
-        ":app:processOfflineDebugManifest",
-        ":app:processOfflineReleaseManifest",
-        ":app:processStandardDebugManifest",
-        ":app:processStandardReleaseManifest",
-    )
-
-    doLast {
-        val mergedRoot = file("app/build/intermediates/merged_manifests")
-        val allManifests = mergedRoot.walkTopDown()
-            .filter { it.isFile && it.name == "AndroidManifest.xml" }
-            .toList()
-
-        val offlineDebugManifests = allManifests.filter { it.invariantSeparatorsPath.contains("/offlineDebug/") }
-        val offlineReleaseManifests = allManifests.filter { it.invariantSeparatorsPath.contains("/offlineRelease/") }
-        if (offlineDebugManifests.isEmpty() || offlineReleaseManifests.isEmpty()) {
-            throw GradleException(
-                "Expected merged offlineDebug and offlineRelease AndroidManifest.xml files under app/build/intermediates/merged_manifests " +
-                    "(found debug=${offlineDebugManifests.size}, release=${offlineReleaseManifests.size})"
-            )
-        }
-
-        (offlineDebugManifests + offlineReleaseManifests).forEach { manifest ->
-            val content = manifest.readText()
-            if (content.contains("android.permission.INTERNET")) {
-                throw GradleException(
-                    "Offline merged manifest ${manifest.relativeTo(projectDir)} MUST NOT contain android.permission.INTERNET!"
-                )
-            }
-            if (content.contains("android.permission.ACCESS_NETWORK_STATE")) {
-                throw GradleException(
-                    "Offline merged manifest ${manifest.relativeTo(projectDir)} MUST NOT contain android.permission.ACCESS_NETWORK_STATE!"
-                )
-            }
-        }
-
-        val standardDebugManifests = allManifests.filter { it.invariantSeparatorsPath.contains("/standardDebug/") }
-        val standardReleaseManifests = allManifests.filter { it.invariantSeparatorsPath.contains("/standardRelease/") }
-        if (standardDebugManifests.isEmpty() || standardReleaseManifests.isEmpty()) {
-            throw GradleException(
-                "Expected merged standardDebug and standardRelease AndroidManifest.xml files under app/build/intermediates/merged_manifests " +
-                    "(found debug=${standardDebugManifests.size}, release=${standardReleaseManifests.size})"
-            )
-        }
-
-        (standardDebugManifests + standardReleaseManifests).forEach { manifest ->
-            val content = manifest.readText()
-            if (!content.contains("android.permission.INTERNET")) {
-                throw GradleException(
-                    "Standard merged manifest ${manifest.relativeTo(projectDir)} expected android.permission.INTERNET from :feature:backup!"
-                )
-            }
-        }
-    }
+    description = "Delegates to verifyManifestPermissionsAndIsolation to validate all four :app merged manifests via XML DOM."
+    dependsOn("verifyManifestPermissionsAndIsolation")
 }
 
 detekt {
@@ -713,7 +596,14 @@ val generateLicenseReport by tasks.registering {
 }
 
 tasks.named("check") {
-    dependsOn(verifyNative16KbAlignment, verifyNetworkIsolation, verifyOfflineManifestNoInternet)
+    dependsOn(
+        verifyNative16KbAlignment,
+        "verifyResolvedDependencies",
+        "verifyBytecodeIsolation",
+        "verifyManifestPermissionsAndIsolation",
+        verifyNetworkIsolation,
+        verifyOfflineManifestNoInternet,
+    )
 }
 
 subprojects {
