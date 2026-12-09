@@ -44,15 +44,6 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import kotlinx.coroutines.launch
 
-object ComposeTestTags {
-    const val RECIPIENTS_INPUT = "compose_recipients_input"
-    const val BODY_INPUT = "compose_body_input"
-    const val SAVE_DRAFT_BUTTON = "compose_save_draft_button"
-    const val SEND_BUTTON = "compose_send_button"
-    const val DRAFT_STATUS_BADGE = "compose_draft_saved_badge"
-    const val BACK_BUTTON = "compose_back_button"
-}
-
 @Composable
 fun ComposeMessageRoute(
     draftRepository: ComposeDraftRepository,

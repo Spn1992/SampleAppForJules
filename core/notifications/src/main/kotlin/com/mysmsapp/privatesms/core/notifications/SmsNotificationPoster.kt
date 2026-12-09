@@ -10,11 +10,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.mysmsapp.privatesms.core.model.MessageCategory
-import dagger.Binds
-import dagger.Module
-import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
-import dagger.hilt.components.SingletonComponent
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -203,14 +199,4 @@ class AndroidSmsNotificationPoster @Inject constructor(
         "backup_status" -> "Encrypted Backup Status"
         else -> channelId
     }
-}
-
-@Module
-@InstallIn(SingletonComponent::class)
-abstract class NotificationsModule {
-    @Binds
-    @Singleton
-    abstract fun bindSmsNotificationPoster(
-        impl: AndroidSmsNotificationPoster,
-    ): SmsNotificationPoster
 }

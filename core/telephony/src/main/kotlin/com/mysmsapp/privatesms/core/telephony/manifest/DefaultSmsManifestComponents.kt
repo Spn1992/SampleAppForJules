@@ -1,24 +1,114 @@
 package com.mysmsapp.privatesms.core.telephony.manifest
 
+import android.app.Activity
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.IBinder
 import android.provider.Telephony
 import android.telephony.TelephonyManager
+import com.mysmsapp.privatesms.core.notifications.AndroidSmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.telephony.AndroidSmsRoleController
+import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.ComposeSmsUriParser
+import com.mysmsapp.privatesms.core.telephony.ContentResolverTelephonyInboxCounter
+import com.mysmsapp.privatesms.core.telephony.ContentResolverTelephonyInboxThreadLoader
+import com.mysmsapp.privatesms.core.telephony.DataStoreOnboardingStateStore
+import com.mysmsapp.privatesms.core.telephony.DefaultBackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.InboundPduCoordinator
 import com.mysmsapp.privatesms.core.telephony.OutboundSmsCoordinator
 import com.mysmsapp.privatesms.core.telephony.SmsIntentPayloadParser
+import com.mysmsapp.privatesms.core.telephony.SubscriptionIdExtractor
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
 import com.mysmsapp.privatesms.core.telephony.TelephonyWorkersEntryPoint
+import com.mysmsapp.privatesms.core.telephony.custody.AndroidSmsTransportGateway
+import com.mysmsapp.privatesms.core.telephony.custody.InboundMmsPersistenceHandler
+import com.mysmsapp.privatesms.core.telephony.custody.InboundSmsPersistenceHandler
+import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
+import com.mysmsapp.privatesms.core.telephony.custody.SystemMobileDataAvailabilityChecker
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
+import dagger.hilt.internal.GeneratedComponentManagerHolder
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+interface TelephonyManifestEntryPoint {
+    fun accessGuard(): TelephonyAccessGuard
+    fun inboundSmsPersistenceHandler(): InboundSmsPersistenceHandler
+    fun inboundMmsPersistenceHandler(): InboundMmsPersistenceHandler
+    fun outboundSmsCustodyHandler(): OutboundSmsCustodyHandler
+}
+
+internal data class ResolvedTelephonyCustodyDependencies(
+    val accessGuard: TelephonyAccessGuard,
+    val inboundSmsHandler: InboundSmsPersistenceHandler,
+    val inboundMmsHandler: InboundMmsPersistenceHandler,
+    val outboundSmsHandler: OutboundSmsCustodyHandler,
+)
+
+internal object TelephonyCustodyDependencyResolver {
+    fun resolve(context: Context): ResolvedTelephonyCustodyDependencies {
+        val appContext = context.applicationContext ?: context
+        if (appContext is GeneratedComponentManagerHolder) {
+            val ep = EntryPointAccessors.fromApplication(
+                appContext,
+                TelephonyManifestEntryPoint::class.java,
+            )
+            return ResolvedTelephonyCustodyDependencies(
+                accessGuard = ep.accessGuard(),
+                inboundSmsHandler = ep.inboundSmsPersistenceHandler(),
+                inboundMmsHandler = ep.inboundMmsPersistenceHandler(),
+                outboundSmsHandler = ep.outboundSmsCustodyHandler(),
+            )
+        }
+        val onboardingStore = DataStoreOnboardingStateStore(appContext)
+        val roleController = AndroidSmsRoleController(appContext)
+        val guard = TelephonyAccessGuard(onboardingStore, roleController)
+        val counter = ContentResolverTelephonyInboxCounter(appContext, guard)
+        val threadLoader = ContentResolverTelephonyInboxThreadLoader(appContext, guard)
+        val sorter: BackgroundInboxSorter = DefaultBackgroundInboxSorter(
+            onboardingStateStore = onboardingStore,
+            smsRoleController = roleController,
+            accessGuard = guard,
+            inboxCounter = counter,
+            threadLoader = threadLoader,
+        )
+        val notifications = AndroidSmsNotificationDispatcher(appContext)
+        val transport = AndroidSmsTransportGateway(appContext)
+        val mobileDataChecker = SystemMobileDataAvailabilityChecker(appContext)
+        return ResolvedTelephonyCustodyDependencies(
+            accessGuard = guard,
+            inboundSmsHandler = InboundSmsPersistenceHandler(
+                context = appContext,
+                notificationDispatcher = notifications,
+                backgroundInboxSorter = sorter,
+            ),
+            inboundMmsHandler = InboundMmsPersistenceHandler(
+                context = appContext,
+                smsTransportGateway = transport,
+                mobileDataChecker = mobileDataChecker,
+                notificationDispatcher = notifications,
+                backgroundInboxSorter = sorter,
+            ),
+            outboundSmsHandler = OutboundSmsCustodyHandler(
+                context = appContext,
+                smsTransportGateway = transport,
+                notificationDispatcher = notifications,
+                backgroundInboxSorter = sorter,
+            ),
+        )
+    }
+}
 
 /**
  * Required default-SMS `SMS_DELIVER` receiver (`SPEC.md` Section 4.1).
@@ -27,29 +117,79 @@ import kotlinx.coroutines.launch
  * before acknowledging completion, writes to `Telephony.Sms.Inbox.CONTENT_URI`, purges
  * raw PDU bytes upon commit, and schedules retry workers on transient provider errors.
  */
-class SmsDeliverReceiver : BroadcastReceiver() {
-    var accessGuardOverride: TelephonyAccessGuard? = null
+class SmsDeliverReceiver(
+    var accessGuardOverride: TelephonyAccessGuard? = null,
+    private val persistenceHandlerOverride: InboundSmsPersistenceHandler? = null,
+    private val asyncDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) : BroadcastReceiver() {
+
+    constructor() : this(
+        accessGuardOverride = null,
+        persistenceHandlerOverride = null,
+        asyncDispatcher = Dispatchers.IO,
+    )
+
     var inboundPduCoordinatorOverride: InboundPduCoordinator? = null
     var dispatcherOverride: CoroutineDispatcher? = null
+
+    @Volatile
     var lastAsyncJob: Job? = null
 
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action != Telephony.Sms.Intents.SMS_DELIVER_ACTION) return
 
-        val entryPoint by lazy {
+        val appContext = context.applicationContext ?: context
+        val workersEntryPoint = if (appContext is GeneratedComponentManagerHolder) {
             runCatching {
                 EntryPointAccessors.fromApplication(
-                    context.applicationContext,
+                    appContext,
                     TelephonyWorkersEntryPoint::class.java,
                 )
             }.getOrNull()
+        } else {
+            null
         }
-        val guard = accessGuardOverride ?: entryPoint?.accessGuard() ?: return
+
+        // Direct persistence handler path (used when explicitly overridden or when Hilt graph is absent)
+        if (persistenceHandlerOverride != null || (inboundPduCoordinatorOverride == null && workersEntryPoint == null)) {
+            val resolved = if (accessGuardOverride != null && persistenceHandlerOverride != null) {
+                null
+            } else {
+                TelephonyCustodyDependencyResolver.resolve(context)
+            }
+            val guard = accessGuardOverride ?: resolved!!.accessGuard
+            if (!guard.canAcceptInboundCustody()) return
+
+            val messages = Telephony.Sms.Intents.getMessagesFromIntent(intent)
+                ?.filterNotNull()
+                ?.toTypedArray()
+                ?: return
+            if (messages.isEmpty()) return
+
+            val subId = SubscriptionIdExtractor.extractSubId(intent)
+            val handler = persistenceHandlerOverride ?: resolved!!.inboundSmsHandler
+            val pendingResult = goAsync()
+            val dispatcher = dispatcherOverride ?: asyncDispatcher
+
+            lastAsyncJob = CoroutineScope(SupervisorJob() + dispatcher).launch {
+                try {
+                    handler.persistInboundSms(
+                        messages = messages,
+                        subId = subId,
+                    )
+                } finally {
+                    pendingResult?.finish()
+                }
+            }
+            return
+        }
+
+        val guard = accessGuardOverride ?: workersEntryPoint?.accessGuard() ?: return
         if (!guard.canAcceptInboundCarrierCustody()) return
-        val coordinator = inboundPduCoordinatorOverride ?: entryPoint?.inboundPduCoordinator() ?: return
+        val coordinator = inboundPduCoordinatorOverride ?: workersEntryPoint?.inboundPduCoordinator() ?: return
 
         val pendingResult = goAsync()
-        val dispatcher = dispatcherOverride ?: Dispatchers.IO
+        val dispatcher = dispatcherOverride ?: asyncDispatcher
         lastAsyncJob = CoroutineScope(SupervisorJob() + dispatcher).launch {
             try {
                 coordinator.handleSmsDeliverIntent(intent)
@@ -67,29 +207,79 @@ class SmsDeliverReceiver : BroadcastReceiver() {
  * inside [goAsync] before acknowledging completion, persists to `Telephony.Mms.CONTENT_URI`,
  * purges raw PDU bytes upon commit, and downloads or schedules MMS retries.
  */
-class WapPushDeliverReceiver : BroadcastReceiver() {
-    var accessGuardOverride: TelephonyAccessGuard? = null
+class WapPushDeliverReceiver(
+    var accessGuardOverride: TelephonyAccessGuard? = null,
+    private val persistenceHandlerOverride: InboundMmsPersistenceHandler? = null,
+    private val asyncDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) : BroadcastReceiver() {
+
+    constructor() : this(
+        accessGuardOverride = null,
+        persistenceHandlerOverride = null,
+        asyncDispatcher = Dispatchers.IO,
+    )
+
     var inboundPduCoordinatorOverride: InboundPduCoordinator? = null
     var dispatcherOverride: CoroutineDispatcher? = null
+
+    @Volatile
     var lastAsyncJob: Job? = null
 
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action != Telephony.Sms.Intents.WAP_PUSH_DELIVER_ACTION) return
+        val mimeType = intent.type
+        if (mimeType != null && !mimeType.equals(MMS_WAP_PUSH_MIME, ignoreCase = true)) {
+            return
+        }
 
-        val entryPoint by lazy {
+        val appContext = context.applicationContext ?: context
+        val workersEntryPoint = if (appContext is GeneratedComponentManagerHolder) {
             runCatching {
                 EntryPointAccessors.fromApplication(
-                    context.applicationContext,
+                    appContext,
                     TelephonyWorkersEntryPoint::class.java,
                 )
             }.getOrNull()
+        } else {
+            null
         }
-        val guard = accessGuardOverride ?: entryPoint?.accessGuard() ?: return
+
+        if (persistenceHandlerOverride != null || (inboundPduCoordinatorOverride == null && workersEntryPoint == null)) {
+            val resolved = if (accessGuardOverride != null && persistenceHandlerOverride != null) {
+                null
+            } else {
+                TelephonyCustodyDependencyResolver.resolve(context)
+            }
+            val guard = accessGuardOverride ?: resolved!!.accessGuard
+            if (!guard.canAcceptInboundCustody()) return
+
+            val pduBytes = intent.getByteArrayExtra("data") ?: return
+            if (pduBytes.isEmpty()) return
+
+            val subId = SubscriptionIdExtractor.extractSubId(intent)
+            val handler = persistenceHandlerOverride ?: resolved!!.inboundMmsHandler
+            val pendingResult = goAsync()
+            val dispatcher = dispatcherOverride ?: asyncDispatcher
+
+            lastAsyncJob = CoroutineScope(SupervisorJob() + dispatcher).launch {
+                try {
+                    handler.persistAndDownloadInboundMms(
+                        wapPushPduBytes = pduBytes,
+                        subId = subId,
+                    )
+                } finally {
+                    pendingResult?.finish()
+                }
+            }
+            return
+        }
+
+        val guard = accessGuardOverride ?: workersEntryPoint?.accessGuard() ?: return
         if (!guard.canAcceptInboundCarrierCustody()) return
-        val coordinator = inboundPduCoordinatorOverride ?: entryPoint?.inboundPduCoordinator() ?: return
+        val coordinator = inboundPduCoordinatorOverride ?: workersEntryPoint?.inboundPduCoordinator() ?: return
 
         val pendingResult = goAsync()
-        val dispatcher = dispatcherOverride ?: Dispatchers.IO
+        val dispatcher = dispatcherOverride ?: asyncDispatcher
         lastAsyncJob = CoroutineScope(SupervisorJob() + dispatcher).launch {
             try {
                 coordinator.handleWapPushDeliverIntent(intent)
@@ -98,18 +288,37 @@ class WapPushDeliverReceiver : BroadcastReceiver() {
             }
         }
     }
+
+    companion object {
+        const val MMS_WAP_PUSH_MIME = "application/vnd.wap.mms-message"
+    }
 }
 
 /**
- * Required default-SMS `RESPOND_VIA_MESSAGE` service (`SPEC.md` Section 4.1).
- *
- * Queues quick-reply sends durably in `outbound_queue` and dispatches via `SmsManager`.
+ * Required default-SMS `RESPOND_VIA_MESSAGE` service (`SPEC.md` Section 4.1) for incoming-call
+ * quick replies. Queues quick-reply sends durably in `outbound_queue` and dispatches via `SmsManager`.
  */
-class HeadlessSmsSendService : Service() {
-    var accessGuardOverride: TelephonyAccessGuard? = null
+class HeadlessSmsSendService(
+    var accessGuardOverride: TelephonyAccessGuard? = null,
+    private val outboundHandlerOverride: OutboundSmsCustodyHandler? = null,
+    private val serviceDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) : Service() {
+
+    constructor() : this(
+        accessGuardOverride = null,
+        outboundHandlerOverride = null,
+        serviceDispatcher = Dispatchers.IO,
+    )
+
     var outboundSmsCoordinatorOverride: OutboundSmsCoordinator? = null
     var dispatcherOverride: CoroutineDispatcher? = null
+
+    @Volatile
     var lastAsyncJob: Job? = null
+
+    @Volatile
+    internal var lastSendJob: Job? = null
+        private set
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -119,16 +328,59 @@ class HeadlessSmsSendService : Service() {
             return START_NOT_STICKY
         }
 
-        val entryPoint by lazy {
+        val appContext = if (baseContext != null) applicationContext ?: this else null
+        val workersEntryPoint = if (appContext is GeneratedComponentManagerHolder) {
             runCatching {
                 EntryPointAccessors.fromApplication(
-                    applicationContext,
+                    appContext,
                     TelephonyWorkersEntryPoint::class.java,
                 )
             }.getOrNull()
+        } else {
+            null
         }
-        val guard = accessGuardOverride ?: entryPoint?.accessGuard()
-        val coordinator = outboundSmsCoordinatorOverride ?: entryPoint?.outboundSmsCoordinator()
+
+        if (outboundHandlerOverride != null || (outboundSmsCoordinatorOverride == null && workersEntryPoint == null)) {
+            val resolved = if (accessGuardOverride != null && outboundHandlerOverride != null) {
+                null
+            } else {
+                appContext?.let { TelephonyCustodyDependencyResolver.resolve(it) }
+            }
+            val guard = accessGuardOverride ?: resolved?.accessGuard
+            if (guard == null || !guard.canAcceptInboundCustody()) {
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
+
+            val recipients = ComposeSmsUriParser.extractRecipients(intent.data)
+            val draft = ComposeSmsUriParser.parseComposeIntent(intent)
+            if (recipients.isEmpty() || draft.body.isBlank()) {
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
+
+            val subId = SubscriptionIdExtractor.extractSubId(intent)
+            val outboundHandler = outboundHandlerOverride ?: resolved!!.outboundSmsHandler
+            val dispatcher = dispatcherOverride ?: serviceDispatcher
+
+            val job = CoroutineScope(SupervisorJob() + dispatcher).launch {
+                try {
+                    outboundHandler.sendAndPersistSms(
+                        recipients = recipients,
+                        body = draft.body,
+                        subId = subId,
+                    )
+                } finally {
+                    stopSelf(startId)
+                }
+            }
+            lastAsyncJob = job
+            lastSendJob = job
+            return START_NOT_STICKY
+        }
+
+        val guard = accessGuardOverride ?: workersEntryPoint?.accessGuard()
+        val coordinator = outboundSmsCoordinatorOverride ?: workersEntryPoint?.outboundSmsCoordinator()
         if (guard == null || !guard.canAcceptInboundCarrierCustody() || coordinator == null) {
             stopSelf(startId)
             return START_NOT_STICKY
@@ -140,8 +392,8 @@ class HeadlessSmsSendService : Service() {
             return START_NOT_STICKY
         }
 
-        val dispatcher = dispatcherOverride ?: Dispatchers.IO
-        lastAsyncJob = CoroutineScope(SupervisorJob() + dispatcher).launch {
+        val dispatcher = dispatcherOverride ?: serviceDispatcher
+        val job = CoroutineScope(SupervisorJob() + dispatcher).launch {
             try {
                 coordinator.enqueueAndSend(
                     recipients = payload.recipients,
@@ -153,10 +405,48 @@ class HeadlessSmsSendService : Service() {
                 stopSelf(startId)
             }
         }
+        lastAsyncJob = job
+        lastSendJob = job
         return START_NOT_STICKY
     }
 
     companion object {
         const val SOURCE_RESPOND_VIA_MESSAGE = "RESPOND_VIA_MESSAGE"
+    }
+}
+
+/**
+ * Internal unexported receiver handling asynchronous `SmsManager.downloadMultimediaMessage`
+ * completion callbacks.
+ */
+class MmsDownloadResultReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        if (intent == null) return
+        val mmsId = intent.getLongExtra(EXTRA_MMS_ID, -1L)
+        if (mmsId <= 0L) return
+        val stagingUri = intent.getStringExtra(EXTRA_STAGING_URI)?.let(Uri::parse)
+        val deps = TelephonyCustodyDependencyResolver.resolve(context)
+        if (resultCode == Activity.RESULT_OK) {
+            deps.inboundMmsHandler.markMmsDownloadCompleted(mmsId, stagingUri)
+        } else {
+            deps.inboundMmsHandler.markMmsDownloadRetryable(mmsId)
+        }
+    }
+
+    companion object {
+        const val EXTRA_MMS_ID = "com.mysmsapp.privatesms.extra.MMS_ID"
+        const val EXTRA_STAGING_URI = "com.mysmsapp.privatesms.extra.MMS_STAGING_URI"
+    }
+}
+
+/**
+ * Internal unexported receiver handling asynchronous `SmsManager` radio send failure callbacks.
+ */
+class QuickReplySendStatusReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        if (resultCode == Activity.RESULT_OK) return
+        val deps = TelephonyCustodyDependencyResolver.resolve(context)
+        if (!deps.accessGuard.canAcceptInboundCustody()) return
+        deps.outboundSmsHandler.markDispatchedSmsFailed(intent?.data)
     }
 }

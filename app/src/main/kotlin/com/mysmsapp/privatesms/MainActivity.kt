@@ -1,7 +1,11 @@
 package com.mysmsapp.privatesms
 
 import android.content.Intent
+import android.database.ContentObserver
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Telephony
 import android.text.format.DateUtils
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -10,6 +14,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +22,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -26,12 +32,16 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Train
@@ -45,8 +55,10 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -68,33 +80,44 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.util.Consumer
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import androidx.work.WorkManager
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.database.InboundPduJournalDao
-import com.mysmsapp.privatesms.core.database.MmsDownloadState
+import com.mysmsapp.privatesms.core.database.MmsDownloadState as DbMmsDownloadState
 import com.mysmsapp.privatesms.core.database.ThreadSummaryDao
 import com.mysmsapp.privatesms.core.database.ThreadSummaryEntity
 import com.mysmsapp.privatesms.core.designsystem.PrivateSmsTheme
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.ComposeDraftPayload
+import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxSortingState
+import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MessageCategory
+import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.TraiHeaderSuffix
@@ -119,6 +142,8 @@ import com.mysmsapp.privatesms.feature.backup.worker.SharedPrefsBackupConfigRepo
 import com.mysmsapp.privatesms.feature.compose.ComposeDestination
 import com.mysmsapp.privatesms.feature.compose.ComposeDraftRepository
 import com.mysmsapp.privatesms.feature.compose.ComposeMessageRoute
+import com.mysmsapp.privatesms.feature.compose.ComposeRoute
+import com.mysmsapp.privatesms.feature.compose.ComposeViewModel
 import com.mysmsapp.privatesms.feature.inbox.ActiveSheetMode
 import com.mysmsapp.privatesms.feature.inbox.ConversationMoveRuleScreen
 import com.mysmsapp.privatesms.feature.inbox.ConversationMoveUiState
@@ -138,15 +163,32 @@ import com.rupeevault.privatesms.feature.reminders.RemindersScreen
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.Locale
 import javax.inject.Inject
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 object AppRoutes {
     const val ONBOARDING = "onboarding"
     const val INBOX = "inbox"
-    const val COMPOSE = ComposeDestination.ROUTE
     const val CONVERSATION = "conversation"
+    const val COMPOSE = ComposeDestination.ROUTE
+    const val COMPOSE_DRAFT = "messages/compose-draft"
     const val SETTINGS = "settings"
     const val BACKUP = "backup"
+}
+
+object InboxTestTags {
+    const val LOADING_GATE = "main_onboarding_loading_gate"
+    const val OPEN_SETTINGS_BUTTON = "inbox_open_settings_button"
+    const val SORTING_STATUS_CARD = "inbox_sorting_status_card"
+    const val NEW_MESSAGE_FAB = "inbox_new_message_fab"
+    const val THREADS_LIST = "inbox_threads_list"
+    const val EMPTY_STATE = "inbox_empty_state"
+
+    fun filterChip(tab: InboxFilterTab): String =
+        "inbox_filter_chip_${tab.name.lowercase()}"
+
+    fun threadRow(threadKey: String): String =
+        "inbox_thread_$threadKey"
 }
 
 enum class PrimarySectionTab(val label: String) {
@@ -156,7 +198,7 @@ enum class PrimarySectionTab(val label: String) {
     SEARCH("Search"),
 }
 
-enum class InboxFilterTab(val label: String) {
+enum class SmartInboxFilterTab(val label: String) {
     ALL("All Messages"),
     PERSONAL("Personal"),
     TRANSACTIONS("Transactions"),
@@ -200,6 +242,15 @@ class MainActivity : ComponentActivity() {
     lateinit var composeDraftRepository: ComposeDraftRepository
 
     private var composeLaunchState by mutableStateOf<ComposeLaunchRequest?>(null)
+    private val pendingComposeDraft = MutableStateFlow<ComposeDraftPayload?>(null)
+
+    private val newIntentListener = Consumer<Intent> { incoming ->
+        extractComposeDraftFromActivityIntent(incoming)?.let { draft ->
+            pendingComposeDraft.value = draft
+        } ?: extractComposeLaunchRequest(incoming)?.let { request ->
+            composeLaunchState = request
+        }
+    }
 
     private val backupViewModel: BackupSettingsViewModel by lazy {
         val logger = RedactingPrivacySafeLogger()
@@ -235,16 +286,26 @@ class MainActivity : ComponentActivity() {
         composeLaunchState = extractComposeLaunchRequest(intent)
         val bootstrapMetadata = getBootstrapMetadataUseCase()
 
+        extractComposeDraftFromActivityIntent(intent)?.let { draft ->
+            pendingComposeDraft.value = draft
+        }
+        addOnNewIntentListener(newIntentListener)
+
         setContent {
             MySmsTheme {
-                val completionState by onboardingStateStore.completionState.collectAsStateWithLifecycle()
+                val onboardingState by onboardingStateStore.completionState.collectAsStateWithLifecycle()
+                val composeDraft by pendingComposeDraft.collectAsStateWithLifecycle()
                 val pendingComposeRequest = composeLaunchState
 
-                if (completionState == OnboardingCompletionState.Loading && pendingComposeRequest == null) {
+                // Hold NavHost creation until OnboardingCompletionState leaves Loading
+                if (onboardingState == OnboardingCompletionState.Loading &&
+                    composeDraft == null &&
+                    pendingComposeRequest == null
+                ) {
                     Surface(
                         modifier = Modifier
                             .fillMaxSize()
-                            .testTag("main_onboarding_loading_gate"),
+                            .testTag(InboxTestTags.LOADING_GATE),
                         color = MaterialTheme.colorScheme.surface,
                     ) {
                         Box(modifier = Modifier.fillMaxSize())
@@ -259,18 +320,32 @@ class MainActivity : ComponentActivity() {
                     }
 
                     val startDestination = remember {
-                        when {
-                            pendingComposeRequest != null -> AppRoutes.COMPOSE
-                            completionState == OnboardingCompletionState.Completed -> AppRoutes.INBOX
-                            else -> AppRoutes.ONBOARDING
+                        if (onboardingState == OnboardingCompletionState.Completed) {
+                            AppRoutes.INBOX
+                        } else {
+                            AppRoutes.ONBOARDING
                         }
                     }
 
-                    LaunchedEffect(pendingComposeRequest) {
+                    LaunchedEffect(composeDraft) {
+                        val draft = composeDraft ?: return@LaunchedEffect
+                        pendingComposeDraft.value = null
+                        composeLaunchState = null
+                        clearComposeExtras(intent)
+                        navController.navigate(
+                            ComposeDestination.createRoute(
+                                recipients = draft.recipients,
+                                body = draft.body,
+                            ),
+                        )
+                    }
+
+                    LaunchedEffect(pendingComposeRequest, composeDraft) {
+                        if (composeDraft != null) return@LaunchedEffect
                         val req = pendingComposeRequest ?: return@LaunchedEffect
                         activeComposeDraftId = req.draftId
-                        if (navController.currentDestination?.route != AppRoutes.COMPOSE) {
-                            navController.navigate(AppRoutes.COMPOSE) {
+                        if (navController.currentDestination?.route != AppRoutes.COMPOSE_DRAFT) {
+                            navController.navigate(AppRoutes.COMPOSE_DRAFT) {
                                 launchSingleTop = true
                             }
                         }
@@ -295,11 +370,22 @@ class MainActivity : ComponentActivity() {
                         }
 
                         composable(AppRoutes.INBOX) {
+                            val context = LocalContext.current
                             val sortState by backgroundInboxSorter.sortingState.collectAsStateWithLifecycle()
-                            val threads by threadSummaryDao.observeAllThreads()
+                            val roomThreads by threadSummaryDao.observeAllThreads()
                                 .collectAsStateWithLifecycle(initialValue = emptyList())
+                            val providerThreads by backgroundInboxSorter.threads.collectAsStateWithLifecycle()
                             val pendingPduCount by inboundPduJournalDao.observePendingCount()
                                 .collectAsStateWithLifecycle(initialValue = 0)
+                            val effectiveThreads = remember(roomThreads, providerThreads) {
+                                if (roomThreads.isNotEmpty()) {
+                                    roomThreads
+                                } else {
+                                    providerThreads.mapIndexed { index, summary ->
+                                        summary.toThreadSummaryEntity(fallbackThreadId = (index + 1).toLong())
+                                    }
+                                }
+                            }
                             var isRoleHeld by remember { mutableStateOf(smsRoleController.isSmsRoleHeld()) }
                             var activeSection by remember { mutableStateOf(PrimarySectionTab.MESSAGES) }
 
@@ -314,18 +400,53 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
 
-                            LifecycleResumeEffect(completionState) {
+                            LifecycleResumeEffect(onboardingState) {
                                 isRoleHeld = smsRoleController.isSmsRoleHeld()
                                 backgroundInboxSorter.syncAuthorizationState()
                                 telephonyThreadSyncManager.refreshSyncRegistration()
                                 onPauseOrDispose { }
                             }
 
+                            DisposableEffect(onboardingState, isRoleHeld) {
+                                val observer = if (
+                                    onboardingState == OnboardingCompletionState.Completed &&
+                                    isRoleHeld
+                                ) {
+                                    object : ContentObserver(Handler(Looper.getMainLooper())) {
+                                        override fun onChange(selfChange: Boolean) {
+                                            backgroundInboxSorter.refreshInboxIfAuthorized()
+                                        }
+                                    }.also { obs ->
+                                        runCatching {
+                                            context.contentResolver.registerContentObserver(
+                                                Telephony.Sms.CONTENT_URI,
+                                                true,
+                                                obs,
+                                            )
+                                            context.contentResolver.registerContentObserver(
+                                                Telephony.Mms.CONTENT_URI,
+                                                true,
+                                                obs,
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    null
+                                }
+                                onDispose {
+                                    if (observer != null) {
+                                        runCatching {
+                                            context.contentResolver.unregisterContentObserver(observer)
+                                        }
+                                    }
+                                }
+                            }
+
                             MainWorkspaceShell(
                                 appName = bootstrapMetadata.appName,
                                 isSmsRoleHeld = isRoleHeld,
                                 sortingState = sortState,
-                                threads = threads,
+                                threads = effectiveThreads,
                                 pendingJournalPduCount = pendingPduCount,
                                 activeSection = activeSection,
                                 onSelectSection = { activeSection = it },
@@ -339,8 +460,7 @@ class MainActivity : ComponentActivity() {
                                     navController.navigate(AppRoutes.SETTINGS)
                                 },
                                 onOpenComposeClick = {
-                                    activeComposeDraftId = null
-                                    navController.navigate(AppRoutes.COMPOSE)
+                                    navController.navigate(ComposeDestination.ROUTE)
                                 },
                                 onRetryMmsClick = { thread ->
                                     val mmsId = thread.pendingMmsId ?: return@MainWorkspaceShell
@@ -358,7 +478,7 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
-                        composable(AppRoutes.COMPOSE) {
+                        composable(AppRoutes.COMPOSE_DRAFT) {
                             ComposeMessageRoute(
                                 draftRepository = composeDraftRepository,
                                 initialDraftId = activeComposeDraftId,
@@ -370,10 +490,38 @@ class MainActivity : ComponentActivity() {
                                             AppRoutes.ONBOARDING
                                         }
                                         navController.navigate(fallback) {
-                                            popUpTo(AppRoutes.COMPOSE) { inclusive = true }
+                                            popUpTo(AppRoutes.COMPOSE_DRAFT) { inclusive = true }
                                         }
                                     }
                                 },
+                            )
+                        }
+
+                        composable(
+                            route = ComposeDestination.ROUTE_PATTERN,
+                            arguments = listOf(
+                                navArgument(ComposeDestination.ARG_RECIPIENTS) {
+                                    type = NavType.StringType
+                                    defaultValue = ""
+                                },
+                                navArgument(ComposeDestination.ARG_BODY) {
+                                    type = NavType.StringType
+                                    defaultValue = ""
+                                },
+                            ),
+                        ) { backStackEntry ->
+                            val vm: ComposeViewModel = hiltViewModel()
+                            val recipientsArg = backStackEntry.arguments
+                                ?.getString(ComposeDestination.ARG_RECIPIENTS)
+                                .orEmpty()
+                            val bodyArg = backStackEntry.arguments
+                                ?.getString(ComposeDestination.ARG_BODY)
+                                .orEmpty()
+                            ComposeRoute(
+                                viewModel = vm,
+                                initialRecipients = recipientsArg,
+                                initialBody = bodyArg,
+                                onBackClick = { navController.popBackStack() },
                             )
                         }
 
@@ -471,12 +619,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        extractComposeLaunchRequest(intent)?.let { request ->
-            composeLaunchState = request
-        }
+    override fun onDestroy() {
+        removeOnNewIntentListener(newIntentListener)
+        super.onDestroy()
     }
 
     private fun extractComposeLaunchRequest(intent: Intent?): ComposeLaunchRequest? {
@@ -488,6 +633,61 @@ class MainActivity : ComponentActivity() {
             .takeIf { it > 0L }
         return ComposeLaunchRequest(draftId = draftId)
     }
+
+    private fun extractComposeDraftFromActivityIntent(source: Intent?): ComposeDraftPayload? {
+        if (source == null) return null
+        if (!source.getBooleanExtra(ComposeDestination.EXTRA_OPEN_COMPOSE, false)) {
+            return null
+        }
+        return ComposeDraftPayload(
+            recipients = source.getStringExtra(ComposeDestination.EXTRA_RECIPIENTS).orEmpty(),
+            body = source.getStringExtra(ComposeDestination.EXTRA_BODY).orEmpty(),
+        )
+    }
+
+    private fun clearComposeExtras(target: Intent?) {
+        target?.removeExtra(ComposeDestination.EXTRA_OPEN_COMPOSE)
+        target?.removeExtra(ComposeDestination.EXTRA_RECIPIENTS)
+        target?.removeExtra(ComposeDestination.EXTRA_BODY)
+        target?.removeExtra(ComposeSmsEntryActivity.EXTRA_OPEN_COMPOSE)
+        target?.removeExtra(ComposeSmsEntryActivity.EXTRA_COMPOSE_DRAFT_ID)
+    }
+}
+
+private fun InboxThreadSummary.toThreadSummaryEntity(fallbackThreadId: Long): ThreadSummaryEntity {
+    val dbCategory = when (category) {
+        SmsCategory.TRANSACTIONS -> MessageCategory.TRANSACTIONS.name
+        SmsCategory.PROMOTIONS -> MessageCategory.PROMOTIONS.name
+        else -> MessageCategory.PERSONAL.name
+    }
+    val dbMmsState = when (mmsDownloadState) {
+        MmsDownloadState.NOT_APPLICABLE -> DbMmsDownloadState.NONE
+        MmsDownloadState.DOWNLOADING -> DbMmsDownloadState.DOWNLOADING
+        MmsDownloadState.DOWNLOADED -> DbMmsDownloadState.COMPLETED
+        MmsDownloadState.RETRYABLE_FAILURE -> DbMmsDownloadState.FAILED
+    }
+    return ThreadSummaryEntity(
+        threadId = if (threadId > 0L) threadId else fallbackThreadId,
+        senderAddress = senderAddress,
+        displayTitle = displayTitle,
+        snippet = snippet,
+        lastMessageEpochMillis = timestampEpochMs,
+        unreadCount = unreadCount,
+        messageCount = 1,
+        transport = if (isMms) "MMS" else "SMS",
+        subscriptionId = simBadgeLabel?.removePrefix("SIM ")?.toIntOrNull() ?: -1,
+        category = dbCategory,
+        traiSuffix = TraiHeaderParser.parse(senderAddress).suffix.name.takeUnless { it == "NONE" },
+        labelsCsv = if (isOtp) "OTP" else "",
+        isOtp = isOtp,
+        isStarred = isStarred,
+        mmsDownloadState = dbMmsState,
+        pendingMmsId = null,
+        pendingMmsContentLocation = null,
+        pendingMmsSizeBytes = 0L,
+        createdAtEpochMillis = timestampEpochMs,
+        updatedAtEpochMillis = timestampEpochMs,
+    )
 }
 
 @Composable
@@ -525,7 +725,8 @@ private fun MainWorkspaceShell(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding),
         ) {
             when (activeSection) {
                 PrimarySectionTab.MESSAGES -> {
@@ -545,6 +746,7 @@ private fun MainWorkspaceShell(
                                 FilterChip(
                                     selected = false,
                                     onClick = { onHighlightSms(null) },
+                                    modifier = Modifier.heightIn(min = 48.dp),
                                     label = { Text("Back to Inbox") },
                                 )
                             }
@@ -610,7 +812,7 @@ fun InboxHomeScreen(
     onOpenSettingsClick: () -> Unit,
     threads: List<ThreadSummaryEntity> = emptyList(),
     pendingJournalPduCount: Int = 0,
-    initialFilterTab: InboxFilterTab = InboxFilterTab.ALL,
+    initialFilterTab: SmartInboxFilterTab = SmartInboxFilterTab.ALL,
     onOpenComposeClick: () -> Unit = {},
     onRetryMmsClick: (ThreadSummaryEntity) -> Unit = {},
     onOpenSampleConversationClick: () -> Unit = {},
@@ -621,11 +823,11 @@ fun InboxHomeScreen(
 
     val filteredThreads = remember(threads, selectedTab) {
         when (selectedTab) {
-            InboxFilterTab.ALL -> threads
-            InboxFilterTab.PERSONAL -> threads.filter { it.category == MessageCategory.PERSONAL.name }
-            InboxFilterTab.TRANSACTIONS -> threads.filter { it.category == MessageCategory.TRANSACTIONS.name }
-            InboxFilterTab.PROMOTIONS -> threads.filter { it.category == MessageCategory.PROMOTIONS.name }
-            InboxFilterTab.OTP -> threads.filter { it.isOtp }
+            SmartInboxFilterTab.ALL -> threads
+            SmartInboxFilterTab.PERSONAL -> threads.filter { it.category == MessageCategory.PERSONAL.name }
+            SmartInboxFilterTab.TRANSACTIONS -> threads.filter { it.category == MessageCategory.TRANSACTIONS.name }
+            SmartInboxFilterTab.PROMOTIONS -> threads.filter { it.category == MessageCategory.PROMOTIONS.name }
+            SmartInboxFilterTab.OTP -> threads.filter { it.isOtp }
         }
     }
 
@@ -655,7 +857,7 @@ fun InboxHomeScreen(
                         onClick = onOpenSettingsClick,
                         modifier = Modifier
                             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .testTag("inbox_open_settings_button"),
+                            .testTag(InboxTestTags.OPEN_SETTINGS_BUTTON),
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Settings,
@@ -674,7 +876,7 @@ fun InboxHomeScreen(
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 modifier = Modifier
                     .size(56.dp)
-                    .testTag("inbox_compose_fab"),
+                    .testTag(InboxTestTags.NEW_MESSAGE_FAB),
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Edit,
@@ -714,8 +916,8 @@ fun InboxHomeScreen(
                         .testTag("inbox_filter_row"),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(InboxFilterTab.entries, key = { it.name }) { tab ->
-                        InboxCategoryChip(
+                    items(SmartInboxFilterTab.entries, key = { it.name }) { tab ->
+                        SmartInboxCategoryChip(
                             tab = tab,
                             selected = selectedTab == tab,
                             onClick = { selectedTab = tab },
@@ -797,8 +999,8 @@ private fun EncryptedJournalStatusStrip(
 }
 
 @Composable
-private fun InboxCategoryChip(
-    tab: InboxFilterTab,
+private fun SmartInboxCategoryChip(
+    tab: SmartInboxFilterTab,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
@@ -867,8 +1069,8 @@ private fun ThreadSummaryCard(
             .map { it.trim() }
             .filter { it.isNotEmpty() && !it.equals("OTP", ignoreCase = true) }
     }
-    val isPendingOrFailedMms = thread.mmsDownloadState == MmsDownloadState.PENDING ||
-        thread.mmsDownloadState == MmsDownloadState.FAILED
+    val isPendingOrFailedMms = thread.mmsDownloadState == DbMmsDownloadState.PENDING ||
+        thread.mmsDownloadState == DbMmsDownloadState.FAILED
     val formattedTimestamp = remember(thread.lastMessageEpochMillis, referenceEpochMillis) {
         formatThreadTimestamp(thread.lastMessageEpochMillis, referenceEpochMillis)
     }
@@ -1101,7 +1303,7 @@ private fun MetadataBadgePill(
 
 @Composable
 private fun EmptySmartInboxCard(
-    selectedTab: InboxFilterTab,
+    selectedTab: SmartInboxFilterTab,
     sortingState: InboxSortingState,
     onInspectClassifierSample: () -> Unit,
 ) {
@@ -1148,6 +1350,157 @@ private fun EmptySmartInboxCard(
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
                     )
+                }
+            }
+        }
+    }
+}
+
+@JvmName("InboxHomeScreenFromProviderThreads")
+@Composable
+fun InboxHomeScreen(
+    appName: String,
+    isSmsRoleHeld: Boolean,
+    sortingState: InboxSortingState,
+    onOpenSettingsClick: () -> Unit,
+    threads: List<InboxThreadSummary>,
+    onOpenComposeClick: () -> Unit = {},
+    onOpenSampleConversationClick: () -> Unit = {},
+    onOpenThreadClick: (InboxThreadSummary) -> Unit = { onOpenSampleConversationClick() },
+    modifier: Modifier = Modifier,
+) {
+    var selectedTab by remember { mutableStateOf(InboxFilterTab.ALL_MESSAGES) }
+    val visibleThreads = remember(threads, selectedTab) {
+        threads.filter { it.matchesFilter(selectedTab) }
+    }
+
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.surface,
+        topBar = {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Messages",
+                    modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    OfflinePrivateBadge()
+                    IconButton(
+                        onClick = onOpenSettingsClick,
+                        modifier = Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag(InboxTestTags.OPEN_SETTINGS_BUTTON),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Settings,
+                            contentDescription = "Open Settings",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        },
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = onOpenComposeClick,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag(InboxTestTags.NEW_MESSAGE_FAB),
+                shape = CircleShape,
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                icon = {
+                    Icon(
+                        imageVector = Icons.Filled.Edit,
+                        contentDescription = null,
+                    )
+                },
+                text = {
+                    Text(
+                        text = "New message",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    )
+                },
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        ) {
+            if (!isSmsRoleHeld) {
+                LostDefaultSmsBanner(
+                    appName = appName,
+                    onRestoreClick = onOpenSettingsClick,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                InboxFilterTab.entries.forEach { tab ->
+                    val isSelected = selectedTab == tab
+                    InboxCategoryChip(
+                        label = tab.label,
+                        isSelected = isSelected,
+                        onClick = { selectedTab = tab },
+                        modifier = Modifier.testTag(InboxTestTags.filterChip(tab)),
+                    )
+                }
+            }
+
+            InboxSortingStatusCard(
+                sortingState = sortingState,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+
+            if (visibleThreads.isEmpty()) {
+                InboxEmptyThreadsCard(
+                    selectedTab = selectedTab,
+                    onShowAllClick = { selectedTab = InboxFilterTab.ALL_MESSAGES },
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .testTag(InboxTestTags.EMPTY_STATE),
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag(InboxTestTags.THREADS_LIST),
+                    contentPadding = PaddingValues(bottom = 96.dp),
+                ) {
+                    itemsIndexed(
+                        items = visibleThreads,
+                        key = { _, item -> item.threadKey },
+                    ) { index, thread ->
+                        InboxThreadRow(
+                            thread = thread,
+                            paletteIndex = index,
+                            onClick = { onOpenThreadClick(thread) },
+                        )
+                        if (index < visibleThreads.lastIndex) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1335,5 +1688,339 @@ private fun BottomNavPill(
             ),
             color = fgColor,
         )
+    }
+}
+
+@Composable
+private fun InboxCategoryChip(
+    label: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .semantics {
+                role = Role.Tab
+                selected = isSelected
+            },
+        shape = CircleShape,
+        color = if (isSelected) {
+            MaterialTheme.colorScheme.secondaryContainer
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        border = if (isSelected) {
+            null
+        } else {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        },
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+                color = if (isSelected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun InboxSortingStatusCard(
+    sortingState: InboxSortingState,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag(InboxTestTags.SORTING_STATUS_CARD),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.VerifiedUser,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.primaryContainer,
+                )
+                val statusText = when (sortingState) {
+                    InboxSortingState.BlockedUntilOnboardingComplete ->
+                        "Setup pending · Inbox sorting waits until default SMS setup completes."
+                    InboxSortingState.PausedDefaultSmsRoleLost ->
+                        "Background inbox sorting paused · Restore default SMS access in Settings."
+                    is InboxSortingState.SortingInBackground ->
+                        "Sorting inbox on-device · ${sortingState.processedMessages} SMS & MMS scanned"
+                    is InboxSortingState.UpToDate ->
+                        "Smart inbox up to date · ${sortingState.categorizedMessages} SMS & MMS stored in Android Telephony"
+                }
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (sortingState is InboxSortingState.SortingInBackground) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
+@Composable
+private fun InboxThreadRow(
+    thread: InboxThreadSummary,
+    paletteIndex: Int,
+    onClick: () -> Unit,
+) {
+    val (avatarBg, avatarFg) = avatarPaletteFor(paletteIndex)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 76.dp)
+            .clickable(
+                role = Role.Button,
+                onClickLabel = "Open ${thread.displayTitle} conversation",
+                onClick = onClick,
+            )
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .testTag(InboxTestTags.threadRow(thread.threadKey)),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .background(color = avatarBg, shape = CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = thread.avatarInitials,
+                style = MaterialTheme.typography.titleMedium,
+                color = avatarFg,
+            )
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = thread.displayTitle,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = if (thread.isUnread) FontWeight.Bold else FontWeight.Medium,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(start = 8.dp),
+                ) {
+                    if (thread.isUnread) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .background(
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    shape = CircleShape,
+                                )
+                                .semantics { contentDescription = "Unread" },
+                        )
+                    }
+                    if (thread.formattedTimestamp.isNotEmpty()) {
+                        Text(
+                            text = thread.formattedTimestamp,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontWeight = if (thread.isUnread) FontWeight.SemiBold else FontWeight.Normal,
+                            ),
+                            color = if (thread.isUnread) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (thread.isMms) {
+                    Icon(
+                        imageVector = Icons.Filled.Image,
+                        contentDescription = "MMS attachment",
+                        modifier = Modifier
+                            .padding(top = 2.dp)
+                            .size(16.dp),
+                        tint = MaterialTheme.colorScheme.primaryContainer,
+                    )
+                }
+                Text(
+                    text = thread.snippet,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontWeight = if (thread.isUnread) FontWeight.SemiBold else FontWeight.Normal,
+                    ),
+                    color = if (thread.isUnread) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            val hasBadges = thread.isOtp ||
+                thread.simBadgeLabel != null ||
+                thread.mmsDownloadState == MmsDownloadState.RETRYABLE_FAILURE
+            if (hasBadges) {
+                Row(
+                    modifier = Modifier.padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (thread.isOtp) {
+                        InboxThreadBadge(
+                            text = "OTP",
+                            backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.primary,
+                            bold = true,
+                        )
+                    }
+                    if (thread.mmsDownloadState == MmsDownloadState.RETRYABLE_FAILURE) {
+                        InboxThreadBadge(
+                            text = "Retry MMS",
+                            backgroundColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            bold = true,
+                        )
+                    }
+                    thread.simBadgeLabel?.let { simLabel ->
+                        InboxThreadBadge(
+                            text = simLabel,
+                            backgroundColor = MaterialTheme.colorScheme.surfaceContainer,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            bold = false,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InboxThreadBadge(
+    text: String,
+    backgroundColor: Color,
+    contentColor: Color,
+    bold: Boolean,
+) {
+    Surface(
+        shape = CircleShape,
+        color = backgroundColor,
+    ) {
+        Text(
+            text = text,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Medium,
+            ),
+            color = contentColor,
+        )
+    }
+}
+
+@Composable
+private fun InboxEmptyThreadsCard(
+    selectedTab: InboxFilterTab,
+    onShowAllClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = "No conversations in ${selectedTab.label}",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = "Incoming SMS and MMS saved to Android Telephony appear here automatically.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (selectedTab != InboxFilterTab.ALL_MESSAGES) {
+                Surface(
+                    onClick = onShowAllClick,
+                    modifier = Modifier
+                        .padding(top = 6.dp)
+                        .heightIn(min = 48.dp),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "View All Messages",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun avatarPaletteFor(index: Int): Pair<Color, Color> {
+    val scheme = MaterialTheme.colorScheme
+    return when (index % 4) {
+        0 -> scheme.secondaryContainer to scheme.primary
+        1 -> Color(0xFFABF0E3) to Color(0xFF00201C)
+        2 -> scheme.surfaceContainerHigh to scheme.onSurfaceVariant
+        else -> Color(0xFFFFDBD0) to Color(0xFF370E02)
     }
 }

@@ -7,6 +7,7 @@ import com.mysmsapp.privatesms.core.telephony.AndroidSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.AndroidTelephonyThreadSyncManager
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ContentResolverTelephonyInboxCounter
+import com.mysmsapp.privatesms.core.telephony.ContentResolverTelephonyInboxThreadLoader
 import com.mysmsapp.privatesms.core.telephony.ContentResolverTelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.DataStoreOnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.DefaultBackgroundInboxSorter
@@ -16,10 +17,15 @@ import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.OutboundSmsSenderGateway
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyInboxCounter
+import com.mysmsapp.privatesms.core.telephony.TelephonyInboxThreadLoader
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadSyncManager
 import com.mysmsapp.privatesms.core.telephony.WorkManagerSchedulerGateway
 import com.mysmsapp.privatesms.core.telephony.WorkSchedulerGateway
+import com.mysmsapp.privatesms.core.telephony.custody.AndroidSmsTransportGateway
+import com.mysmsapp.privatesms.core.telephony.custody.MobileDataAvailabilityChecker
+import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
+import com.mysmsapp.privatesms.core.telephony.custody.SystemMobileDataAvailabilityChecker
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -56,6 +62,12 @@ abstract class TelephonyModule {
 
     @Binds
     @Singleton
+    abstract fun bindTelephonyInboxThreadLoader(
+        impl: ContentResolverTelephonyInboxThreadLoader,
+    ): TelephonyInboxThreadLoader
+
+    @Binds
+    @Singleton
     abstract fun bindBackgroundInboxSorter(
         impl: DefaultBackgroundInboxSorter,
     ): BackgroundInboxSorter
@@ -89,4 +101,16 @@ abstract class TelephonyModule {
     abstract fun bindTelephonyThreadSyncManager(
         impl: AndroidTelephonyThreadSyncManager,
     ): TelephonyThreadSyncManager
+
+    @Binds
+    @Singleton
+    abstract fun bindSmsTransportGateway(
+        impl: AndroidSmsTransportGateway,
+    ): SmsTransportGateway
+
+    @Binds
+    @Singleton
+    abstract fun bindMobileDataAvailabilityChecker(
+        impl: SystemMobileDataAvailabilityChecker,
+    ): MobileDataAvailabilityChecker
 }
