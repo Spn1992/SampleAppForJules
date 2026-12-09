@@ -18,7 +18,7 @@ interface SmsRoleController {
     val packageName: String
     val sdkInt: Int
     val isSmsPersistenceEnabled: Boolean
-        get() = SmsPersistenceCapability.IS_ENABLED
+        get() = SmsPersistenceCapability.isEnabled()
     fun isSmsRoleAvailable(): Boolean
     fun isSmsRoleHeld(): Boolean
     fun isNotificationsPermissionGranted(): Boolean
@@ -31,7 +31,7 @@ interface SmsRoleController {
 @Singleton
 class AndroidSmsRoleController(
     private val context: Context,
-    override val isSmsPersistenceEnabled: Boolean = SmsPersistenceCapability.IS_ENABLED,
+    private val isSmsPersistenceEnabledOverride: Boolean? = null,
 ) : SmsRoleController {
 
     @Inject
@@ -39,8 +39,11 @@ class AndroidSmsRoleController(
         @ApplicationContext context: Context,
     ) : this(
         context = context,
-        isSmsPersistenceEnabled = SmsPersistenceCapability.IS_ENABLED,
+        isSmsPersistenceEnabledOverride = null,
     )
+
+    override val isSmsPersistenceEnabled: Boolean
+        get() = isSmsPersistenceEnabledOverride ?: SmsPersistenceCapability.isEnabled()
 
     override val packageName: String
         get() = context.packageName

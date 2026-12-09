@@ -292,11 +292,9 @@ class SettingsRecoveryTest {
     }
 
     private class FakeCompletedStore : OnboardingStateStore {
-        private val state = MutableStateFlow(OnboardingCompletionState.Completed)
-        private val flow = MutableStateFlow(true)
-        override val onboardingState: StateFlow<OnboardingCompletionState> = state
-        override val isOnboardingCompleted: StateFlow<Boolean> = flow
-        override fun isOnboardingCompletedSync(): Boolean = true
+        private val flow = MutableStateFlow(OnboardingCompletionState.Completed)
+        override val completionState: StateFlow<OnboardingCompletionState> = flow
+        override fun completionStateSync(): OnboardingCompletionState = OnboardingCompletionState.Completed
         override suspend fun markOnboardingCompleted() = Unit
         override suspend fun resetOnboarding() = Unit
     }

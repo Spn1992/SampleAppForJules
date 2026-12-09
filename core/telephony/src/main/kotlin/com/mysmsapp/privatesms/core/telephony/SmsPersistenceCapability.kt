@@ -1,5 +1,7 @@
 package com.mysmsapp.privatesms.core.telephony
 
+import androidx.annotation.VisibleForTesting
+
 /**
  * Fail-closed containment gate for default SMS (`RoleManager.ROLE_SMS`) candidacy.
  *
@@ -8,4 +10,10 @@ package com.mysmsapp.privatesms.core.telephony
  */
 object SmsPersistenceCapability {
     const val IS_ENABLED: Boolean = false
+
+    @VisibleForTesting
+    @Volatile
+    var isEnabledOverride: Boolean? = null
+
+    fun isEnabled(): Boolean = isEnabledOverride ?: IS_ENABLED
 }

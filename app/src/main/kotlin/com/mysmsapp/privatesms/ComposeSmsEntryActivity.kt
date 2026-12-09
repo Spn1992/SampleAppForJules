@@ -7,26 +7,43 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import com.mysmsapp.privatesms.core.telephony.ComposeSmsUriParser
+import com.mysmsapp.privatesms.core.telephony.SmsPersistenceCapability
+import com.mysmsapp.privatesms.feature.compose.ComposeDestination
 
 /**
  * Required default-SMS `SEND` / `SENDTO` activity (`SPEC.md` Section 4.1).
  *
  * Disabled in `AndroidManifest.xml` while `SmsPersistenceCapability.IS_ENABLED` is `false`.
- * If invoked by a residual explicit/chooser shortcut before role handoff completes, forwards
- * `sms:`, `smsto:`, `mms:`, `mmsto:` URIs and `Intent.EXTRA_TEXT` / `sms_body` payloads to an
- * external messaging chooser (excluding itself) so recipient and message text are never lost.
+ * - When `SmsPersistenceCapability.isEnabled()` is `false`, forwards `sms:`, `smsto:`, `mms:`,
+ *   `mmsto:` URIs and `Intent.EXTRA_TEXT` / `sms_body` payloads to an external messaging chooser
+ *   (excluding itself) so recipient and message text are never lost.
+ * - When `SmsPersistenceCapability.isEnabled()` is `true`, parses recipients and message bodies
+ *   via [ComposeSmsUriParser] and forwards them intact to [MainActivity]'s [ComposeDestination]
+ *   route for explicit user-confirmed sending (never auto-sending).
  */
 class ComposeSmsEntryActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val chooser = buildExternalMessagingChooserIntent(this, intent)
-        try {
-            startActivity(chooser)
-        } catch (_: ActivityNotFoundException) {
-            val fallback = Intent(this, MainActivity::class.java).apply {
+        if (SmsPersistenceCapability.isEnabled()) {
+            val draft = ComposeSmsUriParser.parseComposeIntent(intent)
+            val launch = Intent(this, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(ComposeDestination.EXTRA_OPEN_COMPOSE, true)
+                putExtra(ComposeDestination.EXTRA_RECIPIENTS, draft.recipients)
+                putExtra(ComposeDestination.EXTRA_BODY, draft.body)
             }
-            runCatching { startActivity(fallback) }
+            startActivity(launch)
+        } else {
+            val chooser = buildExternalMessagingChooserIntent(this, intent)
+            try {
+                startActivity(chooser)
+            } catch (_: ActivityNotFoundException) {
+                val fallback = Intent(this, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                }
+                runCatching { startActivity(fallback) }
+            }
         }
         finish()
     }

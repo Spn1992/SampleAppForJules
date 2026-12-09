@@ -283,19 +283,14 @@ class OnboardingViewModelTest {
     }
 
     private class FakeOnboardingStore : OnboardingStateStore {
-        private val completionState = MutableStateFlow(OnboardingCompletionState.Incomplete)
-        private val state = MutableStateFlow(false)
-        override val onboardingState: StateFlow<OnboardingCompletionState> = completionState
-        override val isOnboardingCompleted: StateFlow<Boolean> = state
-        override fun isOnboardingCompletedSync(): Boolean =
-            completionState.value == OnboardingCompletionState.Completed
+        private val state = MutableStateFlow(OnboardingCompletionState.Incomplete)
+        override val completionState: StateFlow<OnboardingCompletionState> = state
+        override fun completionStateSync(): OnboardingCompletionState = state.value
         override suspend fun markOnboardingCompleted() {
-            completionState.value = OnboardingCompletionState.Completed
-            state.value = true
+            state.value = OnboardingCompletionState.Completed
         }
         override suspend fun resetOnboarding() {
-            completionState.value = OnboardingCompletionState.Incomplete
-            state.value = false
+            state.value = OnboardingCompletionState.Incomplete
         }
     }
 

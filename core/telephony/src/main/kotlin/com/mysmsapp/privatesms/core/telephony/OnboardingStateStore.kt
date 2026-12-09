@@ -2,12 +2,15 @@ package com.mysmsapp.privatesms.core.telephony
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
-import androidx.datastore.preferences.preferencesDataStore
+import androidx.datastore.preferences.preferencesDataStoreFile
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineDispatcher
@@ -18,13 +21,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-private val Context.onboardingDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "mysms_onboarding_prefs",
-)
-
+/**
+ * Tri-state startup model preventing cold-start races where asynchronous DataStore reads were
+ * previously indistinguishable from incomplete onboarding.
+ */
 enum class OnboardingCompletionState {
     Loading,
     Incomplete,
@@ -32,12 +34,31 @@ enum class OnboardingCompletionState {
 }
 
 interface OnboardingStateStore {
+    val completionState: StateFlow<OnboardingCompletionState>
     val onboardingState: StateFlow<OnboardingCompletionState>
-    val isOnboardingCompleted: StateFlow<Boolean>
+        get() = completionState
+    fun completionStateSync(): OnboardingCompletionState = completionState.value
     fun isOnboardingCompletedSync(): Boolean =
-        onboardingState.value == OnboardingCompletionState.Completed
+        completionStateSync() == OnboardingCompletionState.Completed
     suspend fun markOnboardingCompleted()
     suspend fun resetOnboarding()
+}
+
+internal object OnboardingDataStoreRegistry {
+    private const val PREFS_NAME = "mysms_onboarding_prefs"
+    private val storesByDir = ConcurrentHashMap<String, DataStore<Preferences>>()
+
+    fun getOrCreate(context: Context): DataStore<Preferences> {
+        val appContext = context.applicationContext ?: context
+        val canonicalDir = runCatching { appContext.filesDir.canonicalPath }
+            .getOrElse { appContext.filesDir.absolutePath }
+        return storesByDir.computeIfAbsent(canonicalDir) {
+            PreferenceDataStoreFactory.create(
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+                produceFile = { appContext.preferencesDataStoreFile(PREFS_NAME) },
+            )
+        }
+    }
 }
 
 @Singleton
@@ -50,51 +71,55 @@ class DataStoreOnboardingStateStore(
     constructor(
         @ApplicationContext context: Context,
     ) : this(
-        dataStore = context.onboardingDataStore,
+        dataStore = OnboardingDataStoreRegistry.getOrCreate(context),
         ioDispatcher = Dispatchers.IO,
     )
 
-    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
-    private val _onboardingState = MutableStateFlow(OnboardingCompletionState.Loading)
-    override val onboardingState: StateFlow<OnboardingCompletionState> = _onboardingState.asStateFlow()
+    constructor(
+        context: Context,
+        ioDispatcher: CoroutineDispatcher,
+    ) : this(
+        dataStore = OnboardingDataStoreRegistry.getOrCreate(context),
+        ioDispatcher = ioDispatcher,
+    )
 
-    private val _isOnboardingCompleted = MutableStateFlow(false)
-    override val isOnboardingCompleted: StateFlow<Boolean> = _isOnboardingCompleted.asStateFlow()
+    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val stateAtomic = AtomicReference(OnboardingCompletionState.Loading)
+    private val _completionState = MutableStateFlow(OnboardingCompletionState.Loading)
+    override val completionState: StateFlow<OnboardingCompletionState> = _completionState.asStateFlow()
 
     init {
         scope.launch {
-            val prefs = dataStore.data
+            dataStore.data
                 .catch { emit(emptyPreferences()) }
-                .first()
-            val stored = prefs[KEY_ONBOARDING_COMPLETED] ?: false
-            val resolved = if (stored) {
-                OnboardingCompletionState.Completed
-            } else {
-                OnboardingCompletionState.Incomplete
-            }
-            if (_onboardingState.compareAndSet(OnboardingCompletionState.Loading, resolved)) {
-                _isOnboardingCompleted.value = stored
-            }
+                .collect { prefs ->
+                    val resolved = if (prefs[KEY_ONBOARDING_COMPLETED] == true) {
+                        OnboardingCompletionState.Completed
+                    } else {
+                        OnboardingCompletionState.Incomplete
+                    }
+                    stateAtomic.set(resolved)
+                    _completionState.value = resolved
+                }
         }
     }
 
-    override fun isOnboardingCompletedSync(): Boolean =
-        _onboardingState.value == OnboardingCompletionState.Completed
+    override fun completionStateSync(): OnboardingCompletionState = stateAtomic.get()
 
     override suspend fun markOnboardingCompleted() {
-        _onboardingState.value = OnboardingCompletionState.Completed
-        _isOnboardingCompleted.value = true
         dataStore.edit { prefs ->
             prefs[KEY_ONBOARDING_COMPLETED] = true
         }
+        stateAtomic.set(OnboardingCompletionState.Completed)
+        _completionState.value = OnboardingCompletionState.Completed
     }
 
     override suspend fun resetOnboarding() {
-        _onboardingState.value = OnboardingCompletionState.Incomplete
-        _isOnboardingCompleted.value = false
         dataStore.edit { prefs ->
             prefs[KEY_ONBOARDING_COMPLETED] = false
         }
+        stateAtomic.set(OnboardingCompletionState.Incomplete)
+        _completionState.value = OnboardingCompletionState.Incomplete
     }
 
     private companion object {

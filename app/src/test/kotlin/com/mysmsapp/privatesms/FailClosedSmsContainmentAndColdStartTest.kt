@@ -288,18 +288,13 @@ class FailClosedSmsContainmentAndColdStartTest {
         initial: OnboardingCompletionState,
     ) : OnboardingStateStore {
         private val state = MutableStateFlow(initial)
-        private val boolState = MutableStateFlow(initial == OnboardingCompletionState.Completed)
-        override val onboardingState: StateFlow<OnboardingCompletionState> = state
-        override val isOnboardingCompleted: StateFlow<Boolean> = boolState
-        override fun isOnboardingCompletedSync(): Boolean =
-            state.value == OnboardingCompletionState.Completed
+        override val completionState: StateFlow<OnboardingCompletionState> = state
+        override fun completionStateSync(): OnboardingCompletionState = state.value
         override suspend fun markOnboardingCompleted() {
             state.value = OnboardingCompletionState.Completed
-            boolState.value = true
         }
         override suspend fun resetOnboarding() {
             state.value = OnboardingCompletionState.Incomplete
-            boolState.value = false
         }
     }
 

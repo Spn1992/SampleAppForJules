@@ -310,13 +310,16 @@ class PassbookMultiStateLedgerTest {
         )
         val testSourceDirRegex = Regex("/src/(test|androidTest)[A-Za-z0-9_]*/")
         repoRoot.walkTopDown()
+            .onEnter { it.name != "build" && it.name != ".gradle" && it.name != ".git" }
             .filter {
                 it.isFile &&
                     it.extension == "kt" &&
                     !it.invariantSeparatorsPath.contains("/test/") &&
                     !testSourceDirRegex.containsMatchIn(it.invariantSeparatorsPath) &&
+                    !it.invariantSeparatorsPath.contains("/androidTest/") &&
                     !it.invariantSeparatorsPath.contains("/build/") &&
                     !it.invariantSeparatorsPath.contains("feature/backup/src/standard/") &&
+                    !it.invariantSeparatorsPath.contains("feature/backup/src/testStandard/") &&
                     !it.invariantSeparatorsPath.contains("feature/backup/src/main/")
             }
             .forEach { ktFile ->
