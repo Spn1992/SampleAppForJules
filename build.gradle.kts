@@ -697,10 +697,75 @@ val verifyMergedManifestPermissions by tasks.registering {
     dependsOn(verifyOfflineManifestNoInternet)
 }
 
+val verifyLoggingGuardrails by tasks.registering {
+    group = "verification"
+    description = "Verifies production sources ban raw android.util.Log outside :core:logging, stdout/stderr println, and sensitive printableCode/body logging."
+
+    doLast {
+        val rawLogCallRegex = Regex("""\bLog\s*\.\s*(?:v|d|i|w|e|wtf|println|getStackTraceString)\s*\(""")
+        val printlnCallRegex = Regex("""(?<![.\w])println\s*\(|System\.(?:out|err)\.print(?:ln)?\s*\(|\.printStackTrace\s*\(""")
+        val printableCodeInterpRegex = Regex("""\$\{?[^}\n]*\bprintableCode\b""")
+        val sensitiveLogArgRegex = Regex(
+            """(?i)\b(?:[A-Za-z0-9_]*log(?:ger)?|Log|println|print)\s*(?:\.\s*(?:v|d|i|w|e|wtf|info|warn|error|debug|verbose|record\w*))?\s*\([^;{}]{0,400}?(?:\bprintableCode\b|\.\s*body\b|\bsmsBody\b|\bmmsBody\b|\brawBody\b|\bmessageBody\b)"""
+        )
+        val violations = mutableListOf<String>()
+
+        for (sub in rootProject.subprojects) {
+            val srcRoot = sub.file("src")
+            if (!srcRoot.exists()) continue
+
+            for (sourceFile in srcRoot.walkTopDown().filter { it.isFile && (it.extension == "kt" || it.extension == "java") }) {
+                val rel = sourceFile.relativeTo(sub.projectDir).invariantSeparatorsPath
+                val isTestSource = rel.startsWith("src/test") || rel.startsWith("src/androidTest")
+                if (isTestSource) continue
+
+                val codeOnly = sourceFile.readText()
+                    .replace(Regex("/\\*[\\s\\S]*?\\*/"), "")
+                    .lines()
+                    .filterNot { it.trimStart().startsWith("//") }
+                    .joinToString("\n")
+
+                if (sub.path != ":core:logging") {
+                    if (codeOnly.contains("import android.util.Log") ||
+                        codeOnly.contains("android.util.Log.") ||
+                        rawLogCallRegex.containsMatchIn(codeOnly)
+                    ) {
+                        violations += "${sub.path}/$rel uses raw android.util.Log outside :core:logging"
+                    }
+                }
+
+                if (printlnCallRegex.containsMatchIn(codeOnly)) {
+                    violations += "${sub.path}/$rel uses forbidden stdout/stderr println or printStackTrace in production code"
+                }
+
+                if (printableCodeInterpRegex.containsMatchIn(codeOnly)) {
+                    violations += "${sub.path}/$rel interpolates RecoveryKey.printableCode into a String"
+                }
+
+                if (sensitiveLogArgRegex.containsMatchIn(codeOnly)) {
+                    violations += "${sub.path}/$rel logs sensitive printableCode or message body content"
+                }
+            }
+        }
+
+        if (violations.isNotEmpty()) {
+            throw GradleException(
+                "Logging & PII redaction guardrail check failed:\n" +
+                    violations.joinToString(separator = "\n") { " - $it" }
+            )
+        }
+    }
+}
+
+verifyNetworkIsolation.configure {
+    dependsOn(verifyLoggingGuardrails)
+}
+
 tasks.named("check") {
     dependsOn(
         verifyNative16KbAlignment,
         verifyNetworkIsolation,
+        verifyLoggingGuardrails,
         verifyOfflineManifestNoInternet,
     )
 }
