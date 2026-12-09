@@ -90,7 +90,6 @@ import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.designsystem.PrivateSmsTheme
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
-import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.ComposeDraftPayload
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxSortingState
@@ -100,9 +99,6 @@ import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.VaultCandidateSummary
-import com.mysmsapp.privatesms.core.model.VaultedMmsBackupRecord
-import com.mysmsapp.privatesms.core.model.VaultedSmsBackupRecord
-import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.OnboardingCompletionState
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
@@ -116,17 +112,8 @@ import com.mysmsapp.privatesms.feature.applock.ui.DualModeCustodyViewModel
 import com.mysmsapp.privatesms.feature.applock.ui.MoveToPrivateVaultSheetOverlay
 import com.mysmsapp.privatesms.feature.applock.ui.PrivateVaultScreen
 import com.mysmsapp.privatesms.feature.applock.ui.RecycleBinScreen
-import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClientFactory
-import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
-import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
-import com.mysmsapp.privatesms.feature.backup.restore.SmsRestoreStore
-import com.mysmsapp.privatesms.feature.backup.saf.AndroidDocumentFileTreeGateway
-import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsRoute
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
-import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
-import com.mysmsapp.privatesms.feature.backup.worker.BackupScheduler
-import com.mysmsapp.privatesms.feature.backup.worker.SharedPrefsBackupConfigRepository
 import com.mysmsapp.privatesms.feature.compose.ComposeDestination
 import com.mysmsapp.privatesms.feature.compose.ComposeRoute
 import com.mysmsapp.privatesms.feature.compose.ComposeViewModel
@@ -149,9 +136,7 @@ import com.rupeevault.privatesms.feature.inbox.AllMessagesScreen
 import com.rupeevault.privatesms.feature.reminders.RemindersScreen
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.runBlocking
 
 object AppRoutes {
     const val ONBOARDING = "onboarding"
@@ -210,71 +195,6 @@ class MainActivity : ComponentActivity() {
         extractComposeDraftFromActivityIntent(incoming)?.let { draft ->
             pendingComposeDraft.value = draft
         }
-    }
-
-    private val backupViewModel: BackupSettingsViewModel by lazy {
-        val logger = RedactingPrivacySafeLogger()
-        val delegateStore = InMemorySmsRestoreStore()
-        val vaultAwareStore = object : SmsRestoreStore by delegateStore {
-            override fun currentVaultedSms(): List<VaultedSmsBackupRecord> =
-                runBlocking(Dispatchers.IO) { dualModeCustodyRepository.exportVaultedSmsForBackup() }
-
-            override fun currentVaultedMms(): List<VaultedMmsBackupRecord> =
-                runBlocking(Dispatchers.IO) { dualModeCustodyRepository.exportVaultedMmsForBackup() }
-
-            override fun importVaultedRecords(
-                vaultedSms: List<VaultedSmsBackupRecord>,
-                vaultedMms: List<VaultedMmsBackupRecord>,
-            ): Int = runBlocking(Dispatchers.IO) {
-                dualModeCustodyRepository.importVaultedFromBackup(
-                    vaultedSms = vaultedSms,
-                    vaultedMms = vaultedMms,
-                )
-            }
-        }
-        val configRepo = SharedPrefsBackupConfigRepository(
-            context = applicationContext,
-            payloadProvider = { now ->
-                val vaultedSms = runBlocking(Dispatchers.IO) {
-                    dualModeCustodyRepository.exportVaultedSmsForBackup()
-                }
-                val vaultedMms = runBlocking(Dispatchers.IO) {
-                    dualModeCustodyRepository.exportVaultedMmsForBackup()
-                }
-                BackupPayload(
-                    createdAtEpochMs = now,
-                    messages = vaultAwareStore.currentMessages(),
-                    senderRules = vaultAwareStore.currentSenderRules(),
-                    reminders = vaultAwareStore.currentReminders(),
-                    financeTransactions = vaultAwareStore.currentFinanceTransactions(),
-                    vaultedSmsMessages = vaultedSms,
-                    vaultedMmsMessages = vaultedMms,
-                )
-            },
-        )
-        val safStorage = SafBackupStorage(
-            gateway = AndroidDocumentFileTreeGateway(applicationContext),
-            logger = logger,
-        )
-        val driveClient = DriveSyncClientFactory.create(logger)
-        val orchestrator = BackupOrchestrator(
-            configRepository = configRepo,
-            safStorage = safStorage,
-            driveSyncClient = driveClient,
-            logger = logger,
-        )
-        val restoreManager = BackupRestoreManager(
-            store = vaultAwareStore,
-            logger = logger,
-        )
-        BackupSettingsViewModel(
-            configRepository = configRepo,
-            orchestrator = orchestrator,
-            restoreManager = restoreManager,
-            onScheduleUpdated = { schedule ->
-                BackupScheduler.applySchedule(WorkManager.getInstance(applicationContext), schedule)
-            },
-        )
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -573,9 +493,10 @@ class MainActivity : ComponentActivity() {
                         }
 
                         composable(AppRoutes.BACKUP) {
+                            val vm: BackupSettingsViewModel = hiltViewModel()
                             PrivateSmsTheme(useBackupPalette = true) {
                                 BackupSettingsRoute(
-                                    viewModel = backupViewModel,
+                                    viewModel = vm,
                                     onNavigateBack = { navController.popBackStack() },
                                 )
                             }
