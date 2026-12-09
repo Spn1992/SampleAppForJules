@@ -35,6 +35,7 @@ abstract class StandardBackupTransportModule {
     companion object {
         @Provides
         @Singleton
+        @DriveBackupHttpClient
         fun provideDriveBackupHttpClient(): OkHttpClient =
             OkHttpClient.Builder()
                 // HTTPS TLS only; cleartext traffic strictly forbidden (SPEC Section 5.3)
