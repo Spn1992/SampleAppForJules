@@ -24,6 +24,7 @@ import com.mysmsapp.privatesms.core.telephony.custody.InboundMmsPersistenceHandl
 import com.mysmsapp.privatesms.core.telephony.custody.InboundSmsPersistenceHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.SystemMobileDataAvailabilityChecker
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -43,6 +44,7 @@ interface TelephonyManifestEntryPoint {
     fun inboundSmsPersistenceHandler(): InboundSmsPersistenceHandler
     fun inboundMmsPersistenceHandler(): InboundMmsPersistenceHandler
     fun outboundSmsCustodyHandler(): OutboundSmsCustodyHandler
+    fun mmsTransportCoordinator(): MmsTransportCoordinator
 }
 
 internal data class ResolvedTelephonyCustodyDependencies(
@@ -50,6 +52,7 @@ internal data class ResolvedTelephonyCustodyDependencies(
     val inboundSmsHandler: InboundSmsPersistenceHandler,
     val inboundMmsHandler: InboundMmsPersistenceHandler,
     val outboundSmsHandler: OutboundSmsCustodyHandler,
+    val mmsTransportCoordinator: MmsTransportCoordinator? = null,
 )
 
 internal object TelephonyCustodyDependencyResolver {
@@ -65,6 +68,7 @@ internal object TelephonyCustodyDependencyResolver {
                 inboundSmsHandler = ep.inboundSmsPersistenceHandler(),
                 inboundMmsHandler = ep.inboundMmsPersistenceHandler(),
                 outboundSmsHandler = ep.outboundSmsCustodyHandler(),
+                mmsTransportCoordinator = ep.mmsTransportCoordinator(),
             )
         }
         val onboardingStore = DataStoreOnboardingStateStore(appContext)
@@ -104,6 +108,13 @@ internal object TelephonyCustodyDependencyResolver {
             ),
         )
     }
+}
+
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+interface TelephonyReceiverEntryPoint {
+    fun accessGuard(): TelephonyAccessGuard
+    fun mmsTransportCoordinator(): MmsTransportCoordinator
 }
 
 /**
@@ -187,6 +198,9 @@ class WapPushDeliverReceiver(
         asyncDispatcher = Dispatchers.IO,
     )
 
+    var accessGuard: TelephonyAccessGuard? = null
+    var mmsTransportCoordinator: MmsTransportCoordinator? = null
+
     private val receiverScope = CoroutineScope(SupervisorJob() + asyncDispatcher)
 
     @Volatile
@@ -196,24 +210,58 @@ class WapPushDeliverReceiver(
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action != Telephony.Sms.Intents.WAP_PUSH_DELIVER_ACTION) return
         val mimeType = intent.type
-        if (mimeType != null && !mimeType.equals(MMS_WAP_PUSH_MIME, ignoreCase = true)) {
+        if (mimeType != null && !mimeType.equals(MMS_WAP_PUSH_MIME_TYPE, ignoreCase = true)) {
             return
         }
 
-        val resolved = if (accessGuardOverride != null && persistenceHandlerOverride != null) {
+        val pduBytes = intent.getByteArrayExtra(EXTRA_WAP_PUSH_DATA) ?: return
+        if (pduBytes.isEmpty()) return
+
+        val subId = SubscriptionIdExtractor.extractSubId(intent)
+
+        val injectedCoordinator = mmsTransportCoordinator
+        if (persistenceHandlerOverride == null && injectedCoordinator != null) {
+            val guard = accessGuard ?: accessGuardOverride ?: TelephonyCustodyDependencyResolver.resolve(context).accessGuard
+            if (!guard.canAcceptInboundCustody()) {
+                return
+            }
+            injectedCoordinator.handleInboundWapPush(
+                rawPduBytes = pduBytes,
+                subscriptionId = subId,
+            )
+            return
+        }
+
+        val resolved = if ((accessGuard != null || accessGuardOverride != null) && persistenceHandlerOverride != null) {
             null
         } else {
             TelephonyCustodyDependencyResolver.resolve(context)
         }
-        val guard = accessGuardOverride ?: resolved!!.accessGuard
+        val guard = accessGuard ?: accessGuardOverride ?: resolved!!.accessGuard
         if (!guard.canAcceptInboundCustody()) {
             return
         }
 
-        val pduBytes = intent.getByteArrayExtra("data") ?: return
-        if (pduBytes.isEmpty()) return
+        val resolvedCoordinator = if (persistenceHandlerOverride == null) {
+            resolved?.mmsTransportCoordinator
+        } else {
+            null
+        }
+        if (resolvedCoordinator != null) {
+            val pendingResult = goAsync()
+            lastAsyncJob = receiverScope.launch {
+                try {
+                    resolvedCoordinator.handleInboundWapPush(
+                        rawPduBytes = pduBytes,
+                        subscriptionId = subId,
+                    )
+                } finally {
+                    pendingResult?.finish()
+                }
+            }
+            return
+        }
 
-        val subId = SubscriptionIdExtractor.extractSubId(intent)
         val handler = persistenceHandlerOverride ?: resolved!!.inboundMmsHandler
         val pendingResult = goAsync()
 
@@ -230,7 +278,9 @@ class WapPushDeliverReceiver(
     }
 
     companion object {
-        const val MMS_WAP_PUSH_MIME = "application/vnd.wap.mms-message"
+        const val MMS_WAP_PUSH_MIME: String = "application/vnd.wap.mms-message"
+        const val MMS_WAP_PUSH_MIME_TYPE: String = MMS_WAP_PUSH_MIME
+        const val EXTRA_WAP_PUSH_DATA: String = "data"
     }
 }
 
