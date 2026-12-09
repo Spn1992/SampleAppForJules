@@ -1,0 +1,771 @@
+package com.mysmsapp.privatesms.core.telephony.mms.transport
+
+import android.app.Activity
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.telephony.SmsManager
+import android.telephony.SubscriptionManager
+import com.mysmsapp.privatesms.core.logging.AppLogger
+import com.mysmsapp.privatesms.core.logging.LogAttributeValue
+import com.mysmsapp.privatesms.core.logging.LogEvent
+import com.mysmsapp.privatesms.core.telephony.EpochMillis
+import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorMapper
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
+import com.mysmsapp.privatesms.core.telephony.mms.codec.AcknowledgeIndPdu
+import com.mysmsapp.privatesms.core.telephony.mms.codec.DeliveryIndPdu
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAddress
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsCharset
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsDecodeResult
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsDecoderLimits
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsDeliveryStatus
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsEncodedText
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsPduCodec
+import com.mysmsapp.privatesms.core.telephony.mms.codec.NotificationIndPdu
+import com.mysmsapp.privatesms.core.telephony.mms.codec.NotifyRespIndPdu
+import com.mysmsapp.privatesms.core.telephony.mms.codec.RetrieveConfPdu
+import com.mysmsapp.privatesms.core.telephony.mms.codec.SendConfPdu
+import com.mysmsapp.privatesms.core.telephony.mms.codec.SendReqPdu
+import com.mysmsapp.privatesms.core.telephony.mms.codec.SmilDocumentBuilder
+import com.mysmsapp.privatesms.core.telephony.mms.persistence.MmsProviderPersistenceAdapter
+import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
+import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsStagedFilePruneScheduler
+import dagger.hilt.android.qualifiers.ApplicationContext
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+data class OutboundMmsRequest(
+    val recipients: List<String>,
+    val ccRecipients: List<String> = emptyList(),
+    val bccRecipients: List<String> = emptyList(),
+    val subject: String? = null,
+    val textBody: String? = null,
+    val textCharsetMibEnum: Int = MmsCharset.MIB_UTF_8,
+    val attachments: List<MmsAttachmentInput> = emptyList(),
+    val subscriptionId: Int = SubscriptionManager.DEFAULT_SUBSCRIPTION_ID,
+    val requestDeliveryReport: Boolean = false,
+    val requestReadReport: Boolean = false,
+)
+
+sealed interface MmsTransferState {
+    val mmsId: Long?
+
+    data class Sending(
+        override val mmsId: Long,
+        val subscriptionId: Int,
+        val slotId: String,
+    ) : MmsTransferState
+
+    data class Downloading(
+        override val mmsId: Long,
+        val subscriptionId: Int,
+        val slotId: String,
+    ) : MmsTransferState
+
+    data class Sent(
+        override val mmsId: Long,
+        val subscriptionId: Int,
+    ) : MmsTransferState
+
+    data class Downloaded(
+        override val mmsId: Long,
+        val subscriptionId: Int,
+    ) : MmsTransferState
+
+    data class Failed(
+        override val mmsId: Long?,
+        val subscriptionId: Int,
+        val error: MmsUiErrorState,
+    ) : MmsTransferState
+}
+
+sealed interface MmsSubmissionResult {
+    data class InFlight(
+        val transferId: String,
+        val mmsId: Long,
+        val stagedContentUri: Uri,
+        val slotId: String,
+    ) : MmsSubmissionResult
+
+    data class Rejected(
+        val error: MmsUiErrorState,
+    ) : MmsSubmissionResult
+}
+
+sealed interface InboundWapPushOutcome {
+    data class DownloadStarted(
+        val transferId: String,
+        val notificationMmsId: Long,
+        val stagedContentUri: Uri,
+        val slotId: String,
+    ) : InboundWapPushOutcome
+
+    data class DeliveryReportApplied(
+        val updatedRowCount: Int,
+        val status: MmsDeliveryStatus,
+    ) : InboundWapPushOutcome
+
+    data class Rejected(
+        val error: MmsUiErrorState,
+    ) : InboundWapPushOutcome
+}
+
+interface MmsTransportCoordinator {
+    val transferStates: StateFlow<Map<String, MmsTransferState>>
+
+    fun sendMultimediaMessage(request: OutboundMmsRequest): MmsSubmissionResult
+
+    fun handleInboundWapPush(
+        rawPduBytes: ByteArray,
+        subscriptionId: Int = SubscriptionManager.DEFAULT_SUBSCRIPTION_ID,
+        autoDownload: Boolean = true,
+    ): InboundWapPushOutcome
+
+    fun retryDownloadNotification(
+        notificationMmsId: Long,
+        contentLocation: String,
+        transactionId: String,
+        subscriptionId: Int,
+    ): MmsSubmissionResult
+
+    fun onPendingIntentResult(
+        transferId: String,
+        resultCode: Int,
+        responseData: ByteArray? = null,
+        httpStatusCode: Int = 0,
+    )
+}
+
+/**
+ * End-to-end coordinator connecting the clean-room `WAP-209` codec, single-file `FileProvider`
+ * staging store, `Telephony.Mms` persistence adapter, per-SIM [MmsSmsManagerGateway], and
+ * `WorkManager` orphan sweeper.
+ *
+ * Logging policy: strictly records PII-free event tags, PDU type names, and error enum codes.
+ * Phone numbers, sender headers, URLs, transaction IDs, and payload bytes are NEVER logged.
+ */
+@Singleton
+class DefaultMmsTransportCoordinator(
+    private val context: Context,
+    private val accessGuard: TelephonyAccessGuard,
+    private val carrierConfigResolver: MmsCarrierConfigResolver,
+    private val attachmentPreparer: MmsAttachmentPreparer,
+    private val stagingStore: MmsPduStagingStore,
+    private val pruneScheduler: MmsStagedFilePruneScheduler,
+    private val persistenceAdapter: MmsProviderPersistenceAdapter,
+    private val smsManagerGateway: MmsSmsManagerGateway,
+    private val logger: AppLogger,
+    private val clockEpochMs: () -> Long = System::currentTimeMillis,
+    private val decoderLimits: MmsDecoderLimits = MmsDecoderLimits(),
+) : MmsTransportCoordinator {
+
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        accessGuard: TelephonyAccessGuard,
+        carrierConfigResolver: MmsCarrierConfigResolver,
+        attachmentPreparer: MmsAttachmentPreparer,
+        stagingStore: MmsPduStagingStore,
+        pruneScheduler: MmsStagedFilePruneScheduler,
+        persistenceAdapter: MmsProviderPersistenceAdapter,
+        smsManagerGateway: MmsSmsManagerGateway,
+        logger: AppLogger,
+    ) : this(
+        context = context,
+        accessGuard = accessGuard,
+        carrierConfigResolver = carrierConfigResolver,
+        attachmentPreparer = attachmentPreparer,
+        stagingStore = stagingStore,
+        pruneScheduler = pruneScheduler,
+        persistenceAdapter = persistenceAdapter,
+        smsManagerGateway = smsManagerGateway,
+        logger = logger,
+        clockEpochMs = System::currentTimeMillis,
+        decoderLimits = MmsDecoderLimits(),
+    )
+
+    private data class ActiveTransfer(
+        val transferId: String,
+        val kind: TransferKind,
+        val slotId: String,
+        val mmsId: Long,
+        val subscriptionId: Int,
+        val transactionId: String?,
+        val contentLocation: String?,
+        val sendAckOnDownload: Boolean,
+    )
+
+    private enum class TransferKind {
+        OUTBOUND_SEND,
+        OUTBOUND_ACK,
+        INBOUND_DOWNLOAD,
+    }
+
+    private val activeTransfers = ConcurrentHashMap<String, ActiveTransfer>()
+    private val requestCodeCounter = AtomicInteger(1000)
+
+    private val _transferStates = MutableStateFlow<Map<String, MmsTransferState>>(emptyMap())
+    override val transferStates: StateFlow<Map<String, MmsTransferState>> = _transferStates.asStateFlow()
+
+    override fun sendMultimediaMessage(request: OutboundMmsRequest): MmsSubmissionResult {
+        if (!accessGuard.canAccessTelephonyProvider()) {
+            val error = MmsErrorMapper.defaultSmsRoleRequired()
+            return MmsSubmissionResult.Rejected(error)
+        }
+
+        val toList = request.recipients.map { it.trim() }.filter { it.isNotEmpty() }.map { MmsAddress(it) }
+        val ccList = request.ccRecipients.map { it.trim() }.filter { it.isNotEmpty() }.map { MmsAddress(it) }
+        val bccList = request.bccRecipients.map { it.trim() }.filter { it.isNotEmpty() }.map { MmsAddress(it) }
+        val totalRecipients = toList.size + ccList.size + bccList.size
+
+        val carrierConfig = carrierConfigResolver.resolveForSubscription(request.subscriptionId)
+        if (totalRecipients > carrierConfig.recipientLimit) {
+            val error = MmsErrorMapper.recipientLimitExceeded(totalRecipients, carrierConfig.recipientLimit)
+            recordFailureState(transferKey = newTransferId(), mmsId = null, subId = request.subscriptionId, error = error)
+            return MmsSubmissionResult.Rejected(error)
+        }
+        if (totalRecipients > 1 && !carrierConfig.groupMmsEnabled) {
+            val error = MmsErrorMapper.groupMmsUnsupported()
+            recordFailureState(transferKey = newTransferId(), mmsId = null, subId = request.subscriptionId, error = error)
+            return MmsSubmissionResult.Rejected(error)
+        }
+
+        val preparedAttachments = attachmentPreparer.prepareAttachments(
+            attachments = request.attachments,
+            carrierConfig = carrierConfig,
+        )
+        val parts = SmilDocumentBuilder.assembleMultipartRelatedParts(
+            textBody = request.textBody,
+            textCharsetMibEnum = request.textCharsetMibEnum,
+            attachments = preparedAttachments,
+        )
+        val now = EpochMillis(clockEpochMs())
+        val txId = "tx-${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val sendReq = SendReqPdu(
+            transactionId = txId,
+            dateEpochSeconds = now.toMmsProviderSeconds(),
+            from = null, // Emit WAP-209 Insert-address-token (0x81) so carrier MMSC stamps SIM MSISDN
+            to = toList,
+            cc = ccList,
+            bcc = bccList,
+            subject = request.subject?.takeIf { it.isNotBlank() }?.let {
+                MmsEncodedText(it, request.textCharsetMibEnum)
+            },
+            deliveryReport = request.requestDeliveryReport || carrierConfig.deliveryReportsEnabled,
+            readReport = request.requestReadReport || carrierConfig.readReportsEnabled,
+            parts = parts,
+        )
+
+        val encodedBytes = MmsPduCodec.encode(sendReq)
+        if (encodedBytes.size > carrierConfig.maxMessageSizeBytes) {
+            val error = MmsErrorMapper.payloadTooLarge(encodedBytes.size, carrierConfig.maxMessageSizeBytes)
+            logger.warn(
+                LOG_TAG,
+                LogEvent.OUTBOUND_MMS_FAILED,
+                mapOf(
+                    "bytes" to LogAttributeValue.of(encodedBytes.size),
+                    "cap" to LogAttributeValue.of(carrierConfig.maxMessageSizeBytes),
+                ),
+            )
+            recordFailureState(transferKey = newTransferId(), mmsId = null, subId = request.subscriptionId, error = error)
+            return MmsSubmissionResult.Rejected(error)
+        }
+
+        val mmsId = persistenceAdapter.persistOutboundSendReq(
+            pdu = sendReq,
+            encodedSizeBytes = encodedBytes.size,
+            subscriptionId = request.subscriptionId,
+            now = now,
+        )
+        val stagedSlot = stagingStore.stageOutboundPdu(encodedBytes)
+        pruneScheduler.scheduleOrphanPrune()
+
+        val transferId = newTransferId()
+        activeTransfers[transferId] = ActiveTransfer(
+            transferId = transferId,
+            kind = TransferKind.OUTBOUND_SEND,
+            slotId = stagedSlot.slotId,
+            mmsId = mmsId,
+            subscriptionId = request.subscriptionId,
+            transactionId = txId,
+            contentLocation = null,
+            sendAckOnDownload = false,
+        )
+        _transferStates.update { current ->
+            current + (transferId to MmsTransferState.Sending(mmsId, request.subscriptionId, stagedSlot.slotId))
+        }
+
+        return try {
+            val pendingIntent = buildCallbackPendingIntent(
+                action = MmsTransferResultReceiver.ACTION_MMS_SENT,
+                transferId = transferId,
+            )
+            smsManagerGateway.sendMultimediaMessage(
+                subscriptionId = request.subscriptionId,
+                contentUri = stagedSlot.contentUri,
+                locationUrl = null,
+                configOverrides = null,
+                sentIntent = pendingIntent,
+            )
+            logger.info(
+                LOG_TAG,
+                LogEvent.OUTBOUND_MMS_DISPATCHED,
+                mapOf("parts" to LogAttributeValue.of(parts.size)),
+            )
+            MmsSubmissionResult.InFlight(
+                transferId = transferId,
+                mmsId = mmsId,
+                stagedContentUri = stagedSlot.contentUri,
+                slotId = stagedSlot.slotId,
+            )
+        } catch (t: Throwable) {
+            activeTransfers.remove(transferId)
+            stagingStore.deleteSlot(stagedSlot.slotId)
+            persistenceAdapter.markOutboundFailed(mmsId)
+            val error = MmsErrorMapper.mapSmsManagerError(SmsManager.MMS_ERROR_UNSPECIFIED)
+            recordFailureState(transferId, mmsId, request.subscriptionId, error)
+            logger.error(LOG_TAG, LogEvent.OUTBOUND_MMS_FAILED, t)
+            MmsSubmissionResult.Rejected(error)
+        }
+    }
+
+    override fun handleInboundWapPush(
+        rawPduBytes: ByteArray,
+        subscriptionId: Int,
+        autoDownload: Boolean,
+    ): InboundWapPushOutcome {
+        if (!accessGuard.canAccessTelephonyProvider()) {
+            return InboundWapPushOutcome.Rejected(MmsErrorMapper.defaultSmsRoleRequired())
+        }
+
+        return when (val decoded = MmsPduCodec.decode(rawPduBytes, decoderLimits)) {
+            is MmsDecodeResult.Rejected -> {
+                logger.warn(
+                    LOG_TAG,
+                    LogEvent.MMS_WAP_PUSH_REJECTED,
+                    mapOf("reason" to LogAttributeValue.of(decoded.reason)),
+                )
+                val error = MmsErrorMapper.corruptPayload(decoded.reason, canRetryDownload = false)
+                recordFailureState(newTransferId(), mmsId = null, subId = subscriptionId, error = error)
+                InboundWapPushOutcome.Rejected(error)
+            }
+            is MmsDecodeResult.Success -> {
+                when (val pdu = decoded.pdu) {
+                    is NotificationIndPdu -> {
+                        val now = EpochMillis(clockEpochMs())
+                        val notifMmsId = persistenceAdapter.persistNotificationInd(
+                            pdu = pdu,
+                            subscriptionId = subscriptionId,
+                            receivedAt = now,
+                        )
+                        if (!autoDownload) {
+                            sendQuietNotifyResp(pdu.transactionId, MmsDeliveryStatus.DEFERRED, subscriptionId)
+                            return InboundWapPushOutcome.DownloadStarted(
+                                transferId = "",
+                                notificationMmsId = notifMmsId,
+                                stagedContentUri = Uri.EMPTY,
+                                slotId = "",
+                            )
+                        }
+                        when (
+                            val dl = startDownloadInternal(
+                                notificationMmsId = notifMmsId,
+                                contentLocation = pdu.contentLocation,
+                                transactionId = pdu.transactionId,
+                                subscriptionId = subscriptionId,
+                                sendAckOnDownload = true,
+                            )
+                        ) {
+                            is MmsSubmissionResult.InFlight -> InboundWapPushOutcome.DownloadStarted(
+                                transferId = dl.transferId,
+                                notificationMmsId = notifMmsId,
+                                stagedContentUri = dl.stagedContentUri,
+                                slotId = dl.slotId,
+                            )
+                            is MmsSubmissionResult.Rejected -> InboundWapPushOutcome.Rejected(dl.error)
+                        }
+                    }
+                    is DeliveryIndPdu -> {
+                        val updated = persistenceAdapter.applyDeliveryReport(pdu)
+                        logger.info(
+                            LOG_TAG,
+                            LogEvent.MMS_DELIVERY_REPORT_APPLIED,
+                            mapOf(
+                                "status" to LogAttributeValue.of(pdu.status),
+                                "rows" to LogAttributeValue.of(updated),
+                            ),
+                        )
+                        InboundWapPushOutcome.DeliveryReportApplied(
+                            updatedRowCount = updated,
+                            status = pdu.status,
+                        )
+                    }
+                    else -> {
+                        logger.warn(
+                            LOG_TAG,
+                            LogEvent.MMS_WAP_PUSH_REJECTED,
+                            mapOf("type" to LogAttributeValue.of(pdu.messageType)),
+                        )
+                        val error = MmsErrorMapper.corruptPayload(
+                            reason = com.mysmsapp.privatesms.core.telephony.mms.codec.MmsDecodeFailureReason.UNSUPPORTED_OR_MISSING_MESSAGE_TYPE,
+                            canRetryDownload = false,
+                        )
+                        InboundWapPushOutcome.Rejected(error)
+                    }
+                }
+            }
+        }
+    }
+
+    override fun retryDownloadNotification(
+        notificationMmsId: Long,
+        contentLocation: String,
+        transactionId: String,
+        subscriptionId: Int,
+    ): MmsSubmissionResult {
+        if (!accessGuard.canAccessTelephonyProvider()) {
+            return MmsSubmissionResult.Rejected(MmsErrorMapper.defaultSmsRoleRequired())
+        }
+        return startDownloadInternal(
+            notificationMmsId = notificationMmsId,
+            contentLocation = contentLocation,
+            transactionId = transactionId,
+            subscriptionId = subscriptionId,
+            sendAckOnDownload = true,
+        )
+    }
+
+    override fun onPendingIntentResult(
+        transferId: String,
+        resultCode: Int,
+        responseData: ByteArray?,
+        httpStatusCode: Int,
+    ) {
+        val transfer = activeTransfers.remove(transferId) ?: return
+        try {
+            if (!accessGuard.canAccessTelephonyProvider()) {
+                val error = MmsErrorMapper.defaultSmsRoleRequired()
+                recordFailureState(transferId, transfer.mmsId, transfer.subscriptionId, error)
+                return
+            }
+
+            when (transfer.kind) {
+                TransferKind.OUTBOUND_ACK -> {
+                    logger.info(
+                        LOG_TAG,
+                        LogEvent.MMS_CONTROL_PDU_COMPLETED,
+                        mapOf("result" to LogAttributeValue.of(resultCode)),
+                    )
+                }
+                TransferKind.OUTBOUND_SEND -> handleSendCompletion(
+                    transfer = transfer,
+                    resultCode = resultCode,
+                    responseData = responseData,
+                    httpStatusCode = httpStatusCode,
+                )
+                TransferKind.INBOUND_DOWNLOAD -> handleDownloadCompletion(
+                    transfer = transfer,
+                    resultCode = resultCode,
+                    httpStatusCode = httpStatusCode,
+                )
+            }
+        } finally {
+            // Requirement 5: ALWAYS remove the staged PDU file immediately upon PendingIntent completion
+            stagingStore.deleteSlot(transfer.slotId)
+        }
+    }
+
+    private fun startDownloadInternal(
+        notificationMmsId: Long,
+        contentLocation: String,
+        transactionId: String,
+        subscriptionId: Int,
+        sendAckOnDownload: Boolean,
+    ): MmsSubmissionResult {
+        val downloadSlot = stagingStore.createInboundDownloadSlot()
+        pruneScheduler.scheduleOrphanPrune()
+
+        val transferId = newTransferId()
+        activeTransfers[transferId] = ActiveTransfer(
+            transferId = transferId,
+            kind = TransferKind.INBOUND_DOWNLOAD,
+            slotId = downloadSlot.slotId,
+            mmsId = notificationMmsId,
+            subscriptionId = subscriptionId,
+            transactionId = transactionId,
+            contentLocation = contentLocation,
+            sendAckOnDownload = sendAckOnDownload,
+        )
+        _transferStates.update { current ->
+            current + (transferId to MmsTransferState.Downloading(notificationMmsId, subscriptionId, downloadSlot.slotId))
+        }
+
+        return try {
+            val pendingIntent = buildCallbackPendingIntent(
+                action = MmsTransferResultReceiver.ACTION_MMS_DOWNLOADED,
+                transferId = transferId,
+            )
+            smsManagerGateway.downloadMultimediaMessage(
+                subscriptionId = subscriptionId,
+                locationUrl = contentLocation,
+                contentUri = downloadSlot.contentUri,
+                configOverrides = null,
+                downloadedIntent = pendingIntent,
+            )
+            logger.info(LOG_TAG, LogEvent.INBOUND_MMS_DOWNLOAD_DISPATCHED)
+            MmsSubmissionResult.InFlight(
+                transferId = transferId,
+                mmsId = notificationMmsId,
+                stagedContentUri = downloadSlot.contentUri,
+                slotId = downloadSlot.slotId,
+            )
+        } catch (t: Throwable) {
+            activeTransfers.remove(transferId)
+            stagingStore.deleteSlot(downloadSlot.slotId)
+            val error = MmsErrorMapper.mapSmsManagerError(SmsManager.MMS_ERROR_UNSPECIFIED)
+            recordFailureState(transferId, notificationMmsId, subscriptionId, error)
+            logger.error(LOG_TAG, LogEvent.INBOUND_MMS_DOWNLOAD_FAILED, t)
+            MmsSubmissionResult.Rejected(error)
+        }
+    }
+
+    private fun handleSendCompletion(
+        transfer: ActiveTransfer,
+        resultCode: Int,
+        responseData: ByteArray?,
+        httpStatusCode: Int,
+    ) {
+        if (resultCode != Activity.RESULT_OK) {
+            persistenceAdapter.markOutboundFailed(transfer.mmsId)
+            val error = MmsErrorMapper.mapSmsManagerError(resultCode, httpStatusCode)
+            recordFailureState(transfer.transferId, transfer.mmsId, transfer.subscriptionId, error)
+            logger.warn(
+                LOG_TAG,
+                LogEvent.OUTBOUND_MMS_FAILED,
+                mapOf(
+                    "code" to LogAttributeValue.of(error.code),
+                    "platform" to LogAttributeValue.of(resultCode),
+                ),
+            )
+            return
+        }
+
+        val sendConf = responseData
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { MmsPduCodec.decode(it, decoderLimits) }
+            ?.let { (it as? MmsDecodeResult.Success)?.pdu as? SendConfPdu }
+
+        if (sendConf != null && !sendConf.responseStatus.isSuccess) {
+            persistenceAdapter.markOutboundFailed(transfer.mmsId, sendConf.responseStatus)
+            val error = MmsErrorMapper.mapSendConfFailure(sendConf.responseStatus)
+            recordFailureState(transfer.transferId, transfer.mmsId, transfer.subscriptionId, error)
+            logger.warn(
+                LOG_TAG,
+                LogEvent.OUTBOUND_MMS_FAILED,
+                mapOf("status" to LogAttributeValue.of(sendConf.responseStatus)),
+            )
+            return
+        }
+
+        persistenceAdapter.markOutboundSent(
+            mmsId = transfer.mmsId,
+            serverMessageId = sendConf?.messageId,
+            sentAt = EpochMillis(clockEpochMs()),
+        )
+        _transferStates.update { current ->
+            current + (transfer.transferId to MmsTransferState.Sent(transfer.mmsId, transfer.subscriptionId))
+        }
+        logger.info(LOG_TAG, LogEvent.OUTBOUND_MMS_DISPATCHED)
+    }
+
+    private fun handleDownloadCompletion(
+        transfer: ActiveTransfer,
+        resultCode: Int,
+        httpStatusCode: Int,
+    ) {
+        if (resultCode != Activity.RESULT_OK) {
+            val error = MmsErrorMapper.mapSmsManagerError(resultCode, httpStatusCode)
+            recordFailureState(transfer.transferId, transfer.mmsId, transfer.subscriptionId, error)
+            logger.warn(
+                LOG_TAG,
+                LogEvent.INBOUND_MMS_DOWNLOAD_FAILED,
+                mapOf(
+                    "code" to LogAttributeValue.of(error.code),
+                    "platform" to LogAttributeValue.of(resultCode),
+                ),
+            )
+            return
+        }
+
+        val downloadedBytes = runCatching {
+            stagingStore.readStagedPduBytes(transfer.slotId, decoderLimits.maxPduBytes)
+        }.getOrElse { t ->
+            val error = MmsErrorMapper.mapSmsManagerError(SmsManager.MMS_ERROR_IO_ERROR)
+            recordFailureState(transfer.transferId, transfer.mmsId, transfer.subscriptionId, error)
+            logger.error(LOG_TAG, LogEvent.INBOUND_MMS_DOWNLOAD_FAILED, t)
+            return
+        }
+
+        when (val decoded = MmsPduCodec.decode(downloadedBytes, decoderLimits)) {
+            is MmsDecodeResult.Rejected -> {
+                val error = MmsErrorMapper.corruptPayload(decoded.reason, canRetryDownload = true)
+                recordFailureState(transfer.transferId, transfer.mmsId, transfer.subscriptionId, error)
+                logger.warn(
+                    LOG_TAG,
+                    LogEvent.INBOUND_MMS_DOWNLOAD_FAILED,
+                    mapOf("reason" to LogAttributeValue.of(decoded.reason)),
+                )
+            }
+            is MmsDecodeResult.Success -> {
+                val retrieveConf = decoded.pdu as? RetrieveConfPdu
+                if (retrieveConf == null) {
+                    val error = MmsErrorMapper.corruptPayload(
+                        reason = com.mysmsapp.privatesms.core.telephony.mms.codec.MmsDecodeFailureReason.UNSUPPORTED_OR_MISSING_MESSAGE_TYPE,
+                        canRetryDownload = true,
+                    )
+                    recordFailureState(transfer.transferId, transfer.mmsId, transfer.subscriptionId, error)
+                    return
+                }
+                if (!retrieveConf.retrieveStatus.isSuccess) {
+                    val error = MmsErrorMapper.mapRetrieveConfFailure(retrieveConf.retrieveStatus)
+                    recordFailureState(transfer.transferId, transfer.mmsId, transfer.subscriptionId, error)
+                    logger.warn(
+                        LOG_TAG,
+                        LogEvent.INBOUND_MMS_DOWNLOAD_FAILED,
+                        mapOf("status" to LogAttributeValue.of(retrieveConf.retrieveStatus)),
+                    )
+                    return
+                }
+
+                val persistedId = persistenceAdapter.persistRetrievedMms(
+                    pdu = retrieveConf,
+                    subscriptionId = transfer.subscriptionId,
+                    receivedAt = EpochMillis(clockEpochMs()),
+                    supersededNotificationMmsId = transfer.mmsId,
+                )
+                _transferStates.update { current ->
+                    current + (transfer.transferId to MmsTransferState.Downloaded(persistedId, transfer.subscriptionId))
+                }
+                logger.info(
+                    LOG_TAG,
+                    LogEvent.INBOUND_MMS_PERSISTED,
+                    mapOf("parts" to LogAttributeValue.of(retrieveConf.parts.size)),
+                )
+
+                if (transfer.sendAckOnDownload) {
+                    val ackTxId = retrieveConf.transactionId ?: transfer.transactionId
+                    if (!ackTxId.isNullOrBlank()) {
+                        sendQuietAcknowledgeInd(ackTxId, transfer.subscriptionId, transfer.contentLocation)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun sendQuietNotifyResp(
+        transactionId: String,
+        status: MmsDeliveryStatus,
+        subscriptionId: Int,
+    ) {
+        val pdu = NotifyRespIndPdu(transactionId = transactionId, status = status)
+        dispatchControlPdu(MmsPduCodec.encode(pdu), subscriptionId, locationUrl = null)
+    }
+
+    private fun sendQuietAcknowledgeInd(
+        transactionId: String,
+        subscriptionId: Int,
+        locationUrl: String?,
+    ) {
+        val pdu = AcknowledgeIndPdu(transactionId = transactionId)
+        dispatchControlPdu(MmsPduCodec.encode(pdu), subscriptionId, locationUrl = locationUrl)
+    }
+
+    private fun dispatchControlPdu(
+        encodedBytes: ByteArray,
+        subscriptionId: Int,
+        locationUrl: String?,
+    ) {
+        val slot = runCatching { stagingStore.stageOutboundPdu(encodedBytes) }.getOrNull() ?: return
+        pruneScheduler.scheduleOrphanPrune()
+        val transferId = newTransferId()
+        activeTransfers[transferId] = ActiveTransfer(
+            transferId = transferId,
+            kind = TransferKind.OUTBOUND_ACK,
+            slotId = slot.slotId,
+            mmsId = 0L,
+            subscriptionId = subscriptionId,
+            transactionId = null,
+            contentLocation = locationUrl,
+            sendAckOnDownload = false,
+        )
+        try {
+            val pi = buildCallbackPendingIntent(
+                action = MmsTransferResultReceiver.ACTION_MMS_SENT,
+                transferId = transferId,
+            )
+            smsManagerGateway.sendMultimediaMessage(
+                subscriptionId = subscriptionId,
+                contentUri = slot.contentUri,
+                locationUrl = locationUrl,
+                configOverrides = null,
+                sentIntent = pi,
+            )
+        } catch (_: Throwable) {
+            activeTransfers.remove(transferId)
+            stagingStore.deleteSlot(slot.slotId)
+        }
+    }
+
+    private fun buildCallbackPendingIntent(
+        action: String,
+        transferId: String,
+    ): PendingIntent {
+        val explicitIntent = Intent(context, MmsTransferResultReceiver::class.java).apply {
+            this.action = action
+            setPackage(context.packageName)
+            data = Uri.parse("privatesms-mms://transfer/$transferId")
+            putExtra(MmsTransferResultReceiver.EXTRA_TRANSFER_ID, transferId)
+        }
+        val mutabilityFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            PendingIntent.FLAG_MUTABLE
+        } else {
+            0
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            requestCodeCounter.incrementAndGet(),
+            explicitIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or mutabilityFlag,
+        )
+    }
+
+    private fun recordFailureState(
+        transferKey: String,
+        mmsId: Long?,
+        subId: Int,
+        error: MmsUiErrorState,
+    ) {
+        _transferStates.update { current ->
+            current + (transferKey to MmsTransferState.Failed(mmsId, subId, error))
+        }
+    }
+
+    private fun newTransferId(): String = UUID.randomUUID().toString()
+
+    companion object {
+        private const val LOG_TAG: String = "MmsTransport"
+    }
+}

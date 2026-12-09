@@ -317,6 +317,8 @@ class PassbookMultiStateLedgerTest {
                     !it.invariantSeparatorsPath.contains("/test/") &&
                     !testSourceDirRegex.containsMatchIn(it.invariantSeparatorsPath) &&
                     !it.invariantSeparatorsPath.contains("/androidTest/") &&
+                    !it.invariantSeparatorsPath.contains("/src/test") &&
+                    !it.invariantSeparatorsPath.contains("/src/androidTest") &&
                     !it.invariantSeparatorsPath.contains("/build/") &&
                     !it.invariantSeparatorsPath.contains("feature/backup/src/standard/") &&
                     !it.invariantSeparatorsPath.contains("feature/backup/src/testStandard/") &&
