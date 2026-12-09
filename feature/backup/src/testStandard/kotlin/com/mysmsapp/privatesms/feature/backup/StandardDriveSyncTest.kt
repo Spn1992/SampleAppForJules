@@ -86,7 +86,7 @@ class StandardDriveSyncTest {
         )
         engine.createAndVerifyBackup(
             destinationStore = archiveStore,
-            passphrase = passphrase,
+            passphrase = passphrase.copyOf(),
             recoveryKey = recoveryKey,
             argon2Config = fastArgon2,
             createdAtEpochMillis = payload.createdAtEpochMs,

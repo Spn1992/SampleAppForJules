@@ -263,7 +263,7 @@ class UnifiedPsmsbk01PipelineTest {
         val engine = StreamingBackupEngine(allowCloudBackup = false)
         engine.createAndVerifyBackup(
             destinationStore = psmsbk01Store,
-            passphrase = passphrase,
+            passphrase = passphrase.copyOf(),
             recoveryKey = RecoveryKey.parse(recoveryKey),
             argon2Config = fastArgon2,
             createdAtEpochMillis = nowEpochMs,

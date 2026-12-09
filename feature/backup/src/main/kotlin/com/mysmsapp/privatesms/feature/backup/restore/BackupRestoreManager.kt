@@ -684,18 +684,19 @@ class BackupRestoreManager(
         conflictPolicy: ConflictResolutionPolicy,
         stagingDir: File,
     ): RestoreOutcome {
-        val streamingCredential = toStreamingCredential(credential)
-        return streamingEngine.restoreBackupStagedFile(
-            sourceStore = sourceStore,
-            credential = streamingCredential,
-            stagingDirectory = stagingDir,
-        ) { stagedZipFile, metadata ->
-            // Pass 1: Pre-write conflict detection (zero mutations if confirmation is required).
-            if (conflictPolicy == ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION) {
+        var precheckedSha256Hex: String? = null
+        // Pass 1 (optional): Pre-write conflict detection with zero plaintext written to disk.
+        if (conflictPolicy == ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION) {
+            val confirmationNeeded = streamingEngine.restoreBackup(
+                sourceStore = sourceStore,
+                credential = toStreamingCredential(credential),
+                stagingDirectory = stagingDir,
+            ) { verifiedStream, metadata ->
+                precheckedSha256Hex = metadata.plaintextSha256Hex
                 var totalMessages = 0
                 var conflictingCount = 0
-                StreamingBackupArchiveReader.readStagedZip(
-                    stagedZipFile = stagedZipFile,
+                StreamingBackupArchiveReader.readStream(
+                    inputStream = verifiedStream,
                     batchSize = batchSize,
                     visitor = object : StreamingArchiveVisitor {
                         override fun onSmsBatch(batch: List<SmsMessageRecord>) {
@@ -714,15 +715,27 @@ class BackupRestoreManager(
                         event = "restore_confirmation_required",
                         attributes = mapOf("archiveCount" to totalMessages.toString()),
                     )
-                    return@restoreBackupStagedFile RestoreOutcome.ConfirmationRequired(
+                    RestoreOutcome.ConfirmationRequired(
                         conflictingMessageCount = conflictingCount,
                         totalArchiveMessages = totalMessages,
                         verifiedPayloadSha256 = metadata.plaintextSha256Hex,
                     )
+                } else {
+                    null
                 }
             }
+            if (confirmationNeeded != null) {
+                return confirmationNeeded
+            }
+        }
 
-            // Pass 2: Bounded-batch merge of SMS, MMS, rules, reminders, finance, settings, and MMS parts.
+        // Pass 2: Zero-disk-plaintext streaming merge of SMS, MMS, rules, reminders, finance, settings, and MMS parts.
+        return streamingEngine.restoreBackup(
+            sourceStore = sourceStore,
+            credential = toStreamingCredential(credential),
+            stagingDirectory = stagingDir,
+            expectedPlaintextSha256Hex = precheckedSha256Hex,
+        ) { verifiedStream, metadata ->
             var schemaVersion = BackupPayload.CURRENT_SCHEMA_VERSION
             var totalSmsInArchive = 0
             var totalMmsInArchive = 0
@@ -737,8 +750,8 @@ class BackupRestoreManager(
             var remindersMerged = 0
             var financeMerged = 0
 
-            StreamingBackupArchiveReader.readStagedZip(
-                stagedZipFile = stagedZipFile,
+            StreamingBackupArchiveReader.readStream(
+                inputStream = verifiedStream,
                 batchSize = batchSize,
                 visitor = object : StreamingArchiveVisitor {
                     override fun onManifest(manifest: BackupArchiveManifest) {
@@ -899,7 +912,7 @@ class BackupRestoreManager(
 
     private fun toStreamingCredential(credential: BackupUnlockCredential): StreamingUnlockCredential =
         when (credential) {
-            is BackupUnlockCredential.Passphrase -> StreamingUnlockCredential.Passphrase(credential.value)
+            is BackupUnlockCredential.Passphrase -> StreamingUnlockCredential.Passphrase(credential.value.copyOf())
             is BackupUnlockCredential.RecoveryKey -> StreamingUnlockCredential.PrintableRecoveryKey(credential.formattedKey)
         }
 
