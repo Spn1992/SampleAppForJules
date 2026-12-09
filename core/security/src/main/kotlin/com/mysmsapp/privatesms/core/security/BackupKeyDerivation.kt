@@ -12,6 +12,20 @@ import java.security.GeneralSecurityException
 import java.util.UUID
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
+import javax.inject.Inject
+import javax.inject.Singleton
+
+enum class KdfFallbackPolicy {
+    STRICT_ARGON2ID,
+    USER_CONSENTED_PBKDF2_ONCE,
+}
+
+class LowMemoryKdfFallbackRequiredException(
+    val requestedMemoryKiB: Int,
+    val recommendedRetryMemoryKiB: Int = Argon2idConfig.MIN_MEMORY_KIB,
+    message: String = "Argon2id key derivation failed for $requestedMemoryKiB KiB; explicit user consent is required for 16 MiB Argon2id retry or one-time PBKDF2 fallback",
+    cause: Throwable? = null,
+) : GeneralSecurityException(message, cause)
 
 enum class Slot1KdfAlgorithm(val id: Byte) {
     ARGON2ID_V13(1),
@@ -181,15 +195,24 @@ object BouncyCastleArgon2Engine : Argon2idEngine {
 /**
  * Derives 256-bit Key Encryption Keys (KEKs) for both backup envelope slots:
  * - Slot 1: User passphrase + 16-byte random salt via native `Argon2Kt` (RFC 9106 Argon2id v1.3),
- *   falling back transparently to pure-JVM BouncyCastle `Argon2BytesGenerator`, or to
- *   600,000-iteration `PBKDF2WithHmacSHA256` if Argon2id is unavailable.
+ *   falling back transparently to pure-JVM BouncyCastle `Argon2BytesGenerator`. Falling back to
+ *   600,000-iteration `PBKDF2WithHmacSHA256` is forbidden under [KdfFallbackPolicy.STRICT_ARGON2ID]
+ *   and requires explicit [KdfFallbackPolicy.USER_CONSENTED_PBKDF2_ONCE] consent.
  * - Slot 2: Printable 256-bit [RecoveryKey] + 16-byte random salt via `HKDF-SHA256`.
  */
+@Singleton
 class BackupKeyDerivation(
     private val nativeArgon2Engine: Argon2idEngine = Argon2KtNativeEngine,
     private val jvmArgon2Engine: Argon2idEngine = BouncyCastleArgon2Engine,
     private val pbkdf2Iterations: Int = PBKDF2_DEFAULT_ITERATIONS,
 ) {
+    @Inject
+    constructor() : this(
+        nativeArgon2Engine = Argon2KtNativeEngine,
+        jvmArgon2Engine = BouncyCastleArgon2Engine,
+        pbkdf2Iterations = PBKDF2_DEFAULT_ITERATIONS,
+    )
+
     init {
         require(pbkdf2Iterations in PBKDF2_MIN_ITERATIONS..PBKDF2_MAX_ITERATIONS) {
             "PBKDF2 iterations must be in [$PBKDF2_MIN_ITERATIONS..$PBKDF2_MAX_ITERATIONS]"
@@ -200,6 +223,7 @@ class BackupKeyDerivation(
         passphrase: CharArray,
         salt: ByteArray,
         argon2Config: Argon2idConfig = Argon2idConfig(),
+        kdfFallbackPolicy: KdfFallbackPolicy = KdfFallbackPolicy.STRICT_ARGON2ID,
     ): DerivedSlot1Kek {
         validatePassphraseAndSalt(passphrase, salt)
         argon2Config.validateOrThrow()
@@ -221,12 +245,14 @@ class BackupKeyDerivation(
                 )
             } catch (_: LinkageError) {
                 // Expected on non-Android host JVMs or devices where native JNI fails to load.
+            } catch (_: OutOfMemoryError) {
+                // Fall through to pure-JVM RFC 9106 Argon2id implementation.
             } catch (_: Exception) {
                 // Fall through to pure-JVM RFC 9106 Argon2id implementation.
             }
 
             // Tier 2: Pure-JVM BouncyCastle Argon2BytesGenerator (RFC 9106 byte-identical to Argon2Kt)
-            try {
+            val jvmFailure: Throwable = try {
                 val kek = jvmArgon2Engine.derive(passwordUtf8, salt, argon2Config, KEK_LENGTH_BYTES)
                 return DerivedSlot1Kek(
                     kekBytes = kek,
@@ -238,11 +264,19 @@ class BackupKeyDerivation(
                     ),
                     backendUsed = DerivedSlot1Kek.Backend.BOUNCYCASTLE_ARGON2ID,
                 )
-            } catch (_: Throwable) {
-                // Fall through to 600,000-iteration PBKDF2-HMAC-SHA256 fallback.
+            } catch (t: Throwable) {
+                t
             }
 
-            // Tier 3: 600,000-iteration PBKDF2-HMAC-SHA256 last-resort fallback
+            // Tier 3: Never silently downgrade to PBKDF2 unless user explicitly consented for this backup.
+            if (kdfFallbackPolicy != KdfFallbackPolicy.USER_CONSENTED_PBKDF2_ONCE) {
+                throw LowMemoryKdfFallbackRequiredException(
+                    requestedMemoryKiB = argon2Config.memoryKiB,
+                    recommendedRetryMemoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
+                    cause = jvmFailure,
+                )
+            }
+
             val kek = derivePbkdf2HmacSha256(passphrase, salt, pbkdf2Iterations)
             return DerivedSlot1Kek(
                 kekBytes = kek,

@@ -1,12 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Offline-first telephony module: zero network permissions -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Offline-first telephony module: zero network, network-change, or foreground-service permissions -->
+    <uses-permission
+        android:name="android.permission.CHANGE_NETWORK_STATE"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE"
+        tools:node="remove" />
+
     <application>
+        <provider
+            android:name=".mms.staging.MmsPduFileProvider"
+            android:authorities="${applicationId}.mmsfileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/mms_pdu_file_paths" />
+        </provider>
+
         <provider
             android:name="com.mysmsapp.privatesms.core.telephony.mms.MmsStagingProvider"
             android:authorities="${applicationId}.mms.staging"
             android:exported="false"
             android:grantUriPermissions="true" />
+
+        <receiver
+            android:name=".mms.transport.MmsTransferResultReceiver"
+            android:exported="false" />
 
         <receiver
             android:name="com.mysmsapp.privatesms.core.telephony.manifest.MmsDownloadResultReceiver"
@@ -15,5 +38,9 @@
         <receiver
             android:name="com.mysmsapp.privatesms.core.telephony.manifest.QuickReplySendStatusReceiver"
             android:exported="false" />
+
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            tools:node="remove" />
     </application>
 </manifest>
