@@ -26,11 +26,13 @@ import com.mysmsapp.privatesms.core.model.SafProviderType
 import com.mysmsapp.privatesms.core.model.ScheduleFrequency
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
+import com.mysmsapp.privatesms.core.security.HybridBackupKeyCodec
 import com.mysmsapp.privatesms.core.security.KdfAlgorithm
 import com.mysmsapp.privatesms.core.security.KdfSpec
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
 import com.mysmsapp.privatesms.core.security.RecoveryKeyGenerator
 import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
+import com.mysmsapp.privatesms.core.security.WrappedHybridPrivateKeyBundle
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthTokenTracker
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
@@ -399,9 +401,9 @@ internal class FakeBackupConfigRepository(
     private var safFolderConfig: SafFolderConfig? = null,
     private var driveSyncStatus: DriveSyncStatus = DriveSyncStatus(),
     private var scheduleConfig: BackupScheduleConfig = BackupScheduleConfig(),
-    private val passphrase: CharArray = "test-passphrase-123".toCharArray(),
-    private val recoveryKey: String = RecoveryKeyGenerator.generatePrintableRecoveryKey(),
-    private val driveAccessToken: String? = "valid-oauth-token",
+    passphrase: CharArray = "test-passphrase-123".toCharArray(),
+    recoveryKey: String = RecoveryKeyGenerator.generatePrintableRecoveryKey(),
+    private var driveAccessToken: String? = "valid-oauth-token",
     var networkAvailable: Boolean = false,
     var wifiConnected: Boolean = false,
     var messages: List<SmsMessageRecord> = listOf(
@@ -411,7 +413,28 @@ internal class FakeBackupConfigRepository(
             body = "Synthetic transaction record",
         ),
     ),
+    configureHybridKeysByDefault: Boolean = true,
 ) : BackupConfigRepository {
+    private var publicKeysetBytes: ByteArray? = null
+    private var wrappedBundle: WrappedHybridPrivateKeyBundle? = null
+
+    init {
+        if (configureHybridKeysByDefault) {
+            val setup = HybridBackupKeyCodec.generateAndWrapKeyPair(
+                passphrase = passphrase.copyOf(),
+                printableRecoveryKey = recoveryKey,
+                kdfSpec = KdfSpec(
+                    algorithm = KdfAlgorithm.ARGON2ID,
+                    argon2MemoryKiB = KdfSpec.MIN_ARGON2_MEMORY_KIB,
+                    argon2Iterations = KdfSpec.MIN_ARGON2_ITERATIONS,
+                    argon2Parallelism = 1,
+                ),
+            )
+            publicKeysetBytes = setup.publicKeysetBytes
+            wrappedBundle = setup.wrappedPrivateKeyBundle
+        }
+    }
+
     override fun getSafFolderConfig(): SafFolderConfig? = safFolderConfig
     override fun updateSafFolderConfig(config: SafFolderConfig?) {
         safFolderConfig = config
@@ -427,9 +450,26 @@ internal class FakeBackupConfigRepository(
         scheduleConfig = config
     }
 
-    override fun getPassphraseChars(): CharArray = passphrase.copyOf()
-    override fun getPrintableRecoveryKey(): String = recoveryKey
+    override fun isHybridEncryptionConfigured(): Boolean =
+        publicKeysetBytes != null && wrappedBundle != null
+
+    override fun getHybridPublicKeysetBytes(): ByteArray? = publicKeysetBytes?.copyOf()
+
+    override fun getWrappedPrivateKeyBundle(): WrappedHybridPrivateKeyBundle? = wrappedBundle
+
+    override fun saveHybridBackupKeys(
+        publicKeysetBytes: ByteArray,
+        wrappedBundle: WrappedHybridPrivateKeyBundle,
+    ) {
+        this.publicKeysetBytes = publicKeysetBytes.copyOf()
+        this.wrappedBundle = wrappedBundle
+    }
+
     override fun getDriveAccessToken(): String? = driveAccessToken
+    override fun saveDriveAccessToken(token: String?) {
+        driveAccessToken = token
+    }
+
     override fun isUnmeteredWifiConnected(): Boolean = wifiConnected
     override fun isNetworkAvailable(): Boolean = networkAvailable
     override fun collectCurrentPayload(nowEpochMs: Long): BackupPayload = BackupPayload(

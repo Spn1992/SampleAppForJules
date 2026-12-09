@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms
 
 import android.Manifest
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -9,6 +10,8 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Telephony
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.Configuration
+import com.mysmsapp.privatesms.feature.backup.worker.BackupWorkerFactory
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -137,6 +140,32 @@ class SecurityAndManifestGuardrailsTest {
         assertTrue(
             "Found forbidden @SystemApi or reflection usage:\n${violations.joinToString("\n")}",
             violations.isEmpty(),
+        )
+    }
+
+    @Test
+    fun `application provides BackupWorkerFactory and disables default WorkManagerInitializer`() {
+        val app = ApplicationProvider.getApplicationContext<Context>()
+        assertTrue(
+            "PrivateSmsApplication must implement androidx.work.Configuration.Provider",
+            app is Configuration.Provider,
+        )
+        val config = (app as Configuration.Provider).workManagerConfiguration
+        assertTrue(
+            "WorkManager must be configured with BackupWorkerFactory",
+            config.workerFactory is BackupWorkerFactory,
+        )
+
+        val providerInfo = app.packageManager.getProviderInfo(
+            ComponentName(app.packageName, "androidx.startup.InitializationProvider"),
+            PackageManager.GET_META_DATA,
+        )
+        val metaData = providerInfo.metaData
+        val hasDefaultWorkManagerInitializer =
+            metaData?.containsKey("androidx.work.WorkManagerInitializer") == true
+        assertFalse(
+            "Default androidx.work.WorkManagerInitializer must be removed from merged manifest",
+            hasDefaultWorkManagerInitializer,
         )
     }
 }

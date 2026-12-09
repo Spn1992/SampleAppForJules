@@ -3,8 +3,11 @@ package com.mysmsapp.privatesms.feature.backup
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -182,6 +185,50 @@ class BackupSettingsComposeAndScreenshotTest {
         val errorBannerScreenshot = File("/tmp/backup_settings_oauth_error.png")
         saveAllRootViewsScreenshot(errorBannerScreenshot)
         assertTrue("Error banner screenshot must be non-empty", errorBannerScreenshot.length() > 1024)
+    }
+
+    @Test
+    fun interactiveUnlockDialog_rendersPassphraseAndRecoveryModes_andCapturesScreenshot() {
+        var isRecoveryMode = false
+        composeRule.setContent {
+            var useRecoveryKey by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+            var secret by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
+            isRecoveryMode = useRecoveryKey
+            PrivateSmsTheme {
+                androidx.compose.material3.Surface {
+                    androidx.compose.foundation.layout.Column(
+                        modifier = androidx.compose.ui.Modifier.padding(20.dp),
+                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+                    ) {
+                        androidx.compose.material3.Text(
+                            text = "Unlock .psmsbak to restore",
+                            style = androidx.compose.material3.MaterialTheme.typography.headlineSmall,
+                        )
+                        com.mysmsapp.privatesms.feature.backup.ui.ArchiveUnlockDialogBody(
+                            useRecoveryKey = useRecoveryKey,
+                            onSelectRecoveryKeyMode = { useRecoveryKey = it },
+                            secretInput = secret,
+                            onSecretInputChange = { secret = it },
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Unlock .psmsbak to restore").assertIsDisplayed()
+        composeRule.onNodeWithTag("unlock_mode_passphrase_chip").assertIsDisplayed()
+        composeRule.onNodeWithTag("unlock_mode_recovery_chip").assertIsDisplayed()
+        composeRule.onNodeWithTag("unlock_secret_input").assertIsDisplayed()
+
+        // Toggle to Recovery key mode
+        composeRule.onNodeWithTag("unlock_mode_recovery_chip").performClick()
+        composeRule.waitForIdle()
+        assertTrue(isRecoveryMode)
+
+        val unlockDialogScreenshot = File("/tmp/backup_settings_unlock_dialog.png")
+        saveAllRootViewsScreenshot(unlockDialogScreenshot)
+        assertTrue("Unlock dialog screenshot must be non-empty", unlockDialogScreenshot.length() > 1024)
     }
 
     private fun saveAllRootViewsScreenshot(outputFile: File) {

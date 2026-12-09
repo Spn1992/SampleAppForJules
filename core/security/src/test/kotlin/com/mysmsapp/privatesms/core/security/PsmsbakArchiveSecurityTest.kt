@@ -196,4 +196,147 @@ class PsmsbakArchiveSecurityTest {
         assertFalse(serializedLogs.contains("super-secret-passphrase"))
         assertFalse(serializedLogs.contains(recoveryKey))
     }
+
+    @Test
+    fun hybridV2_encryptWithPublicKeyOnly_roundTripsWithPassphraseAndRecoveryKey_andKeepsV1Decryptable() {
+        val payload = samplePayload()
+        val passphrase = "unattended-hybrid-passphrase".toCharArray()
+        val passphraseCopyForSetup = passphrase.copyOf()
+        val recoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
+
+        val setup = HybridBackupKeyCodec.generateAndWrapKeyPair(
+            passphrase = passphraseCopyForSetup,
+            printableRecoveryKey = recoveryKey,
+            kdfSpec = fastValidArgon2Spec,
+            zeroizePassphrase = true,
+        )
+        // Passphrase array passed to setup must be zeroized immediately after derivation
+        assertEquals(true, passphraseCopyForSetup.all { it == '\u0000' })
+
+        // Unattended encryption uses ONLY the public keyset and wrapped private key bundle
+        val archiveV2 = PsmsbakArchiveCodec.encryptArchiveV2(
+            payload = payload,
+            publicKeysetBytes = setup.publicKeysetBytes,
+            wrappedPrivateKeyBundle = setup.wrappedPrivateKeyBundle,
+        )
+
+        // Unattended verification succeeds without any decryption secret
+        val structureResult = PsmsbakArchiveCodec.verifyArchiveStructureAndDigest(archiveV2)
+        assertEquals(PsmsbakHeader.FORMAT_VERSION_V2, structureResult.header.formatVersion)
+        assertEquals(PsmsbakArchiveCodec.sha256Hex(archiveV2), structureResult.archiveSha256Hex)
+
+        // Interactive decryption via passphrase
+        val passCopy = passphrase.copyOf()
+        val unlockedViaPassphrase = PsmsbakArchiveCodec.decryptAndVerify(
+            archiveBytes = archiveV2,
+            credential = BackupUnlockCredential.Passphrase(passCopy),
+        )
+        assertEquals(PsmsbakHeader.FORMAT_VERSION_V2, unlockedViaPassphrase.header.formatVersion)
+        assertEquals(payload, unlockedViaPassphrase.payload)
+
+        // Interactive decryption via formatted/messy printable recovery key
+        val unlockedViaRecovery = PsmsbakArchiveCodec.decryptAndVerify(
+            archiveBytes = archiveV2,
+            credential = BackupUnlockCredential.RecoveryKey(recoveryKey.lowercase().replace("-", " ")),
+        )
+        assertEquals(payload, unlockedViaRecovery.payload)
+
+        // Legacy v1 archive remains decryptable alongside v2
+        val archiveV1 = PsmsbakArchiveCodec.encryptArchive(
+            payload = payload,
+            passphrase = passphrase.copyOf(),
+            printableRecoveryKey = recoveryKey,
+            kdfSpec = fastValidArgon2Spec,
+        )
+        val unlockedV1 = PsmsbakArchiveCodec.decryptAndVerify(
+            archiveBytes = archiveV1,
+            credential = BackupUnlockCredential.Passphrase(passphrase.copyOf()),
+        )
+        assertEquals(PsmsbakHeader.FORMAT_VERSION_V1, unlockedV1.header.formatVersion)
+        assertEquals(payload, unlockedV1.payload)
+    }
+
+    @Test
+    fun hybridV2_verifyStructureDetectsTampering_andForensicKeysetDumpCannotDecrypt() {
+        val payload = samplePayload()
+        val passphrase = "forensic-secret-passphrase".toCharArray()
+        val recoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
+
+        val setup = HybridBackupKeyCodec.generateAndWrapKeyPair(
+            passphrase = passphrase.copyOf(),
+            printableRecoveryKey = recoveryKey,
+            kdfSpec = fastValidArgon2Spec,
+        )
+        val archiveV2 = PsmsbakArchiveCodec.encryptArchiveV2(
+            payload = payload,
+            publicKeysetBytes = setup.publicKeysetBytes,
+            wrappedPrivateKeyBundle = setup.wrappedPrivateKeyBundle,
+        )
+
+        val expectedSha = PsmsbakArchiveCodec.sha256Hex(archiveV2)
+        PsmsbakArchiveCodec.verifyArchiveStructureAndDigest(archiveV2, expectedArchiveSha256Hex = expectedSha)
+
+        // Mismatched SHA-256 digest must fail unattended verification
+        assertThrows(GeneralSecurityException::class.java) {
+            PsmsbakArchiveCodec.verifyArchiveStructureAndDigest(
+                archiveBytes = archiveV2,
+                expectedArchiveSha256Hex = "0".repeat(64),
+            )
+        }
+
+        // Corrupted header JSON / magic must fail unattended structural verification
+        val corruptedHeaderJson = archiveV2.copyOf()
+        corruptedHeaderJson[12] = 'X'.code.toByte()
+        assertThrows(GeneralSecurityException::class.java) {
+            PsmsbakArchiveCodec.verifyArchiveStructureAndDigest(corruptedHeaderJson)
+        }
+
+        // Flipping 1 bit in the header must fail expected SHA-256 check AND interactive AEAD AAD check
+        val tamperedHeader = archiveV2.copyOf()
+        tamperedHeader[18] = (tamperedHeader[18].toInt() xor 0x01).toByte()
+        assertThrows(GeneralSecurityException::class.java) {
+            PsmsbakArchiveCodec.verifyArchiveStructureAndDigest(
+                archiveBytes = tamperedHeader,
+                expectedArchiveSha256Hex = expectedSha,
+            )
+        }
+        assertThrows(GeneralSecurityException::class.java) {
+            PsmsbakArchiveCodec.decryptAndVerify(
+                archiveBytes = tamperedHeader,
+                credential = BackupUnlockCredential.Passphrase(passphrase.copyOf()),
+            )
+        }
+
+        // Tampered ciphertext must fail interactive AEAD decryption
+        val tamperedBody = archiveV2.copyOf()
+        tamperedBody[tamperedBody.lastIndex] = (tamperedBody[tamperedBody.lastIndex].toInt() xor 0x01).toByte()
+        assertThrows(GeneralSecurityException::class.java) {
+            PsmsbakArchiveCodec.decryptAndVerify(
+                archiveBytes = tamperedBody,
+                credential = BackupUnlockCredential.Passphrase(passphrase.copyOf()),
+            )
+        }
+
+        // Forensic dump containing publicKeysetBytes + wrappedBundle + archiveV2 must NOT contain plaintext secrets
+        val publicKeyText = String(setup.publicKeysetBytes, Charsets.ISO_8859_1)
+        val archiveText = String(archiveV2, Charsets.ISO_8859_1)
+        assertFalse(publicKeyText.contains("forensic-secret-passphrase"))
+        assertFalse(publicKeyText.contains(recoveryKey))
+        assertFalse(archiveText.contains("Rs. 2,450.00"))
+        assertFalse(archiveText.contains("forensic-secret-passphrase"))
+
+        // Wrong credentials cannot unwrap the embedded private key
+        assertThrows(GeneralSecurityException::class.java) {
+            PsmsbakArchiveCodec.decryptAndVerify(
+                archiveBytes = archiveV2,
+                credential = BackupUnlockCredential.Passphrase("wrong-passphrase".toCharArray()),
+            )
+        }
+        assertThrows(GeneralSecurityException::class.java) {
+            PsmsbakArchiveCodec.decryptAndVerify(
+                archiveBytes = archiveV2,
+                credential = BackupUnlockCredential.RecoveryKey(RecoveryKeyGenerator.generatePrintableRecoveryKey()),
+            )
+        }
+    }
 }

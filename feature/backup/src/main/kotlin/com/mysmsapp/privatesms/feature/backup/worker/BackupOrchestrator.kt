@@ -5,10 +5,10 @@ import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncStatus
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
-import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.KdfSpec
 import com.mysmsapp.privatesms.core.security.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
+import com.mysmsapp.privatesms.core.security.WrappedHybridPrivateKeyBundle
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
@@ -21,9 +21,15 @@ interface BackupConfigRepository {
     fun updateDriveSyncStatus(status: DriveSyncStatus)
     fun getScheduleConfig(): BackupScheduleConfig
     fun updateScheduleConfig(config: BackupScheduleConfig)
-    fun getPassphraseChars(): CharArray
-    fun getPrintableRecoveryKey(): String
+    fun isHybridEncryptionConfigured(): Boolean
+    fun getHybridPublicKeysetBytes(): ByteArray?
+    fun getWrappedPrivateKeyBundle(): WrappedHybridPrivateKeyBundle?
+    fun saveHybridBackupKeys(
+        publicKeysetBytes: ByteArray,
+        wrappedBundle: WrappedHybridPrivateKeyBundle,
+    )
     fun getDriveAccessToken(): String?
+    fun saveDriveAccessToken(token: String?)
     fun isUnmeteredWifiConnected(): Boolean
     fun isNetworkAvailable(): Boolean
     fun collectCurrentPayload(nowEpochMs: Long): BackupPayload
@@ -40,12 +46,16 @@ class BackupOrchestrator(
     private val safStorage: SafBackupStorage,
     private val driveSyncClient: DriveSyncClient,
     private val logger: PrivacySafeLogger,
+    @Suppress("unused")
     private val kdfSpec: KdfSpec = KdfSpec(),
 ) {
     /**
-     * Executes an end-to-end encrypted backup:
-     * 1. Encrypts `.psmsbak` locally with Argon2id (or PBKDF2 >= 600k) + Tink AES-256-GCM.
-     * 2. Writes, decrypt-verifies, and rotates `.psmsbak` archives in the primary SAF folder.
+     * Executes an unattended end-to-end encrypted `.psmsbak` v2 backup:
+     * 1. Encrypts `.psmsbak` v2 locally using only the stored Tink hybrid public keyset
+     *    (`HybridEncrypt` DEK wrapping + embedded passphrase/recovery-wrapped private key bundle),
+     *    requiring zero decryption material on disk.
+     * 2. Writes, verifies archive header structure + ciphertext bounds + file SHA-256 digest,
+     *    and rotates older `.psmsbak` archives in the primary SAF folder.
      * 3. Optionally mirrors the identical encrypted `.psmsbak` bytes to Google Drive (`drive.file`
      *    by default) without ever failing the primary SAF backup if OAuth or connectivity fails.
      */
@@ -53,22 +63,23 @@ class BackupOrchestrator(
         val safConfig = configRepository.getSafFolderConfig()
             ?: throw IllegalStateException("Primary SAF backup folder is not configured")
 
+        val publicKeysetBytes = configRepository.getHybridPublicKeysetBytes()
+            ?: throw IllegalStateException("Backup encryption passphrase is not configured")
+        val wrappedBundle = configRepository.getWrappedPrivateKeyBundle()
+            ?: throw IllegalStateException("Backup encryption key bundle is not configured")
+
         val payload = configRepository.collectCurrentPayload(nowEpochMs)
-        val passphrase = configRepository.getPassphraseChars()
-        val recoveryKey = configRepository.getPrintableRecoveryKey()
         val schedule = configRepository.getScheduleConfig()
 
-        val archiveBytes = PsmsbakArchiveCodec.encryptArchive(
+        val archiveBytes = PsmsbakArchiveCodec.encryptArchiveV2(
             payload = payload,
-            passphrase = passphrase,
-            printableRecoveryKey = recoveryKey,
-            kdfSpec = kdfSpec,
+            publicKeysetBytes = publicKeysetBytes,
+            wrappedPrivateKeyBundle = wrappedBundle,
         )
 
-        val safResult = safStorage.writeVerifyAndRotate(
+        val safResult = safStorage.writeVerifyStructureAndRotate(
             treeUri = safConfig.treeUri,
             archiveBytes = archiveBytes,
-            verificationCredential = BackupUnlockCredential.Passphrase(passphrase),
             keepLastN = schedule.keepLastN,
             nowEpochMs = nowEpochMs,
         )

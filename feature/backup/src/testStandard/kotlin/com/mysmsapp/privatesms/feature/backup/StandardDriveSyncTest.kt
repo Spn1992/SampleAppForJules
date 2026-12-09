@@ -1,5 +1,9 @@
 package com.mysmsapp.privatesms.feature.backup
 
+import com.google.crypto.tink.Aead
+import com.google.crypto.tink.KeysetHandle
+import com.google.crypto.tink.RegistryConfiguration
+import com.google.crypto.tink.aead.PredefinedAeadParameters
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
@@ -9,20 +13,31 @@ import com.mysmsapp.privatesms.core.security.KdfAlgorithm
 import com.mysmsapp.privatesms.core.security.KdfSpec
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
 import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
+import com.mysmsapp.privatesms.core.security.TinkInitializer
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthKeystorePolicy
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
+import com.mysmsapp.privatesms.feature.backup.drive.KeystoreTinkDriveOAuthTokenStore
 import com.mysmsapp.privatesms.feature.backup.drive.OkHttpGoogleDriveSyncClient
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
 
 private typealias MockWebServer = okhttp3.mockwebserver.MockWebServer
 private typealias MockResponse = okhttp3.mockwebserver.MockResponse
 
 class StandardDriveSyncTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
 
     private lateinit var server: MockWebServer
 
@@ -172,5 +187,41 @@ class StandardDriveSyncTest {
             keepLastN = 5,
         ) as DriveUploadOutcome.Failure
         assertEquals(DriveOAuthErrorType.CLIENT_USER_MISMATCH, mismatchOutcome.errorType)
+    }
+
+    @Test
+    fun keystoreTinkDriveOAuthTokenStore_enforcesUnattendedPolicy_andEncryptsTokenAtRest() {
+        TinkInitializer.ensureRegistered()
+        val policy = DriveOAuthKeystorePolicy()
+        assertFalse(
+            "Drive OAuth Keystore key must set userAuthenticationRequired = false for unattended WorkManager sync",
+            policy.userAuthenticationRequired,
+        )
+
+        val aead = KeysetHandle.generateNew(PredefinedAeadParameters.AES256_GCM)
+            .getPrimitive(RegistryConfiguration.get(), Aead::class.java)
+        val noBackupDir = tempFolder.newFolder("no_backup_oauth")
+        val tokenStore = KeystoreTinkDriveOAuthTokenStore(
+            noBackupDir = noBackupDir,
+            aeadProvider = { aead },
+            policy = policy,
+        )
+
+        assertNull(tokenStore.getAccessToken())
+
+        val secretToken = "ya29.super-secret-drive-oauth-token-12345"
+        tokenStore.saveAccessToken(secretToken)
+        assertEquals(secretToken, tokenStore.getAccessToken())
+
+        // Verify token file on disk is ciphertext and never contains plaintext token
+        val tokenFile = File(noBackupDir, KeystoreTinkDriveOAuthTokenStore.TOKEN_FILE_NAME)
+        assertTrue(tokenFile.isFile)
+        val rawDiskText = String(tokenFile.readBytes(), Charsets.ISO_8859_1)
+        assertFalse("Plaintext OAuth token must never be stored on disk", rawDiskText.contains(secretToken))
+
+        // Clearing token deletes the encrypted file
+        tokenStore.clearAccessToken()
+        assertNull(tokenStore.getAccessToken())
+        assertFalse(tokenFile.exists())
     }
 }

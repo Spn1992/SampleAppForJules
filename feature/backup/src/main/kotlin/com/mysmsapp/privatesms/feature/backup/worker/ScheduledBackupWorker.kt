@@ -13,6 +13,7 @@ import androidx.work.WorkerParameters
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.ScheduleFrequency
 import java.util.concurrent.TimeUnit
+import javax.inject.Provider
 
 class ScheduledBackupWorker(
     appContext: Context,
@@ -41,9 +42,18 @@ class ScheduledBackupWorker(
 }
 
 class BackupWorkerFactory(
-    private val orchestrator: BackupOrchestrator,
+    private val orchestratorProvider: Provider<BackupOrchestrator>,
     private val clockEpochMs: () -> Long = { System.currentTimeMillis() },
 ) : WorkerFactory() {
+
+    constructor(
+        orchestrator: BackupOrchestrator,
+        clockEpochMs: () -> Long = { System.currentTimeMillis() },
+    ) : this(
+        orchestratorProvider = Provider { orchestrator },
+        clockEpochMs = clockEpochMs,
+    )
+
     override fun createWorker(
         appContext: Context,
         workerClassName: String,
@@ -53,7 +63,7 @@ class BackupWorkerFactory(
             ScheduledBackupWorker(
                 appContext = appContext,
                 workerParams = workerParameters,
-                orchestrator = orchestrator,
+                orchestrator = orchestratorProvider.get(),
                 clockEpochMs = clockEpochMs,
             )
         } else {

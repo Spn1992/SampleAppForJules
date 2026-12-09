@@ -36,16 +36,20 @@ import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -54,6 +58,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -124,11 +133,17 @@ fun BackupSettingsRoute(
         onClickRetention = { viewModel.onOpenRetentionDialog(true) },
         onDismissRetentionDialog = { viewModel.onOpenRetentionDialog(false) },
         onUpdateRetention = viewModel::onUpdateRetention,
+        onClickPassphraseSetup = { viewModel.onOpenPassphraseSetupDialog(true) },
+        onDismissPassphraseSetupDialog = { viewModel.onOpenPassphraseSetupDialog(false) },
+        onSubmitPassphraseSetup = viewModel::onConfigureBackupPassphrase,
+        onClickVerifyLatestBackup = { viewModel.onRequestManualDecryptVerification() },
         onClickRecoveryKey = { viewModel.onOpenRecoveryKeyDialog(true) },
         onDismissRecoveryKeyDialog = { viewModel.onOpenRecoveryKeyDialog(false) },
         onClickRestoreFile = {
             openBackupDocumentLauncher.launch(arrayOf("application/octet-stream", "*/*"))
         },
+        onSubmitUnlockCredential = viewModel::onSubmitUnlockCredential,
+        onDismissUnlockDialog = viewModel::onDismissUnlockDialog,
         onConfirmRestoreConflict = viewModel::onResolveRestoreConflict,
         onCancelRestoreConflict = viewModel::onCancelPendingRestore,
     )
@@ -151,9 +166,15 @@ fun BackupSettingsScreen(
     onClickRetention: () -> Unit = {},
     onDismissRetentionDialog: () -> Unit = {},
     onUpdateRetention: (Int) -> Unit = {},
+    onClickPassphraseSetup: () -> Unit = {},
+    onDismissPassphraseSetupDialog: () -> Unit = {},
+    onSubmitPassphraseSetup: (CharArray) -> Unit = {},
+    onClickVerifyLatestBackup: () -> Unit = {},
     onClickRecoveryKey: () -> Unit = {},
     onDismissRecoveryKeyDialog: () -> Unit = {},
     onClickRestoreFile: () -> Unit = {},
+    onSubmitUnlockCredential: (Boolean, CharArray) -> Unit = { _, _ -> },
+    onDismissUnlockDialog: () -> Unit = {},
     onConfirmRestoreConflict: (Boolean) -> Unit = {},
     onCancelRestoreConflict: () -> Unit = {},
 ) {
@@ -188,6 +209,8 @@ fun BackupSettingsScreen(
                 state = state,
                 onClickSchedule = onClickSchedule,
                 onClickRetention = onClickRetention,
+                onClickPassphraseSetup = onClickPassphraseSetup,
+                onClickVerifyLatestBackup = onClickVerifyLatestBackup,
                 onClickRecoveryKey = onClickRecoveryKey,
                 onClickRestoreFile = onClickRestoreFile,
             )
@@ -256,30 +279,172 @@ fun BackupSettingsScreen(
             title = { Text("Printable recovery key") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Write down or print this 256-bit recovery key and store it separately from your backups. " +
-                            "Either your passphrase or this key can decrypt .psmsbak archives on a new phone.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Surface(
-                        color = BackupDesignTokens.SurfaceContainer,
-                        shape = RoundedCornerShape(8.dp),
-                    ) {
+                    if (state.printableRecoveryKey.isNotBlank()) {
                         Text(
-                            text = state.printableRecoveryKey,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 13.sp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp)
-                                .testTag("recovery_key_value"),
+                            "Write down or print this 256-bit recovery key now. It is never stored on disk; " +
+                                "either your passphrase or this key can decrypt .psmsbak archives on a new phone.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Surface(
+                            color = BackupDesignTokens.SurfaceContainer,
+                            shape = RoundedCornerShape(8.dp),
+                        ) {
+                            Text(
+                                text = state.printableRecoveryKey,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 13.sp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp)
+                                    .testTag("recovery_key_value"),
+                            )
+                        }
+                    } else {
+                        Text(
+                            "For your security, recovery keys and passphrases are never stored on this device. " +
+                                "To generate a new hybrid key pair and view a fresh printable recovery key, set a new backup passphrase.",
+                            style = MaterialTheme.typography.bodySmall,
                         )
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = onDismissRecoveryKeyDialog) {
+                TextButton(
+                    onClick = onDismissRecoveryKeyDialog,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
                     Text("Done")
+                }
+            },
+            dismissButton = if (state.printableRecoveryKey.isBlank()) {
+                {
+                    TextButton(
+                        onClick = {
+                            onDismissRecoveryKeyDialog()
+                            onClickPassphraseSetup()
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text("Set new passphrase")
+                    }
+                }
+            } else {
+                null
+            },
+        )
+    }
+
+    if (state.showPassphraseSetupDialog) {
+        var passphraseInput by remember { mutableStateOf("") }
+        var confirmInput by remember { mutableStateOf("") }
+        val mismatch = confirmInput.isNotEmpty() && passphraseInput != confirmInput
+        val canSubmit = passphraseInput.length >= 8 && passphraseInput == confirmInput
+
+        AlertDialog(
+            onDismissRequest = onDismissPassphraseSetupDialog,
+            title = { Text("Set backup passphrase") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Only the Tink hybrid public key is stored on this phone for unattended backups. " +
+                            "Your passphrase is never saved on disk.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    OutlinedTextField(
+                        value = passphraseInput,
+                        onValueChange = { passphraseInput = it },
+                        label = { Text("Backup passphrase (min 8 chars)") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("setup_passphrase_input"),
+                    )
+                    OutlinedTextField(
+                        value = confirmInput,
+                        onValueChange = { confirmInput = it },
+                        label = { Text("Confirm passphrase") },
+                        singleLine = true,
+                        isError = mismatch,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("setup_passphrase_confirm_input"),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val chars = passphraseInput.toCharArray()
+                        passphraseInput = ""
+                        confirmInput = ""
+                        onSubmitPassphraseSetup(chars)
+                    },
+                    enabled = canSubmit,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("confirm_passphrase_setup_btn"),
+                ) {
+                    Text("Save & generate key")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = onDismissPassphraseSetupDialog,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
+    val pendingUnlock = state.pendingUnlockAction
+    if (pendingUnlock != null) {
+        var useRecoveryKey by remember(pendingUnlock) { mutableStateOf(false) }
+        var secretInput by remember(pendingUnlock) { mutableStateOf("") }
+        val titleText = when (pendingUnlock) {
+            is PendingUnlockAction.Restore -> "Unlock .psmsbak to restore"
+            is PendingUnlockAction.VerifyArchive -> "Decrypt-verify .psmsbak archive"
+        }
+        val actionLabel = when (pendingUnlock) {
+            is PendingUnlockAction.Restore -> "Decrypt & restore"
+            is PendingUnlockAction.VerifyArchive -> "Decrypt & verify"
+        }
+
+        AlertDialog(
+            onDismissRequest = onDismissUnlockDialog,
+            title = { Text(titleText) },
+            text = {
+                ArchiveUnlockDialogBody(
+                    useRecoveryKey = useRecoveryKey,
+                    onSelectRecoveryKeyMode = { useRecoveryKey = it },
+                    secretInput = secretInput,
+                    onSecretInputChange = { secretInput = it },
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val chars = secretInput.toCharArray()
+                        secretInput = ""
+                        onSubmitUnlockCredential(useRecoveryKey, chars)
+                    },
+                    enabled = secretInput.isNotBlank(),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("confirm_unlock_archive_btn"),
+                ) {
+                    Text(actionLabel)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = onDismissUnlockDialog,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Cancel")
                 }
             },
         )
@@ -818,6 +983,8 @@ private fun ScheduleAndEncryptionSection(
     state: BackupSettingsUiState,
     onClickSchedule: () -> Unit,
     onClickRetention: () -> Unit,
+    onClickPassphraseSetup: () -> Unit,
+    onClickVerifyLatestBackup: () -> Unit,
     onClickRecoveryKey: () -> Unit,
     onClickRestoreFile: () -> Unit,
 ) {
@@ -883,6 +1050,64 @@ private fun ScheduleAndEncryptionSection(
                 style = MaterialTheme.typography.labelLarge,
             )
         }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = onClickPassphraseSetup,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, BackupDesignTokens.OutlineVariant.copy(alpha = 0.6f)),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = BackupDesignTokens.Primary,
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("passphrase_setup_row"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Lock,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (state.isEncryptionConfigured) "Rotate passphrase" else "Set passphrase",
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            OutlinedButton(
+                onClick = onClickVerifyLatestBackup,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, BackupDesignTokens.OutlineVariant.copy(alpha = 0.6f)),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = BackupDesignTokens.Primary,
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("verify_latest_backup_row"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.VerifiedUser,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Decrypt-verify",
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 
@@ -925,6 +1150,58 @@ private fun SettingsActionRow(
             contentDescription = null,
             tint = BackupDesignTokens.OnSurfaceVariant,
             modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+@Composable
+internal fun ArchiveUnlockDialogBody(
+    useRecoveryKey: Boolean,
+    onSelectRecoveryKeyMode: (Boolean) -> Unit,
+    secretInput: String,
+    onSecretInputChange: (String) -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            "Enter your backup passphrase or printable recovery key. Secrets are zeroized from memory immediately after key derivation.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = !useRecoveryKey,
+                onClick = { onSelectRecoveryKeyMode(false) },
+                label = { Text("Passphrase") },
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("unlock_mode_passphrase_chip"),
+            )
+            FilterChip(
+                selected = useRecoveryKey,
+                onClick = { onSelectRecoveryKeyMode(true) },
+                label = { Text("Recovery key") },
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("unlock_mode_recovery_chip"),
+            )
+        }
+        OutlinedTextField(
+            value = secretInput,
+            onValueChange = onSecretInputChange,
+            placeholder = {
+                Text(if (useRecoveryKey) "Printable recovery key" else "Backup passphrase")
+            },
+            singleLine = true,
+            visualTransformation = if (useRecoveryKey) {
+                VisualTransformation.None
+            } else {
+                PasswordVisualTransformation()
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("unlock_secret_input"),
         )
     }
 }

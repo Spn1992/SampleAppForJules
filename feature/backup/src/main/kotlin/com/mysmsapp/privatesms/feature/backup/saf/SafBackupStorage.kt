@@ -223,6 +223,73 @@ class SafBackupStorage(
     fun readBackup(treeUri: String, fileUriOrName: String): ByteArray =
         gateway.readArchive(treeUri, fileUriOrName)
 
+    /**
+     * Writes an encrypted `.psmsbak` v2 archive to the SAF destination, re-reads it from storage,
+     * verifies magic header, v2 cryptographic structure, ciphertext bounds, and full-file SHA-256
+     * digest (without requiring any decryption key on disk), and rotates stale archives only after
+     * verification passes.
+     */
+    fun writeVerifyStructureAndRotate(
+        treeUri: String,
+        archiveBytes: ByteArray,
+        keepLastN: Int,
+        nowEpochMs: Long,
+    ): SafWriteAndVerifyResult {
+        require(keepLastN >= 1) { "keepLastN must be at least 1" }
+        if (!gateway.hasWritePermission(treeUri)) {
+            logger.error("saf_backup_permission_missing")
+            throw SecurityException("Persisted SAF folder permission is missing or revoked")
+        }
+
+        val expectedArchiveSha256 = PsmsbakArchiveCodec.sha256Hex(archiveBytes)
+        val formattedTime = timestampFormatter.format(Instant.ofEpochMilli(nowEpochMs))
+        val fileName = "sms-backup-$formattedTime-$nowEpochMs.psmsbak"
+        val written = gateway.writeArchive(treeUri, fileName, archiveBytes, nowEpochMs)
+
+        // Post-write unattended verification: re-read from SAF, verify header structure, ciphertext
+        // bounds, and file-level SHA-256 digest without needing any decryption key on disk.
+        val readBackBytes = gateway.readArchive(treeUri, written.uriString)
+        val structural = try {
+            PsmsbakArchiveCodec.verifyArchiveStructureAndDigest(
+                archiveBytes = readBackBytes,
+                expectedArchiveSha256Hex = expectedArchiveSha256,
+            )
+        } catch (e: Exception) {
+            gateway.deleteArchive(treeUri, written.uriString)
+            logger.error("saf_backup_verification_failed")
+            throw e
+        }
+
+        // Rotate older .psmsbak archives only after the new archive has been verified.
+        val allArchives = gateway.listArchives(treeUri)
+        var rotatedCount = 0
+        if (allArchives.size > keepLastN) {
+            val staleArchives = allArchives.drop(keepLastN)
+            for (stale in staleArchives) {
+                if (gateway.deleteArchive(treeUri, stale.uriString)) {
+                    rotatedCount++
+                }
+            }
+        }
+
+        val retainedCount = gateway.listArchives(treeUri).size
+        logger.info(
+            event = "saf_backup_verified_and_rotated",
+            attributes = mapOf(
+                "sizeBytes" to written.sizeBytes.toString(),
+                "rotatedCount" to rotatedCount.toString(),
+                "archiveCount" to retainedCount.toString(),
+            ),
+        )
+
+        return SafWriteAndVerifyResult(
+            writtenEntry = written,
+            verifiedPayloadSha256 = structural.header.payloadSha256Hex,
+            rotatedOutCount = rotatedCount,
+            retainedArchiveCount = retainedCount,
+        )
+    }
+
     fun writeVerifyAndRotate(
         treeUri: String,
         archiveBytes: ByteArray,

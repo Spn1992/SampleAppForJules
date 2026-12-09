@@ -1,5 +1,10 @@
 package com.mysmsapp.privatesms.feature.backup
 
+import com.mysmsapp.privatesms.core.security.PrivacySafeLogger
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthTokenStore
+import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
+import com.mysmsapp.privatesms.feature.backup.drive.KeystoreTinkDriveOAuthTokenStore
+import com.mysmsapp.privatesms.feature.backup.drive.OkHttpGoogleDriveSyncClient
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -26,6 +31,10 @@ abstract class StandardBackupTransportModule {
     @Singleton
     abstract fun bindBackupTransportPolicy(impl: StandardBackupTransportPolicy): BackupTransportPolicy
 
+    @Binds
+    @Singleton
+    abstract fun bindDriveOAuthTokenStore(impl: KeystoreTinkDriveOAuthTokenStore): DriveOAuthTokenStore
+
     companion object {
         @Provides
         @Singleton
@@ -37,5 +46,15 @@ abstract class StandardBackupTransportModule {
                 .readTimeout(60, TimeUnit.SECONDS)
                 .writeTimeout(60, TimeUnit.SECONDS)
                 .build()
+
+        @Provides
+        @Singleton
+        fun provideDriveSyncClient(
+            logger: PrivacySafeLogger,
+            httpClient: OkHttpClient,
+        ): DriveSyncClient = OkHttpGoogleDriveSyncClient(
+            logger = logger,
+            httpClient = httpClient,
+        )
     }
 }
