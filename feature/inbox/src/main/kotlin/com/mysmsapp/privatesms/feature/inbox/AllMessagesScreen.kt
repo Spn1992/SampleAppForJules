@@ -56,63 +56,88 @@ fun AllMessagesScreen(
             )
         }
 
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(ordered, key = { it.smsId }) { sms ->
-                val isHighlighted = sms.smsId == highlightedSmsId
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (isHighlighted) {
-                        PassbookColors.PrimaryFixed.copy(alpha = 0.35f)
-                    } else {
-                        PassbookColors.SurfaceContainerLowest
-                    },
-                    border = BorderStroke(
-                        width = if (isHighlighted) 1.5.dp else 1.dp,
-                        color = if (isHighlighted) PassbookColors.Primary else PassbookColors.OutlineVariant.copy(alpha = 0.6f)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
+        if (ordered.isEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = PassbookColors.SurfaceContainerLowest,
+                border = BorderStroke(1.dp, PassbookColors.OutlineVariant.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    Text(
+                        text = "No matching messages yet",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = PassbookColors.OnSurface
+                    )
+                    Text(
+                        text = "Device SMS synced from Android Telephony into your encrypted local database appear here.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PassbookColors.OnSurfaceVariant
+                    )
+                }
+            }
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(ordered, key = { it.smsId }) { sms ->
+                    val isHighlighted = sms.smsId == highlightedSmsId
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isHighlighted) {
+                            PassbookColors.PrimaryFixed.copy(alpha = 0.35f)
+                        } else {
+                            PassbookColors.SurfaceContainerLowest
+                        },
+                        border = BorderStroke(
+                            width = if (isHighlighted) 1.5.dp else 1.dp,
+                            color = if (isHighlighted) PassbookColors.Primary else PassbookColors.OutlineVariant.copy(alpha = 0.6f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = sms.senderAddress,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = PassbookColors.OnSurface
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = if (isHighlighted) PassbookColors.Primary else PassbookColors.SurfaceContainer
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = if (isHighlighted) "Linked Source · ${sms.smsId}" else sms.smsId,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isHighlighted) PassbookColors.OnPrimary else PassbookColors.OnSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        text = sms.senderAddress,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = PassbookColors.OnSurface
                                     )
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = if (isHighlighted) PassbookColors.Primary else PassbookColors.SurfaceContainer
+                                    ) {
+                                        Text(
+                                            text = if (isHighlighted) "Linked Source · ${sms.smsId}" else sms.smsId,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isHighlighted) PassbookColors.OnPrimary else PassbookColors.OnSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
                                 }
+                                Text(
+                                    text = SmsDateFormatter.formatDayMonth(sms.timestampEpochMillis),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = PassbookColors.OnSurfaceVariant
+                                )
                             }
                             Text(
-                                text = SmsDateFormatter.formatDayMonth(sms.timestampEpochMillis),
-                                style = MaterialTheme.typography.labelSmall,
+                                text = AccountMaskValidator.redactAccountRuns(sms.body),
+                                style = MaterialTheme.typography.bodySmall,
                                 color = PassbookColors.OnSurfaceVariant
                             )
                         }
-                        Text(
-                            text = AccountMaskValidator.redactAccountRuns(sms.body),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = PassbookColors.OnSurfaceVariant
-                        )
                     }
                 }
             }

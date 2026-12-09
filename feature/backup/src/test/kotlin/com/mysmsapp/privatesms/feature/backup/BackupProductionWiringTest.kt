@@ -305,10 +305,11 @@ class BackupProductionWiringTest {
 
             val archives = safStorage.listBackups(safUri)
             assertEquals(1, archives.size)
-            val archiveBytes = safStorage.readBackup(safUri, archives.first().uriString)
-            val decrypted = PsmsbakArchiveCodec.decryptAndVerify(
-                archiveBytes = archiveBytes,
+            val archiveBytes = safStorage.openBackupStream(safUri, archives.first().uriString).use { it.readBytes() }
+            val decrypted = PsmsbakArchiveCodec.decryptPayloadFromStream(
+                inputStream = archiveBytes.inputStream(),
                 credential = BackupUnlockCredential.Passphrase(configRepo.getPassphraseChars()),
+                stagingDirectory = tempFolder.newFolder("decrypt_staging"),
             )
             assertEquals(2, decrypted.payload.messages.size)
             assertEquals(1, decrypted.payload.senderRules.size)
