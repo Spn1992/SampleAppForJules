@@ -82,7 +82,7 @@ class SettledRrnPassbookViewModel(
     init {
         if (repositoryProvider != null) {
             scope.launch {
-                val repo = repositoryProvider.invoke()
+                val repo = resolveRepositoryOrNull() ?: return@launch
                 val persistedRules = repo.loadSavedRules()
                 if (persistedRules.isNotEmpty()) {
                     val merged = _uiState.value.savedRules + persistedRules
@@ -248,7 +248,7 @@ class SettledRrnPassbookViewModel(
         if (repositoryProvider != null) {
             val snapshotToPersist = latestSummary
             scope.launch {
-                val repo = repositoryProvider.invoke()
+                val repo = resolveRepositoryOrNull() ?: return@launch
                 repo.saveRule(rule)
                 if (snapshotToPersist != null) {
                     repo.persistSummary(snapshotToPersist, nowEpochMillisProvider())
@@ -260,8 +260,18 @@ class SettledRrnPassbookViewModel(
     private fun persistSummaryAsync(summary: SettledPassbookSummary) {
         if (repositoryProvider != null) {
             scope.launch {
-                repositoryProvider.invoke().persistSummary(summary, nowEpochMillisProvider())
+                val repo = resolveRepositoryOrNull() ?: return@launch
+                repo.persistSummary(summary, nowEpochMillisProvider())
             }
+        }
+    }
+
+    private fun resolveRepositoryOrNull(): SettledPassbookRepository? {
+        val provider = repositoryProvider ?: return null
+        return try {
+            provider.invoke()
+        } catch (_: UnsatisfiedLinkError) {
+            null
         }
     }
 
