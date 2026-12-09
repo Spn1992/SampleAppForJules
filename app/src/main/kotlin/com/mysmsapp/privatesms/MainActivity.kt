@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms
 
 import android.content.Intent
 import android.database.ContentObserver
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -49,8 +50,10 @@ import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material3.Button
@@ -102,7 +105,6 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.database.InboundPduJournalDao
 import com.mysmsapp.privatesms.core.database.MmsDownloadState as DbMmsDownloadState
 import com.mysmsapp.privatesms.core.database.ThreadSummaryDao
@@ -114,10 +116,9 @@ import com.mysmsapp.privatesms.core.model.ComposeDraftPayload
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
-import com.mysmsapp.privatesms.core.model.IncomingSms
+import com.mysmsapp.privatesms.core.model.IntelligenceCapabilityFlags
 import com.mysmsapp.privatesms.core.model.MessageCategory
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
-import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.TraiHeaderSuffix
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
@@ -134,17 +135,15 @@ import com.mysmsapp.privatesms.feature.compose.ComposeDraftRepository
 import com.mysmsapp.privatesms.feature.compose.ComposeMessageRoute
 import com.mysmsapp.privatesms.feature.compose.ComposeRoute
 import com.mysmsapp.privatesms.feature.compose.ComposeViewModel
-import com.mysmsapp.privatesms.feature.inbox.ActiveSheetMode
 import com.mysmsapp.privatesms.feature.inbox.ConversationMoveRuleScreen
-import com.mysmsapp.privatesms.feature.inbox.ConversationMoveUiState
+import com.mysmsapp.privatesms.feature.inbox.LiveConversationViewModel
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingRoute
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingViewModel
 import com.mysmsapp.privatesms.feature.settings.LostDefaultSmsBanner
 import com.mysmsapp.privatesms.feature.settings.SettingsRoute
 import com.mysmsapp.privatesms.feature.settings.SettingsViewModel
-import com.mysmsapp.privatesms.intelligence.extractors.PassbookExtractor
-import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
+import com.rupeevault.privatesms.core.model.SmsMessageRecord
 import com.rupeevault.privatesms.feature.finance.PassbookScreen
 import com.rupeevault.privatesms.feature.finance.PassbookUiState
 import com.rupeevault.privatesms.feature.finance.PassbookViewModel
@@ -153,23 +152,31 @@ import com.rupeevault.privatesms.feature.reminders.RemindersScreen
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.Locale
 import javax.inject.Inject
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 object AppRoutes {
     const val ONBOARDING = "onboarding"
     const val INBOX = "inbox"
     const val CONVERSATION = "conversation"
+    const val CONVERSATION_ARG_SENDER = "senderAddress"
+    const val CONVERSATION_PATTERN = "$CONVERSATION/{$CONVERSATION_ARG_SENDER}"
     const val COMPOSE = ComposeDestination.ROUTE
     const val COMPOSE_DRAFT = "messages/compose-draft"
     const val SETTINGS = "settings"
     const val BACKUP = "backup"
+
+    fun conversationRoute(senderAddress: String): String =
+        "$CONVERSATION/${Uri.encode(senderAddress)}"
 }
 
 object InboxTestTags {
     const val LOADING_GATE = "main_onboarding_loading_gate"
     const val OPEN_SETTINGS_BUTTON = "inbox_open_settings_button"
     const val SORTING_STATUS_CARD = "inbox_sorting_status_card"
+    const val CAPABILITY_INFO_CARD = "inbox_capability_info_card"
     const val NEW_MESSAGE_FAB = "inbox_new_message_fab"
     const val THREADS_LIST = "inbox_threads_list"
     const val EMPTY_STATE = "inbox_empty_state"
@@ -274,13 +281,13 @@ class MainActivity : ComponentActivity() {
                     }
                 } else {
                     val navController = rememberNavController()
-                    val passbookViewModel = remember { PassbookViewModel() }
-                    val passbookState by passbookViewModel.uiState.collectAsState()
+                    val passbookViewModel: PassbookViewModel = hiltViewModel()
+                    val passbookState by passbookViewModel.uiState.collectAsStateWithLifecycle()
+                    val capabilities = IntelligenceCapabilityFlags.ReleaseDefault
                     val scope = rememberCoroutineScope()
                     var activeComposeDraftId by remember {
                         mutableStateOf(pendingComposeRequest?.draftId)
                     }
-
                     val startDestination = remember {
                         if (onboardingState == OnboardingCompletionState.Completed) {
                             AppRoutes.INBOX
@@ -413,6 +420,8 @@ class MainActivity : ComponentActivity() {
                                 activeSection = activeSection,
                                 onSelectSection = { activeSection = it },
                                 passbookState = passbookState,
+                                searchMessages = passbookViewModel::searchMessages,
+                                capabilities = capabilities,
                                 onToggleHideBalances = passbookViewModel::toggleHideBalances,
                                 onToggleFinanceLock = passbookViewModel::toggleFinanceLock,
                                 onSelectTransaction = passbookViewModel::selectTransaction,
@@ -434,8 +443,13 @@ class MainActivity : ComponentActivity() {
                                         )
                                     }
                                 },
+                                onOpenThreadClick = { thread ->
+                                    navController.navigate(
+                                        AppRoutes.conversationRoute(thread.senderAddress),
+                                    )
+                                },
                                 onOpenSampleConversationClick = {
-                                    navController.navigate(AppRoutes.CONVERSATION)
+                                    navController.navigate(AppRoutes.conversationRoute("AX-HDFCBK-T"))
                                 },
                             )
                         }
@@ -487,73 +501,51 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
-                        composable(AppRoutes.CONVERSATION) {
+                        composable(
+                            route = AppRoutes.CONVERSATION_PATTERN,
+                            arguments = listOf(
+                                navArgument(AppRoutes.CONVERSATION_ARG_SENDER) {
+                                    type = NavType.StringType
+                                    defaultValue = ""
+                                },
+                            ),
+                        ) { backStackEntry ->
+                            val encodedSender = backStackEntry.arguments
+                                ?.getString(AppRoutes.CONVERSATION_ARG_SENDER)
+                                .orEmpty()
+                            val senderAddress = Uri.decode(encodedSender)
+                            val conversationViewModel: LiveConversationViewModel = hiltViewModel()
+                            val conversationState by conversationViewModel.uiState.collectAsStateWithLifecycle()
+
+                            LaunchedEffect(senderAddress) {
+                                conversationViewModel.bindConversation(senderAddress)
+                            }
+
                             PrivateSmsTheme {
-                                val initialEvaluated = remember {
-                                    val scorer = JointSmsScorer()
-                                    val extractor = PassbookExtractor(scorer)
-                                    listOf(
-                                        IncomingSms(
-                                            messageId = "msg-debit-1",
-                                            sender = "AX-HDFCBK-S",
-                                            body = "HDFC Bank Credit Card XX4821 used for INR 18,450.00 at AMAZON. To check EMI eligibility log on hdfcbk.io/emi T&C Apply",
-                                            timestampEpochMs = 1_764_920_040_000L,
-                                            formattedTime = "10:14 AM",
-                                        ),
-                                        IncomingSms(
-                                            messageId = "msg-loan-2",
-                                            sender = "AX-HDFCBK-S",
-                                            body = "Dear Customer, Pre-approved Personal Loan of Rs. 5,00,000 on A/c XX1902. Check eligibility: hdfcbk.io/pl",
-                                            timestampEpochMs = 1_764_925_320_000L,
-                                            formattedTime = "11:42 AM",
-                                        ),
-                                    ).map { sms ->
-                                        val decision = scorer.classify(sms)
-                                        EvaluatedSmsMessage(
-                                            sms = sms,
-                                            decision = decision,
-                                            passbookEntry = extractor.extract(sms, decision),
-                                        )
-                                    }
-                                }
-
-                                var uiState by remember {
-                                    mutableStateOf(
-                                        ConversationMoveUiState(
-                                            threadHeader = TraiHeaderParser.parse("AX-HDFCBK-S"),
-                                            messages = initialEvaluated,
-                                            selectedMessageId = "msg-loan-2",
-                                            activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
-                                            selectedDestination = SmsCategory.PROMOTIONS,
-                                            selectedScope = RuleScope.SIMILAR_MESSAGES,
-                                        ),
-                                    )
-                                }
-
                                 ConversationMoveRuleScreen(
-                                    state = uiState,
+                                    state = conversationState,
                                     onBackClick = { navController.popBackStack() },
-                                    onSelectMessage = { id ->
-                                        uiState = uiState.copy(
-                                            selectedMessageId = id,
-                                            activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
-                                        )
+                                    onSelectMessage = conversationViewModel::selectMessageForMove,
+                                    onSelectDestination = conversationViewModel::selectDestination,
+                                    onSelectScope = conversationViewModel::selectScope,
+                                    onApplyScopedMove = {
+                                        conversationViewModel.applyScopedMove {
+                                            backgroundInboxSorter.refreshInboxIfAuthorized()
+                                        }
                                     },
-                                    onSelectDestination = { dest ->
-                                        uiState = uiState.copy(selectedDestination = dest)
+                                    onJustThisMessageClick = {
+                                        conversationViewModel.applyJustThisMessageMove {
+                                            backgroundInboxSorter.refreshInboxIfAuthorized()
+                                        }
                                     },
-                                    onSelectScope = { scopeValue ->
-                                        uiState = uiState.copy(selectedScope = scopeValue)
+                                    onOpenWhyIsThisHere = conversationViewModel::openWhyIsThisHere,
+                                    onEditRuleFromWhySheet = conversationViewModel::openEditRuleSheet,
+                                    onDeleteActiveRule = { ruleId ->
+                                        conversationViewModel.removeRule(ruleId) {
+                                            backgroundInboxSorter.refreshInboxIfAuthorized()
+                                        }
                                     },
-                                    onOpenWhyIsThisHere = {
-                                        uiState = uiState.copy(activeSheetMode = ActiveSheetMode.WHY_IS_THIS_HERE)
-                                    },
-                                    onEditRuleFromWhySheet = {
-                                        uiState = uiState.copy(activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE)
-                                    },
-                                    onDismissSheet = {
-                                        uiState = uiState.copy(activeSheetMode = ActiveSheetMode.NONE)
-                                    },
+                                    onDismissSheet = conversationViewModel::dismissSheet,
                                 )
                             }
                         }
@@ -641,7 +633,10 @@ private fun InboxThreadSummary.toThreadSummaryEntity(fallbackThreadId: Long): Th
         subscriptionId = simBadgeLabel?.removePrefix("SIM ")?.toIntOrNull() ?: -1,
         category = dbCategory,
         traiSuffix = TraiHeaderParser.parse(senderAddress).suffix.name.takeUnless { it == "NONE" },
-        labelsCsv = if (isOtp) "OTP" else "",
+        labelsCsv = buildList {
+            if (isOtp) add("OTP")
+            if (hasAutoPayNotice) add("AutoPay")
+        }.joinToString(","),
         isOtp = isOtp,
         isStarred = isStarred,
         mmsDownloadState = dbMmsState,
@@ -669,11 +664,18 @@ private fun MainWorkspaceShell(
     onApplyOverride: (String, com.rupeevault.privatesms.core.model.FinancialTransactionState, String?) -> Unit,
     onHighlightSms: (String?) -> Unit,
     onOpenSettingsClick: () -> Unit,
+    capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
+    searchMessages: (String) -> Flow<List<SmsMessageRecord>> = { flowOf(passbookState.messages) },
     onOpenComposeClick: () -> Unit = {},
     onRetryMmsClick: (ThreadSummaryEntity) -> Unit = {},
+    onOpenThreadClick: (ThreadSummaryEntity) -> Unit = {},
     onOpenSampleConversationClick: () -> Unit = {},
 ) {
     var searchQuery by remember { mutableStateOf("") }
+    val searchResultsFlow = remember(searchQuery, searchMessages) {
+        searchMessages(searchQuery)
+    }
+    val searchResults by searchResultsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -725,9 +727,11 @@ private fun MainWorkspaceShell(
                             sortingState = sortingState,
                             threads = threads,
                             pendingJournalPduCount = pendingJournalPduCount,
+                            capabilities = capabilities,
                             onOpenSettingsClick = onOpenSettingsClick,
                             onOpenComposeClick = onOpenComposeClick,
                             onRetryMmsClick = onRetryMmsClick,
+                            onOpenThreadClick = onOpenThreadClick,
                             onOpenSampleConversationClick = onOpenSampleConversationClick,
                         )
                     }
@@ -747,6 +751,7 @@ private fun MainWorkspaceShell(
 
                 PrimarySectionTab.REMINDERS -> RemindersScreen(
                     reminders = passbookState.summary.syncedReminders,
+                    capabilities = capabilities,
                     onOpenSourceSms = { smsId ->
                         onHighlightSms(smsId)
                         onSelectSection(PrimarySectionTab.MESSAGES)
@@ -754,7 +759,8 @@ private fun MainWorkspaceShell(
                 )
 
                 PrimarySectionTab.SEARCH -> OfflineSearchTab(
-                    state = passbookState,
+                    results = searchResults,
+                    highlightedSmsId = passbookState.highlightedSmsId,
                     query = searchQuery,
                     onQueryChange = { searchQuery = it },
                     onOpenSourceSms = { smsId ->
@@ -776,9 +782,11 @@ fun InboxHomeScreen(
     threads: List<ThreadSummaryEntity> = emptyList(),
     pendingJournalPduCount: Int = 0,
     initialFilterTab: SmartInboxFilterTab = SmartInboxFilterTab.ALL,
+    capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
     onOpenComposeClick: () -> Unit = {},
     onRetryMmsClick: (ThreadSummaryEntity) -> Unit = {},
     onOpenSampleConversationClick: () -> Unit = {},
+    onOpenThreadClick: (ThreadSummaryEntity) -> Unit = { onOpenSampleConversationClick() },
     referenceEpochMillis: Long = System.currentTimeMillis(),
     modifier: Modifier = Modifier,
 ) {
@@ -902,9 +910,15 @@ fun InboxHomeScreen(
                     ThreadSummaryCard(
                         thread = thread,
                         referenceEpochMillis = referenceEpochMillis,
-                        onThreadClick = onOpenSampleConversationClick,
+                        onThreadClick = { onOpenThreadClick(thread) },
                         onRetryMmsClick = { onRetryMmsClick(thread) },
                     )
+                }
+            }
+
+            if (capabilities.hasUpcomingGatedCapabilities) {
+                item(key = "gated_capabilities_notice") {
+                    InboxCapabilityNoticeCard()
                 }
             }
         }
@@ -1027,10 +1041,18 @@ private fun ThreadSummaryCard(
             TraiHeaderSuffix.UNCLASSIFIED -> null
         }
     }
-    val extraLabels = remember(thread.labelsCsv) {
-        thread.labelsCsv.split(',')
+    val extraLabels = remember(thread.labelsCsv, thread.snippet) {
+        val parsed = thread.labelsCsv.split(',')
             .map { it.trim() }
             .filter { it.isNotEmpty() && !it.equals("OTP", ignoreCase = true) }
+            .toMutableList()
+        val hasAutoPaySignal = thread.snippet.contains("pre-debit", ignoreCase = true) ||
+            thread.snippet.contains("autopay", ignoreCase = true) ||
+            thread.snippet.contains("mandate ref", ignoreCase = true)
+        if (hasAutoPaySignal && parsed.none { it.equals("AutoPay", ignoreCase = true) }) {
+            parsed.add("AutoPay")
+        }
+        parsed.toList()
     }
     val isPendingOrFailedMms = thread.mmsDownloadState == DbMmsDownloadState.PENDING ||
         thread.mmsDownloadState == DbMmsDownloadState.FAILED
@@ -1327,6 +1349,7 @@ fun InboxHomeScreen(
     sortingState: InboxSortingState,
     onOpenSettingsClick: () -> Unit,
     threads: List<InboxThreadSummary>,
+    capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
     onOpenComposeClick: () -> Unit = {},
     onOpenSampleConversationClick: () -> Unit = {},
     onOpenThreadClick: (InboxThreadSummary) -> Unit = { onOpenSampleConversationClick() },
@@ -1442,6 +1465,11 @@ fun InboxHomeScreen(
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                         .testTag(InboxTestTags.EMPTY_STATE),
                 )
+                if (capabilities.hasUpcomingGatedCapabilities) {
+                    InboxCapabilityNoticeCard(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
             } else {
                 LazyColumn(
                     modifier = Modifier
@@ -1461,6 +1489,13 @@ fun InboxHomeScreen(
                         if (index < visibleThreads.lastIndex) {
                             HorizontalDivider(
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                            )
+                        }
+                    }
+                    if (capabilities.hasUpcomingGatedCapabilities) {
+                        item(key = "gated_capabilities_notice") {
+                            InboxCapabilityNoticeCard(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                             )
                         }
                     }
@@ -1517,23 +1552,47 @@ private fun formatThreadTimestamp(
 }
 
 @Composable
+private fun InboxCapabilityNoticeCard(
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag(InboxTestTags.CAPABILITY_INFO_CARD),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Info,
+                contentDescription = null,
+                modifier = Modifier
+                    .padding(top = 1.dp)
+                    .size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "OTP strip, travel reminders, and extended scam shield are coming in a future update. Only TRAI sorting, Passbook, and AutoPay reminders are active now.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
 private fun OfflineSearchTab(
-    state: PassbookUiState,
+    results: List<SmsMessageRecord>,
+    highlightedSmsId: String?,
     query: String,
     onQueryChange: (String) -> Unit,
     onOpenSourceSms: (String) -> Unit,
 ) {
-    val filtered = remember(state.messages, query) {
-        if (query.isBlank()) {
-            state.messages
-        } else {
-            state.messages.filter {
-                it.body.contains(query, ignoreCase = true) ||
-                    it.senderAddress.contains(query, ignoreCase = true) ||
-                    it.smsId.contains(query, ignoreCase = true)
-            }
-        }
-    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1548,9 +1607,9 @@ private fun OfflineSearchTab(
             modifier = Modifier.fillMaxWidth(),
         )
         AllMessagesScreen(
-            messages = filtered,
-            highlightedSmsId = state.highlightedSmsId,
-            modifier = Modifier.clickable { filtered.firstOrNull()?.let { onOpenSourceSms(it.smsId) } },
+            messages = results,
+            highlightedSmsId = highlightedSmsId,
+            modifier = Modifier.clickable { results.firstOrNull()?.let { onOpenSourceSms(it.smsId) } },
         )
     }
 }
@@ -1867,6 +1926,7 @@ private fun InboxThreadRow(
             }
 
             val hasBadges = thread.isOtp ||
+                thread.hasAutoPayNotice ||
                 thread.simBadgeLabel != null ||
                 thread.mmsDownloadState == MmsDownloadState.RETRYABLE_FAILURE
             if (hasBadges) {
@@ -1880,6 +1940,14 @@ private fun InboxThreadRow(
                             text = "OTP",
                             backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
                             contentColor = MaterialTheme.colorScheme.primary,
+                            bold = true,
+                        )
+                    }
+                    if (thread.hasAutoPayNotice) {
+                        InboxThreadBadge(
+                            text = "AutoPay",
+                            backgroundColor = Color(0xFFFFDCC3),
+                            contentColor = Color(0xFF6E3900),
                             bold = true,
                         )
                     }
