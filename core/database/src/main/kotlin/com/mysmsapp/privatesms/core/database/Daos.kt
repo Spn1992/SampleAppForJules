@@ -5,11 +5,6 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
-import com.rupeevault.privatesms.core.database.FinancialAccountEntity
-import com.rupeevault.privatesms.core.database.FinancialTransactionEntity
-import com.rupeevault.privatesms.core.database.SmartReminderEntity
-import com.rupeevault.privatesms.core.database.SmsMessageMetaEntity
-import com.rupeevault.privatesms.core.database.UserTransactionOverrideEntity
 import kotlinx.coroutines.flow.Flow
 
 @Dao

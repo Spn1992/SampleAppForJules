@@ -1,20 +1,20 @@
-package com.rupeevault.privatesms.intelligence.extractors
+package com.mysmsapp.privatesms.intelligence.extractors
 
-import com.rupeevault.privatesms.core.common.MerchantNormalizer
-import com.rupeevault.privatesms.core.common.SmsDateFormatter
-import com.rupeevault.privatesms.core.model.AccountKind
-import com.rupeevault.privatesms.core.model.FinancialAccountRef
-import com.rupeevault.privatesms.core.model.FinancialTransaction
-import com.rupeevault.privatesms.core.model.FinancialTransactionState
-import com.rupeevault.privatesms.core.model.MandateLifecycleStatus
-import com.rupeevault.privatesms.core.model.MonthlyPassbookSummary
-import com.rupeevault.privatesms.core.model.PaymentRail
-import com.rupeevault.privatesms.core.model.ReminderLifecycleState
-import com.rupeevault.privatesms.core.model.SmartReminderItem
-import com.rupeevault.privatesms.core.model.SmsMessageRecord
-import com.rupeevault.privatesms.core.model.SpendBreakdownBucket
-import com.rupeevault.privatesms.core.model.TransactionDirection
-import com.rupeevault.privatesms.core.model.UserTransactionOverride
+import com.mysmsapp.privatesms.core.common.MerchantNormalizer
+import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.FinancialAccountRef
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
+import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
+import com.mysmsapp.privatesms.core.model.PaymentRail
+import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
+import com.mysmsapp.privatesms.core.model.SmartReminderItem
+import com.mysmsapp.privatesms.core.model.PassbookSmsMessage
+import com.mysmsapp.privatesms.core.model.SpendBreakdownBucket
+import com.mysmsapp.privatesms.core.model.TransactionDirection
+import com.mysmsapp.privatesms.core.model.UserTransactionOverride
 import kotlin.math.abs
 
 /**
@@ -31,7 +31,7 @@ class PassbookLedgerEngine(
 ) {
 
     fun processCorpus(
-        messages: List<SmsMessageRecord>,
+        messages: List<PassbookSmsMessage>,
         userOverrides: Map<String, UserTransactionOverride> = emptyMap(),
         referenceTimeEpochMillis: Long? = null,
         monthLabelOverride: String? = null
@@ -435,7 +435,7 @@ object BaselineSpec46Simulator {
     private val AMOUNT_REGEX = Regex("(?:inr|rs\\.?|₹)\\s*([0-9,]+(?:\\.[0-9]{1,2})?)", RegexOption.IGNORE_CASE)
     private val RRN_REGEX = Regex("(?:upi\\s*ref(?:\\s*no\\.?)?|rrn|ref(?:\\s*no\\.?)?|utr)\\s*[:#-]?\\s*(\\d{12})\\b", RegexOption.IGNORE_CASE)
 
-    fun simulateNaiveMonthlySpendPaise(messages: List<SmsMessageRecord>): Long {
+    fun simulateNaiveMonthlySpendPaise(messages: List<PassbookSmsMessage>): Long {
         val seenRrns = mutableSetOf<String>()
         var totalPaise = 0L
 

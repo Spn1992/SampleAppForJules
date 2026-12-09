@@ -1,4 +1,4 @@
-package com.rupeevault.privatesms.feature.finance
+package com.mysmsapp.privatesms.feature.finance
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -38,11 +38,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
-import com.rupeevault.privatesms.core.designsystem.PassbookColors
-import com.rupeevault.privatesms.core.designsystem.RupeeVaultTheme
-import com.rupeevault.privatesms.core.model.SmsMessageRecord
-import com.rupeevault.privatesms.feature.reminders.RemindersScreen
-import com.rupeevault.privatesms.intelligence.extractors.SamplePassbookCorpus
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.PassbookSmsMessage
+import com.mysmsapp.privatesms.feature.reminders.RemindersScreen
+import com.mysmsapp.privatesms.intelligence.extractors.SamplePassbookCorpus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -67,13 +66,13 @@ class PassbookComposeUiAndScreenshotTest {
         var navigatedSmsId: String? = null
 
         composeRule.setContent {
-            RupeeVaultTheme {
+            MySmsTheme {
                 val uiState by viewModel.uiState.collectAsState()
                 Column(
                     modifier = Modifier
                         .width(390.dp)
                         .height(1180.dp)
-                        .background(PassbookColors.Surface)
+                        .background(MaterialTheme.colorScheme.surface)
                 ) {
                     PassbookScreen(
                         state = uiState,
@@ -134,7 +133,7 @@ class PassbookComposeUiAndScreenshotTest {
     fun `captures Stitch-aligned Passbook with active 24h Upcoming AutoPay and synced Smart Reminders`() {
         val viewModel = PassbookViewModel(
             initialMessages = SamplePassbookCorpus.fifteenSmsBenchmarkCorpus() +
-                SmsMessageRecord(
+                PassbookSmsMessage(
                     smsId = "SMS-16",
                     senderAddress = "AD-HDFCBK-T",
                     body = "Pre-debit notice: INR 1,499.00 will be debited on 01 Dec 2026 from HDFC Bank A/c XX1234 towards Annual Gym Plan. Mandate UMN5544.",
@@ -144,13 +143,13 @@ class PassbookComposeUiAndScreenshotTest {
         )
 
         composeRule.setContent {
-            RupeeVaultTheme {
+            MySmsTheme {
                 val uiState by viewModel.uiState.collectAsState()
                 Column(
                     modifier = Modifier
                         .width(390.dp)
                         .height(1180.dp)
-                        .background(PassbookColors.Surface)
+                        .background(MaterialTheme.colorScheme.surface)
                 ) {
                     PassbookScreen(
                         state = uiState,
@@ -174,13 +173,13 @@ class PassbookComposeUiAndScreenshotTest {
     fun `captures Smart Reminders synced from AutoPay notices`() {
         val viewModel = PassbookViewModel()
         composeRule.setContent {
-            RupeeVaultTheme {
+            MySmsTheme {
                 val uiState by viewModel.uiState.collectAsState()
                 Column(
                     modifier = Modifier
                         .width(390.dp)
                         .height(680.dp)
-                        .background(PassbookColors.Surface)
+                        .background(MaterialTheme.colorScheme.surface)
                 ) {
                     Box(modifier = Modifier.weight(1f)) {
                         RemindersScreen(
@@ -207,7 +206,7 @@ class PassbookComposeUiAndScreenshotTest {
 @Composable
 private fun PreviewBottomBar(activeTab: String) {
     Surface(
-        color = PassbookColors.SurfaceContainerLowest,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
         shadowElevation = 2.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -228,8 +227,8 @@ private fun PreviewBottomBar(activeTab: String) {
 
 @Composable
 private fun PreviewNavPill(label: String, icon: ImageVector, selected: Boolean) {
-    val bg = if (selected) PassbookColors.PrimaryContainer else Color.Transparent
-    val fg = if (selected) PassbookColors.OnPrimaryContainer else PassbookColors.OnSurfaceVariant
+    val bg = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
+    val fg = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
     Column(
         modifier = Modifier
             .background(bg, RoundedCornerShape(50))

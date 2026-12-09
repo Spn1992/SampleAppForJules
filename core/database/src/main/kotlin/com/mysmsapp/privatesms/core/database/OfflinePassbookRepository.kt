@@ -1,13 +1,11 @@
-package com.rupeevault.privatesms.core.database
+package com.mysmsapp.privatesms.core.database
 
-import com.mysmsapp.privatesms.core.database.PassbookLedgerDao
 import com.mysmsapp.privatesms.core.logging.AppLogger
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
-import com.rupeevault.privatesms.core.common.SafeLogger
-import com.rupeevault.privatesms.core.model.FinancialTransactionState
-import com.rupeevault.privatesms.core.model.MonthlyPassbookSummary
-import com.rupeevault.privatesms.core.model.SmsMessageRecord
-import com.rupeevault.privatesms.core.model.UserTransactionOverride
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
+import com.mysmsapp.privatesms.core.model.PassbookSmsMessage
+import com.mysmsapp.privatesms.core.model.UserTransactionOverride
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
@@ -18,41 +16,27 @@ import kotlinx.coroutines.flow.map
  * Smart Reminders, and local user overrides in the SQLCipher-backed Room database.
  */
 @Singleton
-class OfflinePassbookRepository(
-    private val ledgerDao: PassbookLedgerDao?,
-    private val legacyDao: PassbookDao?,
-    private val logger: AppLogger = PrivacySafeLogger(),
+class OfflinePassbookRepository @Inject constructor(
+    private val dao: PassbookLedgerDao,
+    private val logger: AppLogger,
 ) {
 
-    @Inject
     constructor(
         dao: PassbookLedgerDao,
-        logger: AppLogger,
-    ) : this(ledgerDao = dao, legacyDao = null, logger = logger)
+    ) : this(dao = dao, logger = PrivacySafeLogger())
 
-    constructor(
-        dao: PassbookLedgerDao,
-    ) : this(ledgerDao = dao, legacyDao = null, logger = PrivacySafeLogger())
-
-    @Suppress("DEPRECATION")
-    @Deprecated("Use PassbookLedgerDao constructor instead")
-    constructor(
-        dao: PassbookDao,
-        logger: SafeLogger = SafeLogger(),
-    ) : this(ledgerDao = null, legacyDao = dao, logger = PrivacySafeLogger())
-
-    fun observeAllMessages(): Flow<List<SmsMessageRecord>> =
-        (ledgerDao?.observeAllMessages() ?: legacyDao!!.observeAllMessages())
+    fun observeAllMessages(): Flow<List<PassbookSmsMessage>> =
+        dao.observeAllMessages()
             .map { list -> list.map { it.toDomain() } }
 
     fun observeUserOverrides(): Flow<Map<String, UserTransactionOverride>> =
-        (ledgerDao?.observeUserOverrides() ?: legacyDao!!.observeUserOverrides())
+        dao.observeUserOverrides()
             .map { list ->
                 list.associate { entity -> entity.transactionId to entity.toDomain() }
             }
 
     suspend fun persistComputedLedger(
-        messages: List<SmsMessageRecord>,
+        messages: List<PassbookSmsMessage>,
         summary: MonthlyPassbookSummary,
         nowMillis: Long = System.currentTimeMillis()
     ) {
@@ -138,21 +122,12 @@ class OfflinePassbookRepository(
             )
         }
 
-        if (ledgerDao != null) {
-            ledgerDao.replaceDerivedSnapshot(
-                messages = smsEntities,
-                accounts = accountEntities,
-                transactions = txnEntities,
-                reminders = reminderEntities
-            )
-        } else {
-            legacyDao!!.replaceDerivedSnapshot(
-                messages = smsEntities,
-                accounts = accountEntities,
-                transactions = txnEntities,
-                reminders = reminderEntities
-            )
-        }
+        dao.replaceDerivedSnapshot(
+            messages = smsEntities,
+            accounts = accountEntities,
+            transactions = txnEntities,
+            reminders = reminderEntities
+        )
         logger.info("passbook_snapshot_persisted", mapOf("status" to "ok"))
     }
 
@@ -168,11 +143,7 @@ class OfflinePassbookRepository(
             overriddenMerchantName = newMerchantName?.trim()?.takeIf { it.isNotEmpty() },
             updatedAtEpochMillis = nowMillis
         )
-        if (ledgerDao != null) {
-            ledgerDao.upsertUserOverride(overrideEntity)
-        } else {
-            legacyDao!!.upsertUserOverride(overrideEntity)
-        }
+        dao.upsertUserOverride(overrideEntity)
         logger.info("passbook_override_saved", mapOf("overridden" to "true"))
     }
 }

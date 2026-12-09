@@ -1,4 +1,4 @@
-package com.rupeevault.privatesms.feature.inbox
+package com.mysmsapp.privatesms.feature.inbox
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -17,10 +17,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.rupeevault.privatesms.core.common.SmsDateFormatter
-import com.rupeevault.privatesms.core.designsystem.PassbookColors
-import com.rupeevault.privatesms.core.model.AccountMaskValidator
-import com.rupeevault.privatesms.core.model.SmsMessageRecord
+import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.model.AccountMaskValidator
+import com.mysmsapp.privatesms.core.model.PassbookSmsMessage
 
 /**
  * Enforces SPEC.md Section 4.1 Golden Rule:
@@ -28,12 +27,12 @@ import com.rupeevault.privatesms.core.model.SmsMessageRecord
  */
 @Composable
 fun AllMessagesScreen(
-    messages: List<SmsMessageRecord>,
+    messages: List<PassbookSmsMessage>,
     highlightedSmsId: String?,
     modifier: Modifier = Modifier
 ) {
     val ordered = messages.sortedWith(
-        compareByDescending<SmsMessageRecord> { it.smsId == highlightedSmsId }
+        compareByDescending<PassbookSmsMessage> { it.smsId == highlightedSmsId }
             .thenByDescending { it.timestampEpochMillis }
     )
 
@@ -47,12 +46,12 @@ fun AllMessagesScreen(
             Text(
                 text = "All Messages (${messages.size})",
                 style = MaterialTheme.typography.headlineSmall,
-                color = PassbookColors.OnSurface
+                color = MaterialTheme.colorScheme.onSurface
             )
             Text(
                 text = "System Telephony source of truth · Every SMS preserved",
                 style = MaterialTheme.typography.bodySmall,
-                color = PassbookColors.OnSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
@@ -62,13 +61,13 @@ fun AllMessagesScreen(
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = if (isHighlighted) {
-                        PassbookColors.PrimaryFixed.copy(alpha = 0.35f)
+                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
                     } else {
-                        PassbookColors.SurfaceContainerLowest
+                        MaterialTheme.colorScheme.surfaceContainerLowest
                     },
                     border = BorderStroke(
                         width = if (isHighlighted) 1.5.dp else 1.dp,
-                        color = if (isHighlighted) PassbookColors.Primary else PassbookColors.OutlineVariant.copy(alpha = 0.6f)
+                        color = if (isHighlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
                     ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -88,16 +87,16 @@ fun AllMessagesScreen(
                                 Text(
                                     text = sms.senderAddress,
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = PassbookColors.OnSurface
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Surface(
                                     shape = RoundedCornerShape(50),
-                                    color = if (isHighlighted) PassbookColors.Primary else PassbookColors.SurfaceContainer
+                                    color = if (isHighlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer
                                 ) {
                                     Text(
                                         text = if (isHighlighted) "Linked Source · ${sms.smsId}" else sms.smsId,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (isHighlighted) PassbookColors.OnPrimary else PassbookColors.OnSurfaceVariant,
+                                        color = if (isHighlighted) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                     )
                                 }
@@ -105,13 +104,13 @@ fun AllMessagesScreen(
                             Text(
                                 text = SmsDateFormatter.formatDayMonth(sms.timestampEpochMillis),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = PassbookColors.OnSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Text(
                             text = AccountMaskValidator.redactAccountRuns(sms.body),
                             style = MaterialTheme.typography.bodySmall,
-                            color = PassbookColors.OnSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }

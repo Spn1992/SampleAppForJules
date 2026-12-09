@@ -7,11 +7,9 @@ import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.model.VerifiedAnchorType
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
-import com.rupeevault.privatesms.core.model.MonthlyPassbookSummary
-import com.rupeevault.privatesms.core.model.SmsMessageRecord
-import com.rupeevault.privatesms.core.model.UserTransactionOverride
-import com.rupeevault.privatesms.intelligence.extractors.IndianFinancialSmsExtractor
-import com.rupeevault.privatesms.intelligence.extractors.PassbookLedgerEngine
+import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
+import com.mysmsapp.privatesms.core.model.PassbookSmsMessage
+import com.mysmsapp.privatesms.core.model.UserTransactionOverride
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.nio.charset.StandardCharsets
@@ -53,7 +51,7 @@ class PassbookIngestionPort(
     )
 
     fun processCorpus(
-        messages: List<SmsMessageRecord>,
+        messages: List<PassbookSmsMessage>,
         userOverrides: Map<String, UserTransactionOverride> = emptyMap(),
         referenceTimeEpochMillis: Long? = null,
         monthLabelOverride: String? = null,
@@ -86,7 +84,7 @@ class PassbookIngestionPort(
         }
 
         val ledgerTxn = extractor.extract(
-            SmsMessageRecord(
+            PassbookSmsMessage(
                 smsId = sms.messageId,
                 senderAddress = sms.sender,
                 body = sms.body,
@@ -180,6 +178,7 @@ class PassbookIngestionPort(
         val regex = when (direction) {
             TransactionDirection.DEBIT -> MERCHANT_DEBIT_REGEX
             TransactionDirection.CREDIT, TransactionDirection.REFUND -> MERCHANT_CREDIT_REGEX
+            TransactionDirection.NEUTRAL, TransactionDirection.NOTICE -> return null
         }
         val raw = regex.find(body)?.groupValues?.get(1)?.trim()?.trimEnd('.', ',', ';', '-')
         if (raw.isNullOrBlank()) return null

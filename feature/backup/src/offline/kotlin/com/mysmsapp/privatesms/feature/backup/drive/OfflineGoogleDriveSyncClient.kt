@@ -2,7 +2,7 @@ package com.mysmsapp.privatesms.feature.backup.drive
 
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
-import com.mysmsapp.privatesms.core.security.PrivacySafeLogger
+import com.mysmsapp.privatesms.core.logging.StructuredLogger
 
 class OfflineGoogleDriveSyncClient : DriveSyncClient {
     override val isSupportedInFlavor: Boolean = false
@@ -22,6 +22,6 @@ class OfflineGoogleDriveSyncClient : DriveSyncClient {
 }
 
 object DriveSyncClientFactory {
-    fun create(@Suppress("UNUSED_PARAMETER") logger: PrivacySafeLogger): DriveSyncClient =
+    fun create(@Suppress("UNUSED_PARAMETER") logger: StructuredLogger): DriveSyncClient =
         OfflineGoogleDriveSyncClient()
 }

@@ -1,22 +1,22 @@
-package com.rupeevault.privatesms.core.database
+package com.mysmsapp.privatesms.core.database
 
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.TypeConverter
-import com.rupeevault.privatesms.core.model.AccountKind
-import com.rupeevault.privatesms.core.model.AccountMaskValidator
-import com.rupeevault.privatesms.core.model.FinancialAccountRef
-import com.rupeevault.privatesms.core.model.FinancialTransaction
-import com.rupeevault.privatesms.core.model.FinancialTransactionState
-import com.rupeevault.privatesms.core.model.MandateLifecycleStatus
-import com.rupeevault.privatesms.core.model.PaymentRail
-import com.rupeevault.privatesms.core.model.ReminderLifecycleState
-import com.rupeevault.privatesms.core.model.SmartReminderItem
-import com.rupeevault.privatesms.core.model.SmsMessageRecord
-import com.rupeevault.privatesms.core.model.TransactionDirection
-import com.rupeevault.privatesms.core.model.UserTransactionOverride
+import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.AccountMaskValidator
+import com.mysmsapp.privatesms.core.model.FinancialAccountRef
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
+import com.mysmsapp.privatesms.core.model.PaymentRail
+import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
+import com.mysmsapp.privatesms.core.model.SmartReminderItem
+import com.mysmsapp.privatesms.core.model.PassbookSmsMessage
+import com.mysmsapp.privatesms.core.model.TransactionDirection
+import com.mysmsapp.privatesms.core.model.UserTransactionOverride
 
 class PassbookTypeConverters {
     @TypeConverter
@@ -77,7 +77,7 @@ data class SmsMessageMetaEntity(
     val createdAt: Long,
     val updatedAt: Long
 ) {
-    fun toDomain(): SmsMessageRecord = SmsMessageRecord(
+    fun toDomain(): PassbookSmsMessage = PassbookSmsMessage(
         smsId = smsId,
         senderAddress = senderAddress,
         body = previewBody,

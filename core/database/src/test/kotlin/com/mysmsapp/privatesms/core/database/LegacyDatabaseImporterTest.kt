@@ -11,7 +11,7 @@ import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.ScopedMoveRule
 import com.mysmsapp.privatesms.core.model.SmsCategory
-import com.rupeevault.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.test.runTest

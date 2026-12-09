@@ -19,13 +19,13 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class ScopedInboxRepositoryTest {
 
-    private lateinit var db: SmsAppDatabase
+    private lateinit var db: PrivateSmsDatabase
     private lateinit var repository: ScopedInboxRepository
 
     @Before
     fun setUp() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        db = SmsAppDatabase.buildInMemoryForTest(context)
+        db = PrivateSmsDatabase.buildInMemoryForTest(context)
         repository = ScopedInboxRepository(db)
     }
 

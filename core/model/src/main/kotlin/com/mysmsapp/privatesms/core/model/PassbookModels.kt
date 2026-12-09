@@ -1,4 +1,4 @@
-package com.rupeevault.privatesms.core.model
+package com.mysmsapp.privatesms.core.model
 
 /**
  * Guardrail enforcing SPEC.md Section 4.6 & Section 5:
@@ -48,7 +48,7 @@ object AccountMaskValidator {
         }
 }
 
-data class SmsMessageRecord(
+data class PassbookSmsMessage(
     val smsId: String,
     val senderAddress: String,
     val body: String,

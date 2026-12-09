@@ -1,4 +1,4 @@
-package com.rupeevault.privatesms.feature.reminders
+package com.mysmsapp.privatesms.feature.reminders
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -22,11 +22,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.rupeevault.privatesms.core.common.InrCurrencyFormatter
-import com.rupeevault.privatesms.core.common.SmsDateFormatter
-import com.rupeevault.privatesms.core.designsystem.PassbookColors
-import com.rupeevault.privatesms.core.model.ReminderLifecycleState
-import com.rupeevault.privatesms.core.model.SmartReminderItem
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
+import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
+import com.mysmsapp.privatesms.core.model.SmartReminderItem
 
 @Composable
 fun RemindersScreen(
@@ -47,18 +46,18 @@ fun RemindersScreen(
             Icon(
                 imageVector = Icons.Outlined.NotificationsActive,
                 contentDescription = null,
-                tint = PassbookColors.Primary
+                tint = MaterialTheme.colorScheme.primary
             )
             Column {
                 Text(
                     text = "Smart Reminders",
                     style = MaterialTheme.typography.headlineSmall,
-                    color = PassbookColors.OnSurface
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = "Synced offline from 24h RBI AutoPay pre-debit notices",
                     style = MaterialTheme.typography.bodySmall,
-                    color = PassbookColors.OnSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -67,31 +66,31 @@ fun RemindersScreen(
             items(reminders, key = { it.reminderId }) { item ->
                 val (badgeBg, badgeFg, badgeLabel) = when (item.state) {
                     ReminderLifecycleState.ACTIVE -> Triple(
-                        PassbookColors.TertiaryFixed,
-                        PassbookColors.OnTertiaryFixedVariant,
+                        MaterialTheme.colorScheme.tertiaryContainer,
+                        MaterialTheme.colorScheme.onTertiaryContainer,
                         "Upcoming 24h Notice"
                     )
                     ReminderLifecycleState.COMPLETED -> Triple(
-                        PassbookColors.PrimaryFixed,
-                        PassbookColors.OnPrimaryFixedVariant,
+                        MaterialTheme.colorScheme.secondaryContainer,
+                        MaterialTheme.colorScheme.onSecondaryContainer,
                         "Settled via RRN"
                     )
                     ReminderLifecycleState.EXPIRED -> Triple(
-                        PassbookColors.SurfaceContainer,
-                        PassbookColors.OnSurfaceVariant,
+                        MaterialTheme.colorScheme.surfaceContainer,
+                        MaterialTheme.colorScheme.onSurfaceVariant,
                         "Expired (48h Opt-Out)"
                     )
                     ReminderLifecycleState.DISMISSED -> Triple(
-                        PassbookColors.SurfaceContainer,
-                        PassbookColors.OnSurfaceVariant,
+                        MaterialTheme.colorScheme.surfaceContainer,
+                        MaterialTheme.colorScheme.onSurfaceVariant,
                         "Dismissed"
                     )
                 }
 
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = PassbookColors.SurfaceContainerLowest,
-                    border = BorderStroke(1.dp, PassbookColors.OutlineVariant.copy(alpha = 0.6f)),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onOpenSourceSms(item.sourceSmsId) }
@@ -108,18 +107,18 @@ fun RemindersScreen(
                             Text(
                                 text = item.title,
                                 style = MaterialTheme.typography.titleMedium,
-                                color = PassbookColors.OnSurface
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = "${item.provider} · Scheduled ${SmsDateFormatter.formatDayMonth(item.dueAtEpochMillis)}",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = PassbookColors.OnSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             item.umnOrMandateRef?.let { umn ->
                                 Text(
                                     text = "Mandate $umn · Tap for source SMS (${item.sourceSmsId})",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = PassbookColors.OnSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             Surface(
@@ -137,7 +136,7 @@ fun RemindersScreen(
                         Text(
                             text = InrCurrencyFormatter.formatRupeesFromPaise(item.amountPaise),
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                            color = PassbookColors.OnSurface
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }

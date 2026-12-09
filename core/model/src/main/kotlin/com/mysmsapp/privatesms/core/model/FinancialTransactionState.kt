@@ -1,4 +1,4 @@
-package com.rupeevault.privatesms.core.model
+package com.mysmsapp.privatesms.core.model
 
 /**
  * Explicit five-state ledger model for Passbook transactions per SPEC.md Section 6.
@@ -90,11 +90,4 @@ enum class PaymentRail {
     IMPS,
     NEFT,
     CARD
-}
-
-enum class TransactionDirection {
-    DEBIT,
-    CREDIT,
-    NEUTRAL,
-    NOTICE
 }

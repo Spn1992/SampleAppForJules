@@ -213,7 +213,9 @@ data class IncomingSms(
 enum class TransactionDirection {
     DEBIT,
     CREDIT,
-    REFUND
+    REFUND,
+    NEUTRAL,
+    NOTICE
 }
 
 @Serializable

@@ -12,7 +12,7 @@ import org.junit.Test
 class PassbookExtractorTest {
 
     private val scorer = JointSmsScorer()
-    private val extractor = PassbookExtractor(scorer)
+    private val extractor = PassbookIngestionPort(scorer)
 
     private val twelveServiceExplicitOffers = listOf(
         IncomingSms(

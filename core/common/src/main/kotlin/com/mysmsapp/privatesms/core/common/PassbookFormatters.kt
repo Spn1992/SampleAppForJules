@@ -1,4 +1,4 @@
-package com.rupeevault.privatesms.core.common
+package com.mysmsapp.privatesms.core.common
 
 import java.time.Instant
 import java.time.LocalDate

@@ -10,7 +10,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import com.mysmsapp.privatesms.core.designsystem.PrivateSmsTheme
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.DriveSyncStatus
@@ -19,7 +19,7 @@ import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SafProviderType
 import com.mysmsapp.privatesms.core.security.KdfAlgorithm
 import com.mysmsapp.privatesms.core.security.KdfSpec
-import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthTokenTracker
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClientFactory
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
@@ -56,7 +56,7 @@ class BackupSettingsComposeAndScreenshotTest {
     @Test
     fun backupSettingsScreen_matchesApprovedDesignMockup_andCapturesPrimaryScreenshot() {
         composeRule.setContent {
-            PrivateSmsTheme {
+            MySmsTheme(useBackupPalette = true) {
                 BackupSettingsScreen(
                     state = BackupSettingsUiState.previewMockupState(),
                 )
@@ -88,7 +88,7 @@ class BackupSettingsComposeAndScreenshotTest {
         val safGateway = DirectoryBackedSafTreeGateway(safDir).apply {
             grantPersistablePermission(syncthingUri)
         }
-        val logger = RedactingPrivacySafeLogger()
+        val logger = PrivacySafeLogger()
         val repo = FakeBackupConfigRepository(
             safFolderConfig = SafFolderConfig(
                 treeUri = syncthingUri,
@@ -128,7 +128,7 @@ class BackupSettingsComposeAndScreenshotTest {
 
         composeRule.setContent {
             val state by viewModel.uiState.collectAsState()
-            PrivateSmsTheme {
+            MySmsTheme(useBackupPalette = true) {
                 BackupSettingsScreen(
                     state = state,
                     onToggleDriveSync = viewModel::onToggleDriveSync,

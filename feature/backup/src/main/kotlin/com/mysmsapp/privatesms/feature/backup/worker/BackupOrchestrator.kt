@@ -7,7 +7,7 @@ import com.mysmsapp.privatesms.core.model.DriveSyncStatus
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.KdfSpec
-import com.mysmsapp.privatesms.core.security.PrivacySafeLogger
+import com.mysmsapp.privatesms.core.logging.StructuredLogger
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
@@ -39,7 +39,7 @@ class BackupOrchestrator(
     private val configRepository: BackupConfigRepository,
     private val safStorage: SafBackupStorage,
     private val driveSyncClient: DriveSyncClient,
-    private val logger: PrivacySafeLogger,
+    private val logger: StructuredLogger,
     private val kdfSpec: KdfSpec = KdfSpec(),
 ) {
     /**

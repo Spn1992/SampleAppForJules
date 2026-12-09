@@ -1,15 +1,15 @@
-package com.rupeevault.privatesms.intelligence.extractors
+package com.mysmsapp.privatesms.intelligence.extractors
 
-import com.rupeevault.privatesms.core.common.MerchantNormalizer
-import com.rupeevault.privatesms.core.common.SmsDateFormatter
-import com.rupeevault.privatesms.core.model.AccountKind
-import com.rupeevault.privatesms.core.model.AccountMaskValidator
-import com.rupeevault.privatesms.core.model.FinancialTransaction
-import com.rupeevault.privatesms.core.model.FinancialTransactionState
-import com.rupeevault.privatesms.core.model.MandateLifecycleStatus
-import com.rupeevault.privatesms.core.model.PaymentRail
-import com.rupeevault.privatesms.core.model.SmsMessageRecord
-import com.rupeevault.privatesms.core.model.TransactionDirection
+import com.mysmsapp.privatesms.core.common.MerchantNormalizer
+import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.AccountMaskValidator
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
+import com.mysmsapp.privatesms.core.model.PaymentRail
+import com.mysmsapp.privatesms.core.model.PassbookSmsMessage
+import com.mysmsapp.privatesms.core.model.TransactionDirection
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
@@ -45,7 +45,7 @@ class IndianFinancialSmsExtractor {
         }
     }
 
-    fun extract(sms: SmsMessageRecord): FinancialTransaction? {
+    fun extract(sms: PassbookSmsMessage): FinancialTransaction? {
         val header = parseTraiHeader(sms.senderAddress)
         if (header.isPromotional) return null
 

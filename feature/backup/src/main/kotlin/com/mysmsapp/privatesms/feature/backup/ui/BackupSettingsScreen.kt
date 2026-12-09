@@ -68,7 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.mysmsapp.privatesms.core.designsystem.BackupDesignTokens
+import com.mysmsapp.privatesms.core.designsystem.theme.BackupDesignTokens
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.ScheduleFrequency
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupFolderManager

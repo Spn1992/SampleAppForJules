@@ -4,24 +4,25 @@
 
 1. **System SMS/MMS Store (Source of Truth for Standard Messages)**:
    - Android's `Telephony.Sms` / `Telephony.Mms` / `Telephony.MmsSms` `ContentProvider` (`content://sms` and `content://mms`) remains the canonical store for standard SMS and MMS messages so switching default SMS apps never strands or loses messages (`SPEC.md` Section 4.1 & Section 6).
-2. **App-Managed Encrypted Databases (`privatesms_encrypted.db` & `SmsAppDatabase` in `:core:database`)**:
-   - Powered by **Room 2.7.1 + SQLCipher (`net.zetetic:sqlcipher-android` 4.17.0)** encrypted with a 256-bit `SecureRandom` key wrapped by Android Keystore AES-256-GCM (`userAuthenticationRequired = false` to prevent `KeyPermanentlyInvalidatedException` data loss).
+2. **Single App-Managed Encrypted Database (`privatesms_encrypted.db` via `PrivateSmsDatabase` in `:core:database`)**:
+   - Powered by **Room 2.7.1 + SQLCipher (`net.zetetic:sqlcipher-android` 4.17.0)** encrypted with a 256-bit `SecureRandom` key wrapped by Android Keystore AES-256-GCM (`KeystoreDatabaseKeyManager`, `userAuthenticationRequired = false` to prevent `KeyPermanentlyInvalidatedException` data loss).
    - Stores derived metadata, classification audit records, scoped user `Move to` rules (with SHA-256 normalized template hashes), smart cards (OTPs, reminders, multi-state Passbook financial transactions & local overrides, offers), scheduled messages, search history, and private vault records.
+   - One-time idempotent upgrades from legacy dogfooding databases (`rupeevault_passbook_encrypted.db` and `private_sms_intelligence.db`) are handled by `LegacyDatabaseImporter`, which copies rows inside a single transaction, verifies row counts and primary keys, records completion in `app_metadata`, and deletes legacy database files/keys only after verification passes.
 3. **Strict `last4` Masking Invariant**:
    - `FinancialAccountEntity`, `FinancialTransactionEntity`, `SmartReminderEntity`, and `PassbookEntryEntity` validate `last4` (`^\d{4}$` / `length <= 4`) on construction; full 12–16 digit PANs or bank account numbers are never stored.
 4. **Plaintext Message Body Minimisation Audit (`SPEC.md` Section 6)**:
    - Standard `message_meta`, `scoped_move_rules`, and `classification_audit_records` rows reference Telephony provider/message IDs + canonical `SHA-256` `restore_fingerprint` / `normalizedTemplateHash` **without** duplicating raw message bodies across audit or analytics tables.
    - Plaintext message text exists inside the **SQLCipher-encrypted** database only where explicitly justified (`message_fts` `@Fts4` index for sub-50ms offline search, source-SMS preview reference in `sms_message_meta`, and Phase 6 `private_messages` vault).
 5. **Migration Safety Invariant**:
-   - `exportSchema = true` exports versioned JSON schemas into `core/database/schemas/`.
-   - `fallbackToDestructiveMigration` is **strictly forbidden** (`DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION = false`). Every schema version bump ships an explicit `Migration(n, n+1)` (such as `MIGRATION_1_2` adding `pairedSourceSmsId`) verified by unit/migration tests.
+   - `exportSchema = true` exports versioned JSON schemas (`1.json`, `2.json`) into `core/database/schemas/com.mysmsapp.privatesms.core.database.PrivateSmsDatabase/`.
+   - `fallbackToDestructiveMigration` is **strictly forbidden** (`DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION = false`). Every schema version bump ships an explicit `Migration(n, n+1)` (such as `MIGRATION_1_2`) verified by migration tests and enforced by the `verifyArchitectureBoundaries` Gradle check.
 
 ---
 
 ## 2. Implemented & Target Schema Overview
 - **Implemented in `:core:database`**:
-  - `PrivateSmsDatabase` (`version = 1`): `app_metadata` (`AppMetadataEntity`, `AppMetadataDao`) verifying end-to-end Room + KSP + SQLCipher wiring.
-  - `SmsAppDatabase` (`version = 1`): `scoped_move_rules`, `single_message_overrides`, `classification_audit_records`, and `passbook_entries` backing deterministic TRAI + intent classification, scoped `Move to` rules, and Passbook ledger gating.
+  - `PrivateSmsDatabase` (`privatesms_encrypted.db`, `version = 2`, `exportSchema = true`): consolidated Room + SQLCipher database containing `app_metadata`, `scoped_move_rules`, `single_message_overrides`, `classification_audit_records`, `passbook_entries`, `sms_message_meta`, `financial_accounts`, `financial_transactions`, `user_transaction_overrides`, and `smart_reminders`.
+  - `LegacyDatabaseImporter`: idempotent, verified one-time importer from legacy dogfooding stores (`rupeevault_passbook_encrypted.db` and `private_sms_intelligence.db`).
 - **Designed Schema for All 25 Domain Entities (`SPEC.md` Section 6)**: Defined below with primary keys, foreign keys, indexes, normalized `EpochMillis` timestamps, validation constraints, and retention policies.
 
 ---

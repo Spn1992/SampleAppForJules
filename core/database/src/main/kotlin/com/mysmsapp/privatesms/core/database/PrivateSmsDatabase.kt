@@ -16,12 +16,6 @@ import androidx.room.Upsert
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.mysmsapp.privatesms.core.security.DatabaseKeyProvider
-import com.rupeevault.privatesms.core.database.FinancialAccountEntity
-import com.rupeevault.privatesms.core.database.FinancialTransactionEntity
-import com.rupeevault.privatesms.core.database.PassbookTypeConverters
-import com.rupeevault.privatesms.core.database.SmartReminderEntity
-import com.rupeevault.privatesms.core.database.SmsMessageMetaEntity
-import com.rupeevault.privatesms.core.database.UserTransactionOverrideEntity
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn

@@ -1,16 +1,16 @@
-package com.rupeevault.privatesms.feature.finance
+package com.mysmsapp.privatesms.feature.finance
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookIngestionPort
-import com.rupeevault.privatesms.core.database.OfflinePassbookRepository
-import com.rupeevault.privatesms.core.model.FinancialTransaction
-import com.rupeevault.privatesms.core.model.FinancialTransactionState
-import com.rupeevault.privatesms.core.model.MonthlyPassbookSummary
-import com.rupeevault.privatesms.core.model.SmsMessageRecord
-import com.rupeevault.privatesms.core.model.UserTransactionOverride
-import com.rupeevault.privatesms.intelligence.extractors.PassbookLedgerEngine
-import com.rupeevault.privatesms.intelligence.extractors.SamplePassbookCorpus
+import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
+import com.mysmsapp.privatesms.core.model.PassbookSmsMessage
+import com.mysmsapp.privatesms.core.model.UserTransactionOverride
+import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
+import com.mysmsapp.privatesms.intelligence.extractors.SamplePassbookCorpus
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,7 +21,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class PassbookUiState(
-    val messages: List<SmsMessageRecord>,
+    val messages: List<PassbookSmsMessage>,
     val summary: MonthlyPassbookSummary,
     val hideBalances: Boolean = false,
     val isFinanceLocked: Boolean = false,
@@ -33,7 +33,7 @@ data class PassbookUiState(
     val selectedTransaction: FinancialTransaction?
         get() = summary.allTransactions.firstOrNull { it.id == selectedTransactionId }
 
-    val selectedSourceSms: SmsMessageRecord?
+    val selectedSourceSms: PassbookSmsMessage?
         get() {
             val txn = selectedTransaction ?: return null
             return messages.firstOrNull { it.smsId == txn.sourceSmsId }
@@ -42,7 +42,7 @@ data class PassbookUiState(
 
 @HiltViewModel
 class PassbookViewModel private constructor(
-    initialMessages: List<SmsMessageRecord>,
+    initialMessages: List<PassbookSmsMessage>,
     initialReferenceTimeMillis: Long,
     private val ingestionPort: PassbookIngestionPort,
     private val repository: OfflinePassbookRepository?,
@@ -64,7 +64,7 @@ class PassbookViewModel private constructor(
     )
 
     constructor(
-        initialMessages: List<SmsMessageRecord> = SamplePassbookCorpus.fifteenSmsBenchmarkCorpus(),
+        initialMessages: List<PassbookSmsMessage> = SamplePassbookCorpus.fifteenSmsBenchmarkCorpus(),
         initialReferenceTimeMillis: Long = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS,
         engine: PassbookLedgerEngine = PassbookLedgerEngine(),
         repository: OfflinePassbookRepository? = null,

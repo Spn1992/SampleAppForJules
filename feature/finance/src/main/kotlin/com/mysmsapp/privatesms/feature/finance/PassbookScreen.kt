@@ -1,4 +1,4 @@
-package com.rupeevault.privatesms.feature.finance
+package com.mysmsapp.privatesms.feature.finance
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -55,18 +55,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import com.rupeevault.privatesms.core.common.InrCurrencyFormatter
-import com.rupeevault.privatesms.core.common.SmsDateFormatter
-import com.rupeevault.privatesms.core.designsystem.PassbookColors
-import com.rupeevault.privatesms.core.designsystem.TabularDisplayStyle
-import com.rupeevault.privatesms.core.model.AccountKind
-import com.rupeevault.privatesms.core.model.AccountMaskValidator
-import com.rupeevault.privatesms.core.model.FinancialAccountRef
-import com.rupeevault.privatesms.core.model.FinancialTransaction
-import com.rupeevault.privatesms.core.model.FinancialTransactionState
-import com.rupeevault.privatesms.core.model.MandateLifecycleStatus
-import com.rupeevault.privatesms.core.model.SmsMessageRecord
-import com.rupeevault.privatesms.core.model.SpendBreakdownBucket
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
+import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.designsystem.theme.TabularDisplayStyle
+import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.AccountMaskValidator
+import com.mysmsapp.privatesms.core.model.FinancialAccountRef
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
+import com.mysmsapp.privatesms.core.model.PassbookSmsMessage
+import com.mysmsapp.privatesms.core.model.SpendBreakdownBucket
 
 @Composable
 fun PassbookScreen(
@@ -84,7 +83,7 @@ fun PassbookScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(PassbookColors.Surface)
+            .background(MaterialTheme.colorScheme.surface)
     ) {
         Column(
             modifier = Modifier
@@ -176,12 +175,12 @@ private fun PassbookHeader(
             Text(
                 text = "Passbook",
                 style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                color = PassbookColors.OnSurface
+                color = MaterialTheme.colorScheme.onSurface
             )
             Text(
                 text = "Offline · As per SMS alerts",
                 style = MaterialTheme.typography.bodySmall,
-                color = PassbookColors.OnSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
@@ -193,7 +192,7 @@ private fun PassbookHeader(
                 Icon(
                     imageVector = if (isLocked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
                     contentDescription = "On-device privacy lock",
-                    tint = PassbookColors.OnSurfaceVariant,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -204,7 +203,7 @@ private fun PassbookHeader(
                 Icon(
                     imageVector = if (hideBalances) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
                     contentDescription = if (hideBalances) "Show balances" else "Hide balances",
-                    tint = PassbookColors.OnSurfaceVariant,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -219,8 +218,8 @@ private fun LockedPassbookCard(
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = PassbookColors.SurfaceContainerLowest,
-        border = BorderStroke(1.dp, PassbookColors.OutlineVariant.copy(alpha = 0.6f)),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
@@ -231,22 +230,22 @@ private fun LockedPassbookCard(
             Icon(
                 imageVector = Icons.Outlined.Lock,
                 contentDescription = null,
-                tint = PassbookColors.Primary,
+                tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(32.dp)
             )
             Text(
                 text = "Passbook Locked",
                 style = MaterialTheme.typography.titleLarge,
-                color = PassbookColors.OnSurface
+                color = MaterialTheme.colorScheme.onSurface
             )
             Text(
                 text = "Balances and transactions stay encrypted on-device with SQLCipher.",
                 style = MaterialTheme.typography.bodySmall,
-                color = PassbookColors.OnSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Button(
                 onClick = onUnlock,
-                colors = ButtonDefaults.buttonColors(containerColor = PassbookColors.Primary)
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
             ) {
                 Text("Unlock Passbook")
             }
@@ -265,8 +264,8 @@ private fun NetSpendHeroCard(
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = PassbookColors.SurfaceContainerLowest,
-        border = BorderStroke(1.dp, PassbookColors.OutlineVariant.copy(alpha = 0.6f)),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("net_spend_card")
@@ -278,18 +277,18 @@ private fun NetSpendHeroCard(
             Text(
                 text = "Net Spend · $monthLabel",
                 style = MaterialTheme.typography.labelMedium,
-                color = PassbookColors.OnSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
                 text = InrCurrencyFormatter.formatMaskedOrValue(netSpendPaise, hideBalances),
                 style = TabularDisplayStyle,
-                color = PassbookColors.OnSurface,
+                color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.testTag("net_spend_value")
             )
             Text(
                 text = "Excludes ${InrCurrencyFormatter.formatMaskedOrValue(excludedTransfersPaise, hideBalances)} internal transfers & ${InrCurrencyFormatter.formatMaskedOrValue(excludedMandateCapsPaise, hideBalances)} mandate caps",
                 style = MaterialTheme.typography.bodySmall,
-                color = PassbookColors.OnSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             if (netSpendPaise > 0L && !hideBalances) {
@@ -299,15 +298,15 @@ private fun NetSpendHeroCard(
                         .fillMaxWidth()
                         .height(7.dp)
                         .clip(RoundedCornerShape(50))
-                        .background(PassbookColors.SurfaceContainer)
+                        .background(MaterialTheme.colorScheme.surfaceContainer)
                         .testTag("spend_breakdown_bar")
                 ) {
                     buckets.forEach { bucket ->
                         if (bucket.shareFraction > 0.005f) {
                             val segmentColor = when (bucket.key) {
-                                "autopay_settled" -> PassbookColors.Primary
-                                "rupay_credit_upi" -> PassbookColors.Secondary
-                                else -> PassbookColors.Tertiary
+                                "autopay_settled" -> MaterialTheme.colorScheme.primary
+                                "rupay_credit_upi" -> MaterialTheme.colorScheme.secondary
+                                else -> MaterialTheme.colorScheme.tertiary
                             }
                             Box(
                                 modifier = Modifier
@@ -324,9 +323,9 @@ private fun NetSpendHeroCard(
                 ) {
                     buckets.forEach { bucket ->
                         val dotColor = when (bucket.key) {
-                            "autopay_settled" -> PassbookColors.Primary
-                            "rupay_credit_upi" -> PassbookColors.Secondary
-                            else -> PassbookColors.Tertiary
+                            "autopay_settled" -> MaterialTheme.colorScheme.primary
+                            "rupay_credit_upi" -> MaterialTheme.colorScheme.secondary
+                            else -> MaterialTheme.colorScheme.tertiary
                         }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -341,7 +340,7 @@ private fun NetSpendHeroCard(
                             Text(
                                 text = "${bucket.label.substringBefore(" ")} ${InrCurrencyFormatter.formatRupeesFromPaise(bucket.amountPaise)}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = PassbookColors.OnSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -368,8 +367,8 @@ private fun AccountAndCardGrid(
             if (bankAccount != null) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = PassbookColors.SurfaceContainerLowest,
-                    border = BorderStroke(1.dp, PassbookColors.OutlineVariant.copy(alpha = 0.6f)),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("bank_account_tile")
@@ -381,13 +380,13 @@ private fun AccountAndCardGrid(
                         Text(
                             text = bankAccount.displayName,
                             style = MaterialTheme.typography.titleMedium,
-                            color = PassbookColors.OnSurface
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = "Avl Bal",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = PassbookColors.OnSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
                                 text = InrCurrencyFormatter.formatMaskedOrValue(
@@ -395,12 +394,12 @@ private fun AccountAndCardGrid(
                                     hideBalances
                                 ),
                                 style = MaterialTheme.typography.headlineSmall,
-                                color = PassbookColors.Primary
+                                color = MaterialTheme.colorScheme.primary
                             )
                             Text(
                                 text = SmsDateFormatter.formatAsPerLastSms(bankAccount.lastSmsTimestampMillis),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = PassbookColors.OnSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -410,8 +409,8 @@ private fun AccountAndCardGrid(
             if (ruPayCard != null) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = PassbookColors.SurfaceContainerLowest,
-                    border = BorderStroke(1.dp, PassbookColors.OutlineVariant.copy(alpha = 0.6f)),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("rupay_card_tile")
@@ -424,19 +423,19 @@ private fun AccountAndCardGrid(
                             Text(
                                 text = ruPayCard.displayName,
                                 style = MaterialTheme.typography.titleMedium,
-                                color = PassbookColors.OnSurface
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             StateBadgePill(
                                 text = "Card Liability",
-                                backgroundColor = PassbookColors.SecondaryFixed,
-                                textColor = PassbookColors.OnSecondaryFixedVariant
+                                backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
+                                textColor = MaterialTheme.colorScheme.onSecondaryContainer
                             )
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = buildAnnotatedString {
                                     append("UPI Spend ")
-                                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = PassbookColors.OnSurface)) {
+                                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)) {
                                         append(
                                             InrCurrencyFormatter.formatMaskedOrValue(
                                                 ruPayCard.cycleUpiSpendPaise,
@@ -446,12 +445,12 @@ private fun AccountAndCardGrid(
                                     }
                                 },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = PassbookColors.OnSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
                                 text = "Avl Limit ${InrCurrencyFormatter.formatMaskedOrValue(ruPayCard.availableCreditLimitPaise ?: 0L, hideBalances)} · ${SmsDateFormatter.formatAsPerLastSms(ruPayCard.lastSmsTimestampMillis, compactPrefix = true)}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = PassbookColors.OnSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -462,8 +461,8 @@ private fun AccountAndCardGrid(
         if (walletAccount != null && walletAccount.reportedBalancePaise != null) {
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = PassbookColors.SurfaceContainerLowest,
-                border = BorderStroke(1.dp, PassbookColors.OutlineVariant.copy(alpha = 0.5f)),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -474,12 +473,12 @@ private fun AccountAndCardGrid(
                     Text(
                         text = "${walletAccount.displayName} · ${SmsDateFormatter.formatAsPerLastSms(walletAccount.lastSmsTimestampMillis)}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = PassbookColors.OnSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
                         text = "Bal ${InrCurrencyFormatter.formatMaskedOrValue(walletAccount.reportedBalancePaise ?: 0L, hideBalances)}",
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = PassbookColors.OnSurface
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
@@ -499,8 +498,8 @@ private fun UpcomingAutoPayBanner(
 
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = PassbookColors.TertiaryFixedBannerBg,
-        border = BorderStroke(1.dp, PassbookColors.TertiaryFixedDim),
+        color = MaterialTheme.colorScheme.tertiaryContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("upcoming_autopay_banner")
@@ -516,13 +515,13 @@ private fun UpcomingAutoPayBanner(
                 Icon(
                     imageVector = Icons.Outlined.NotificationsActive,
                     contentDescription = null,
-                    tint = PassbookColors.OnTertiaryFixedVariant,
+                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
                     text = "Upcoming AutoPay · 24h RBI Notice",
                     style = MaterialTheme.typography.titleMedium,
-                    color = PassbookColors.OnTertiaryFixedVariant
+                    color = MaterialTheme.colorScheme.onTertiaryContainer
                 )
             }
 
@@ -553,19 +552,19 @@ private fun UpcomingAutoPayBanner(
                         Text(
                             text = "${notice.merchantDisplayName} · $shortBank ··${notice.last4}",
                             style = MaterialTheme.typography.titleMedium,
-                            color = PassbookColors.OnSurface
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = statusDetail,
                             style = MaterialTheme.typography.bodySmall,
-                            color = PassbookColors.OnSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = InrCurrencyFormatter.formatMaskedOrValue(notice.amountPaise, hideBalances),
                         style = MaterialTheme.typography.titleLarge,
-                        color = PassbookColors.OnSurface
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
@@ -584,13 +583,13 @@ private fun SettledActivitySection(
         Text(
             text = "Settled Activity",
             style = MaterialTheme.typography.titleLarge,
-            color = PassbookColors.OnSurface
+            color = MaterialTheme.colorScheme.onSurface
         )
 
         Surface(
             shape = RoundedCornerShape(12.dp),
-            color = PassbookColors.SurfaceContainerLowest,
-            border = BorderStroke(1.dp, PassbookColors.OutlineVariant.copy(alpha = 0.6f)),
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column {
@@ -598,7 +597,7 @@ private fun SettledActivitySection(
                 combined.forEachIndexed { index, txn ->
                     if (index > 0) {
                         HorizontalDivider(
-                            color = PassbookColors.OutlineVariant.copy(alpha = 0.4f),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
                             thickness = 1.dp
                         )
                     }
@@ -649,7 +648,7 @@ private fun ActivityTransactionRow(
     }
 
     val isExpense = txn.countsTowardMonthlySpend
-    val amountColor = if (isExpense) PassbookColors.OnSurface else PassbookColors.OnSurfaceVariant
+    val amountColor = if (isExpense) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
 
     Row(
         modifier = Modifier
@@ -671,7 +670,7 @@ private fun ActivityTransactionRow(
                 Text(
                     text = txn.merchantDisplayName,
                     style = MaterialTheme.typography.titleMedium,
-                    color = PassbookColors.OnSurface,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -680,29 +679,29 @@ private fun ActivityTransactionRow(
                     txn.state == FinancialTransactionState.INTERNAL_TRANSFER -> {
                         StateBadgePill(
                             text = "Internal Transfer",
-                            backgroundColor = PassbookColors.SurfaceContainer,
-                            textColor = PassbookColors.OnSurfaceVariant
+                            backgroundColor = MaterialTheme.colorScheme.surfaceContainer,
+                            textColor = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     txn.state == FinancialTransactionState.CREDIT_CARD_UPI_SPEND -> {
                         StateBadgePill(
                             text = "RuPay Credit UPI",
-                            backgroundColor = PassbookColors.SecondaryFixed,
-                            textColor = PassbookColors.OnSecondaryFixedVariant
+                            backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
+                            textColor = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                     }
                     txn.isAutoPayMatched -> {
                         StateBadgePill(
                             text = "AutoPay Matched",
-                            backgroundColor = PassbookColors.PrimaryFixed,
-                            textColor = PassbookColors.OnPrimaryFixedVariant
+                            backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
+                            textColor = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                     }
                     txn.state == FinancialTransactionState.MANDATE_REGISTRATION -> {
                         StateBadgePill(
                             text = "Mandate Cap",
-                            backgroundColor = PassbookColors.SurfaceContainer,
-                            textColor = PassbookColors.OnSurfaceVariant
+                            backgroundColor = MaterialTheme.colorScheme.surfaceContainer,
+                            textColor = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -710,8 +709,8 @@ private fun ActivityTransactionRow(
                 if (txn.userOverridden) {
                     StateBadgePill(
                         text = "Edited",
-                        backgroundColor = PassbookColors.TertiaryFixed,
-                        textColor = PassbookColors.OnTertiaryFixedVariant
+                        backgroundColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        textColor = MaterialTheme.colorScheme.onTertiaryContainer
                     )
                 }
             }
@@ -719,7 +718,7 @@ private fun ActivityTransactionRow(
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = PassbookColors.OnSurfaceVariant,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -766,7 +765,7 @@ fun StateBadgePill(
 @Composable
 private fun TransactionDetailOverlay(
     transaction: FinancialTransaction,
-    sourceSms: SmsMessageRecord?,
+    sourceSms: PassbookSmsMessage?,
     onDismiss: () -> Unit,
     onSaveOverride: (FinancialTransactionState, String?) -> Unit,
     onOpenSourceSms: (String) -> Unit
@@ -784,8 +783,8 @@ private fun TransactionDetailOverlay(
     ) {
         Surface(
             shape = RoundedCornerShape(16.dp),
-            color = PassbookColors.SurfaceContainerLowest,
-            border = BorderStroke(1.dp, PassbookColors.OutlineVariant),
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(enabled = false) {}
@@ -804,12 +803,12 @@ private fun TransactionDetailOverlay(
                         Text(
                             text = "Transaction & Ledger State",
                             style = MaterialTheme.typography.titleLarge,
-                            color = PassbookColors.OnSurface
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = "${transaction.institution} ··${transaction.last4} · ${InrCurrencyFormatter.formatRupeesFromPaise(transaction.amountPaise)}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = PassbookColors.OnSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     IconButton(onClick = onDismiss) {
@@ -824,7 +823,7 @@ private fun TransactionDetailOverlay(
                 if (sourceSms != null) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = PassbookColors.SurfaceContainerLow,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -834,12 +833,12 @@ private fun TransactionDetailOverlay(
                             Text(
                                 text = "Source SMS (${sourceSms.smsId} · ${sourceSms.senderAddress})",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = PassbookColors.Primary
+                                color = MaterialTheme.colorScheme.primary
                             )
                             Text(
                                 text = AccountMaskValidator.redactAccountRuns(sourceSms.body),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = PassbookColors.OnSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             OutlinedButton(
                                 onClick = { onOpenSourceSms(sourceSms.smsId) },
@@ -871,7 +870,7 @@ private fun TransactionDetailOverlay(
                 Text(
                     text = "Reclassify Ledger State (updates Net Spend & Chart)",
                     style = MaterialTheme.typography.labelMedium,
-                    color = PassbookColors.OnSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
                 FlowRow(
@@ -882,7 +881,7 @@ private fun TransactionDetailOverlay(
                         val isSelected = option == selectedState
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = if (isSelected) PassbookColors.Primary else PassbookColors.SurfaceContainer,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
                             modifier = Modifier
                                 .clickable { selectedState = option }
                                 .testTag("state_chip_${option.name}")
@@ -890,7 +889,7 @@ private fun TransactionDetailOverlay(
                             Text(
                                 text = option.displayLabel,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (isSelected) PassbookColors.OnPrimary else PassbookColors.OnSurfaceVariant,
+                                color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
@@ -899,7 +898,7 @@ private fun TransactionDetailOverlay(
 
                 Button(
                     onClick = { onSaveOverride(selectedState, merchantInput) },
-                    colors = ButtonDefaults.buttonColors(containerColor = PassbookColors.Primary),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("save_override_button")

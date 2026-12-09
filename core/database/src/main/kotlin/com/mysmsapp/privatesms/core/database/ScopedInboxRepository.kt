@@ -9,7 +9,7 @@ import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.ScopedMoveRule
 import com.mysmsapp.privatesms.core.model.SingleMessageOverride
 import com.mysmsapp.privatesms.core.model.SmsCategory
-import com.mysmsapp.privatesms.intelligence.extractors.PassbookExtractor
+import com.mysmsapp.privatesms.intelligence.extractors.PassbookIngestionPort
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import com.mysmsapp.privatesms.intelligence.rules.SmsTemplateNormalizer
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
@@ -32,30 +32,14 @@ class ScopedInboxRepository(
     private val passbookDao: PassbookDao,
     val diagnosticLogger: DiagnosticLogger = PrivacySafeLogger(),
     private val scorer: JointSmsScorer = JointSmsScorer(diagnosticLogger = diagnosticLogger),
-    private val passbookExtractor: PassbookExtractor = PassbookExtractor(scorer)
+    private val passbookExtractor: PassbookIngestionPort = PassbookIngestionPort(scorer)
 ) {
 
     constructor(
         database: PrivateSmsDatabase,
         diagnosticLogger: DiagnosticLogger = PrivacySafeLogger(),
         scorer: JointSmsScorer = JointSmsScorer(diagnosticLogger = diagnosticLogger),
-        passbookExtractor: PassbookExtractor = PassbookExtractor(scorer)
-    ) : this(
-        scopedMoveRuleDao = database.scopedMoveRuleDao(),
-        singleMessageOverrideDao = database.singleMessageOverrideDao(),
-        classificationAuditDao = database.classificationAuditDao(),
-        passbookDao = database.passbookDao(),
-        diagnosticLogger = diagnosticLogger,
-        scorer = scorer,
-        passbookExtractor = passbookExtractor
-    )
-
-    @Deprecated("Use PrivateSmsDatabase constructor instead")
-    constructor(
-        database: SmsAppDatabase,
-        diagnosticLogger: DiagnosticLogger = PrivacySafeLogger(),
-        scorer: JointSmsScorer = JointSmsScorer(diagnosticLogger = diagnosticLogger),
-        passbookExtractor: PassbookExtractor = PassbookExtractor(scorer)
+        passbookExtractor: PassbookIngestionPort = PassbookIngestionPort(scorer)
     ) : this(
         scopedMoveRuleDao = database.scopedMoveRuleDao(),
         singleMessageOverrideDao = database.singleMessageOverrideDao(),
