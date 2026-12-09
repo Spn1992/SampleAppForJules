@@ -21,9 +21,7 @@ import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
-import com.mysmsapp.privatesms.feature.backup.worker.BackupScheduler
 import dagger.hilt.android.lifecycle.HiltViewModel
-import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.Locale
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
@@ -34,6 +32,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+fun interface BackupScheduleApplier {
+    fun apply(schedule: BackupScheduleConfig)
+}
 
 @HiltViewModel
 class BackupSettingsViewModel(
@@ -49,19 +51,17 @@ class BackupSettingsViewModel(
 
     @Inject
     constructor(
-        @ApplicationContext appContext: Context,
         configRepository: BackupConfigRepository,
         orchestrator: BackupOrchestrator,
         restoreManager: BackupRestoreManager,
         passphraseSession: BackupPassphraseSession,
+        scheduleApplier: BackupScheduleApplier,
     ) : this(
         configRepository = configRepository,
         orchestrator = orchestrator,
         restoreManager = restoreManager,
         passphraseSession = passphraseSession,
-        onScheduleUpdated = { schedule: BackupScheduleConfig ->
-            BackupScheduler.applySchedule(WorkManager.getInstance(appContext), schedule)
-        },
+        onScheduleUpdated = { schedule: BackupScheduleConfig -> scheduleApplier.apply(schedule) },
         clockEpochMs = { System.currentTimeMillis() },
         isDriveSupportedOverride = null,
         ioDispatcher = Dispatchers.IO,
@@ -298,14 +298,28 @@ class BackupSettingsViewModel(
         _uiState.update { it.copy(isBackingUp = true, statusMessage = null) }
         viewModelScope.launch {
             try {
-                withContext(ioDispatcher) {
+                val report = withContext(ioDispatcher) {
                     orchestrator.runBackupNow(clockEpochMs())
                 }
+                refreshState()
+                val msgLabel = if (report.messageCount == 1) {
+                    "1 message"
+                } else {
+                    "${report.messageCount} messages"
+                }
+                _uiState.update {
+                    it.copy(
+                        isBackingUp = false,
+                        statusMessage = "Encrypted .psmsbak backup verified ($msgLabel)",
+                    )
+                }
+            } catch (e: SecurityException) {
                 refreshState()
                 _uiState.update {
                     it.copy(
                         isBackingUp = false,
-                        statusMessage = "Encrypted .psmsbak backup verified",
+                        statusMessage = e.message
+                            ?: "SMS read permission (READ_SMS) is required to back up messages",
                     )
                 }
             } catch (_: BackupPassphraseRequiredException) {

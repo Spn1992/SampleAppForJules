@@ -19,12 +19,13 @@ class SharedPrefsBackupConfigRepository(
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
     private val passphraseSession: BackupPassphraseSession = BackupPassphraseSession(),
     private val driveOAuthTokenStore: DriveOAuthTokenStore = NoOpDriveOAuthTokenStore,
-    private val payloadProvider: (Long) -> BackupPayload = { now ->
+    private val payloadProvider: BackupPayloadProvider = BackupPayloadProvider { now ->
         BackupPayload(createdAtEpochMs = now, messages = emptyList())
     },
 ) : BackupConfigRepository {
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val secretLock = Any()
 
     init {
         purgeLegacyPlaintextSecrets()
@@ -104,7 +105,8 @@ class SharedPrefsBackupConfigRepository(
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
-    override fun collectCurrentPayload(nowEpochMs: Long): BackupPayload = payloadProvider(nowEpochMs)
+    override fun collectCurrentPayload(nowEpochMs: Long): BackupPayload =
+        payloadProvider.collectPayload(nowEpochMs)
 
     companion object {
         const val PREFS_NAME = "privatesms_backup_prefs"
