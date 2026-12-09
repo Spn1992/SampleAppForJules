@@ -79,6 +79,29 @@ interface PassbookDao {
     @Query("SELECT * FROM sms_message_meta ORDER BY timestampEpochMillis DESC")
     fun observeAllMessages(): Flow<List<SmsMessageMetaEntity>>
 
+    @Query("SELECT * FROM sms_message_meta ORDER BY timestampEpochMillis DESC")
+    suspend fun getAllMessagesSnapshot(): List<SmsMessageMetaEntity>
+
+    @Query(
+        """
+        SELECT * FROM sms_message_meta
+        WHERE previewBody LIKE '%' || :query || '%' COLLATE NOCASE
+           OR senderAddress LIKE '%' || :query || '%' COLLATE NOCASE
+           OR smsId LIKE '%' || :query || '%' COLLATE NOCASE
+        ORDER BY timestampEpochMillis DESC
+        """
+    )
+    fun searchMessages(query: String): Flow<List<SmsMessageMetaEntity>>
+
+    @Query(
+        """
+        SELECT * FROM sms_message_meta
+        WHERE senderAddress = :senderAddress COLLATE NOCASE
+        ORDER BY timestampEpochMillis ASC
+        """
+    )
+    fun observeMessagesBySender(senderAddress: String): Flow<List<SmsMessageMetaEntity>>
+
     @Query("SELECT * FROM financial_accounts ORDER BY accountKind ASC, displayName ASC")
     fun observeAccounts(): Flow<List<FinancialAccountEntity>>
 

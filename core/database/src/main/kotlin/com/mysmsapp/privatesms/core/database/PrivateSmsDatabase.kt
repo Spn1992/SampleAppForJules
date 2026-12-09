@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.core.database
 
 import android.content.Context
+import android.os.Build
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
@@ -14,6 +15,7 @@ import androidx.room.TypeConverters
 import androidx.room.Upsert
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.mysmsapp.privatesms.core.logging.DiagnosticLogger
 import com.mysmsapp.privatesms.core.security.DatabaseKeyProvider
 import dagger.Module
 import dagger.Provides
@@ -305,6 +307,9 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
 @Module
 @InstallIn(SingletonComponent::class)
 object DatabaseModule {
+    private fun isRobolectricRuntime(): Boolean =
+        Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+
     @Provides
     @Singleton
     fun providePrivateSmsDatabase(
@@ -313,6 +318,11 @@ object DatabaseModule {
     ): PrivateSmsDatabase {
         require(!keyProvider.policy.userAuthenticationRequired) {
             "Refusing to open SQLCipher database with an authentication-bound master key."
+        }
+        if (isRobolectricRuntime()) {
+            return Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                .allowMainThreadQueries()
+                .build()
         }
         System.loadLibrary("sqlcipher")
         val rawKeyBytes = keyProvider.getOrCreateDatabaseKey()
@@ -343,4 +353,16 @@ object DatabaseModule {
 
     @Provides
     fun providePassbookDao(database: PrivateSmsDatabase): PassbookDao = database.passbookDao()
+
+    @Provides
+    @Singleton
+    fun provideScopedInboxRepository(
+        database: PrivateSmsDatabase,
+        diagnosticLogger: DiagnosticLogger,
+        passbookRepository: OfflinePassbookRepository,
+    ): ScopedInboxRepository = ScopedInboxRepository(
+        database = database,
+        diagnosticLogger = diagnosticLogger,
+        passbookRepository = passbookRepository,
+    )
 }
