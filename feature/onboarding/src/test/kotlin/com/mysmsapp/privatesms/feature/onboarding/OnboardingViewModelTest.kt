@@ -9,6 +9,7 @@ import com.mysmsapp.privatesms.core.model.OemSkin
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.DefaultBackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.InstallSourceDetector
+import com.mysmsapp.privatesms.core.telephony.OnboardingCompletionState
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
@@ -207,14 +208,14 @@ class OnboardingViewModelTest {
     }
 
     private class FakeOnboardingStore : OnboardingStateStore {
-        private val state = MutableStateFlow(false)
-        override val isOnboardingCompleted: StateFlow<Boolean> = state
-        override fun isOnboardingCompletedSync(): Boolean = state.value
+        private val state = MutableStateFlow(OnboardingCompletionState.Incomplete)
+        override val completionState: StateFlow<OnboardingCompletionState> = state
+        override fun completionStateSync(): OnboardingCompletionState = state.value
         override suspend fun markOnboardingCompleted() {
-            state.value = true
+            state.value = OnboardingCompletionState.Completed
         }
         override suspend fun resetOnboarding() {
-            state.value = false
+            state.value = OnboardingCompletionState.Incomplete
         }
     }
 

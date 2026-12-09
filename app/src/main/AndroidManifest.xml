@@ -54,7 +54,7 @@
 
         <!-- Default SMS/MMS compose activity required by RoleManager.ROLE_SMS -->
         <activity
-            android:name=".ComposeSmsActivity"
+            android:name=".ComposeSmsEntryActivity"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
@@ -69,7 +69,7 @@
         </activity>
 
         <activity
-            android:name=".ComposeSmsEntryActivity"
+            android:name=".ComposeSmsActivity"
             android:exported="false" />
 
         <!-- Required Default SMS Handler SMS_DELIVER Receiver -->

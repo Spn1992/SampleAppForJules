@@ -309,6 +309,7 @@ class PassbookMultiStateLedgerTest {
             "android.webkit.WebView"
         )
         repoRoot.walkTopDown()
+            .onEnter { it.name != "build" && it.name != ".gradle" && it.name != ".git" }
             .filter {
                 val path = it.invariantSeparatorsPath
                 it.isFile &&
@@ -316,9 +317,11 @@ class PassbookMultiStateLedgerTest {
                     !path.contains("/test/") &&
                     !path.contains("/src/test") &&
                     !path.contains("/src/androidTest") &&
+                    !path.contains("/androidTest/") &&
                     !path.contains("/lint-checks/") &&
                     !path.contains("/build/") &&
                     !path.contains("feature/backup/src/standard/") &&
+                    !path.contains("feature/backup/src/testStandard/") &&
                     !path.contains("feature/backup/src/main/")
             }
             .forEach { ktFile ->

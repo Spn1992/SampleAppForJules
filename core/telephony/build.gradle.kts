@@ -39,10 +39,12 @@ dependencies {
 
     api(project(":core:model"))
     implementation(project(":core:common"))
+    implementation(project(":core:notifications"))
     implementation(project(":core:logging"))
     implementation(project(":core:security"))
     implementation(project(":core:database"))
 
+    implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.collection)
     implementation(libs.androidx.annotation)
     implementation(libs.androidx.datastore.preferences)
@@ -55,5 +57,6 @@ dependencies {
     testImplementation(libs.androidx.work.testing)
     testImplementation(libs.androidx.room.runtime)
     testImplementation(libs.androidx.room.ktx)
+    testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)
 }
