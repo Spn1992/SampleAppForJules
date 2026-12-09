@@ -22,7 +22,6 @@
 
 package com.android.messaging.mmslib.pdu;
 
-import android.util.Log;
 import android.util.SparseArray;
 
 import com.android.messaging.mmslib.InvalidHeaderValueException;
@@ -131,7 +130,6 @@ public class PduParser {
         try {
             return parseInternal();
         } catch (RuntimeException | AssertionError e) {
-            Log.w(LOG_TAG, "Rejected malformed PDU payload");
             return null;
         }
     }
@@ -1486,7 +1484,6 @@ public class PduParser {
                             map.put(PduPart.P_CHARSET, charsetInt);
                         } catch (UnsupportedEncodingException e) {
                             // Not a well-known charset, use "*".
-                            Log.w(LOG_TAG, "Unsupported charset parameter in PDU");
                             map.put(PduPart.P_CHARSET, CharacterSets.ANY_CHARSET);
                         }
                     } else {
@@ -1524,7 +1521,6 @@ public class PduParser {
                         /* PII-safe no-op */
 }
                     if (-1 == skipWapValue(pduDataStream, lastLen)) {
-                        Log.e(LOG_TAG, "Corrupt Content-Type");
                     } else {
                         lastLen = 0;
                     }
@@ -1533,7 +1529,6 @@ public class PduParser {
         }
 
         if (0 != lastLen) {
-            Log.e(LOG_TAG, "Corrupt Content-Type");
         }
     }
 
@@ -1583,7 +1578,6 @@ public class PduParser {
                     contentType = parseWapString(pduDataStream, TYPE_TEXT_STRING);
                 }
             } else {
-                Log.e(LOG_TAG, "Corrupt content-type");
                 return (PduContentTypes.contentTypes[0]).getBytes(); //"*/*"
             }
 
@@ -1594,7 +1588,6 @@ public class PduParser {
             }
 
             if (parameterLen < 0) {
-                Log.e(LOG_TAG, "Corrupt MMS message");
                 return (PduContentTypes.contentTypes[0]).getBytes(); //"*/*"
             }
         } else if (cur <= TEXT_MAX) {
@@ -1734,7 +1727,6 @@ public class PduParser {
                             /* PII-safe no-op */
 }
                         if (-1 == skipWapValue(pduDataStream, lastLen)) {
-                            Log.e(LOG_TAG, "Corrupt Part headers");
                             return false;
                         }
                         lastLen = 0;
@@ -1760,7 +1752,6 @@ public class PduParser {
 }
                 // Skip all headers of this part.
                 if (-1 == skipWapValue(pduDataStream, lastLen)) {
-                    Log.e(LOG_TAG, "Corrupt Part headers");
                     return false;
                 }
                 lastLen = 0;
@@ -1768,7 +1759,6 @@ public class PduParser {
         }
 
         if (0 != lastLen) {
-            Log.e(LOG_TAG, "Corrupt Part headers");
             return false;
         }
 

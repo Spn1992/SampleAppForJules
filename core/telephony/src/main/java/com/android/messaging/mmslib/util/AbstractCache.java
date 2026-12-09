@@ -21,7 +21,6 @@
 package com.android.messaging.mmslib.util;
 
 import androidx.collection.SimpleArrayMap;
-import android.util.Log;
 
 public abstract class AbstractCache<K, V> {
     private static final String TAG = "AbstractCache";
@@ -67,8 +66,6 @@ public abstract class AbstractCache<K, V> {
 
     public void purgeAll() {
         if (LOCAL_LOGV) {
-            Log.v(TAG, "Purging cache, " + mCacheMap.size()
-                    + " items dropped.");
         }
         mCacheMap.clear();
     }

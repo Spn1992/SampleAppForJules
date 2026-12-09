@@ -41,7 +41,6 @@ import androidx.collection.ArrayMap;
 import androidx.collection.SimpleArrayMap;
 import android.telephony.PhoneNumberUtils;
 import android.text.TextUtils;
-import android.util.Log;
 import android.util.SparseArray;
 import android.util.SparseIntArray;
 
@@ -467,7 +466,6 @@ public class PduPersister {
                                 len = is.read(buffer);
                             }
                         } catch (final IOException e) {
-                            Log.e(TAG, "Failed to load part data");
                             c.close();
                             throw new MmsException(e);
                         } finally {
@@ -475,7 +473,6 @@ public class PduPersister {
                                 try {
                                     is.close();
                                 } catch (final IOException e) {
-                                    Log.e(TAG, "Failed to close stream");
                                 } // Ignore
                             }
                         }
@@ -519,7 +516,6 @@ public class PduPersister {
                                         addrType);
                                 break;
                             default:
-                                Log.e(TAG, "Unknown address type: " + addrType);
                                 break;
                         }
                     }
@@ -570,7 +566,6 @@ public class PduPersister {
                     try {
                         PDU_CACHE_INSTANCE.wait();
                     } catch (final InterruptedException e) {
-                        Log.e(TAG, "load: ");
                     }
                 }
 
@@ -877,7 +872,6 @@ public class PduPersister {
                 if (data == null) {
                     dataUri = part.getDataUri();
                     if ((dataUri == null) || (dataUri.equals(uri))) {
-                        Log.w(TAG, "No binary data source for MMS part");
                         return;
                     }
                     if (preOpenedFiles != null && preOpenedFiles.containsKey(dataUri)) {
@@ -899,27 +893,22 @@ public class PduPersister {
                 }
             }
         } catch (final SQLiteException e) {
-            Log.e(TAG, "SQLiteException while persisting MMS part");
             throw new MmsException(e);
         } catch (final FileNotFoundException e) {
-            Log.e(TAG, "FileNotFoundException while persisting MMS part");
             throw new MmsException(e);
         } catch (final IOException e) {
-            Log.e(TAG, "IOException while persisting MMS part");
             throw new MmsException(e);
         } finally {
             if (os != null) {
                 try {
                     os.close();
                 } catch (final IOException e) {
-                    Log.e(TAG, "IOException while closing output stream");
                 }
             }
             if (is != null) {
                 try {
                     is.close();
                 } catch (final IOException e) {
-                    Log.e(TAG, "IOException while closing input stream");
                 }
             }
         }
@@ -932,7 +921,6 @@ public class PduPersister {
         try {
             return Threads.getOrCreateThreadId(mContext, recipients);
         } catch (final RuntimeException e) {
-            Log.w(TAG, "Fallback thread ID allocation used");
             return Math.abs((long) recipients.hashCode()) + 1L;
         }
     }
@@ -965,7 +953,6 @@ public class PduPersister {
                 try {
                     PDU_CACHE_INSTANCE.wait();
                 } catch (final InterruptedException e) {
-                    Log.e(TAG, "updateHeaders: ");
                 }
             }
         }
@@ -1112,7 +1099,6 @@ public class PduPersister {
                     try {
                         PDU_CACHE_INSTANCE.wait();
                     } catch (final InterruptedException e) {
-                        Log.e(TAG, "updateParts: ");
                     }
                     cacheEntry = PDU_CACHE_INSTANCE.get(uri);
                     if (cacheEntry != null) {
@@ -1217,7 +1203,6 @@ public class PduPersister {
                 try {
                     PDU_CACHE_INSTANCE.wait();
                 } catch (final InterruptedException e) {
-                    Log.e(TAG, "persist1: ");
                 }
             }
         }
@@ -1316,7 +1301,6 @@ public class PduPersister {
                 // correct thread.
                 threadId = resolveOrCreateThreadId(recipients);
             } else {
-                Log.w(TAG, "PduPersister.persist invoked with empty recipient set");
             }
             values.put(Mms.THREAD_ID, threadId);
         }
@@ -1519,7 +1503,6 @@ public class PduPersister {
             return new String(bytes, CharacterSets.MIMENAME_ISO_8859_1);
         } catch (final UnsupportedEncodingException e) {
             // Impossible to reach here!
-            Log.e(TAG, "ISO_8859_1 must be supported!");
             return "";
         }
     }
@@ -1532,7 +1515,6 @@ public class PduPersister {
             return data.getBytes(CharacterSets.MIMENAME_ISO_8859_1);
         } catch (final UnsupportedEncodingException e) {
             // Impossible to reach here!
-            Log.e(TAG, "ISO_8859_1 must be supported!");
             return new byte[0];
         }
     }

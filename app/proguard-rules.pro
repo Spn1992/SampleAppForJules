@@ -1,7 +1,10 @@
-# Strip debug and verbose Android Log calls in release builds (SPEC.md Section 5.3)
+# Strip all non-fatal Android Log calls across app and library dependencies in release builds (SPEC.md Section 5.3, SECURITY.md Threat 11)
 -assumenosideeffects class android.util.Log {
     public static int v(...);
     public static int d(...);
+    public static int i(...);
+    public static int w(...);
+    public static int e(...);
 }
 
 # Keep SQLCipher native bindings

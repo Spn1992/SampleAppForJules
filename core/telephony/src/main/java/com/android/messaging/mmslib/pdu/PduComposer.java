@@ -948,7 +948,6 @@ public class PduComposer {
             appendOctet(PduPart.P_CT_MR_TYPE);
             appendTextString(part.getContentType());
         } catch (final ArrayIndexOutOfBoundsException e) {
-            e.printStackTrace();
         }
 
         final int ctLength = ctStart.getLength();

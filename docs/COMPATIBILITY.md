@@ -61,6 +61,22 @@ When MySMSApp opens **App Info** via `Settings.ACTION_APPLICATION_DETAILS_SETTIN
 | **BSNL** | Legacy 6-char + newer `-G/-T/-S/-P` DLT headers (`BP-...`, `BS-...`). | Standard GSM-7 / UCS-2; higher latency on 2G/3G fallback cells. | 300 KiB; `bsnlmms` APN. | Never fake "Delivered" when delivery reports lag; high latency on 2G/EDGE returns retryable `MMS_ERROR_IO_ERROR` / `MMS_ERROR_RETRY`. |
 | **US / EU Carriers** (T-Mobile, AT&T, Verizon, Vodafone EU) | Standard short codes & E.164 numbers. | Full GSM-7 / UCS-2 multipart. | 600 KiB – 1.2 MiB; full group MMS (`MMS_MULTIPART_RELATED` with multiple `TO`/`CC` headers). | Images are automatically downscaled and JPEG-compressed to fit `KEY_MMS_MAX_MESSAGE_SIZE_INT`. |
 
+### 4.1 Indian Carrier MMSC Gateway WSP & `WAP-209` PDU Quirks (`:core:telephony`)
+`MySMSApp` encodes and decodes MMS PDUs in clean-room Kotlin (`MmsPduCodec`) atop `SmsManager.sendMultimediaMessage` / `downloadMultimediaMessage` with temporary single-file `FileProvider` cache URIs (`cacheDir/mms_pdu_staging/`), accommodating observed Indian MMSC quirks without app-process HTTP sockets:
+
+- **Airtel (`airtelmms.com`)**:
+  - Emits `WAP-230` well-known short-integer media types (`0x9E` for `image/jpeg`, `0x83` for `text/plain`) alongside textual `X-Mms-*` / `X-Nokia-*` application headers in `M-Retrieve.conf`. `MmsPduCodec` decodes both binary short-integer and string MIME forms and skips unknown self-framing WSP extension headers without breaking byte alignment.
+  - Rejects MMSC socket routing when cellular data is disabled on the Airtel SIM slot while Wi-Fi is connected (`MMS_ERROR_NO_DATA_NETWORK` / `MMS_ERROR_DATA_DISABLED`), mapped by `MmsErrorMapper` to an actionable `"Enable SIM Mobile Data & Retry"` state.
+- **Reliance Jio (IMS / VoLTE MMSC)**:
+  - Frequently tags Hindi/Devanagari and regional Unicode subjects or text parts with `UTF-8` (`MIBenum 106` / `0xEA` short-int) or `UTF-16` (`MIBenum 1015` / `0x02 0x03 0xF7` long-int) and returns `MMS_ERROR_MMS_DISABLED_BY_CARRIER` (`12`) or `M-Send.conf` `ERR_SERVICE_DENIED` (`0x82` / `0xE1`) on plans/circles without MMSC provisioning.
+  - `MmsCharset` handles both short-int `UTF-8` and BOM-aware `UTF-16`/`UTF-16BE`/`UTF-16LE` tags, and `MmsErrorMapper` disables futile retries when the carrier plan explicitly blocks MMS.
+- **Vi — Vodafone Idea**:
+  - Legacy gateway clusters occasionally omit `0x80` (`Address-present-token`) inside the `From` (`0x89`) `Value-length` window, omit double quotes on WSP `Content-ID` (`0xC0`) part headers, and enforce `300 KB` (`307,200` byte) payload ceilings.
+  - `MmsPduCodec` tolerates unquoted `Content-ID` tokens and raw `From` encoded strings (recording `NON_STANDARD_FROM_TOKEN`), while `MmsCarrierConfigResolver` defaults to a conservative `300 KB` cap and `MmsAttachmentPreparer` downscales/compresses oversized JPEG/PNG/WebP images before staging.
+- **BSNL**:
+  - Default SIM profiles often ship without a valid MMSC URL (`MMS_ERROR_CONFIGURATION_ERROR` / `MMS_ERROR_INVALID_APN`), sometimes return single-part non-multipart `text/plain` error bodies in `M-Retrieve.conf`, and rarely deliver `M-Delivery.ind` (`0x86`) on 2G/3G fallback cells.
+  - `MmsPduCodec` safely wraps non-multipart `Retrieve.conf` bodies, `MmsProviderPersistenceAdapter` marks outbound MMS delivered **only** upon receiving an authentic `M-Delivery.ind` (`status = Retrieved 0x81`), and `MmsErrorMapper` directs users to verify SIM APN settings.
+
 ---
 
 ## 5. VPN, Firewall, CI Sideload Reproduction (`adb install --package-source 4`) & Platform Limits

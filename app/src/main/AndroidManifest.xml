@@ -18,6 +18,12 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission
+        android:name="android.permission.CHANGE_NETWORK_STATE"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE"
+        tools:node="remove" />
 
     <!-- Guardrail: Never allow transitive AARs (e.g., WorkManager) to inject FOREGROUND_SERVICE or CHANGE_NETWORK_STATE -->
     <uses-permission
@@ -112,7 +118,6 @@
                 <data android:scheme="mmsto" />
             </intent-filter>
         </service>
-
         <!-- Scoped single-file FileProvider for private cache MMS PDU staging (SPEC.md Section 5.3) -->
         <provider
             android:name="com.mysmsapp.privatesms.core.telephony.MmsFileProvider"
@@ -122,6 +127,18 @@
             <meta-data
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/mms_file_provider_paths" />
+        </provider>
+
+        <!-- Disable default WorkManagerInitializer so PrivateSmsApplication provides BackupWorkerFactory -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
         </provider>
     </application>
 

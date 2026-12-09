@@ -17,7 +17,6 @@
 
 package com.android.messaging.mmslib.pdu;
 
-import android.util.Log;
 
 import com.android.messaging.mmslib.InvalidHeaderValueException;
 
@@ -37,7 +36,6 @@ public class SendReq extends MultimediaMessagePdu {
             setTransactionId(generateTransactionId());
         } catch (InvalidHeaderValueException e) {
             // Impossible to reach here since all headers we set above are valid.
-            Log.e(TAG, "Unexpected InvalidHeaderValueException.", e);
             throw new RuntimeException(e);
         }
     }

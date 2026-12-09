@@ -43,7 +43,7 @@ dependencies {
     implementation(project(":core:logging"))
     implementation(project(":core:security"))
     implementation(project(":core:database"))
-
+    implementation(project(":intelligence:rules"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.collection)
     implementation(libs.androidx.annotation)

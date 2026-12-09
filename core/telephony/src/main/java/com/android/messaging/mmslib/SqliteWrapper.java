@@ -29,7 +29,6 @@ import android.database.Cursor;
 import android.database.sqlite.SQLiteException;
 import android.net.Uri;
 
-import android.util.Log;
 
 // Wrapper around content resolver methods to catch exceptions
 public final class SqliteWrapper {
@@ -44,10 +43,8 @@ public final class SqliteWrapper {
         try {
             return resolver.query(uri, projection, selection, selectionArgs, sortOrder);
         } catch (SQLiteException e) {
-            Log.e(TAG, "SqliteWrapper: catch an exception when query");
             return null;
         } catch (IllegalArgumentException e) {
-            Log.e(TAG, "SqliteWrapper: catch an exception when query");
             return null;
         }
     }
@@ -57,10 +54,8 @@ public final class SqliteWrapper {
         try {
             return resolver.update(uri, values, where, selectionArgs);
         } catch (SQLiteException e) {
-            Log.e(TAG, "SqliteWrapper: catch an exception when update");
             return -1;
         } catch (IllegalArgumentException e) {
-            Log.e(TAG, "SqliteWrapper: catch an exception when update");
             return -1;
         }
     }
@@ -70,10 +65,8 @@ public final class SqliteWrapper {
         try {
             return resolver.delete(uri, where, selectionArgs);
         } catch (SQLiteException e) {
-            Log.e(TAG, "SqliteWrapper: catch an exception when delete");
             return -1;
         } catch (IllegalArgumentException e) {
-            Log.e(TAG, "SqliteWrapper: catch an exception when delete");
             return -1;
         }
     }
@@ -83,10 +76,8 @@ public final class SqliteWrapper {
         try {
             return resolver.insert(uri, values);
         } catch (SQLiteException e) {
-            Log.e(TAG, "SqliteWrapper: catch an exception when insert");
             return null;
         } catch (IllegalArgumentException e) {
-            Log.e(TAG, "SqliteWrapper: catch an exception when insert");
             return null;
         }
     }

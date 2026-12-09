@@ -27,7 +27,6 @@ import android.content.UriMatcher;
 import android.net.Uri;
 import android.provider.Telephony.Mms;
 import androidx.collection.SimpleArrayMap;
-import android.util.Log;
 import android.util.SparseArray;
 
 import java.util.HashSet;
@@ -89,7 +88,6 @@ public final class PduCache extends AbstractCache<Uri, PduCacheEntry> {
     public static final synchronized PduCache getInstance() {
         if (sInstance == null) {
             if (LOCAL_LOGV) {
-                Log.v(TAG, "Constructing new PduCache instance.");
             }
             sInstance = new PduCache();
         }
@@ -209,14 +207,12 @@ public final class PduCache extends AbstractCache<Uri, PduCacheEntry> {
         }
 
         if (LOCAL_LOGV) {
-            Log.v(TAG, "Normalized PDU cache key");
         }
         return normalizedKey;
     }
 
     private void purgeByMessageBox(Integer msgBoxId) {
         if (LOCAL_LOGV) {
-            Log.v(TAG, "Purge cache in message box: " + msgBoxId);
         }
 
         if (msgBoxId != null) {
@@ -243,7 +239,6 @@ public final class PduCache extends AbstractCache<Uri, PduCacheEntry> {
 
     private void purgeByThreadId(long threadId) {
         if (LOCAL_LOGV) {
-            Log.v(TAG, "Purge cache in thread: " + threadId);
         }
 
         HashSet<Uri> thread = mThreads.remove(threadId);

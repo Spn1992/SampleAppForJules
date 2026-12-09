@@ -22,7 +22,6 @@
 
 package com.android.messaging.mmslib.pdu;
 
-import android.util.Log;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -94,7 +93,6 @@ public class EncodedStringValue implements Cloneable {
         try {
             mData = data.getBytes(CharacterSets.getMimeName(charset));
         } catch (UnsupportedEncodingException e) {
-            Log.e(TAG, "Unsupported charset mibEnum=" + charset);
             mData = data.getBytes();
         }
     }
@@ -161,7 +159,6 @@ public class EncodedStringValue implements Cloneable {
                 return new String(mData, name);
             } catch (UnsupportedEncodingException e) {
                 if (LOCAL_LOGV) {
-                    Log.v(TAG, "Fallback charset decoding");
                 }
                 try {
                     return new String(mData, CharacterSets.MIMENAME_ISO_8859_1);
@@ -214,7 +211,6 @@ public class EncodedStringValue implements Cloneable {
         try {
             return new EncodedStringValue(mCharacterSet, dstBytes);
         } catch (Exception e) {
-            Log.e(TAG, "Failed to clone EncodedStringValue");
             throw new CloneNotSupportedException(e.getMessage());
         }
     }

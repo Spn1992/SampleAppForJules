@@ -251,6 +251,7 @@ class MmsPersistenceCoordinator(
                 attachments = attachments
             )
         )
+        val partCount = parsed.body?.partsNum ?: 0
         logger.i(
             TAG,
             "persisted_retrieve_conf",
@@ -258,7 +259,7 @@ class MmsPersistenceCoordinator(
                 "providerMmsId" to msgId,
                 "subId" to subscriptionId,
                 "sizeBytes" to downloadedPduBytes.size,
-                "partCount" to (parsed.body?.partsNum ?: 0)
+                "partCount" to partCount
             )
         )
         return inboxUri

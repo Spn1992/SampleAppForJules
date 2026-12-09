@@ -37,10 +37,17 @@ jobs:
       - name: Make scripts executable
         run: chmod +x gradlew scripts/ci/verify_restricted_onboarding.sh
 
-      - name: Run Architecture, Network Isolation, License & 16 KB Alignment Gates
+      - name: Run Architecture, Dependency, Bytecode, Manifest, License & 16 KB Alignment Gates
         run: |
           ./gradlew \
             checkArchitectureGates \
+            verifyResolvedDependencies \
+            verifyBytecodeIsolation \
+            :app:processOfflineDebugManifest \
+            :app:processOfflineReleaseManifest \
+            :app:processStandardDebugManifest \
+            :app:processStandardReleaseManifest \
+            verifyManifestPermissionsAndIsolation \
             verifyNetworkIsolation \
             :app:assembleStandardDebug \
             :app:assembleOfflineDebug \
