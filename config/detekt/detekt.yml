@@ -30,6 +30,8 @@ empty-blocks:
   active: true
   EmptyCatchBlock:
     active: false
+  EmptyFunctionBlock:
+    ignoreOverridden: true
 
 exceptions:
   active: true

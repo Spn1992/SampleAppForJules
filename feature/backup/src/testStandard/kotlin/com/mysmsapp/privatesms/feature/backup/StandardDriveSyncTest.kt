@@ -4,6 +4,7 @@ import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
+import com.mysmsapp.privatesms.core.security.BackupStreamSource
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.KdfAlgorithm
 import com.mysmsapp.privatesms.core.security.KdfSpec
@@ -15,14 +16,25 @@ import com.mysmsapp.privatesms.feature.backup.drive.OkHttpGoogleDriveSyncClient
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.security.GeneralSecurityException
 
 private typealias MockWebServer = okhttp3.mockwebserver.MockWebServer
 private typealias MockResponse = okhttp3.mockwebserver.MockResponse
 
 class StandardDriveSyncTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
 
     private lateinit var server: MockWebServer
 
@@ -38,28 +50,34 @@ class StandardDriveSyncTest {
     }
 
     @Test
-    fun visibleDriveFileSync_createsVisibleFolder_uploadsEncryptedPsmsbak_andAllowsBrowserDownloadDecryption() = runTest {
+    fun visibleDriveFileSync_createsVisibleFolder_streamsEncryptedV2Psmsbak_andAllowsBrowserDownloadDecryption() = runTest {
         val passphrase = "browser-download-passphrase".toCharArray()
-        val encryptedArchive = PsmsbakArchiveCodec.encryptArchive(
-            payload = BackupPayload(
-                createdAtEpochMs = 1_764_928_800_000L,
-                messages = listOf(
-                    SmsMessageRecord(
-                        address = "JD-IRCTC-T",
-                        timestampEpochMs = 1_764_920_000_000L,
-                        body = "PNR 8241937461 confirmed",
-                        category = "Transactions",
+        val archiveFile = File(tempFolder.root, "sms-backup-20261205.psmsbak")
+        FileOutputStream(archiveFile).use { fos ->
+            PsmsbakArchiveCodec.encryptArchiveStream(
+                source = BackupStreamSource.fromPayload(
+                    BackupPayload(
+                        createdAtEpochMs = 1_764_928_800_000L,
+                        messages = listOf(
+                            SmsMessageRecord(
+                                address = "JD-IRCTC-T",
+                                timestampEpochMs = 1_764_920_000_000L,
+                                body = "PNR 8241937461 confirmed",
+                                category = "Transactions",
+                            ),
+                        ),
                     ),
                 ),
-            ),
-            passphrase = passphrase,
-            kdfSpec = KdfSpec(
-                algorithm = KdfAlgorithm.ARGON2ID,
-                argon2MemoryKiB = KdfSpec.MIN_ARGON2_MEMORY_KIB,
-                argon2Iterations = KdfSpec.MIN_ARGON2_ITERATIONS,
-                argon2Parallelism = 1,
-            ),
-        )
+                outputStream = fos,
+                passphrase = passphrase,
+                kdfSpec = KdfSpec(
+                    algorithm = KdfAlgorithm.ARGON2ID,
+                    argon2MemoryKiB = KdfSpec.MIN_ARGON2_MEMORY_KIB,
+                    argon2Iterations = KdfSpec.MIN_ARGON2_ITERATIONS,
+                    argon2Parallelism = 1,
+                ),
+            )
+        }
 
         // 1. Folder lookup returns empty -> triggers creation of visible "PrivateSMS Backups" folder
         server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": []}"""))
@@ -99,7 +117,8 @@ class StandardDriveSyncTest {
             accessToken = "ya29.test-drive-file-token",
             scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
             fileName = "sms-backup-20261205.psmsbak",
-            encryptedPsmsbakBytes = encryptedArchive,
+            archiveSizeBytes = archiveFile.length(),
+            openArchiveStream = { FileInputStream(archiveFile) },
             keepLastN = 2,
         )
 
@@ -119,33 +138,59 @@ class StandardDriveSyncTest {
         val rawMultipartBytes = uploadReq.body.readByteArray()
         val rawUtf8 = String(rawMultipartBytes, Charsets.ISO_8859_1)
         assertTrue("Multipart upload must contain PSMSBAK1 magic header", rawUtf8.contains("PSMSBAK1"))
+        assertTrue("Multipart upload must carry v2 JSON header", rawUtf8.contains("\"formatVersion\":2"))
         assertTrue("Plaintext SMS must never appear in upload body", !rawUtf8.contains("PNR 8241937461"))
 
-        // Simulate user downloading the uploaded .psmsbak bytes in a web browser and decrypting locally
-        val decrypted = PsmsbakArchiveCodec.decryptAndVerify(
-            archiveBytes = encryptedArchive,
-            credential = BackupUnlockCredential.Passphrase(passphrase),
-        )
+        // Simulate user downloading the uploaded .psmsbak file in a web browser and decrypting locally
+        val stagingDir = tempFolder.newFolder("browser_download_staging")
+        val decrypted = FileInputStream(archiveFile).use { fis ->
+            PsmsbakArchiveCodec.decryptPayloadFromStream(
+                inputStream = fis,
+                credential = BackupUnlockCredential.Passphrase(passphrase),
+                stagingDirectory = stagingDir,
+            )
+        }
         assertEquals("PNR 8241937461 confirmed", decrypted.payload.messages.single().body)
     }
 
     @Test
-    fun oauthErrors_invalidGrantAndClientUserMismatch_areClassifiedCleanly() = runTest {
-        val encryptedArchive = PsmsbakArchiveCodec.encryptArchive(
-            payload = BackupPayload(createdAtEpochMs = 1_764_928_800_000L, messages = emptyList()),
-            passphrase = "pass".toCharArray(),
-            kdfSpec = KdfSpec(
-                algorithm = KdfAlgorithm.ARGON2ID,
-                argon2MemoryKiB = KdfSpec.MIN_ARGON2_MEMORY_KIB,
-                argon2Iterations = KdfSpec.MIN_ARGON2_ITERATIONS,
-                argon2Parallelism = 1,
-            ),
-        )
-
+    fun invalidStreamHeader_isRejectedBeforeAnyNetworkUpload_andOauthErrorsAreClassifiedCleanly() = runTest {
         val client = OkHttpGoogleDriveSyncClient(
             logger = RedactingPrivacySafeLogger(),
             baseApiUrl = server.url("").toString().trimEnd('/'),
         )
+
+        // Plaintext / non-PSMSBAK1 stream must be rejected before touching the network
+        assertThrows(GeneralSecurityException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                client.uploadEncryptedArchive(
+                    accessToken = "ya29.token",
+                    scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                    fileName = "plaintext.psmsbak",
+                    archiveSizeBytes = 16L,
+                    openArchiveStream = { ByteArrayInputStream("NOT_A_PSMSBAK_FILE".toByteArray()) },
+                    keepLastN = 5,
+                )
+            }
+        }
+        assertEquals(0, server.requestCount)
+
+        val archiveFile = File(tempFolder.root, "oauth-error.psmsbak")
+        FileOutputStream(archiveFile).use { fos ->
+            PsmsbakArchiveCodec.encryptArchiveStream(
+                source = BackupStreamSource.fromPayload(
+                    BackupPayload(createdAtEpochMs = 1_764_928_800_000L, messages = emptyList()),
+                ),
+                outputStream = fos,
+                passphrase = "pass".toCharArray(),
+                kdfSpec = KdfSpec(
+                    algorithm = KdfAlgorithm.ARGON2ID,
+                    argon2MemoryKiB = KdfSpec.MIN_ARGON2_MEMORY_KIB,
+                    argon2Iterations = KdfSpec.MIN_ARGON2_ITERATIONS,
+                    argon2Parallelism = 1,
+                ),
+            )
+        }
 
         server.enqueue(
             MockResponse().setResponseCode(400)
@@ -155,7 +200,8 @@ class StandardDriveSyncTest {
             accessToken = "expired-token",
             scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
             fileName = "backup.psmsbak",
-            encryptedPsmsbakBytes = encryptedArchive,
+            archiveSizeBytes = archiveFile.length(),
+            openArchiveStream = { FileInputStream(archiveFile) },
             keepLastN = 5,
         ) as DriveUploadOutcome.Failure
         assertEquals(DriveOAuthErrorType.INVALID_GRANT, invalidGrantOutcome.errorType)
@@ -168,7 +214,8 @@ class StandardDriveSyncTest {
             accessToken = "wrong-keystore-token",
             scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
             fileName = "backup.psmsbak",
-            encryptedPsmsbakBytes = encryptedArchive,
+            archiveSizeBytes = archiveFile.length(),
+            openArchiveStream = { FileInputStream(archiveFile) },
             keepLastN = 5,
         ) as DriveUploadOutcome.Failure
         assertEquals(DriveOAuthErrorType.CLIENT_USER_MISMATCH, mismatchOutcome.errorType)
