@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Restricted strictly to ephemeral single-file MMS PDU staging inside app-private cacheDir -->
+    <cache-path
+        name="mms_pdu_staging"
+        path="mms_pdu_staging/" />
+</paths>
