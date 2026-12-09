@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.DirectionsRailway
 import androidx.compose.material.icons.filled.FlightTakeoff
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.EventAvailable
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Settings
@@ -59,6 +60,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.model.IntelligenceCapabilityFlags
 import com.mysmsapp.privatesms.core.model.PostUnlockCatchUpReport
 import com.mysmsapp.privatesms.core.model.ReminderCategory
 import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
@@ -67,6 +69,7 @@ import com.mysmsapp.privatesms.core.model.ScheduledSmsWithParts
 import com.rupeevault.privatesms.core.common.InrCurrencyFormatter
 import com.rupeevault.privatesms.core.common.SmsDateFormatter
 import com.rupeevault.privatesms.core.model.SmartReminderItem
+import com.rupeevault.privatesms.feature.reminders.RemindersTestTags
 
 /**
  * Typed navigation destination descriptor and timing-control UI tags for `:feature:reminders`.
@@ -97,6 +100,7 @@ fun RemindersTimingAndCatchUpScreen(
     onOpenSchedulerQueueClick: (() -> Unit)? = null,
     onRequestExactAlarmSettings: (() -> Unit)? = null,
     syncedAutoPayReminders: List<SmartReminderItem> = emptyList(),
+    capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
     onOpenSourceSms: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -209,12 +213,85 @@ fun RemindersTimingAndCatchUpScreen(
                     )
                 }
 
+                if (scheduledReminders.isEmpty() && syncedAutoPayReminders.isEmpty()) {
+                    item(key = "reminders_empty_state") {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color.White,
+                            border = BorderStroke(1.dp, Color(0xFFBEC9C6).copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag(RemindersTestTags.EMPTY_STATE),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = "No RBI AutoPay notices yet",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = Color(0xFF1B1C19),
+                                )
+                                Text(
+                                    text = "Only 24-hour RBI AutoPay pre-debit notices are active in this release. When a bank SMS warns of an upcoming AutoPay debit, it appears here automatically.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF3F4947),
+                                )
+                                if (!capabilities.nonAutoPayTravelAndBillRemindersEnabled) {
+                                    Text(
+                                        text = "Utility bill, train/flight travel, delivery, and appointment reminders are coming in a future update.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFF3F4947),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (syncedAutoPayReminders.isNotEmpty()) {
+                    item(key = "smart_reminders_header") {
+                        Text(
+                            text = "Smart Reminders",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color(0xFF1B1C19),
+                        )
+                    }
                     items(syncedAutoPayReminders, key = { "autopay_${it.reminderId}" }) { autoPay ->
                         SyncedAutoPayCompactCard(
                             item = autoPay,
                             onOpenSourceSms = onOpenSourceSms,
                         )
+                    }
+                    if (!capabilities.nonAutoPayTravelAndBillRemindersEnabled) {
+                        item(key = "autopay_scope_notice") {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = Color.White,
+                                border = BorderStroke(1.dp, Color(0xFFBEC9C6).copy(alpha = 0.5f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag(RemindersTestTags.CAPABILITY_NOTICE),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.Top,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Info,
+                                        contentDescription = null,
+                                        tint = Color(0xFF3F4947),
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text = "Only RBI AutoPay pre-debit notices are active in this release. Travel, utility bill, delivery, and appointment reminders are coming in a future update.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFF3F4947),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
