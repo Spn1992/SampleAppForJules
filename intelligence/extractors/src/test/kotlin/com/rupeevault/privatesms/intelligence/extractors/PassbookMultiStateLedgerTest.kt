@@ -309,12 +309,15 @@ class PassbookMultiStateLedgerTest {
             "android.webkit.WebView"
         )
         repoRoot.walkTopDown()
+            .onEnter { it.name != "build" && it.name != ".gradle" && it.name != ".git" }
             .filter {
                 it.isFile &&
                     it.extension == "kt" &&
                     !it.invariantSeparatorsPath.contains("/test/") &&
+                    !it.invariantSeparatorsPath.contains("/androidTest/") &&
                     !it.invariantSeparatorsPath.contains("/build/") &&
                     !it.invariantSeparatorsPath.contains("feature/backup/src/standard/") &&
+                    !it.invariantSeparatorsPath.contains("feature/backup/src/testStandard/") &&
                     !it.invariantSeparatorsPath.contains("feature/backup/src/main/")
             }
             .forEach { ktFile ->
