@@ -16,6 +16,8 @@ import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,6 +25,11 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.Locale
 
+fun interface BackupScheduleApplier {
+    fun apply(schedule: BackupScheduleConfig)
+}
+
+@HiltViewModel
 class BackupSettingsViewModel(
     private val configRepository: BackupConfigRepository,
     private val orchestrator: BackupOrchestrator,
@@ -31,6 +38,21 @@ class BackupSettingsViewModel(
     private val clockEpochMs: () -> Long = { System.currentTimeMillis() },
     private val isDriveSupportedOverride: Boolean? = null,
 ) : ViewModel() {
+
+    @Inject
+    constructor(
+        configRepository: BackupConfigRepository,
+        orchestrator: BackupOrchestrator,
+        restoreManager: BackupRestoreManager,
+        scheduleApplier: BackupScheduleApplier,
+    ) : this(
+        configRepository = configRepository,
+        orchestrator = orchestrator,
+        restoreManager = restoreManager,
+        onScheduleUpdated = { schedule: BackupScheduleConfig -> scheduleApplier.apply(schedule) },
+        clockEpochMs = { System.currentTimeMillis() },
+        isDriveSupportedOverride = null,
+    )
 
     private val _uiState = MutableStateFlow(buildInitialState())
     val uiState: StateFlow<BackupSettingsUiState> = _uiState.asStateFlow()
@@ -87,12 +109,26 @@ class BackupSettingsViewModel(
         _uiState.update { it.copy(isBackingUp = true, statusMessage = null) }
         viewModelScope.launch {
             try {
-                orchestrator.runBackupNow(clockEpochMs())
+                val report = orchestrator.runBackupNow(clockEpochMs())
+                refreshState()
+                val msgLabel = if (report.messageCount == 1) {
+                    "1 message"
+                } else {
+                    "${report.messageCount} messages"
+                }
+                _uiState.update {
+                    it.copy(
+                        isBackingUp = false,
+                        statusMessage = "Encrypted .psmsbak backup verified ($msgLabel)",
+                    )
+                }
+            } catch (e: SecurityException) {
                 refreshState()
                 _uiState.update {
                     it.copy(
                         isBackingUp = false,
-                        statusMessage = "Encrypted .psmsbak backup verified",
+                        statusMessage = e.message
+                            ?: "SMS read permission (READ_SMS) is required to back up messages",
                     )
                 }
             } catch (e: Exception) {

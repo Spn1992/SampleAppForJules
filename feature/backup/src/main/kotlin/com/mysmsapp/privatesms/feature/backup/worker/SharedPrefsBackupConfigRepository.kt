@@ -8,6 +8,9 @@ import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.DriveSyncStatus
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
+import com.mysmsapp.privatesms.core.security.BackupCredentialStore
+import com.mysmsapp.privatesms.core.security.BackupCredentialsSnapshot
+import com.mysmsapp.privatesms.core.security.KeystoreBackupCredentialStore
 import com.mysmsapp.privatesms.core.security.RecoveryKey
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -15,12 +18,14 @@ import kotlinx.serialization.json.Json
 class SharedPrefsBackupConfigRepository(
     private val context: Context,
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
-    private val payloadProvider: (Long) -> BackupPayload = { now ->
+    private val credentialStore: BackupCredentialStore = KeystoreBackupCredentialStore(context),
+    private val payloadProvider: BackupPayloadProvider = BackupPayloadProvider { now ->
         BackupPayload(createdAtEpochMs = now, messages = emptyList())
     },
 ) : BackupConfigRepository {
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val secretLock = Any()
 
     override fun getSafFolderConfig(): SafFolderConfig? {
         val raw = prefs.getString(KEY_SAF_CONFIG, null) ?: return null
@@ -52,25 +57,57 @@ class SharedPrefsBackupConfigRepository(
         prefs.edit().putString(KEY_SCHEDULE_CONFIG, json.encodeToString(config)).apply()
     }
 
-    override fun getPassphraseChars(): CharArray {
-        val existing = prefs.getString(KEY_DEFAULT_PASSPHRASE, null)
-        if (existing != null) return existing.toCharArray()
-        val generated = RecoveryKey.generate().printableCode
-        prefs.edit().putString(KEY_DEFAULT_PASSPHRASE, generated).apply()
-        return generated.toCharArray()
+    override fun getPassphraseChars(): CharArray = synchronized(secretLock) {
+        migrateLegacySecretsIfNeeded()
+        credentialStore.getPassphraseChars()?.let { return it }
+        val generated = RecoveryKey.generate().printableCode.toCharArray()
+        credentialStore.setPassphraseChars(generated)
+        generated
     }
 
-    override fun getPrintableRecoveryKey(): String {
-        val existing = prefs.getString(KEY_RECOVERY_KEY, null)
-        if (existing != null && runCatching { RecoveryKey.parse(existing) }.isSuccess) {
-            return existing
+    fun updatePassphraseChars(passphrase: CharArray) = synchronized(secretLock) {
+        migrateLegacySecretsIfNeeded()
+        credentialStore.setPassphraseChars(passphrase)
+    }
+
+    override fun getPrintableRecoveryKey(): String = synchronized(secretLock) {
+        migrateLegacySecretsIfNeeded()
+        credentialStore.getPrintableRecoveryKey()?.let { return it }
+        val generated = RecoveryKey.generate().printableCode
+        credentialStore.setPrintableRecoveryKey(generated)
+        generated
+    }
+
+    override fun getDriveAccessToken(): String? = synchronized(secretLock) {
+        migrateLegacySecretsIfNeeded()
+        credentialStore.getDriveAccessToken()
+    }
+
+    fun updateDriveAccessToken(token: String?) = synchronized(secretLock) {
+        migrateLegacySecretsIfNeeded()
+        credentialStore.setDriveAccessToken(token)
+    }
+
+    private fun migrateLegacySecretsIfNeeded() {
+        val hasLegacyPassphrase = prefs.contains(KEY_DEFAULT_PASSPHRASE)
+        val hasLegacyRecoveryKey = prefs.contains(KEY_RECOVERY_KEY)
+        val hasLegacyOAuthToken = prefs.contains(KEY_OAUTH_ACCESS_TOKEN)
+        if (!hasLegacyPassphrase && !hasLegacyRecoveryKey && !hasLegacyOAuthToken) {
+            return
         }
-        val generated = RecoveryKey.generate().printableCode
-        prefs.edit().putString(KEY_RECOVERY_KEY, generated).apply()
-        return generated
-    }
 
-    override fun getDriveAccessToken(): String? = prefs.getString(KEY_OAUTH_ACCESS_TOKEN, null)
+        val snapshot = BackupCredentialsSnapshot(
+            passphrase = prefs.getString(KEY_DEFAULT_PASSPHRASE, null),
+            printableRecoveryKey = prefs.getString(KEY_RECOVERY_KEY, null),
+            driveAccessToken = prefs.getString(KEY_OAUTH_ACCESS_TOKEN, null),
+        )
+        credentialStore.migrateIfAbsent(snapshot)
+        prefs.edit()
+            .remove(KEY_DEFAULT_PASSPHRASE)
+            .remove(KEY_RECOVERY_KEY)
+            .remove(KEY_OAUTH_ACCESS_TOKEN)
+            .commit()
+    }
 
     override fun isUnmeteredWifiConnected(): Boolean {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -89,15 +126,16 @@ class SharedPrefsBackupConfigRepository(
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
-    override fun collectCurrentPayload(nowEpochMs: Long): BackupPayload = payloadProvider(nowEpochMs)
+    override fun collectCurrentPayload(nowEpochMs: Long): BackupPayload =
+        payloadProvider.collectPayload(nowEpochMs)
 
     companion object {
-        private const val PREFS_NAME = "privatesms_backup_prefs"
+        const val PREFS_NAME = "privatesms_backup_prefs"
         private const val KEY_SAF_CONFIG = "saf_folder_config"
         private const val KEY_DRIVE_STATUS = "drive_sync_status"
         private const val KEY_SCHEDULE_CONFIG = "backup_schedule_config"
-        private const val KEY_DEFAULT_PASSPHRASE = "backup_passphrase_slot"
-        private const val KEY_RECOVERY_KEY = "printable_recovery_key"
-        private const val KEY_OAUTH_ACCESS_TOKEN = "drive_oauth_token"
+        const val KEY_DEFAULT_PASSPHRASE = "backup_passphrase_slot"
+        const val KEY_RECOVERY_KEY = "printable_recovery_key"
+        const val KEY_OAUTH_ACCESS_TOKEN = "drive_oauth_token"
     }
 }

@@ -123,6 +123,15 @@ object StreamingBackupArchiveFormat {
     }
 }
 
+data class WrittenArchiveStats(
+    val smsCount: Int = 0,
+    val mmsCount: Int = 0,
+    val senderRuleCount: Int = 0,
+    val reminderCount: Int = 0,
+    val financeRecordCount: Int = 0,
+    val mmsPartCount: Int = 0,
+)
+
 /**
  * Single-pass streaming ZIP + NDJSON + binary MMS parts writer.
  *
@@ -136,7 +145,13 @@ object StreamingBackupArchiveWriter {
     fun writeTo(
         outputStream: OutputStream,
         source: BackupContentSource,
-    ) {
+    ): WrittenArchiveStats {
+        var smsCount = 0
+        var mmsCount = 0
+        var senderRuleCount = 0
+        var reminderCount = 0
+        var financeRecordCount = 0
+        var mmsPartCount = 0
         val zos = ZipOutputStream(NonClosingZipSink(outputStream), StandardCharsets.UTF_8)
         zos.use { zip ->
             zip.setLevel(Deflater.BEST_SPEED)
@@ -155,13 +170,13 @@ object StreamingBackupArchiveWriter {
             zip.closeEntry()
 
             // 2. sms.ndjson
-            writeNdjsonEntry(zip, StreamingBackupArchiveFormat.ENTRY_SMS_NDJSON, source.smsRecords()) { record ->
+            smsCount = writeNdjsonEntry(zip, StreamingBackupArchiveFormat.ENTRY_SMS_NDJSON, source.smsRecords()) { record ->
                 StreamingBackupArchiveFormat.json.encodeToString(record)
             }
 
             // 3. mms.ndjson (collect unique partIds that need binary entries while streaming)
             val binaryPartIds = LinkedHashSet<String>()
-            writeNdjsonEntry(zip, StreamingBackupArchiveFormat.ENTRY_MMS_NDJSON, source.mmsRecords()) { record ->
+            mmsCount = writeNdjsonEntry(zip, StreamingBackupArchiveFormat.ENTRY_MMS_NDJSON, source.mmsRecords()) { record ->
                 val normalizedParts = record.parts.map { part ->
                     val hasBinaryEntry = part.archiveEntryPath != null || part.inlineText == null
                     if (hasBinaryEntry) {
@@ -176,7 +191,7 @@ object StreamingBackupArchiveWriter {
             }
 
             // 4. sender_rules.ndjson
-            writeNdjsonEntry(
+            senderRuleCount = writeNdjsonEntry(
                 zip,
                 StreamingBackupArchiveFormat.ENTRY_SENDER_RULES_NDJSON,
                 source.senderRules(),
@@ -185,7 +200,7 @@ object StreamingBackupArchiveWriter {
             }
 
             // 5. reminders.ndjson
-            writeNdjsonEntry(
+            reminderCount = writeNdjsonEntry(
                 zip,
                 StreamingBackupArchiveFormat.ENTRY_REMINDERS_NDJSON,
                 source.reminders(),
@@ -194,7 +209,7 @@ object StreamingBackupArchiveWriter {
             }
 
             // 6. finance_transactions.ndjson
-            writeNdjsonEntry(
+            financeRecordCount = writeNdjsonEntry(
                 zip,
                 StreamingBackupArchiveFormat.ENTRY_FINANCE_NDJSON,
                 source.financeTransactions(),
@@ -227,12 +242,21 @@ object StreamingBackupArchiveWriter {
                             }
                         }
                         zip.closeEntry()
+                        mmsPartCount++
                     }
                 }
             }
 
             zip.finish()
         }
+        return WrittenArchiveStats(
+            smsCount = smsCount,
+            mmsCount = mmsCount,
+            senderRuleCount = senderRuleCount,
+            reminderCount = reminderCount,
+            financeRecordCount = financeRecordCount,
+            mmsPartCount = mmsPartCount,
+        )
     }
 
     private fun <T> writeNdjsonEntry(
@@ -240,15 +264,18 @@ object StreamingBackupArchiveWriter {
         entryName: String,
         records: Sequence<T>,
         encode: (T) -> String,
-    ) {
+    ): Int {
         zip.putNextEntry(ZipEntry(entryName))
         val writer = BufferedWriter(OutputStreamWriter(zip, StandardCharsets.UTF_8), 16_384)
+        var count = 0
         for (record in records) {
             writer.write(encode(record))
             writer.write('\n'.code)
+            count++
         }
         writer.flush()
         zip.closeEntry()
+        return count
     }
 
     private class NonClosingZipSink(private val delegate: OutputStream) : OutputStream() {

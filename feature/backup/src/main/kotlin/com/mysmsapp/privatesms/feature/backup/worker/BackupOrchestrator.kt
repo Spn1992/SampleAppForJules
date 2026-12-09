@@ -44,6 +44,9 @@ data class BackupExecutionReport(
     val safResult: SafWriteAndVerifyResult,
     val driveMirrored: Boolean,
     val driveError: DriveOAuthErrorType = DriveOAuthErrorType.NONE,
+    val messageCount: Int = 0,
+    val senderRuleCount: Int = 0,
+    val financeRecordCount: Int = 0,
 )
 
 class BackupOrchestrator(
@@ -71,6 +74,7 @@ class BackupOrchestrator(
         val recoveryKey = RecoveryKey.parse(configRepository.getPrintableRecoveryKey())
         val schedule = configRepository.getScheduleConfig()
 
+        var writtenStats = com.mysmsapp.privatesms.feature.backup.archive.WrittenArchiveStats()
         val safResult = try {
             safStorage.writeVerifyAndRotate(
                 treeUri = safConfig.treeUri,
@@ -84,12 +88,15 @@ class BackupOrchestrator(
                     argon2Config = argon2Config,
                     createdAtEpochMillis = nowEpochMs,
                 ) { plaintextOut ->
-                    StreamingBackupArchiveWriter.writeTo(plaintextOut, contentSource)
+                    writtenStats = StreamingBackupArchiveWriter.writeTo(plaintextOut, contentSource)
                 }
             }
         } finally {
             SecretMemory.zeroize(passphrase)
         }
+        val messageCount = writtenStats.smsCount
+        val senderRuleCount = writtenStats.senderRuleCount
+        val financeRecordCount = writtenStats.financeRecordCount
 
         configRepository.updateSafFolderConfig(
             safConfig.copy(
@@ -105,6 +112,9 @@ class BackupOrchestrator(
             return BackupExecutionReport(
                 safResult = safResult,
                 driveMirrored = false,
+                messageCount = messageCount,
+                senderRuleCount = senderRuleCount,
+                financeRecordCount = financeRecordCount,
             )
         }
 
@@ -124,6 +134,9 @@ class BackupOrchestrator(
                 safResult = safResult,
                 driveMirrored = false,
                 driveError = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+                messageCount = messageCount,
+                senderRuleCount = senderRuleCount,
+                financeRecordCount = financeRecordCount,
             )
         }
 
@@ -136,6 +149,9 @@ class BackupOrchestrator(
                 safResult = safResult,
                 driveMirrored = false,
                 driveError = DriveOAuthErrorType.INVALID_GRANT,
+                messageCount = messageCount,
+                senderRuleCount = senderRuleCount,
+                financeRecordCount = financeRecordCount,
             )
         }
 
@@ -162,6 +178,9 @@ class BackupOrchestrator(
                     safResult = safResult,
                     driveMirrored = true,
                     driveError = DriveOAuthErrorType.NONE,
+                    messageCount = messageCount,
+                    senderRuleCount = senderRuleCount,
+                    financeRecordCount = financeRecordCount,
                 )
             }
             is DriveUploadOutcome.Failure -> {
@@ -172,6 +191,9 @@ class BackupOrchestrator(
                     safResult = safResult,
                     driveMirrored = false,
                     driveError = upload.errorType,
+                    messageCount = messageCount,
+                    senderRuleCount = senderRuleCount,
+                    financeRecordCount = financeRecordCount,
                 )
             }
         }
