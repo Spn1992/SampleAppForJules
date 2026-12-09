@@ -10,13 +10,14 @@ import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
 import com.mysmsapp.privatesms.core.model.PassbookSmsMessage
 import com.mysmsapp.privatesms.core.model.UserTransactionOverride
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
-import com.mysmsapp.privatesms.intelligence.extractors.SamplePassbookCorpus
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -64,8 +65,9 @@ class PassbookViewModel private constructor(
     )
 
     constructor(
-        initialMessages: List<PassbookSmsMessage> = SamplePassbookCorpus.fifteenSmsBenchmarkCorpus(),
-        initialReferenceTimeMillis: Long = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS,
+        initialMessages: List<PassbookSmsMessage> = emptyList(),
+        initialReferenceTimeMillis: Long = initialMessages.maxOfOrNull { it.timestampEpochMillis }
+            ?: System.currentTimeMillis(),
         engine: PassbookLedgerEngine = PassbookLedgerEngine(),
         repository: OfflinePassbookRepository? = null,
     ) : this(
@@ -73,7 +75,7 @@ class PassbookViewModel private constructor(
         initialReferenceTimeMillis = initialReferenceTimeMillis,
         ingestionPort = PassbookIngestionPort(ledgerEngine = engine),
         repository = repository,
-        monthLabelOverride = "Nov 2026",
+        monthLabelOverride = null,
         observeRepository = false,
     )
 
@@ -121,6 +123,25 @@ class PassbookViewModel private constructor(
         }
     }
 
+    fun searchMessages(query: String): Flow<List<PassbookSmsMessage>> {
+        val repo = repository
+        if (repo != null) {
+            return repo.searchMessages(query)
+        }
+        val trimmed = query.trim()
+        return _uiState.map { state ->
+            if (trimmed.isEmpty()) {
+                state.messages
+            } else {
+                state.messages.filter {
+                    it.body.contains(trimmed, ignoreCase = true) ||
+                        it.senderAddress.contains(trimmed, ignoreCase = true) ||
+                        it.smsId.contains(trimmed, ignoreCase = true)
+                }
+            }
+        }
+    }
+
     fun toggleHideBalances() {
         _uiState.update { it.copy(hideBalances = !it.hideBalances) }
     }
@@ -157,7 +178,7 @@ class PassbookViewModel private constructor(
         newState: FinancialTransactionState,
         newMerchantName: String?,
     ) {
-        val now = _uiState.value.referenceTimeMillis
+        val now = System.currentTimeMillis()
         val override = UserTransactionOverride(
             transactionId = transactionId,
             overriddenState = newState,

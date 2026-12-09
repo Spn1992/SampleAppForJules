@@ -474,23 +474,6 @@ class MmsTransportAndProviderRobolectricTest {
         private val lines = mutableListOf<String>()
         private val entries = mutableListOf<SafeLogEntry>()
 
-        override fun info(tag: String, event: LogEvent, attributes: Map<String, LogAttributeValue>) {
-            lines += "I/$tag: event=${event.code} attrs=${attributes.mapValues { it.value.render() }}"
-        }
-
-        override fun warn(tag: String, event: LogEvent, attributes: Map<String, LogAttributeValue>) {
-            lines += "W/$tag: event=${event.code} attrs=${attributes.mapValues { it.value.render() }}"
-        }
-
-        override fun error(
-            tag: String,
-            event: LogEvent,
-            throwable: Throwable?,
-            attributes: Map<String, LogAttributeValue>,
-        ) {
-            lines += "E/$tag: event=${event.code} attrs=${attributes.mapValues { it.value.render() }} (${throwable?.javaClass?.simpleName.orEmpty()})"
-        }
-
         override fun info(tag: String, event: String) {
             lines += "I/$tag: $event"
         }
@@ -501,6 +484,23 @@ class MmsTransportAndProviderRobolectricTest {
 
         override fun error(tag: String, event: String, throwableClass: String?) {
             lines += "E/$tag: $event (${throwableClass.orEmpty()})"
+        }
+
+        override fun info(tag: String, event: LogEvent, attributes: Map<String, LogAttributeValue>) {
+            lines += "I/$tag: ${event.code} ${attributes.entries.joinToString(" ") { "${it.key}=${it.value.render()}" }}"
+        }
+
+        override fun warn(tag: String, event: LogEvent, attributes: Map<String, LogAttributeValue>) {
+            lines += "W/$tag: ${event.code} ${attributes.entries.joinToString(" ") { "${it.key}=${it.value.render()}" }}"
+        }
+
+        override fun error(
+            tag: String,
+            event: LogEvent,
+            throwable: Throwable?,
+            attributes: Map<String, LogAttributeValue>,
+        ) {
+            lines += "E/$tag: ${event.code} (${throwable?.javaClass?.simpleName.orEmpty()}) ${attributes.entries.joinToString(" ") { "${it.key}=${it.value.render()}" }}"
         }
 
         override fun info(event: String, attributes: Map<String, String>) {

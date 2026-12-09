@@ -6,8 +6,16 @@ import androidx.documentfile.provider.DocumentFile
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.logging.StructuredLogger
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
+import com.mysmsapp.privatesms.core.security.StreamingEncryptionResult
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.FilterOutputStream
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -21,9 +29,18 @@ data class SafArchiveEntry(
 
 interface SafTreeGateway {
     fun hasWritePermission(treeUri: String): Boolean
-    fun writeArchive(treeUri: String, fileName: String, bytes: ByteArray, epochMs: Long): SafArchiveEntry
-    fun readArchive(treeUri: String, fileUriOrName: String): ByteArray
+
+    fun writeArchiveStream(
+        treeUri: String,
+        fileName: String,
+        epochMs: Long,
+        writer: (OutputStream) -> Unit,
+    ): SafArchiveEntry
+
+    fun openArchiveInputStream(treeUri: String, fileUriOrName: String): InputStream
+
     fun listArchives(treeUri: String): List<SafArchiveEntry>
+
     fun deleteArchive(treeUri: String, fileUriOrName: String): Boolean
 }
 
@@ -39,11 +56,11 @@ class AndroidDocumentFileTreeGateway(
         return root.exists() && root.canRead() && root.canWrite()
     }
 
-    override fun writeArchive(
+    override fun writeArchiveStream(
         treeUri: String,
         fileName: String,
-        bytes: ByteArray,
         epochMs: Long,
+        writer: (OutputStream) -> Unit,
     ): SafArchiveEntry {
         val uri = Uri.parse(treeUri)
         if (!hasWritePermission(treeUri)) {
@@ -56,20 +73,23 @@ class AndroidDocumentFileTreeGateway(
         val created = root.createFile(PSMSBAK_MIME_TYPE, fileName)
             ?: throw IOException("DocumentsProvider refused to create $fileName")
 
-        context.contentResolver.openOutputStream(created.uri, "wt")?.use { out ->
-            out.write(bytes)
-            out.flush()
+        var bytesWritten = 0L
+        context.contentResolver.openOutputStream(created.uri, "wt")?.use { rawOut ->
+            val countingOut = CountingOutputStream(BufferedOutputStream(rawOut, STREAM_BUFFER_BYTES))
+            writer(countingOut)
+            countingOut.flush()
+            bytesWritten = countingOut.bytesWritten
         } ?: throw IOException("Failed to open SAF output stream")
 
         return SafArchiveEntry(
             name = created.name ?: fileName,
             uriString = created.uri.toString(),
-            sizeBytes = bytes.size.toLong(),
+            sizeBytes = bytesWritten,
             lastModifiedEpochMs = created.lastModified().takeIf { it > 0L } ?: epochMs,
         )
     }
 
-    override fun readArchive(treeUri: String, fileUriOrName: String): ByteArray {
+    override fun openArchiveInputStream(treeUri: String, fileUriOrName: String): InputStream {
         val targetUri = if (fileUriOrName.contains("://")) {
             Uri.parse(fileUriOrName)
         } else {
@@ -78,8 +98,9 @@ class AndroidDocumentFileTreeGateway(
             root.findFile(fileUriOrName)?.uri
                 ?: throw IOException("Archive not found in SAF folder: $fileUriOrName")
         }
-        return context.contentResolver.openInputStream(targetUri)?.use { it.readBytes() }
+        val raw = context.contentResolver.openInputStream(targetUri)
             ?: throw IOException("Failed to open SAF input stream")
+        return BufferedInputStream(raw, STREAM_BUFFER_BYTES)
     }
 
     override fun listArchives(treeUri: String): List<SafArchiveEntry> {
@@ -111,6 +132,7 @@ class AndroidDocumentFileTreeGateway(
     companion object {
         const val PSMSBAK_EXTENSION = ".psmsbak"
         const val PSMSBAK_MIME_TYPE = "application/octet-stream"
+        private const val STREAM_BUFFER_BYTES = 65_536
     }
 }
 
@@ -134,18 +156,23 @@ class DirectoryBackedSafTreeGateway(
 
     override fun hasWritePermission(treeUri: String): Boolean = treeUri in grantedTreeUris
 
-    override fun writeArchive(
+    override fun writeArchiveStream(
         treeUri: String,
         fileName: String,
-        bytes: ByteArray,
         epochMs: Long,
+        writer: (OutputStream) -> Unit,
     ): SafArchiveEntry {
         if (!hasWritePermission(treeUri)) {
             throw SecurityException("Missing persisted SAF write permission")
         }
         val folder = folderForUri(treeUri).apply { mkdirs() }
         val file = File(folder, fileName)
-        file.writeBytes(bytes)
+        FileOutputStream(file).use { fos ->
+            val buffered = BufferedOutputStream(fos, STREAM_BUFFER_BYTES)
+            writer(buffered)
+            buffered.flush()
+            fos.fd.sync()
+        }
         file.setLastModified(epochMs)
         return SafArchiveEntry(
             name = file.name,
@@ -155,16 +182,12 @@ class DirectoryBackedSafTreeGateway(
         )
     }
 
-    override fun readArchive(treeUri: String, fileUriOrName: String): ByteArray {
-        val file = if (fileUriOrName.startsWith("file:")) {
-            File(java.net.URI.create(fileUriOrName))
-        } else {
-            File(folderForUri(treeUri), fileUriOrName)
-        }
+    override fun openArchiveInputStream(treeUri: String, fileUriOrName: String): InputStream {
+        val file = resolveFile(treeUri, fileUriOrName)
         if (!file.exists()) {
             throw IOException("Archive does not exist: ${file.name}")
         }
-        return file.readBytes()
+        return BufferedInputStream(FileInputStream(file), STREAM_BUFFER_BYTES)
     }
 
     override fun listArchives(treeUri: String): List<SafArchiveEntry> {
@@ -188,17 +211,40 @@ class DirectoryBackedSafTreeGateway(
     }
 
     override fun deleteArchive(treeUri: String, fileUriOrName: String): Boolean {
-        val file = if (fileUriOrName.startsWith("file:")) {
+        val file = resolveFile(treeUri, fileUriOrName)
+        return file.exists() && file.delete()
+    }
+
+    private fun resolveFile(treeUri: String, fileUriOrName: String): File {
+        return if (fileUriOrName.startsWith("file:")) {
             File(java.net.URI.create(fileUriOrName))
         } else {
             File(folderForUri(treeUri), fileUriOrName)
         }
-        return file.exists() && file.delete()
     }
 
     private fun folderForUri(treeUri: String): File {
         val bucket = Integer.toHexString(treeUri.hashCode())
         return File(baseDir, "saf_tree_$bucket")
+    }
+
+    companion object {
+        private const val STREAM_BUFFER_BYTES = 65_536
+    }
+}
+
+private class CountingOutputStream(out: OutputStream) : FilterOutputStream(out) {
+    var bytesWritten: Long = 0L
+        private set
+
+    override fun write(b: Int) {
+        out.write(b)
+        bytesWritten++
+    }
+
+    override fun write(b: ByteArray, off: Int, len: Int) {
+        out.write(b, off, len)
+        bytesWritten += len
     }
 }
 
@@ -220,15 +266,20 @@ class SafBackupStorage(
 
     fun listBackups(treeUri: String): List<SafArchiveEntry> = gateway.listArchives(treeUri)
 
-    fun readBackup(treeUri: String, fileUriOrName: String): ByteArray =
-        gateway.readArchive(treeUri, fileUriOrName)
+    fun openBackupStream(treeUri: String, fileUriOrName: String): InputStream =
+        gateway.openArchiveInputStream(treeUri, fileUriOrName)
 
-    fun writeVerifyAndRotate(
+    /**
+     * Streams encrypted archive bytes directly into the SAF destination, re-opens the written
+     * stream to verify Tink `StreamingAead` authentication and plaintext `SHA-256` equality,
+     * and rotates older `.psmsbak` archives only after verification succeeds.
+     */
+    fun writeStreamVerifyAndRotate(
         treeUri: String,
-        archiveBytes: ByteArray,
         verificationCredential: BackupUnlockCredential,
         keepLastN: Int,
         nowEpochMs: Long,
+        streamEncryptor: (OutputStream) -> StreamingEncryptionResult,
     ): SafWriteAndVerifyResult {
         require(keepLastN >= 1) { "keepLastN must be at least 1" }
         if (!gateway.hasWritePermission(treeUri)) {
@@ -238,12 +289,23 @@ class SafBackupStorage(
 
         val formattedTime = timestampFormatter.format(Instant.ofEpochMilli(nowEpochMs))
         val fileName = "sms-backup-$formattedTime-$nowEpochMs.psmsbak"
-        val written = gateway.writeArchive(treeUri, fileName, archiveBytes, nowEpochMs)
 
-        // Post-write verification: re-read from SAF destination, decrypt with Tink AEAD, and verify SHA-256.
-        val readBackBytes = gateway.readArchive(treeUri, written.uriString)
+        lateinit var encryptionResult: StreamingEncryptionResult
+        val written = gateway.writeArchiveStream(treeUri, fileName, nowEpochMs) { outputStream ->
+            encryptionResult = streamEncryptor(outputStream)
+        }
+
+        // Post-write verification: re-open from SAF destination, stream-decrypt with Tink AEAD,
+        // and verify constant-time SHA-256 and plaintext byte count equality.
         val verified = try {
-            PsmsbakArchiveCodec.decryptAndVerify(readBackBytes, verificationCredential)
+            gateway.openArchiveInputStream(treeUri, written.uriString).use { readBackStream ->
+                PsmsbakArchiveCodec.verifyArchiveStream(
+                    inputStream = readBackStream,
+                    credential = verificationCredential,
+                    expectedPlaintextSha256Hex = encryptionResult.plaintextSha256Hex,
+                    expectedPlaintextByteCount = encryptionResult.plaintextByteCount,
+                )
+            }
         } catch (e: Exception) {
             gateway.deleteArchive(treeUri, written.uriString)
             logger.error("saf_backup_verification_failed")
@@ -274,7 +336,7 @@ class SafBackupStorage(
 
         return SafWriteAndVerifyResult(
             writtenEntry = written,
-            verifiedPayloadSha256 = verified.header.payloadSha256Hex,
+            verifiedPayloadSha256 = verified.plaintextSha256Hex,
             rotatedOutCount = rotatedCount,
             retainedArchiveCount = retainedCount,
         )

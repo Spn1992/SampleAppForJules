@@ -5,10 +5,13 @@ import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncStatus
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
+import com.mysmsapp.privatesms.core.security.BackupStreamSource
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.KdfSpec
 import com.mysmsapp.privatesms.core.logging.StructuredLogger
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
+import com.mysmsapp.privatesms.core.security.SecretMemory
+import com.mysmsapp.privatesms.core.security.StreamingEncryptionResult
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
@@ -27,6 +30,14 @@ interface BackupConfigRepository {
     fun isUnmeteredWifiConnected(): Boolean
     fun isNetworkAvailable(): Boolean
     fun collectCurrentPayload(nowEpochMs: Long): BackupPayload
+
+    /**
+     * Provides a lazy, stream-oriented source of SMS, MMS, binary MMS attachment parts,
+     * rules, reminders, and finance transactions so multi-hundred-MB backups never buffer
+     * the full mailbox in RAM.
+     */
+    fun collectBackupStreamSource(nowEpochMs: Long): BackupStreamSource =
+        BackupStreamSource.fromPayload(collectCurrentPayload(nowEpochMs))
 }
 
 data class BackupExecutionReport(
@@ -46,39 +57,45 @@ class BackupOrchestrator(
     private val kdfSpec: KdfSpec = KdfSpec(),
 ) {
     /**
-     * Executes an end-to-end encrypted backup:
-     * 1. Encrypts `.psmsbak` locally with Argon2id (or PBKDF2 >= 600k) + Tink AES-256-GCM.
-     * 2. Writes, decrypt-verifies, and rotates `.psmsbak` archives in the primary SAF folder.
-     * 3. Optionally mirrors the identical encrypted `.psmsbak` bytes to Google Drive (`drive.file`
-     *    by default) without ever failing the primary SAF backup if OAuth or connectivity fails.
+     * Executes an end-to-end encrypted streaming v2 backup:
+     * 1. Streams `.psmsbak` (`formatVersion = 2`) directly to the primary SAF folder using
+     *    native Argon2id (with BouncyCastle & PBKDF2 >= 600k fallbacks), HKDF-SHA256 Slot 2,
+     *    HMAC header commitment, and Tink `AES256_GCM_HKDF_1MB`.
+     * 2. Re-reads the SAF stream to verify AEAD authentication + SHA-256 and rotates older archives.
+     * 3. Optionally streams the identical encrypted `.psmsbak` file from SAF to Google Drive
+     *    (`drive.file` by default) without buffering the full archive in RAM or failing SAF backups.
      */
     suspend fun runBackupNow(nowEpochMs: Long): BackupExecutionReport {
         val safConfig = configRepository.getSafFolderConfig()
             ?: throw IllegalStateException("Primary SAF backup folder is not configured")
 
-        val payload = configRepository.collectCurrentPayload(nowEpochMs)
-        val messageCount = payload.messages.size
-        val senderRuleCount = payload.senderRules.size
-        val financeRecordCount = payload.financeTransactions.size
-
+        val streamSource = configRepository.collectBackupStreamSource(nowEpochMs)
         val passphrase = configRepository.getPassphraseChars()
         val recoveryKey = configRepository.getPrintableRecoveryKey()
         val schedule = configRepository.getScheduleConfig()
 
-        val archiveBytes = PsmsbakArchiveCodec.encryptArchive(
-            payload = payload,
-            passphrase = passphrase,
-            printableRecoveryKey = recoveryKey,
-            kdfSpec = kdfSpec,
-        )
-
-        val safResult = safStorage.writeVerifyAndRotate(
-            treeUri = safConfig.treeUri,
-            archiveBytes = archiveBytes,
-            verificationCredential = BackupUnlockCredential.Passphrase(passphrase),
-            keepLastN = schedule.keepLastN,
-            nowEpochMs = nowEpochMs,
-        )
+        var encryptionResult: StreamingEncryptionResult? = null
+        val safResult = try {
+            safStorage.writeStreamVerifyAndRotate(
+                treeUri = safConfig.treeUri,
+                verificationCredential = BackupUnlockCredential.Passphrase(passphrase),
+                keepLastN = schedule.keepLastN,
+                nowEpochMs = nowEpochMs,
+            ) { safOutputStream ->
+                PsmsbakArchiveCodec.encryptArchiveStream(
+                    source = streamSource,
+                    outputStream = safOutputStream,
+                    passphrase = passphrase,
+                    printableRecoveryKey = recoveryKey,
+                    kdfSpec = kdfSpec,
+                ).also { encryptionResult = it }
+            }
+        } finally {
+            SecretMemory.zeroize(passphrase)
+        }
+        val messageCount = encryptionResult?.smsCount ?: 0
+        val senderRuleCount = encryptionResult?.senderRuleCount ?: 0
+        val financeRecordCount = encryptionResult?.financeRecordCount ?: 0
 
         configRepository.updateSafFolderConfig(
             safConfig.copy(
@@ -142,7 +159,10 @@ class BackupOrchestrator(
                 accessToken = token,
                 scopeMode = driveStatus.scopeMode,
                 fileName = safResult.writtenEntry.name,
-                encryptedPsmsbakBytes = archiveBytes,
+                archiveSizeBytes = safResult.writtenEntry.sizeBytes,
+                openArchiveStream = {
+                    safStorage.openBackupStream(safConfig.treeUri, safResult.writtenEntry.uriString)
+                },
                 keepLastN = schedule.keepLastN,
             )
         ) {

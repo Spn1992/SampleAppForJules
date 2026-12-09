@@ -44,18 +44,79 @@ data class FinanceTransactionRecord(
 )
 
 @Serializable
+data class MmsAddressRoleRecord(
+    val type: Int,
+    val address: String,
+    val charset: Int = 106,
+)
+
+@Serializable
+data class MmsPartMetadataRecord(
+    val partId: String,
+    val contentType: String,
+    val fileName: String? = null,
+    val contentLocation: String? = null,
+    val textContent: String? = null,
+    val byteSize: Long = 0L,
+    val sha256Hex: String? = null,
+    val hasBinaryPayload: Boolean = false,
+)
+
+@Serializable
+data class MmsPartBinaryHeader(
+    val partId: String,
+    val contentType: String,
+    val byteSize: Long,
+)
+
+@Serializable
+data class MmsMessageRecord(
+    val messageId: String? = null,
+    val timestampEpochMs: Long,
+    val messageBox: Int = 1,
+    val subject: String? = null,
+    val subjectCharset: Int = 106,
+    val addresses: List<MmsAddressRoleRecord> = emptyList(),
+    val parts: List<MmsPartMetadataRecord> = emptyList(),
+    val simSlot: Int = 1,
+    val isStarred: Boolean = false,
+    val category: String = "Personal",
+    val labels: List<String> = emptyList(),
+    val providerMessageId: Long? = null,
+)
+
+@Serializable
+data class BackupArchiveMetadata(
+    val schemaVersion: Int = BackupPayload.CURRENT_SCHEMA_VERSION,
+    val createdAtEpochMs: Long,
+    val appVersion: String = "1.0.0",
+    val settings: Map<String, String> = emptyMap(),
+)
+
+@Serializable
+data class BackupArchiveSummaryFooter(
+    val smsCount: Int,
+    val mmsCount: Int,
+    val attachmentPartCount: Int,
+    val senderRuleCount: Int,
+    val reminderCount: Int,
+    val financeTransactionCount: Int,
+)
+
+@Serializable
 data class BackupPayload(
     val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
     val createdAtEpochMs: Long,
     val appVersion: String = "1.0.0",
     val messages: List<SmsMessageRecord>,
+    val mmsMessages: List<MmsMessageRecord> = emptyList(),
     val senderRules: List<SenderRuleRecord> = emptyList(),
     val reminders: List<ReminderRecord> = emptyList(),
     val financeTransactions: List<FinanceTransactionRecord> = emptyList(),
     val settings: Map<String, String> = emptyMap(),
 ) {
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 1
+        const val CURRENT_SCHEMA_VERSION = 2
     }
 }
 
@@ -182,4 +243,7 @@ data class RestoreSummary(
     val remindersMerged: Int,
     val financeRecordsMerged: Int,
     val verifiedPayloadSha256: String,
+    val mmsMessagesInserted: Int = 0,
+    val mmsDuplicatesSkipped: Int = 0,
+    val mmsAttachmentsRestored: Int = 0,
 )

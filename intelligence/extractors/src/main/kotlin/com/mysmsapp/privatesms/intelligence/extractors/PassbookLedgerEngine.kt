@@ -280,7 +280,7 @@ class PassbookLedgerEngine(
         val monthLabel = monthLabelOverride ?: if (referenceTimeEpochMillis > 0L) {
             SmsDateFormatter.formatMonthYear(referenceTimeEpochMillis)
         } else {
-            "Nov 2026"
+            SmsDateFormatter.formatMonthYear(System.currentTimeMillis())
         }
 
         return MonthlyPassbookSummary(

@@ -1,6 +1,6 @@
 # End-to-End Encrypted Backup, Restore & Migration (`docs/BACKUP_AND_RESTORE.md`)
 
-This document specifies the encrypted `.psmsbak` archive formats (`PSMSBAK1` structured envelope and `PSMSBK01` streaming envelope), primary Storage Access Framework (SAF) folder configuration, optional visible Google Drive (`drive.file`) mirroring, protocol-aware canonical restore fingerprints (`RestoreFingerprinter`), browser download steps from `drive.google.com`, independent cross-keystore restore on a second phone, and third-party migration.
+This document specifies the unified encrypted `.psmsbak` archive format (`PSMSBAK1` magic with `formatVersion = 2` streaming JSON-header envelope and backward-compatible `formatVersion = 1` read support), primary Storage Access Framework (SAF) folder configuration, optional visible Google Drive (`drive.file`) mirroring, protocol-aware canonical restore fingerprints (`RestoreFingerprinter`), browser download steps from `drive.google.com`, independent cross-keystore restore on a second phone, and third-party migration.
 
 ---
 
@@ -27,11 +27,9 @@ To guarantee uninterrupted backups and independent recovery:
 
 ---
 
-## 2. Encrypted `.psmsbak` Archive Specifications (v1)
+## 2. Unified Encrypted `.psmsbak` Archive Specification (`PsmsbakArchiveCodec` v2)
 
-Every `.psmsbak` archive is encrypted locally on-device **before** writing to SAF or uploading over HTTPS. Keys, passphrases, and printable recovery keys are never stored in plaintext or written to logs.
-
-### 2.1 `PSMSBAK1` Structured JSON-Header Envelope (`PsmsbakArchiveCodec`)
+Every `.psmsbak` archive is encrypted locally on-device **before** writing to SAF or uploading over HTTPS. Keys, passphrases, and printable recovery keys are never stored in plaintext or written to logs. `PsmsbakArchiveCodec` is the single backup encryption codec across `:core:security` and `:feature:backup`: it writes **`formatVersion = 2`** streaming archives and transparently reads and verifies both **`formatVersion = 2`** and legacy **`formatVersion = 1`** `.psmsbak` files.
 
 ```text
 +-------------------------------------------------------------------+
@@ -39,28 +37,24 @@ Every `.psmsbak` archive is encrypted locally on-device **before** writing to SA
 +--------+----------+-----------------------------------------------+
 | 0      | 8 bytes  | ASCII Magic Header: "PSMSBAK1"                |
 | 8      | 4 bytes  | Big-endian uint32: UTF-8 JSON Header length N |
-| 12     | N bytes  | UTF-8 JSON Header (PsmsbakHeader)             |
-| 12 + N | Variable | Tink AES-256-GCM Ciphertext (12B IV + CT +    |
-|        |          | 16B GCM Tag), with Header bound as AAD        |
+| 12     | N bytes  | UTF-8 JSON Header (PsmsbakHeader, v2 or v1)   |
+| 12 + N | Variable | v2: Tink AES256_GCM_HKDF_1MB StreamingAead    |
+|        |          |     1 MiB authenticated segments (AAD=Header) |
+|        |          | v1 (legacy read-only): single-shot AesGcmJce  |
 +-------------------------------------------------------------------+
 ```
 
-- **Slot 1 (Passphrase KEK)**: **Argon2id** (`v=0x13`, default `65,536 KiB` memory, `3` iterations, `parallelism = 2`, 16-byte random salt) or **PBKDF2-HMAC-SHA256** (`>= 600,000` iterations) wrapping a fresh 256-bit DEK via Tink `AES-256-GCM`.
-- **Slot 2 (Printable Recovery Key KEK)**: 256-bit printable recovery key wrapping the same DEK with an independent 16-byte salt.
-- **Post-Backup Verification & Rotation**: Immediately re-opens the written `.psmsbak` file, verifies Tink AEAD decryption + `SHA-256(plaintext) == payloadSha256Hex`, and only **after** verification succeeds prunes older `.psmsbak` archives beyond `keepLastN` (default `10`).
-
-### 2.2 `PSMSBK01` Streaming Envelope for Multi-Hundred-MB MMS Archives (`StreamingBackupEngine`)
-
-For bounded-memory streaming of multi-hundred-megabyte MMS archives (`260 MiB+` inside `-Xmx256m`):
-1. **Binary Header Layout (`PSMSBK01`) & Key Commitment (`HMAC_SHA256_256BITTAG`)**:
-   - Magic `"PSMSBK01"` (`8` B), `formatVersion = 1` (`uint16`), `headerTotalLength` (`int32`, enforced `128..16,384`), `backupId` (`UUID`), `createdAtEpochMillis` (`int64`).
-   - Wraps the DEK keyset via `TinkProtoKeysetFormat.serializeEncryptedKeyset` into Slot 1 (Argon2id v1.3 via `argon2kt` JNI / BouncyCastle fallback / PBKDF2 `>= 600,000`) and Slot 2 (256-bit Crockford Base32 recovery key via `HKDF-SHA256`).
-   - Authenticates the entire canonical header prefix with `PredefinedMacParameters.HMAC_SHA256_256BITTAG` derived from the DEK and binds the full header as `associatedData`.
-2. **Streaming Payload Encryption (`AES256_GCM_HKDF_1MB`)**:
-   - Generates a fresh 256-bit DEK using Tink `PredefinedStreamingAeadParameters.AES256_GCM_HKDF_1MB` and streams `1 MiB` (`1,048,576`-byte) authenticated segments with truncation-resistant `isLastSegment` (`0x01`) tags.
-3. **Mandatory Post-Backup Verification & Atomic Pre-Verified Restore**:
-   - `StreamingBackupEngine.createAndVerifyBackup` re-reads the destination stream through `newDecryptingStream` and verifies constant-time `SHA-256` and byte-count equality.
-   - `StreamingBackupEngine.restoreBackup` authenticates 100% of segments into an app-private staging file (`verified-restore-<uuid>.tmp`) before invoking `BackupArchiveRestorer.applyVerifiedArchive`, zero-wiping and deleting staging files in `finally`.
+1. **Key Wrapping & Header Commitment (`formatVersion = 2`)**:
+   - **Fresh Per-Backup DEK**: Generates a random 256-bit DEK keyset using Tink `PredefinedStreamingAeadParameters.AES256_GCM_HKDF_1MB`.
+   - **Slot 1 (Passphrase KEK)**: Derives a 256-bit KEK off-heap via native JNI **`argon2kt`** (`Argon2KtNativeEngine`, RFC 9106 Argon2id v1.3, default `65,536 KiB`, `3` iterations, `parallelism = 2`, 16-byte random salt, 16 KB ELF aligned), falling back transparently to pure-JVM BouncyCastle Argon2id or `>= 600,000`-iteration `PBKDF2-HMAC-SHA256`, and wraps the DEK keyset via `TinkProtoKeysetFormat.serializeEncryptedKeyset` (`AES256_GCM`) with domain-separated Slot 1 AAD.
+   - **Slot 2 (256-bit Printable Recovery Key KEK)**: Derives a 256-bit KEK from the Crockford Base32 recovery key (`RecoveryKey`) + 16-byte random salt + `backupId` via Tink **`HKDF-SHA256`** and wraps the same DEK keyset via `TinkProtoKeysetFormat.serializeEncryptedKeyset` with domain-separated Slot 2 AAD.
+   - **Key-Committing Header Tag (`HMAC_SHA256_256BITTAG`)**: Derives a header MAC key from the DEK via HKDF-SHA256 and authenticates the canonical JSON header (covering both Slot 1 and Slot 2, KDF parameters, `backupId`, and metadata) in `headerMacBase64`, while also binding the raw UTF-8 header bytes as `associatedData` to `StreamingAead`.
+2. **Bounded-Memory Streaming Payload (100,000+ SMS & 260 MiB+ MMS inside `-Xmx256m`)**:
+   - Streams length-prefixed framed NDJSON records (`METADATA`, `SMS_MESSAGE`, `MMS_MESSAGE`, `SENDER_RULE`, `REMINDER`, `FINANCE_TRANSACTION`, `END_OF_ARCHIVE`) interleaved with `MMS_PART_BINARY` raw attachment streams directly through `StreamingAead.newEncryptingStream` in 1 MiB segments with truncation-resistant `isLastSegment` (`0x01`) tags.
+   - `SafBackupStorage.writeStreamVerifyAndRotate` streams ciphertext directly to SAF, re-opens the written SAF stream through `PsmsbakArchiveCodec.verifyArchiveStream` to verify every AEAD segment and constant-time plaintext `SHA-256` + byte count, and only **after** verification succeeds rotates older `.psmsbak` files beyond `keepLastN` (default `10`).
+   - `OkHttpGoogleDriveSyncClient` validates the `PSMSBAK1` v1/v2 header from the stream and uploads encrypted archives via a chunked OkHttp `RequestBody` without buffering the full archive in a `ByteArray`.
+3. **Atomic Pre-Verified Restore & Legacy v1 Compatibility**:
+   - `BackupRestoreManager.restoreFromArchiveStream` authenticates 100% of ciphertext segments (routing `formatVersion = 1` and `formatVersion = 2` transparently through `PsmsbakArchiveCodec.decryptToStagingFile`) into an app-private staging file (`verified-restore-<uuid>.tmp`), merges SMS/MMS in bounded batches and streams binary MMS parts, and zero-wipes + deletes the staging file in `finally`.
 
 ---
 

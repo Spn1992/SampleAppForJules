@@ -330,6 +330,9 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
 @Module
 @InstallIn(SingletonComponent::class)
 object DatabaseModule {
+    private fun isRobolectricRuntime(): Boolean =
+        Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+
     @Provides
     @Singleton
     fun providePrivateSmsDatabase(
@@ -339,15 +342,17 @@ object DatabaseModule {
         require(!keyProvider.policy.userAuthenticationRequired) {
             "Refusing to open SQLCipher database with an authentication-bound master key."
         }
+        if (isRobolectricRuntime()) {
+            return Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                .allowMainThreadQueries()
+                .build()
+        }
+
         val builder = Room.databaseBuilder(
             context,
             PrivateSmsDatabase::class.java,
             DatabaseMigrations.DATABASE_NAME,
         ).addMigrations(*DatabaseMigrations.allMigrations)
-
-        if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
-            return builder.allowMainThreadQueries().build()
-        }
 
         System.loadLibrary("sqlcipher")
         val rawKeyBytes = keyProvider.getOrCreateDatabaseKey()
@@ -376,4 +381,10 @@ object DatabaseModule {
 
     @Provides
     fun providePassbookLedgerDao(database: PrivateSmsDatabase): PassbookLedgerDao = database.passbookLedgerDao()
+
+    @Provides
+    @Singleton
+    fun provideScopedInboxRepository(
+        database: PrivateSmsDatabase,
+    ): ScopedInboxRepository = ScopedInboxRepository(database = database)
 }
