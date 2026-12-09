@@ -25,6 +25,7 @@ import android.telephony.SubscriptionManager
 import androidx.core.content.FileProvider
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.logging.AppLogger
+import com.mysmsapp.privatesms.core.telephony.OnboardingCompletionState
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
@@ -447,14 +448,15 @@ class MmsTransportAndProviderRobolectricTest {
     }
 
     private class FakeOnboardingStateStore(completed: Boolean) : OnboardingStateStore {
-        private val flow = MutableStateFlow(completed)
-        override val isOnboardingCompleted: StateFlow<Boolean> = flow
-        override fun isOnboardingCompletedSync(): Boolean = flow.value
+        private val flow = MutableStateFlow(
+            if (completed) OnboardingCompletionState.Completed else OnboardingCompletionState.Incomplete,
+        )
+        override val completionState: StateFlow<OnboardingCompletionState> = flow
         override suspend fun markOnboardingCompleted() {
-            flow.value = true
+            flow.value = OnboardingCompletionState.Completed
         }
         override suspend fun resetOnboarding() {
-            flow.value = false
+            flow.value = OnboardingCompletionState.Incomplete
         }
     }
 

@@ -21,8 +21,22 @@
                 android:resource="@xml/mms_pdu_file_paths" />
         </provider>
 
+        <provider
+            android:name="com.mysmsapp.privatesms.core.telephony.mms.MmsStagingProvider"
+            android:authorities="${applicationId}.mms.staging"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
         <receiver
             android:name=".mms.transport.MmsTransferResultReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name="com.mysmsapp.privatesms.core.telephony.manifest.MmsDownloadResultReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name="com.mysmsapp.privatesms.core.telephony.manifest.QuickReplySendStatusReceiver"
             android:exported="false" />
 
         <service
