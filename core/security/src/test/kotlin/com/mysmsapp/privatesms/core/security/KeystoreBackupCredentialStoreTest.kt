@@ -43,7 +43,7 @@ class KeystoreBackupCredentialStoreTest {
         )
 
         val passphrase = "super-secret-backup-passphrase".toCharArray()
-        val recoveryKey = "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ-2345-6789"
+        val recoveryKey = "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ-2345-6789" // gitleaks:allow
         val oauthToken = "ya29.a0AfH6SM_test_drive_token_12345"
 
         store.setPassphraseChars(passphrase)

@@ -236,7 +236,7 @@ jobs:
           "${RUNNER_TEMP}/gitleaks" dir . --verbose --redact
 
           if ! command -v trivy >/dev/null 2>&1; then
-            TRIVY_VERSION="0.61.0"
+            TRIVY_VERSION="0.77.0"
             curl -sSfL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
               | tar -xz -C "${RUNNER_TEMP}" trivy
             TRIVY_BIN="${RUNNER_TEMP}/trivy"

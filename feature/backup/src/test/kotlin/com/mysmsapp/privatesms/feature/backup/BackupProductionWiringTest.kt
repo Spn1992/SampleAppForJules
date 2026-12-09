@@ -105,7 +105,7 @@ class BackupProductionWiringTest {
             Context.MODE_PRIVATE,
         )
         prefs.edit()
-            .putString(SharedPrefsBackupConfigRepository.KEY_DEFAULT_PASSPHRASE, "legacy-passphrase-123")
+            .putString(SharedPrefsBackupConfigRepository.KEY_DEFAULT_PASSPHRASE, "legacy-passphrase-123") // gitleaks:allow
             .putString(SharedPrefsBackupConfigRepository.KEY_RECOVERY_KEY, "ABCD-EFGH-JKLM-NPQR")
             .putString(SharedPrefsBackupConfigRepository.KEY_OAUTH_ACCESS_TOKEN, "ya29.legacy_oauth_token")
             .commit()

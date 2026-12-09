@@ -1,0 +1,12 @@
+title = "MySMSApp Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Exclude generated Gradle/Kotlin build artifacts from directory scans"
+paths = [
+  '''(^|/)build/''',
+  '''(^|/)\.gradle/''',
+  '''(^|/)\.kotlin/''',
+]

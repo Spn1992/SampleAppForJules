@@ -26,9 +26,9 @@ class SensitiveDataRedactorTest {
     fun `redactor strips 52-char Crockford Base32 RecoveryKey values before numeric and OTP rules`() {
         // Includes pure-digit groups (0123-4567) and mixed alnum groups (89AB-CDEF) to verify
         // RecoveryKey redaction runs before phoneOrLongDigitsRegex and otpAlphanumericRegex.
-        val groupedKey = "0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ-0123-4567-89AB-CDEF-G000"
+        val groupedKey = "0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ-0123-4567-89AB-CDEF-G000" // gitleaks:allow
         val spaceSeparatedAliasedKey = "o123 4567 89ab cdef ghjk mnpq rstv wxyz i123 l567 89ab cdef g000"
-        val contiguousKey = "0123456789ABCDEFGHJKMNPQRSTVWXYZ0123456789ABCDEFG000"
+        val contiguousKey = "0123456789ABCDEFGHJKMNPQRSTVWXYZ0123456789ABCDEFG000" // gitleaks:allow
 
         val scrubbedGrouped = SensitiveDataRedactor.redact("Unlock failed for key $groupedKey on slot 2")
         assertEquals("Unlock failed for key [REDACTED_RECOVERY_KEY] on slot 2", scrubbedGrouped)

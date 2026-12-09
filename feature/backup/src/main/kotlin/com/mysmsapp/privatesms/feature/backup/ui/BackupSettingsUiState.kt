@@ -58,7 +58,7 @@ data class BackupSettingsUiState(
                 driveBannerAlert = driveBannerAlert,
                 showAppDataKeystoreWarningDialog = showAppDataKeystoreWarningDialog,
                 scheduleConfig = BackupScheduleConfig(keepLastN = 10),
-                printableRecoveryKey = "K7M9-P4Q2-W8X3-R5T6-N2J8-H4V7-C9B3-L6D4",
+                printableRecoveryKey = "K7M9-P4Q2-W8X3-R5T6-N2J8-H4V7-C9B3-L6D4", // gitleaks:allow
             )
         }
     }

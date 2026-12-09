@@ -48,7 +48,7 @@ data class DatabaseMasterKeyPolicy(
     }
 
     companion object {
-        const val DEFAULT_KEYSTORE_ALIAS = "privatesms_sqlcipher_wrapping_key_v1"
+        const val DEFAULT_KEYSTORE_ALIAS = "privatesms_sqlcipher_wrapping_key_v1" // gitleaks:allow
         const val RAW_DB_KEY_BYTES = 32
         private const val ENVELOPE_VERSION: Byte = 1
 
