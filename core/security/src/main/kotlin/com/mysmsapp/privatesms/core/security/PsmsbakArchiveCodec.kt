@@ -62,6 +62,10 @@ object PsmsbakArchiveCodec {
         AeadConfig.register()
     }
 
+    @Deprecated(
+        message = "Legacy PSMSBAK1 write path is deprecated; use StreamingBackupEngine with PSMSBK01 format instead.",
+    )
+    @Suppress("DEPRECATION")
     fun encryptArchive(
         payload: BackupPayload,
         passphrase: CharArray,

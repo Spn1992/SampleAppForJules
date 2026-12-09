@@ -31,36 +31,39 @@ To guarantee uninterrupted backups and independent recovery:
 
 Every `.psmsbak` archive is encrypted locally on-device **before** writing to SAF or uploading over HTTPS. Keys, passphrases, and printable recovery keys are never stored in plaintext or written to logs.
 
-### 2.1 `PSMSBAK1` Structured JSON-Header Envelope (`PsmsbakArchiveCodec`)
+### 2.1 Active Write Format — `PSMSBK01` Streaming Envelope & ZIP/NDJSON Container (`StreamingBackupEngine`)
+
+`PSMSBK01` is the **single active v1 write format** for all new `.psmsbak` backups written to SAF and mirrored to Google Drive, engineered for bounded-memory streaming of 100,000+ SMS messages and multi-hundred-megabyte MMS archives (`260 MiB+` inside `-Xmx256m`):
+
+1. **Binary Header Layout (`PSMSBK01`) & Key Commitment (`HMAC_SHA256_256BITTAG`)**:
+   - Magic `"PSMSBK01"` (`8` B), `formatVersion = 1` (`uint16`), `headerTotalLength` (`int32`, enforced `128..16,384`), `backupId` (`UUID`), `createdAtEpochMillis` (`int64`).
+   - Wraps a fresh 256-bit DEK keyset via `TinkProtoKeysetFormat.serializeEncryptedKeyset` into Slot 1 (Argon2id v1.3 via native 16 KB ELF-aligned `argon2kt` JNI off the JVM heap / BouncyCastle fallback / PBKDF2 `>= 600,000`) and Slot 2 (256-bit Crockford Base32 recovery key via `HKDF-SHA256`).
+   - Authenticates the entire canonical header prefix with `PredefinedMacParameters.HMAC_SHA256_256BITTAG` derived from the DEK and binds the full header as `associatedData`.
+2. **Streaming Payload Encryption (`AES256_GCM_HKDF_1MB`) & Inner ZIP/NDJSON Container**:
+   - Generates a fresh 256-bit DEK using Tink `PredefinedStreamingAeadParameters.AES256_GCM_HKDF_1MB` and streams `1 MiB` (`1,048,576`-byte) authenticated segments with truncation-resistant `isLastSegment` (`0x01`) tags.
+   - The encrypted plaintext stream is a single-pass streaming ZIP archive containing:
+     - `manifest.json` (`schemaVersion`, `format = "PSMSBK01-ZIP-NDJSON-v1"`, `createdAtEpochMs`, `appVersion`)
+     - Line-delimited NDJSON streams: `sms.ndjson`, `mms.ndjson`, `sender_rules.ndjson`, `reminders.ndjson`, `finance_transactions.ndjson`, and `settings.ndjson`
+     - Raw binary MMS attachment entries at `parts/<partId>`
+3. **Mandatory Post-Backup Verification, Rotation & Atomic Pre-Verified Restore**:
+   - `StreamingBackupEngine.createAndVerifyBackup` re-reads the destination SAF stream through `newDecryptingStream` and verifies constant-time `SHA-256` and byte-count equality before rotating older archives beyond `keepLastN` (default `10`).
+   - `StreamingBackupEngine.restoreBackup` authenticates 100% of segments into an app-private staging file (`verified-restore-<uuid>.tmp`) before any database write, merges records in bounded batches via `RestoreFingerprinter`, and zero-wipes and deletes staging files in `finally`.
+
+### 2.2 Legacy Read-Only Format — `PSMSBAK1` (`PsmsbakArchiveCodec`, Deprecated for Writes)
+
+> **Legacy Read-Only**: `PSMSBAK1` is retired for new backups (`PsmsbakArchiveCodec.encryptArchive` is deprecated). `BackupRestoreManager` retains automatic 8-byte magic-header dispatch (`PSMSBK01` vs `PSMSBAK1`) so existing `PSMSBAK1` archives remain transparently restorable without user intervention.
 
 ```text
 +-------------------------------------------------------------------+
 | Offset | Length   | Field                                         |
 +--------+----------+-----------------------------------------------+
-| 0      | 8 bytes  | ASCII Magic Header: "PSMSBAK1"                |
+| 0      | 8 bytes  | ASCII Magic Header: "PSMSBAK1" (legacy)       |
 | 8      | 4 bytes  | Big-endian uint32: UTF-8 JSON Header length N |
 | 12     | N bytes  | UTF-8 JSON Header (PsmsbakHeader)             |
 | 12 + N | Variable | Tink AES-256-GCM Ciphertext (12B IV + CT +    |
 |        |          | 16B GCM Tag), with Header bound as AAD        |
 +-------------------------------------------------------------------+
 ```
-
-- **Slot 1 (Passphrase KEK)**: **Argon2id** (`v=0x13`, default `65,536 KiB` memory, `3` iterations, `parallelism = 2`, 16-byte random salt) or **PBKDF2-HMAC-SHA256** (`>= 600,000` iterations) wrapping a fresh 256-bit DEK via Tink `AES-256-GCM`.
-- **Slot 2 (Printable Recovery Key KEK)**: 256-bit printable recovery key wrapping the same DEK with an independent 16-byte salt.
-- **Post-Backup Verification & Rotation**: Immediately re-opens the written `.psmsbak` file, verifies Tink AEAD decryption + `SHA-256(plaintext) == payloadSha256Hex`, and only **after** verification succeeds prunes older `.psmsbak` archives beyond `keepLastN` (default `10`).
-
-### 2.2 `PSMSBK01` Streaming Envelope for Multi-Hundred-MB MMS Archives (`StreamingBackupEngine`)
-
-For bounded-memory streaming of multi-hundred-megabyte MMS archives (`260 MiB+` inside `-Xmx256m`):
-1. **Binary Header Layout (`PSMSBK01`) & Key Commitment (`HMAC_SHA256_256BITTAG`)**:
-   - Magic `"PSMSBK01"` (`8` B), `formatVersion = 1` (`uint16`), `headerTotalLength` (`int32`, enforced `128..16,384`), `backupId` (`UUID`), `createdAtEpochMillis` (`int64`).
-   - Wraps the DEK keyset via `TinkProtoKeysetFormat.serializeEncryptedKeyset` into Slot 1 (Argon2id v1.3 via `argon2kt` JNI / BouncyCastle fallback / PBKDF2 `>= 600,000`) and Slot 2 (256-bit Crockford Base32 recovery key via `HKDF-SHA256`).
-   - Authenticates the entire canonical header prefix with `PredefinedMacParameters.HMAC_SHA256_256BITTAG` derived from the DEK and binds the full header as `associatedData`.
-2. **Streaming Payload Encryption (`AES256_GCM_HKDF_1MB`)**:
-   - Generates a fresh 256-bit DEK using Tink `PredefinedStreamingAeadParameters.AES256_GCM_HKDF_1MB` and streams `1 MiB` (`1,048,576`-byte) authenticated segments with truncation-resistant `isLastSegment` (`0x01`) tags.
-3. **Mandatory Post-Backup Verification & Atomic Pre-Verified Restore**:
-   - `StreamingBackupEngine.createAndVerifyBackup` re-reads the destination stream through `newDecryptingStream` and verifies constant-time `SHA-256` and byte-count equality.
-   - `StreamingBackupEngine.restoreBackup` authenticates 100% of segments into an app-private staging file (`verified-restore-<uuid>.tmp`) before invoking `BackupArchiveRestorer.applyVerifiedArchive`, zero-wiping and deleting staging files in `finally`.
 
 ---
 

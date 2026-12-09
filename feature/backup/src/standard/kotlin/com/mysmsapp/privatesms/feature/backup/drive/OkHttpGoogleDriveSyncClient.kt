@@ -2,19 +2,23 @@ package com.mysmsapp.privatesms.feature.backup.drive
 
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
+import com.mysmsapp.privatesms.core.security.BackupEnvelopeHeader
 import com.mysmsapp.privatesms.core.security.PrivacySafeLogger
-import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
+import com.mysmsapp.privatesms.feature.backup.BackupArtifactStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
 import java.io.IOException
 
 @Serializable
@@ -50,12 +54,15 @@ class OkHttpGoogleDriveSyncClient(
         accessToken: String,
         scopeMode: DriveSyncScopeMode,
         fileName: String,
-        encryptedPsmsbakBytes: ByteArray,
+        archiveStore: BackupArtifactStore,
+        archiveSizeBytes: Long,
         keepLastN: Int,
     ): DriveUploadOutcome = withContext(Dispatchers.IO) {
         validateAllowedScope(scopeMode)
-        // Guardrail: verify archive carries the encrypted PSMSBAK1 magic header before any network upload.
-        PsmsbakArchiveCodec.inspectHeader(encryptedPsmsbakBytes)
+        // Guardrail: validate the PSMSBK01 binary envelope header via streaming readFrom before any network upload.
+        archiveStore.openInputStream().use { input ->
+            BackupEnvelopeHeader.readFrom(input)
+        }
 
         try {
             val parentFolderId = when (scopeMode) {
@@ -75,8 +82,10 @@ class OkHttpGoogleDriveSyncClient(
             )
             val metadataBody = json.encodeToString(metadata)
                 .toRequestBody("application/json; charset=utf-8".toMediaType())
-            val archiveBody = encryptedPsmsbakBytes
-                .toRequestBody("application/octet-stream".toMediaType())
+            val archiveBody = StreamingArchiveRequestBody(
+                archiveStore = archiveStore,
+                contentLengthBytes = archiveSizeBytes,
+            )
 
             val multipart = MultipartBody.Builder()
                 .setType("multipart/related".toMediaType())
@@ -114,7 +123,7 @@ class OkHttpGoogleDriveSyncClient(
             logger.info(
                 event = "drive_upload_completed",
                 attributes = mapOf(
-                    "sizeBytes" to encryptedPsmsbakBytes.size.toString(),
+                    "sizeBytes" to archiveSizeBytes.toString(),
                     "rotatedCount" to rotated.toString(),
                 ),
             )
@@ -130,6 +139,32 @@ class OkHttpGoogleDriveSyncClient(
                 errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
                 diagnosticCode = "io_exception",
             )
+        }
+    }
+
+    private class StreamingArchiveRequestBody(
+        private val archiveStore: BackupArtifactStore,
+        private val contentLengthBytes: Long,
+    ) : RequestBody() {
+        override fun contentType(): MediaType = "application/octet-stream".toMediaType()
+
+        override fun contentLength(): Long = if (contentLengthBytes >= 0L) contentLengthBytes else -1L
+
+        override fun writeTo(sink: BufferedSink) {
+            archiveStore.openInputStream().use { input ->
+                val buffer = ByteArray(UPLOAD_CHUNK_BYTES)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    if (read > 0) {
+                        sink.write(buffer, 0, read)
+                    }
+                }
+            }
+        }
+
+        companion object {
+            private const val UPLOAD_CHUNK_BYTES = 65_536
         }
     }
 

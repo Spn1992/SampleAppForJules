@@ -44,11 +44,58 @@ data class FinanceTransactionRecord(
 )
 
 @Serializable
+data class MmsAddressRecord(
+    val type: Int,
+    val address: String,
+) {
+    companion object {
+        const val TYPE_BCC: Int = 129
+        const val TYPE_CC: Int = 130
+        const val TYPE_FROM: Int = 137
+        const val TYPE_TO: Int = 151
+    }
+}
+
+@Serializable
+data class MmsPartRecord(
+    val partId: String,
+    val seq: Int = 0,
+    val contentType: String,
+    val fileName: String? = null,
+    val inlineText: String? = null,
+    val byteSize: Long = 0L,
+    val payloadSha256Hex: String,
+    val archiveEntryPath: String? = null,
+)
+
+@Serializable
+data class MmsMessageRecord(
+    val messageId: String? = null,
+    val transactionId: String? = null,
+    val timestampEpochMs: Long,
+    val messageBox: Int = MESSAGE_BOX_INBOX,
+    val subject: String? = null,
+    val addresses: List<MmsAddressRecord> = emptyList(),
+    val parts: List<MmsPartRecord> = emptyList(),
+    val simSlot: Int = 1,
+    val isStarred: Boolean = false,
+    val category: String = "Personal",
+    val labels: List<String> = emptyList(),
+    val providerMessageId: Long? = null,
+) {
+    companion object {
+        const val MESSAGE_BOX_INBOX: Int = 1
+        const val MESSAGE_BOX_SENT: Int = 2
+    }
+}
+
+@Serializable
 data class BackupPayload(
     val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
     val createdAtEpochMs: Long,
     val appVersion: String = "1.0.0",
     val messages: List<SmsMessageRecord>,
+    val mmsMessages: List<MmsMessageRecord> = emptyList(),
     val senderRules: List<SenderRuleRecord> = emptyList(),
     val reminders: List<ReminderRecord> = emptyList(),
     val financeTransactions: List<FinanceTransactionRecord> = emptyList(),
@@ -182,4 +229,7 @@ data class RestoreSummary(
     val remindersMerged: Int,
     val financeRecordsMerged: Int,
     val verifiedPayloadSha256: String,
+    val mmsInserted: Int = 0,
+    val mmsDuplicatesSkipped: Int = 0,
+    val mmsPartsRestored: Int = 0,
 )

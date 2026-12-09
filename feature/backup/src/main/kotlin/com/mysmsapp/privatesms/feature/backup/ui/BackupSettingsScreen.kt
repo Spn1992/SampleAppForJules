@@ -97,11 +97,11 @@ fun BackupSettingsRoute(
         contract = ActivityResultContracts.OpenDocument(),
     ) { selectedFileUri: Uri? ->
         if (selectedFileUri != null) {
-            val archiveBytes = context.contentResolver.openInputStream(selectedFileUri)
-                ?.use { it.readBytes() }
-            if (archiveBytes != null) {
-                viewModel.onRestoreArchiveSelected(archiveBytes)
-            }
+            val sourceStore = com.mysmsapp.privatesms.feature.backup.SafDocumentBackupStore(
+                outputOpener = { throw UnsupportedOperationException("Restore document store is read-only") },
+                inputOpener = { context.contentResolver.openInputStream(selectedFileUri) },
+            )
+            viewModel.onRestoreArchiveSelected(sourceStore)
         }
     }
 

@@ -6,10 +6,14 @@ import com.mysmsapp.privatesms.core.model.DriveSyncStatus
 import com.mysmsapp.privatesms.core.model.RestoreSummary
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SafProviderType
+import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
+import com.mysmsapp.privatesms.feature.backup.BackupArtifactStore
 import com.mysmsapp.privatesms.feature.backup.drive.DriveBannerAlert
 
 data class PendingRestoreConfirmation(
-    val archiveBytes: ByteArray,
+    val archiveBytes: ByteArray? = null,
+    val sourceStore: BackupArtifactStore? = null,
+    val credential: BackupUnlockCredential? = null,
     val conflictingMessageCount: Int,
     val totalArchiveMessages: Int,
 )

@@ -9,6 +9,7 @@ import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.ScheduleFrequency
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
+import com.mysmsapp.privatesms.feature.backup.BackupArtifactStore
 import com.mysmsapp.privatesms.feature.backup.BuildConfig
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthTokenTracker
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
@@ -192,6 +193,47 @@ class BackupSettingsViewModel(
     }
 
     fun onRestoreArchiveSelected(
+        sourceStore: BackupArtifactStore,
+        credential: BackupUnlockCredential = BackupUnlockCredential.Passphrase(configRepository.getPassphraseChars()),
+    ) {
+        try {
+            when (
+                val outcome = restoreManager.restoreFromStore(
+                    sourceStore = sourceStore,
+                    credential = credential,
+                    conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
+                )
+            ) {
+                is RestoreOutcome.Completed -> {
+                    _uiState.update {
+                        it.copy(
+                            lastRestoreSummary = outcome.summary,
+                            pendingRestoreConfirmation = null,
+                            statusMessage = "Restored ${outcome.summary.messagesInserted} messages (${outcome.summary.duplicatesSkipped} duplicates skipped)",
+                        )
+                    }
+                }
+                is RestoreOutcome.ConfirmationRequired -> {
+                    _uiState.update {
+                        it.copy(
+                            pendingRestoreConfirmation = PendingRestoreConfirmation(
+                                sourceStore = sourceStore,
+                                credential = credential,
+                                conflictingMessageCount = outcome.conflictingMessageCount,
+                                totalArchiveMessages = outcome.totalArchiveMessages,
+                            ),
+                        )
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            _uiState.update {
+                it.copy(statusMessage = e.message ?: "Archive verification failed")
+            }
+        }
+    }
+
+    fun onRestoreArchiveSelected(
         archiveBytes: ByteArray,
         credential: BackupUnlockCredential = BackupUnlockCredential.Passphrase(configRepository.getPassphraseChars()),
     ) {
@@ -217,6 +259,7 @@ class BackupSettingsViewModel(
                         it.copy(
                             pendingRestoreConfirmation = PendingRestoreConfirmation(
                                 archiveBytes = archiveBytes,
+                                credential = credential,
                                 conflictingMessageCount = outcome.conflictingMessageCount,
                                 totalArchiveMessages = outcome.totalArchiveMessages,
                             ),
@@ -238,11 +281,21 @@ class BackupSettingsViewModel(
         } else {
             ConflictResolutionPolicy.KEEP_EXISTING
         }
-        val outcome = restoreManager.restoreFromArchiveBytes(
-            archiveBytes = pending.archiveBytes,
-            credential = BackupUnlockCredential.Passphrase(configRepository.getPassphraseChars()),
-            conflictPolicy = policy,
-        )
+        val credential = pending.credential
+            ?: BackupUnlockCredential.Passphrase(configRepository.getPassphraseChars())
+        val outcome = when {
+            pending.sourceStore != null -> restoreManager.restoreFromStore(
+                sourceStore = pending.sourceStore,
+                credential = credential,
+                conflictPolicy = policy,
+            )
+            pending.archiveBytes != null -> restoreManager.restoreFromArchiveBytes(
+                archiveBytes = pending.archiveBytes,
+                credential = credential,
+                conflictPolicy = policy,
+            )
+            else -> return
+        }
         if (outcome is RestoreOutcome.Completed) {
             _uiState.update {
                 it.copy(

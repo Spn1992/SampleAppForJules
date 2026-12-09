@@ -58,8 +58,13 @@ data class KdfSpec(
     }
 }
 
+@Deprecated(
+    message = "Use BackupKeyDerivation with native Argon2KtNativeEngine instead.",
+    replaceWith = ReplaceWith("BackupKeyDerivation"),
+)
 object KeyDerivationEngine {
     private val secureRandom = SecureRandom()
+    private val backupKeyDerivation = BackupKeyDerivation()
 
     fun generateSalt(lengthBytes: Int = KdfSpec.SALT_BYTES): ByteArray {
         require(lengthBytes >= KdfSpec.SALT_BYTES) {
@@ -90,6 +95,22 @@ object KeyDerivationEngine {
         salt: ByteArray,
         spec: KdfSpec,
     ): ByteArray {
+        if (salt.size == BackupKeyDerivation.SALT_LENGTH_BYTES &&
+            spec.argon2MemoryKiB in Argon2idConfig.MIN_MEMORY_KIB..Argon2idConfig.MAX_MEMORY_KIB &&
+            spec.argon2Iterations in Argon2idConfig.MIN_ITERATIONS..Argon2idConfig.MAX_ITERATIONS &&
+            spec.argon2Parallelism in Argon2idConfig.MIN_PARALLELISM..Argon2idConfig.MAX_PARALLELISM
+        ) {
+            return backupKeyDerivation.deriveSlot1KekFromHeader(
+                passphrase = secret,
+                salt = salt,
+                spec = Slot1KdfSpec(
+                    algorithm = Slot1KdfAlgorithm.ARGON2ID_V13,
+                    memoryKiB = spec.argon2MemoryKiB,
+                    iterations = spec.argon2Iterations,
+                    parallelism = spec.argon2Parallelism,
+                ),
+            )
+        }
         val secretBytes = charsToUtf8Bytes(secret)
         try {
             val params = Argon2Parameters.Builder(Argon2Parameters.ARGON2_id)
@@ -116,6 +137,20 @@ object KeyDerivationEngine {
     ): ByteArray {
         require(iterations >= KdfSpec.MIN_PBKDF2_ITERATIONS) {
             "PBKDF2-HMAC-SHA256 requires at least ${KdfSpec.MIN_PBKDF2_ITERATIONS} iterations"
+        }
+        if (salt.size == BackupKeyDerivation.SALT_LENGTH_BYTES &&
+            iterations in BackupKeyDerivation.PBKDF2_MIN_ITERATIONS..BackupKeyDerivation.PBKDF2_MAX_ITERATIONS
+        ) {
+            return backupKeyDerivation.deriveSlot1KekFromHeader(
+                passphrase = secret,
+                salt = salt,
+                spec = Slot1KdfSpec(
+                    algorithm = Slot1KdfAlgorithm.PBKDF2_HMAC_SHA256,
+                    memoryKiB = 0,
+                    iterations = iterations,
+                    parallelism = 1,
+                ),
+            )
         }
         val keySpec = PBEKeySpec(secret, salt, iterations, KdfSpec.KEY_BYTES * 8)
         try {

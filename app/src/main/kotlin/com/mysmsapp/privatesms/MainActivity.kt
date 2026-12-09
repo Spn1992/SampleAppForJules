@@ -208,6 +208,7 @@ class MainActivity : ComponentActivity() {
         val restoreManager = BackupRestoreManager(
             store = InMemorySmsRestoreStore(),
             logger = logger,
+            stagingDirectory = java.io.File(applicationContext.cacheDir, "restore-staging"),
         )
         BackupSettingsViewModel(
             configRepository = configRepo,

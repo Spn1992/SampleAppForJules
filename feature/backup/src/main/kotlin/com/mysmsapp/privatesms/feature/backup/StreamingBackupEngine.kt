@@ -97,6 +97,40 @@ class StreamingBackupEngine(
         createdAtEpochMillis: Long = System.currentTimeMillis(),
         onPlaintextBytesEncrypted: ((Long) -> Unit)? = null,
     ): CompletedBackupSummary {
+        return createAndVerifyBackup(
+            destinationStore = destinationStore,
+            passphrase = passphrase,
+            recoveryKey = recoveryKey,
+            argon2Config = argon2Config,
+            backupId = backupId,
+            createdAtEpochMillis = createdAtEpochMillis,
+            onPlaintextBytesEncrypted = onPlaintextBytesEncrypted,
+        ) { plaintextOut ->
+            val buffer = ByteArray(STREAM_BUFFER_SIZE_BYTES)
+            try {
+                while (true) {
+                    val read = plaintextArchiveSource.read(buffer)
+                    if (read < 0) break
+                    if (read == 0) continue
+                    plaintextOut.write(buffer, 0, read)
+                }
+            } finally {
+                SecretMemory.zeroize(buffer)
+            }
+        }
+    }
+
+    @Throws(IOException::class, GeneralSecurityException::class)
+    fun createAndVerifyBackup(
+        destinationStore: BackupArtifactStore,
+        passphrase: CharArray,
+        recoveryKey: RecoveryKey,
+        argon2Config: Argon2idConfig = Argon2idConfig(),
+        backupId: UUID = UUID.randomUUID(),
+        createdAtEpochMillis: Long = System.currentTimeMillis(),
+        onPlaintextBytesEncrypted: ((Long) -> Unit)? = null,
+        writePlaintextArchive: (OutputStream) -> Unit,
+    ): CompletedBackupSummary {
         enforceTransportPolicy(destinationStore)
 
         val createdEnvelope = envelopeManager.createEnvelope(
@@ -109,29 +143,43 @@ class StreamingBackupEngine(
 
         val expectedDigestCalculator = MessageDigest.getInstance(SHA256_ALGORITHM)
         var plaintextBytesEncrypted = 0L
-        val buffer = ByteArray(STREAM_BUFFER_SIZE_BYTES)
 
-        try {
-            destinationStore.openOutputStream().use { rawDestinationOut ->
-                rawDestinationOut.write(createdEnvelope.header.rawHeaderBytes)
-                val nonClosingOut = NonClosingOutputStream(rawDestinationOut)
-                createdEnvelope.streamingAead
-                    .newEncryptingStream(nonClosingOut, createdEnvelope.associatedData)
-                    .use { encryptingStream ->
-                        while (true) {
-                            val read = plaintextArchiveSource.read(buffer)
-                            if (read < 0) break
-                            if (read == 0) continue
-                            expectedDigestCalculator.update(buffer, 0, read)
-                            encryptingStream.write(buffer, 0, read)
-                            plaintextBytesEncrypted += read
+        destinationStore.openOutputStream().use { rawDestinationOut ->
+            rawDestinationOut.write(createdEnvelope.header.rawHeaderBytes)
+            val nonClosingOut = NonClosingOutputStream(rawDestinationOut)
+            createdEnvelope.streamingAead
+                .newEncryptingStream(nonClosingOut, createdEnvelope.associatedData)
+                .use { encryptingStream ->
+                    val digestCountingOut = object : OutputStream() {
+                        override fun write(b: Int) {
+                            val byteVal = b.toByte()
+                            expectedDigestCalculator.update(byteVal)
+                            encryptingStream.write(b)
+                            plaintextBytesEncrypted += 1L
                             onPlaintextBytesEncrypted?.invoke(plaintextBytesEncrypted)
                         }
+
+                        override fun write(b: ByteArray, off: Int, len: Int) {
+                            if (len <= 0) return
+                            expectedDigestCalculator.update(b, off, len)
+                            encryptingStream.write(b, off, len)
+                            plaintextBytesEncrypted += len.toLong()
+                            onPlaintextBytesEncrypted?.invoke(plaintextBytesEncrypted)
+                        }
+
+                        override fun flush() {
+                            encryptingStream.flush()
+                        }
+
+                        override fun close() {
+                            // Do not close encryptingStream here; outer .use{} handles final tag emission.
+                            encryptingStream.flush()
+                        }
                     }
-                rawDestinationOut.flush()
-            }
-        } finally {
-            SecretMemory.zeroize(buffer)
+                    writePlaintextArchive(digestCountingOut)
+                    digestCountingOut.flush()
+                }
+            rawDestinationOut.flush()
         }
 
         val expectedPlaintextSha256 = expectedDigestCalculator.digest()
@@ -235,6 +283,31 @@ class StreamingBackupEngine(
         expectedPlaintextSha256Hex: String? = null,
         restorer: BackupArchiveRestorer<T>,
     ): T {
+        return restoreBackupStagedFile(
+            sourceStore = sourceStore,
+            credential = credential,
+            stagingDirectory = stagingDirectory,
+            expectedPlaintextSha256Hex = expectedPlaintextSha256Hex,
+        ) { stagedFile, metadata ->
+            FileInputStream(stagedFile).use { verifiedInputStream ->
+                restorer.applyVerifiedArchive(verifiedInputStream, metadata)
+            }
+        }
+    }
+
+    /**
+     * Authenticates every 1 MiB segment and final EOF tag of [sourceStore] through `newDecryptingStream`
+     * into an app-private temporary staging file inside [stagingDirectory] BEFORE invoking [restorer]
+     * with the verified staging [File], then zero-wipes and deletes the staging file in `finally`.
+     */
+    @Throws(IOException::class, GeneralSecurityException::class)
+    fun <T> restoreBackupStagedFile(
+        sourceStore: BackupArtifactStore,
+        credential: BackupUnlockCredential,
+        stagingDirectory: File,
+        expectedPlaintextSha256Hex: String? = null,
+        restorer: (File, RestoredBackupMetadata) -> T,
+    ): T {
         enforceTransportPolicy(sourceStore)
         stagingDirectory.mkdirs()
         val stagedFile = File(stagingDirectory, "verified-restore-${UUID.randomUUID()}.tmp")
@@ -284,9 +357,7 @@ class StreamingBackupEngine(
                 )
             }
 
-            return FileInputStream(stagedFile).use { verifiedInputStream ->
-                restorer.applyVerifiedArchive(verifiedInputStream, metadata)
-            }
+            return restorer(stagedFile, metadata)
         } finally {
             SecretMemory.zeroize(buffer)
             secureDeleteStagingFile(stagedFile)

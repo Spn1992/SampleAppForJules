@@ -25,10 +25,13 @@ import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SafProviderType
 import com.mysmsapp.privatesms.core.model.ScheduleFrequency
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
+import com.mysmsapp.privatesms.core.security.Argon2idConfig
+import com.mysmsapp.privatesms.core.security.BackupEnvelopeHeader
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.KdfAlgorithm
 import com.mysmsapp.privatesms.core.security.KdfSpec
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
+import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.core.security.RecoveryKeyGenerator
 import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthTokenTracker
@@ -70,6 +73,12 @@ class SafAndWorkManagerAcceptanceTest {
         argon2MemoryKiB = KdfSpec.MIN_ARGON2_MEMORY_KIB,
         argon2Iterations = KdfSpec.MIN_ARGON2_ITERATIONS,
         argon2Parallelism = 1,
+    )
+
+    private val testStreamingArgon2Config = Argon2idConfig(
+        memoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
+        iterations = Argon2idConfig.MIN_ITERATIONS,
+        parallelism = 1,
     )
 
     @Test
@@ -119,7 +128,7 @@ class SafAndWorkManagerAcceptanceTest {
 
         var simulatedEpochMs = 1_764_900_000_000L
         val passphrase = "offline-saf-passphrase".toCharArray()
-        val recoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
+        val recoveryKey = RecoveryKey.generate().printableCode
 
         val fakeConfigRepo = FakeBackupConfigRepository(
             safFolderConfig = SafFolderConfig(
@@ -145,7 +154,8 @@ class SafAndWorkManagerAcceptanceTest {
                 accessToken: String,
                 scopeMode: DriveSyncScopeMode,
                 fileName: String,
-                encryptedPsmsbakBytes: ByteArray,
+                archiveStore: BackupArtifactStore,
+                archiveSizeBytes: Long,
                 keepLastN: Int,
             ): DriveUploadOutcome {
                 throw AssertionError("Drive network client must not be invoked when offline")
@@ -157,7 +167,7 @@ class SafAndWorkManagerAcceptanceTest {
             safStorage = safStorage,
             driveSyncClient = failingIfCalledDriveClient,
             logger = logger,
-            kdfSpec = testArgon2Spec,
+            argon2Config = testStreamingArgon2Config,
         )
 
         val wmConfig = Configuration.Builder()
@@ -201,13 +211,24 @@ class SafAndWorkManagerAcceptanceTest {
         val retainedArchives = safStorage.listBackups(syncthingUri)
         assertEquals(10, retainedArchives.size)
 
-        // Verify the newest archive decrypts cleanly and contains all 14 messages from Day 14.
-        val newestBytes = safStorage.readBackup(syncthingUri, retainedArchives.first().uriString)
-        val verified = PsmsbakArchiveCodec.decryptAndVerify(
-            archiveBytes = newestBytes,
-            credential = BackupUnlockCredential.RecoveryKey(recoveryKey),
+        // Verify the newest archive uses PSMSBK01 header, unlocks via Recovery Key, and restores all 14 messages from Day 14.
+        val newestStore = safStorage.openBackupStore(syncthingUri, retainedArchives.first().uriString)
+        newestStore.openInputStream().use { input ->
+            val header = BackupEnvelopeHeader.readFrom(input)
+            assertEquals(BackupEnvelopeHeader.CURRENT_FORMAT_VERSION, header.formatVersion)
+        }
+        val restoredStore = InMemorySmsRestoreStore()
+        val restoreManager = BackupRestoreManager(
+            store = restoredStore,
+            logger = logger,
+            stagingDirectory = tempFolder.newFolder("saf_restore_staging"),
         )
-        assertEquals(14, verified.payload.messages.size)
+        val restoredOutcome = restoreManager.restoreFromStore(
+            sourceStore = newestStore,
+            credential = BackupUnlockCredential.RecoveryKey(recoveryKey),
+        ) as RestoreOutcome.Completed
+        assertEquals(14, restoredOutcome.summary.messagesInserted)
+        assertEquals(14, restoredStore.currentMessages().size)
 
         // Revoking SAF permission surfaces SecurityException instead of silently succeeding.
         safGateway.revokePersistablePermission(syncthingUri)
@@ -362,7 +383,8 @@ class SafAndWorkManagerAcceptanceTest {
                 accessToken: String,
                 scopeMode: DriveSyncScopeMode,
                 fileName: String,
-                encryptedPsmsbakBytes: ByteArray,
+                archiveStore: BackupArtifactStore,
+                archiveSizeBytes: Long,
                 keepLastN: Int,
             ): DriveUploadOutcome {
                 return DriveUploadOutcome.Failure(
@@ -377,7 +399,7 @@ class SafAndWorkManagerAcceptanceTest {
             safStorage = safStorage,
             driveSyncClient = revokedDriveClient,
             logger = logger,
-            kdfSpec = testArgon2Spec,
+            argon2Config = testStreamingArgon2Config,
         )
 
         val report = orchestrator.runBackupNow(issuedAt + 8 * DriveOAuthTokenTracker.MILLIS_PER_DAY)
@@ -400,7 +422,7 @@ internal class FakeBackupConfigRepository(
     private var driveSyncStatus: DriveSyncStatus = DriveSyncStatus(),
     private var scheduleConfig: BackupScheduleConfig = BackupScheduleConfig(),
     private val passphrase: CharArray = "test-passphrase-123".toCharArray(),
-    private val recoveryKey: String = RecoveryKeyGenerator.generatePrintableRecoveryKey(),
+    private val recoveryKey: String = RecoveryKey.generate().printableCode,
     private val driveAccessToken: String? = "valid-oauth-token",
     var networkAvailable: Boolean = false,
     var wifiConnected: Boolean = false,
