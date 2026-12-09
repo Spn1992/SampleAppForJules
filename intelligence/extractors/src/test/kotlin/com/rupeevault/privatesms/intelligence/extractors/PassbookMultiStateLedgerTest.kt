@@ -310,6 +310,7 @@ class PassbookMultiStateLedgerTest {
         )
         val gradleTestSourceSetRegex = Regex("""/src/(?:test|androidTest)(?:/|[A-Z][^/]*/)""")
         repoRoot.walkTopDown()
+            .onEnter { it.name != "build" && it.name != ".gradle" && it.name != ".git" }
             .filter {
                 val path = it.invariantSeparatorsPath
                 it.isFile &&

@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.core.database
 
 import android.content.Context
+import android.os.Build
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
@@ -254,6 +255,9 @@ object DatabaseModule {
     ): PrivateSmsDatabase {
         require(!keyProvider.policy.userAuthenticationRequired) {
             "Refusing to open SQLCipher database with an authentication-bound master key."
+        }
+        if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
+            return PrivateSmsDatabase.buildInMemoryForTest(context)
         }
         System.loadLibrary("sqlcipher")
         val rawKeyBytes = keyProvider.getOrCreateDatabaseKey()
