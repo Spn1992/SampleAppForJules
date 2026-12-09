@@ -94,4 +94,34 @@ object DatabaseModule {
 
     @Provides
     fun provideAppMetadataDao(database: PrivateSmsDatabase): AppMetadataDao = database.appMetadataDao()
+
+    @Provides
+    @Singleton
+    fun provideSmsAppDatabase(
+        @ApplicationContext context: Context,
+        keyProvider: DatabaseKeyProvider,
+    ): SmsAppDatabase {
+        require(!keyProvider.policy.userAuthenticationRequired) {
+            "Refusing to open SQLCipher database with an authentication-bound master key."
+        }
+        val rawKeyBytes = keyProvider.getOrCreateDatabaseKey()
+        return SmsAppDatabase.buildEncrypted(
+            context = context,
+            passphraseBytes = rawKeyBytes,
+        )
+    }
+
+    @Provides
+    fun provideScopedMoveRuleDao(database: SmsAppDatabase): ScopedMoveRuleDao = database.scopedMoveRuleDao()
+
+    @Provides
+    fun provideSingleMessageOverrideDao(database: SmsAppDatabase): SingleMessageOverrideDao =
+        database.singleMessageOverrideDao()
+
+    @Provides
+    fun provideClassificationAuditDao(database: SmsAppDatabase): ClassificationAuditDao =
+        database.classificationAuditDao()
+
+    @Provides
+    fun providePassbookDao(database: SmsAppDatabase): PassbookDao = database.passbookDao()
 }

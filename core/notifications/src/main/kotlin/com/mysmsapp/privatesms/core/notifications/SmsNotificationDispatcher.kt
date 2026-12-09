@@ -51,6 +51,8 @@ interface SmsNotificationDispatcher {
         messageUri: Uri?,
         recipient: String,
     )
+
+    fun notifyBackupUnlockRequired() {}
 }
 
 object NotificationChannelRouter {
@@ -59,6 +61,8 @@ object NotificationChannelRouter {
     const val CHANNEL_OTP = "messages_otp"
     const val CHANNEL_PROMOTIONS = "messages_promotions"
     const val CHANNEL_FAILED = "failed_messages"
+    const val CHANNEL_BACKUP_STATUS = "backup_status"
+    const val EXTRA_OPEN_BACKUP = "com.mysmsapp.privatesms.extra.OPEN_BACKUP"
 
     private val otpKeywordRegex = Regex(
         pattern = "\\b(otp|one[-\\s]?time\\s+password|verification\\s+code|login\\s+code|passcode)\\b",
@@ -230,6 +234,47 @@ class AndroidSmsNotificationDispatcher @Inject constructor(
         postSafely(notificationIdFor(messageUri, "failed"), notification)
     }
 
+    override fun notifyBackupUnlockRequired() {
+        ensureChannelsRegistered()
+        if (!canPostNotifications()) return
+
+        val channelId = NotificationChannelRouter.CHANNEL_BACKUP_STATUS
+        val publicRedacted = buildRedactedPublicNotification(
+            channelId = channelId,
+            redactedText = "Backup status",
+        )
+        val notification = NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setContentTitle("Scheduled backup ready")
+            .setContentText("Tap to unlock your backup passphrase and complete backup")
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicRedacted)
+            .setAutoCancel(true)
+            .setSilent(true)
+            .apply {
+                buildBackupLaunchPendingIntent()?.let { setContentIntent(it) }
+            }
+            .build()
+
+        postSafely(BACKUP_UNLOCK_NOTIFICATION_ID, notification)
+    }
+
+    private fun buildBackupLaunchPendingIntent(): PendingIntent? {
+        val launchIntent = context.packageManager
+            .getLaunchIntentForPackage(context.packageName)
+            ?.apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(NotificationChannelRouter.EXTRA_OPEN_BACKUP, true)
+            } ?: return null
+        return PendingIntent.getActivity(
+            context,
+            BACKUP_UNLOCK_NOTIFICATION_ID,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
     private fun buildRedactedPublicNotification(
         channelId: String,
         redactedText: String,
@@ -290,6 +335,10 @@ class AndroidSmsNotificationDispatcher @Inject constructor(
         "failed_messages" -> "Failed Messages"
         "backup_status" -> "Backup Status"
         else -> channelId
+    }
+
+    companion object {
+        const val BACKUP_UNLOCK_NOTIFICATION_ID = 4201
     }
 }
 

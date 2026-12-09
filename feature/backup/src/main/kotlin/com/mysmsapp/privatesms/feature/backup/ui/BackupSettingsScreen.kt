@@ -46,6 +46,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -53,9 +54,16 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -80,6 +88,12 @@ fun BackupSettingsRoute(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context: Context = LocalContext.current
+
+    DisposableEffect(viewModel) {
+        onDispose {
+            viewModel.onLeaveBackupScreen()
+        }
+    }
 
     val openDocumentTreeLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
@@ -131,6 +145,9 @@ fun BackupSettingsRoute(
         },
         onConfirmRestoreConflict = viewModel::onResolveRestoreConflict,
         onCancelRestoreConflict = viewModel::onCancelPendingRestore,
+        onSubmitPassphrasePrompt = viewModel::onSubmitPassphrasePrompt,
+        onDismissPassphrasePrompt = viewModel::onDismissPassphrasePrompt,
+        onRequestBiometricUnlock = viewModel::onRequestBiometricUnlock,
     )
 }
 
@@ -156,8 +173,12 @@ fun BackupSettingsScreen(
     onClickRestoreFile: () -> Unit = {},
     onConfirmRestoreConflict: (Boolean) -> Unit = {},
     onCancelRestoreConflict: () -> Unit = {},
+    onSubmitPassphrasePrompt: (CharArray, Boolean, Boolean) -> Unit = { _, _, _ -> },
+    onDismissPassphrasePrompt: () -> Unit = {},
+    onRequestBiometricUnlock: () -> Unit = {},
 ) {
-    Scaffold(
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
         containerColor = BackupDesignTokens.Background,
         topBar = {
             BackupTopBar(onNavigateBack = onNavigateBack)
@@ -368,6 +389,171 @@ fun BackupSettingsScreen(
                 }
             },
         )
+    }
+
+    val passphrasePrompt = state.passphrasePrompt
+    if (passphrasePrompt != null) {
+        var secretInput by remember(passphrasePrompt.purpose) { mutableStateOf("") }
+        var useRecoveryKey by remember(passphrasePrompt.purpose) { mutableStateOf(false) }
+        var showSecret by remember(passphrasePrompt.purpose) { mutableStateOf(false) }
+
+        val titleText = when (passphrasePrompt.purpose) {
+            PassphrasePromptPurpose.MANUAL_BACKUP -> "Unlock backup passphrase"
+            PassphrasePromptPurpose.RESTORE_ARCHIVE -> "Decrypt .psmsbak archive"
+            PassphrasePromptPurpose.UNLOCK_SESSION -> "Unlock backup session"
+        }
+        val confirmText = when (passphrasePrompt.purpose) {
+            PassphrasePromptPurpose.MANUAL_BACKUP -> "Unlock & Back up"
+            PassphrasePromptPurpose.RESTORE_ARCHIVE -> "Decrypt & Restore"
+            PassphrasePromptPurpose.UNLOCK_SESSION -> "Unlock"
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.45f))
+                .clickable(
+                    onClick = {
+                        secretInput = ""
+                        onDismissPassphrasePrompt()
+                    },
+                )
+                .padding(horizontal = 24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = BackupDesignTokens.Surface,
+                tonalElevation = 6.dp,
+                shadowElevation = 8.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = false, onClick = {}),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Lock,
+                        contentDescription = null,
+                        tint = BackupDesignTokens.Primary,
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                    )
+                    Text(
+                        text = titleText,
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = BackupDesignTokens.OnSurface,
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                    )
+                    Text(
+                        text = if (passphrasePrompt.purpose == PassphrasePromptPurpose.RESTORE_ARCHIVE) {
+                            "Enter your backup passphrase or printable recovery key to verify and restore this archive. Keys are held only in memory and wiped when you leave."
+                        } else {
+                            "Your backup passphrase is never saved to disk. It is kept only in zeroizable memory during this session and wiped when you leave."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = BackupDesignTokens.OnSurfaceVariant,
+                    )
+
+                    if (passphrasePrompt.allowRecoveryKey) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { useRecoveryKey = false },
+                                modifier = Modifier.testTag("prompt_mode_passphrase_btn"),
+                            ) {
+                                Text(if (!useRecoveryKey) "Passphrase ✓" else "Passphrase")
+                            }
+                            OutlinedButton(
+                                onClick = { useRecoveryKey = true },
+                                modifier = Modifier.testTag("prompt_mode_recovery_key_btn"),
+                            ) {
+                                Text(if (useRecoveryKey) "Recovery key ✓" else "Recovery key")
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = secretInput,
+                        onValueChange = { secretInput = it },
+                        singleLine = true,
+                        label = {
+                            Text(if (useRecoveryKey) "Printable recovery key" else "Backup passphrase")
+                        },
+                        visualTransformation = if (showSecret || useRecoveryKey) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        trailingIcon = {
+                            if (!useRecoveryKey) {
+                                TextButton(onClick = { showSecret = !showSecret }) {
+                                    Text(if (showSecret) "Hide" else "Show")
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("passphrase_prompt_input"),
+                    )
+
+                    if (passphrasePrompt.canUseBiometric) {
+                        OutlinedButton(
+                            onClick = onRequestBiometricUnlock,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("biometric_unlock_btn"),
+                        ) {
+                            Text("Unlock with biometrics")
+                        }
+                    }
+
+                    val errorMsg = passphrasePrompt.errorMessage ?: state.biometricFallbackNotice
+                    if (!errorMsg.isNullOrBlank()) {
+                        Text(
+                            text = errorMsg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = BackupDesignTokens.OnErrorContainer,
+                            modifier = Modifier.testTag("passphrase_prompt_error"),
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(
+                            onClick = {
+                                secretInput = ""
+                                onDismissPassphrasePrompt()
+                            },
+                            modifier = Modifier.testTag("passphrase_prompt_cancel_btn"),
+                        ) {
+                            Text("Cancel")
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                val chars = secretInput.toCharArray()
+                                secretInput = ""
+                                onSubmitPassphrasePrompt(chars, useRecoveryKey, false)
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = BackupDesignTokens.PrimaryContainer,
+                                contentColor = BackupDesignTokens.OnPrimary,
+                            ),
+                            modifier = Modifier.testTag("passphrase_prompt_confirm_btn"),
+                        ) {
+                            Text(confirmText)
+                        }
+                    }
+                }
+            }
+        }
+    }
     }
 }
 

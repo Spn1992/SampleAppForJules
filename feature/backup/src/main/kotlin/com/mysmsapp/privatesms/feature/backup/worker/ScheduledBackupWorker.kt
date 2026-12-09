@@ -10,14 +10,17 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.ScheduleFrequency
+import com.mysmsapp.privatesms.core.security.BackupPassphraseRequiredException
 import java.util.concurrent.TimeUnit
 
 class ScheduledBackupWorker(
     appContext: Context,
     workerParams: WorkerParameters,
     private val orchestrator: BackupOrchestrator,
+    private val onUnlockRequired: () -> Unit = {},
     private val clockEpochMs: () -> Long = { System.currentTimeMillis() },
 ) : CoroutineWorker(appContext, workerParams) {
 
@@ -25,6 +28,11 @@ class ScheduledBackupWorker(
         return try {
             orchestrator.runBackupNow(clockEpochMs())
             Result.success()
+        } catch (_: BackupPassphraseRequiredException) {
+            // Session passphrase is not active in memory; notify user on Backup Status channel
+            // to unlock interactively instead of crashing or failing silently.
+            onUnlockRequired()
+            Result.success(workDataOf(KEY_UNLOCK_REQUIRED to true))
         } catch (_: SecurityException) {
             // SAF permission revoked; user action needed rather than infinite retry loop.
             Result.failure()
@@ -37,13 +45,24 @@ class ScheduledBackupWorker(
 
     companion object {
         const val UNIQUE_PERIODIC_WORK_NAME = "privatesms_scheduled_saf_backup"
+        const val KEY_UNLOCK_REQUIRED = "backup_unlock_required"
     }
 }
 
 class BackupWorkerFactory(
     private val orchestrator: BackupOrchestrator,
+    private val onUnlockRequired: () -> Unit = {},
     private val clockEpochMs: () -> Long = { System.currentTimeMillis() },
 ) : WorkerFactory() {
+    constructor(
+        orchestrator: BackupOrchestrator,
+        clockEpochMs: () -> Long,
+    ) : this(
+        orchestrator = orchestrator,
+        onUnlockRequired = {},
+        clockEpochMs = clockEpochMs,
+    )
+
     override fun createWorker(
         appContext: Context,
         workerClassName: String,
@@ -54,6 +73,7 @@ class BackupWorkerFactory(
                 appContext = appContext,
                 workerParams = workerParameters,
                 orchestrator = orchestrator,
+                onUnlockRequired = onUnlockRequired,
                 clockEpochMs = clockEpochMs,
             )
         } else {

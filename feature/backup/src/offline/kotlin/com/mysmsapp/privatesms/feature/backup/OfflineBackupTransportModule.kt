@@ -1,5 +1,7 @@
 package com.mysmsapp.privatesms.feature.backup
 
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthTokenStore
+import com.mysmsapp.privatesms.feature.backup.drive.OfflineDriveOAuthTokenStore
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -21,4 +23,8 @@ abstract class OfflineBackupTransportModule {
     @Binds
     @Singleton
     abstract fun bindBackupTransportPolicy(impl: OfflineBackupTransportPolicy): BackupTransportPolicy
+
+    @Binds
+    @Singleton
+    abstract fun bindDriveOAuthTokenStore(impl: OfflineDriveOAuthTokenStore): DriveOAuthTokenStore
 }

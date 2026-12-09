@@ -8,6 +8,20 @@ import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SafProviderType
 import com.mysmsapp.privatesms.feature.backup.drive.DriveBannerAlert
 
+enum class PassphrasePromptPurpose {
+    MANUAL_BACKUP,
+    RESTORE_ARCHIVE,
+    UNLOCK_SESSION,
+}
+
+data class PassphrasePromptState(
+    val purpose: PassphrasePromptPurpose,
+    val allowRecoveryKey: Boolean = false,
+    val canUseBiometric: Boolean = false,
+    val errorMessage: String? = null,
+    val pendingArchiveBytes: ByteArray? = null,
+)
+
 data class PendingRestoreConfirmation(
     val archiveBytes: ByteArray,
     val conflictingMessageCount: Int,
@@ -18,6 +32,10 @@ data class BackupSettingsUiState(
     val safFolder: SafFolderConfig? = null,
     val lastVerifiedLabel: String = "No verified backup yet · Select a SAF folder",
     val isBackingUp: Boolean = false,
+    val isSessionUnlocked: Boolean = false,
+    val isBiometricSlotEnabled: Boolean = false,
+    val biometricFallbackNotice: String? = null,
+    val passphrasePrompt: PassphrasePromptState? = null,
     val isDriveSupportedInFlavor: Boolean = true,
     val driveStatus: DriveSyncStatus = DriveSyncStatus(),
     val driveBannerAlert: DriveBannerAlert? = null,

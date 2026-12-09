@@ -1,35 +1,74 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.work.WorkManager
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.ScheduleFrequency
+import com.mysmsapp.privatesms.core.security.BackupPassphraseRequiredException
+import com.mysmsapp.privatesms.core.security.BackupPassphraseSession
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
+import com.mysmsapp.privatesms.core.security.BiometricUnlockResult
+import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.feature.backup.BuildConfig
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthTokenTracker
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
+import com.mysmsapp.privatesms.feature.backup.worker.BackupScheduler
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import java.util.Locale
+import javax.inject.Inject
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.util.Locale
+import kotlinx.coroutines.withContext
 
+@HiltViewModel
 class BackupSettingsViewModel(
     private val configRepository: BackupConfigRepository,
     private val orchestrator: BackupOrchestrator,
     private val restoreManager: BackupRestoreManager,
+    private val passphraseSession: BackupPassphraseSession = BackupPassphraseSession(),
     private val onScheduleUpdated: (BackupScheduleConfig) -> Unit = {},
     private val clockEpochMs: () -> Long = { System.currentTimeMillis() },
     private val isDriveSupportedOverride: Boolean? = null,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
+
+    @Inject
+    constructor(
+        @ApplicationContext appContext: Context,
+        configRepository: BackupConfigRepository,
+        orchestrator: BackupOrchestrator,
+        restoreManager: BackupRestoreManager,
+        passphraseSession: BackupPassphraseSession,
+    ) : this(
+        configRepository = configRepository,
+        orchestrator = orchestrator,
+        restoreManager = restoreManager,
+        passphraseSession = passphraseSession,
+        onScheduleUpdated = { schedule: BackupScheduleConfig ->
+            BackupScheduler.applySchedule(WorkManager.getInstance(appContext), schedule)
+        },
+        clockEpochMs = { System.currentTimeMillis() },
+        isDriveSupportedOverride = null,
+        ioDispatcher = Dispatchers.IO,
+    )
+
+    private var pendingRestorePassphrase: CharArray? = null
+    private var pendingRestoreRecoveryKey: String? = null
 
     private val _uiState = MutableStateFlow(buildInitialState())
     val uiState: StateFlow<BackupSettingsUiState> = _uiState.asStateFlow()
@@ -40,9 +79,18 @@ class BackupSettingsViewModel(
         val drive = configRepository.getDriveSyncStatus()
         val schedule = configRepository.getScheduleConfig()
         val driveSupported = isDriveSupportedOverride ?: BuildConfig.ENABLE_DRIVE_SYNC
+        val sessionSnapshot = passphraseSession.sessionState.value
+        val unlocked = passphraseSession.isUnlocked()
         return BackupSettingsUiState(
             safFolder = saf,
             lastVerifiedLabel = formatSafMetadata(saf),
+            isSessionUnlocked = unlocked,
+            isBiometricSlotEnabled = sessionSnapshot.hasBiometricSlot,
+            biometricFallbackNotice = if (sessionSnapshot.biometricInvalidated) {
+                BIOMETRIC_INVALIDATED_MESSAGE
+            } else {
+                null
+            },
             isDriveSupportedInFlavor = driveSupported,
             driveStatus = if (driveSupported) drive else drive.copy(enabled = false),
             driveBannerAlert = if (driveSupported) {
@@ -50,7 +98,7 @@ class BackupSettingsViewModel(
             } else {
                 null
             },
-            printableRecoveryKey = configRepository.getPrintableRecoveryKey(),
+            printableRecoveryKey = configRepository.getPrintableRecoveryKey().orEmpty(),
             scheduleConfig = schedule,
         )
     }
@@ -60,16 +108,26 @@ class BackupSettingsViewModel(
         val saf = configRepository.getSafFolderConfig()
         val drive = configRepository.getDriveSyncStatus()
         val schedule = configRepository.getScheduleConfig()
+        val sessionSnapshot = passphraseSession.sessionState.value
+        val unlocked = passphraseSession.isUnlocked()
         _uiState.update { current ->
             current.copy(
                 safFolder = saf,
                 lastVerifiedLabel = formatSafMetadata(saf),
+                isSessionUnlocked = unlocked,
+                isBiometricSlotEnabled = sessionSnapshot.hasBiometricSlot,
+                biometricFallbackNotice = if (sessionSnapshot.biometricInvalidated) {
+                    BIOMETRIC_INVALIDATED_MESSAGE
+                } else {
+                    current.biometricFallbackNotice
+                },
                 driveStatus = if (current.isDriveSupportedInFlavor) drive else drive.copy(enabled = false),
                 driveBannerAlert = if (current.isDriveSupportedInFlavor) {
                     DriveOAuthTokenTracker.evaluateAlert(drive, now)
                 } else {
                     null
                 },
+                printableRecoveryKey = configRepository.getPrintableRecoveryKey().orEmpty(),
                 scheduleConfig = schedule,
             )
         }
@@ -83,15 +141,185 @@ class BackupSettingsViewModel(
 
     fun onTriggerBackupNow() {
         if (_uiState.value.isBackingUp) return
+        if (!passphraseSession.isUnlocked()) {
+            val sessionSnapshot = passphraseSession.sessionState.value
+            _uiState.update {
+                it.copy(
+                    passphrasePrompt = PassphrasePromptState(
+                        purpose = PassphrasePromptPurpose.MANUAL_BACKUP,
+                        allowRecoveryKey = false,
+                        canUseBiometric = sessionSnapshot.hasBiometricSlot,
+                    ),
+                    statusMessage = null,
+                )
+            }
+            return
+        }
+        executeBackupNow()
+    }
+
+    fun onSubmitPassphrasePrompt(
+        secretChars: CharArray,
+        useRecoveryKey: Boolean = false,
+        enableBiometricSessionSlot: Boolean = false,
+    ) {
+        val prompt = _uiState.value.passphrasePrompt ?: run {
+            SecretMemory.zeroize(secretChars)
+            return
+        }
+        val trimmed = String(secretChars).trim().toCharArray()
+        SecretMemory.zeroize(secretChars)
+        if (trimmed.isEmpty()) {
+            SecretMemory.zeroize(trimmed)
+            _uiState.update {
+                it.copy(
+                    passphrasePrompt = prompt.copy(
+                        errorMessage = if (useRecoveryKey) {
+                            "Enter your printable recovery key"
+                        } else {
+                            "Enter your backup passphrase"
+                        },
+                    ),
+                )
+            }
+            return
+        }
+
+        when (prompt.purpose) {
+            PassphrasePromptPurpose.MANUAL_BACKUP,
+            PassphrasePromptPurpose.UNLOCK_SESSION,
+            -> {
+                try {
+                    passphraseSession.unlockWithPassphrase(trimmed)
+                    if (enableBiometricSessionSlot) {
+                        val wrapped = passphraseSession.enableBiometricSlot(trimmed)
+                        if (!wrapped) {
+                            _uiState.update {
+                                it.copy(biometricFallbackNotice = BIOMETRIC_INVALIDATED_MESSAGE)
+                            }
+                        }
+                    }
+                    _uiState.update { it.copy(passphrasePrompt = null, biometricFallbackNotice = null) }
+                    refreshState()
+                    if (prompt.purpose == PassphrasePromptPurpose.MANUAL_BACKUP) {
+                        executeBackupNow()
+                    }
+                } finally {
+                    SecretMemory.zeroize(trimmed)
+                }
+            }
+
+            PassphrasePromptPurpose.RESTORE_ARCHIVE -> {
+                val archiveBytes = prompt.pendingArchiveBytes
+                if (archiveBytes == null) {
+                    SecretMemory.zeroize(trimmed)
+                    _uiState.update { it.copy(passphrasePrompt = null) }
+                    return
+                }
+                val credential = if (useRecoveryKey) {
+                    val formatted = String(trimmed)
+                    SecretMemory.zeroize(trimmed)
+                    BackupUnlockCredential.RecoveryKey(formatted)
+                } else {
+                    BackupUnlockCredential.Passphrase(trimmed)
+                }
+                executeRestore(archiveBytes = archiveBytes, credential = credential, closePromptOnSuccess = true)
+            }
+        }
+    }
+
+    fun onRequestBiometricUnlock() {
+        val prompt = _uiState.value.passphrasePrompt
+        when (val result = passphraseSession.unlockWithBiometric()) {
+            is BiometricUnlockResult.Unlocked -> {
+                _uiState.update {
+                    it.copy(
+                        passphrasePrompt = null,
+                        biometricFallbackNotice = null,
+                    )
+                }
+                refreshState()
+                if (prompt?.purpose == PassphrasePromptPurpose.MANUAL_BACKUP) {
+                    executeBackupNow()
+                }
+            }
+            BiometricUnlockResult.InvalidatedFallbackRequired -> {
+                refreshState()
+                _uiState.update { current ->
+                    current.copy(
+                        biometricFallbackNotice = BIOMETRIC_INVALIDATED_MESSAGE,
+                        passphrasePrompt = current.passphrasePrompt?.copy(
+                            canUseBiometric = false,
+                            errorMessage = BIOMETRIC_INVALIDATED_MESSAGE,
+                        ),
+                    )
+                }
+            }
+            BiometricUnlockResult.Unavailable -> {
+                _uiState.update { current ->
+                    current.copy(
+                        passphrasePrompt = current.passphrasePrompt?.copy(
+                            canUseBiometric = false,
+                            errorMessage = "Biometric unlock is unavailable. Enter your backup passphrase.",
+                        ),
+                    )
+                }
+            }
+            is BiometricUnlockResult.Failed -> {
+                _uiState.update { current ->
+                    current.copy(
+                        passphrasePrompt = current.passphrasePrompt?.copy(
+                            errorMessage = result.reason,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun onDismissPassphrasePrompt() {
+        _uiState.update { it.copy(passphrasePrompt = null) }
+    }
+
+    fun onLeaveBackupScreen() {
+        clearPendingRestoreCredential()
+        passphraseSession.clear()
+        _uiState.update {
+            it.copy(
+                isSessionUnlocked = false,
+                passphrasePrompt = null,
+                pendingRestoreConfirmation = null,
+                printableRecoveryKey = "",
+            )
+        }
+    }
+
+    private fun executeBackupNow() {
         _uiState.update { it.copy(isBackingUp = true, statusMessage = null) }
         viewModelScope.launch {
             try {
-                orchestrator.runBackupNow(clockEpochMs())
+                withContext(ioDispatcher) {
+                    orchestrator.runBackupNow(clockEpochMs())
+                }
                 refreshState()
                 _uiState.update {
                     it.copy(
                         isBackingUp = false,
                         statusMessage = "Encrypted .psmsbak backup verified",
+                    )
+                }
+            } catch (_: BackupPassphraseRequiredException) {
+                refreshState()
+                val sessionSnapshot = passphraseSession.sessionState.value
+                _uiState.update {
+                    it.copy(
+                        isBackingUp = false,
+                        passphrasePrompt = PassphrasePromptState(
+                            purpose = PassphrasePromptPurpose.MANUAL_BACKUP,
+                            allowRecoveryKey = false,
+                            canUseBiometric = sessionSnapshot.hasBiometricSlot,
+                        ),
+                        statusMessage = "Unlock your backup passphrase to continue",
                     )
                 }
             } catch (e: Exception) {
@@ -188,12 +416,46 @@ class BackupSettingsViewModel(
     }
 
     fun onOpenRecoveryKeyDialog(show: Boolean) {
+        if (show && !passphraseSession.isUnlocked() && _uiState.value.printableRecoveryKey.isBlank()) {
+            val sessionSnapshot = passphraseSession.sessionState.value
+            _uiState.update {
+                it.copy(
+                    passphrasePrompt = PassphrasePromptState(
+                        purpose = PassphrasePromptPurpose.UNLOCK_SESSION,
+                        allowRecoveryKey = false,
+                        canUseBiometric = sessionSnapshot.hasBiometricSlot,
+                    ),
+                )
+            }
+            return
+        }
         _uiState.update { it.copy(showRecoveryKeyDialog = show) }
     }
 
     fun onRestoreArchiveSelected(
         archiveBytes: ByteArray,
-        credential: BackupUnlockCredential = BackupUnlockCredential.Passphrase(configRepository.getPassphraseChars()),
+        credential: BackupUnlockCredential? = null,
+    ) {
+        if (credential == null) {
+            _uiState.update {
+                it.copy(
+                    passphrasePrompt = PassphrasePromptState(
+                        purpose = PassphrasePromptPurpose.RESTORE_ARCHIVE,
+                        allowRecoveryKey = true,
+                        canUseBiometric = false,
+                        pendingArchiveBytes = archiveBytes,
+                    ),
+                )
+            }
+            return
+        }
+        executeRestore(archiveBytes = archiveBytes, credential = credential, closePromptOnSuccess = false)
+    }
+
+    private fun executeRestore(
+        archiveBytes: ByteArray,
+        credential: BackupUnlockCredential,
+        closePromptOnSuccess: Boolean,
     ) {
         try {
             when (
@@ -204,8 +466,13 @@ class BackupSettingsViewModel(
                 )
             ) {
                 is RestoreOutcome.Completed -> {
+                    clearPendingRestoreCredential()
+                    if (credential is BackupUnlockCredential.Passphrase) {
+                        SecretMemory.zeroize(credential.value)
+                    }
                     _uiState.update {
                         it.copy(
+                            passphrasePrompt = if (closePromptOnSuccess) null else it.passphrasePrompt,
                             lastRestoreSummary = outcome.summary,
                             pendingRestoreConfirmation = null,
                             statusMessage = "Restored ${outcome.summary.messagesInserted} messages (${outcome.summary.duplicatesSkipped} duplicates skipped)",
@@ -213,8 +480,13 @@ class BackupSettingsViewModel(
                     }
                 }
                 is RestoreOutcome.ConfirmationRequired -> {
+                    storePendingRestoreCredential(credential)
+                    if (credential is BackupUnlockCredential.Passphrase) {
+                        SecretMemory.zeroize(credential.value)
+                    }
                     _uiState.update {
                         it.copy(
+                            passphrasePrompt = if (closePromptOnSuccess) null else it.passphrasePrompt,
                             pendingRestoreConfirmation = PendingRestoreConfirmation(
                                 archiveBytes = archiveBytes,
                                 conflictingMessageCount = outcome.conflictingMessageCount,
@@ -225,37 +497,104 @@ class BackupSettingsViewModel(
                 }
             }
         } catch (e: Exception) {
-            _uiState.update {
-                it.copy(statusMessage = e.message ?: "Archive verification failed")
+            if (credential is BackupUnlockCredential.Passphrase) {
+                SecretMemory.zeroize(credential.value)
+            }
+            val message = e.message ?: "Archive verification failed"
+            _uiState.update { current ->
+                current.copy(
+                    passphrasePrompt = current.passphrasePrompt?.copy(errorMessage = message),
+                    statusMessage = message,
+                )
             }
         }
     }
 
     fun onResolveRestoreConflict(overwriteExisting: Boolean) {
         val pending = _uiState.value.pendingRestoreConfirmation ?: return
+        val credential = buildPendingRestoreCredential() ?: run {
+            _uiState.update {
+                it.copy(
+                    pendingRestoreConfirmation = null,
+                    passphrasePrompt = PassphrasePromptState(
+                        purpose = PassphrasePromptPurpose.RESTORE_ARCHIVE,
+                        allowRecoveryKey = true,
+                        canUseBiometric = false,
+                        pendingArchiveBytes = pending.archiveBytes,
+                    ),
+                )
+            }
+            return
+        }
         val policy = if (overwriteExisting) {
             ConflictResolutionPolicy.OVERWRITE_CONFIRMED
         } else {
             ConflictResolutionPolicy.KEEP_EXISTING
         }
-        val outcome = restoreManager.restoreFromArchiveBytes(
-            archiveBytes = pending.archiveBytes,
-            credential = BackupUnlockCredential.Passphrase(configRepository.getPassphraseChars()),
-            conflictPolicy = policy,
-        )
-        if (outcome is RestoreOutcome.Completed) {
+        try {
+            val outcome = restoreManager.restoreFromArchiveBytes(
+                archiveBytes = pending.archiveBytes,
+                credential = credential,
+                conflictPolicy = policy,
+            )
+            if (outcome is RestoreOutcome.Completed) {
+                _uiState.update {
+                    it.copy(
+                        pendingRestoreConfirmation = null,
+                        lastRestoreSummary = outcome.summary,
+                        statusMessage = "Restored ${outcome.summary.messagesInserted} messages (${outcome.summary.duplicatesSkipped} duplicates skipped)",
+                    )
+                }
+            }
+        } catch (e: Exception) {
             _uiState.update {
                 it.copy(
                     pendingRestoreConfirmation = null,
-                    lastRestoreSummary = outcome.summary,
-                    statusMessage = "Restored ${outcome.summary.messagesInserted} messages (${outcome.summary.duplicatesSkipped} duplicates skipped)",
+                    statusMessage = e.message ?: "Archive restore failed",
                 )
             }
+        } finally {
+            if (credential is BackupUnlockCredential.Passphrase) {
+                SecretMemory.zeroize(credential.value)
+            }
+            clearPendingRestoreCredential()
         }
     }
 
     fun onCancelPendingRestore() {
+        clearPendingRestoreCredential()
         _uiState.update { it.copy(pendingRestoreConfirmation = null) }
+    }
+
+    override fun onCleared() {
+        clearPendingRestoreCredential()
+        passphraseSession.clear()
+        super.onCleared()
+    }
+
+    private fun storePendingRestoreCredential(credential: BackupUnlockCredential) {
+        clearPendingRestoreCredential()
+        when (credential) {
+            is BackupUnlockCredential.Passphrase -> {
+                pendingRestorePassphrase = credential.value.copyOf()
+            }
+            is BackupUnlockCredential.RecoveryKey -> {
+                pendingRestoreRecoveryKey = credential.formattedKey
+            }
+        }
+    }
+
+    private fun buildPendingRestoreCredential(): BackupUnlockCredential? {
+        pendingRestorePassphrase?.let { return BackupUnlockCredential.Passphrase(it.copyOf()) }
+        pendingRestoreRecoveryKey?.let { return BackupUnlockCredential.RecoveryKey(it) }
+        configRepository.getPassphraseChars()?.let { return BackupUnlockCredential.Passphrase(it) }
+        return null
+    }
+
+    private fun clearPendingRestoreCredential() {
+        SecretMemory.zeroize(pendingRestorePassphrase)
+        pendingRestorePassphrase = null
+        pendingRestoreRecoveryKey = null
     }
 
     private fun formatSafMetadata(saf: SafFolderConfig?): String {
@@ -276,5 +615,10 @@ class BackupSettingsViewModel(
             String.format(Locale.US, "%.1f KB", sizeBytes.toDouble() / 1024.0)
         }
         return "Last verified · $formattedSize (.psmsbak)"
+    }
+
+    companion object {
+        const val BIOMETRIC_INVALIDATED_MESSAGE =
+            "Biometric enrollment changed. Biometric slot cleared — please enter your backup passphrase."
     }
 }

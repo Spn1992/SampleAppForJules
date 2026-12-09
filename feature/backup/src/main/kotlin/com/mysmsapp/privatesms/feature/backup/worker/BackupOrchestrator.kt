@@ -5,10 +5,12 @@ import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncStatus
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
+import com.mysmsapp.privatesms.core.security.BackupPassphraseRequiredException
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.KdfSpec
 import com.mysmsapp.privatesms.core.security.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
+import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
@@ -21,9 +23,10 @@ interface BackupConfigRepository {
     fun updateDriveSyncStatus(status: DriveSyncStatus)
     fun getScheduleConfig(): BackupScheduleConfig
     fun updateScheduleConfig(config: BackupScheduleConfig)
-    fun getPassphraseChars(): CharArray
-    fun getPrintableRecoveryKey(): String
+    fun getPassphraseChars(): CharArray?
+    fun getPrintableRecoveryKey(): String?
     fun getDriveAccessToken(): String?
+    fun updateDriveAccessToken(token: String?) {}
     fun isUnmeteredWifiConnected(): Boolean
     fun isNetworkAvailable(): Boolean
     fun collectCurrentPayload(nowEpochMs: Long): BackupPayload
@@ -54,24 +57,31 @@ class BackupOrchestrator(
             ?: throw IllegalStateException("Primary SAF backup folder is not configured")
 
         val payload = configRepository.collectCurrentPayload(nowEpochMs)
-        val passphrase = configRepository.getPassphraseChars()
+        val passphrase = configRepository.getPassphraseChars()?.takeIf { it.isNotEmpty() }
+            ?: throw BackupPassphraseRequiredException()
         val recoveryKey = configRepository.getPrintableRecoveryKey()
         val schedule = configRepository.getScheduleConfig()
 
-        val archiveBytes = PsmsbakArchiveCodec.encryptArchive(
-            payload = payload,
-            passphrase = passphrase,
-            printableRecoveryKey = recoveryKey,
-            kdfSpec = kdfSpec,
-        )
+        val archiveBytes: ByteArray
+        val safResult: SafWriteAndVerifyResult
+        try {
+            archiveBytes = PsmsbakArchiveCodec.encryptArchive(
+                payload = payload,
+                passphrase = passphrase,
+                printableRecoveryKey = recoveryKey,
+                kdfSpec = kdfSpec,
+            )
 
-        val safResult = safStorage.writeVerifyAndRotate(
-            treeUri = safConfig.treeUri,
-            archiveBytes = archiveBytes,
-            verificationCredential = BackupUnlockCredential.Passphrase(passphrase),
-            keepLastN = schedule.keepLastN,
-            nowEpochMs = nowEpochMs,
-        )
+            safResult = safStorage.writeVerifyAndRotate(
+                treeUri = safConfig.treeUri,
+                archiveBytes = archiveBytes,
+                verificationCredential = BackupUnlockCredential.Passphrase(passphrase),
+                keepLastN = schedule.keepLastN,
+                nowEpochMs = nowEpochMs,
+            )
+        } finally {
+            SecretMemory.zeroize(passphrase)
+        }
 
         configRepository.updateSafFolderConfig(
             safConfig.copy(

@@ -84,7 +84,6 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import androidx.work.WorkManager
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.PrivateSmsTheme
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
@@ -97,22 +96,14 @@ import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
-import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
+import com.mysmsapp.privatesms.core.notifications.NotificationChannelRouter
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.OnboardingCompletionState
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.domain.GetBootstrapMetadataUseCase
-import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClientFactory
-import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
-import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
-import com.mysmsapp.privatesms.feature.backup.saf.AndroidDocumentFileTreeGateway
-import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsRoute
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
-import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
-import com.mysmsapp.privatesms.feature.backup.worker.BackupScheduler
-import com.mysmsapp.privatesms.feature.backup.worker.SharedPrefsBackupConfigRepository
 import com.mysmsapp.privatesms.feature.compose.ComposeDestination
 import com.mysmsapp.privatesms.feature.compose.ComposeRoute
 import com.mysmsapp.privatesms.feature.compose.ComposeViewModel
@@ -184,39 +175,15 @@ class MainActivity : ComponentActivity() {
     lateinit var backgroundInboxSorter: BackgroundInboxSorter
 
     private val pendingComposeDraft = MutableStateFlow<ComposeDraftPayload?>(null)
+    private val pendingOpenBackup = MutableStateFlow(false)
 
     private val newIntentListener = Consumer<Intent> { incoming ->
         extractComposeDraftFromActivityIntent(incoming)?.let { draft ->
             pendingComposeDraft.value = draft
         }
-    }
-
-    private val backupViewModel: BackupSettingsViewModel by lazy {
-        val logger = RedactingPrivacySafeLogger()
-        val configRepo = SharedPrefsBackupConfigRepository(applicationContext)
-        val safStorage = SafBackupStorage(
-            gateway = AndroidDocumentFileTreeGateway(applicationContext),
-            logger = logger,
-        )
-        val driveClient = DriveSyncClientFactory.create(logger)
-        val orchestrator = BackupOrchestrator(
-            configRepository = configRepo,
-            safStorage = safStorage,
-            driveSyncClient = driveClient,
-            logger = logger,
-        )
-        val restoreManager = BackupRestoreManager(
-            store = InMemorySmsRestoreStore(),
-            logger = logger,
-        )
-        BackupSettingsViewModel(
-            configRepository = configRepo,
-            orchestrator = orchestrator,
-            restoreManager = restoreManager,
-            onScheduleUpdated = { schedule ->
-                BackupScheduler.applySchedule(WorkManager.getInstance(applicationContext), schedule)
-            },
-        )
+        if (incoming.getBooleanExtra(NotificationChannelRouter.EXTRA_OPEN_BACKUP, false)) {
+            pendingOpenBackup.value = true
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -227,12 +194,16 @@ class MainActivity : ComponentActivity() {
         extractComposeDraftFromActivityIntent(intent)?.let { draft ->
             pendingComposeDraft.value = draft
         }
+        if (intent?.getBooleanExtra(NotificationChannelRouter.EXTRA_OPEN_BACKUP, false) == true) {
+            pendingOpenBackup.value = true
+        }
         addOnNewIntentListener(newIntentListener)
 
         setContent {
             MySmsTheme {
                 val onboardingState by onboardingStateStore.completionState.collectAsStateWithLifecycle()
                 val composeDraft by pendingComposeDraft.collectAsStateWithLifecycle()
+                val openBackupRequested by pendingOpenBackup.collectAsStateWithLifecycle()
 
                 // Hold NavHost creation until OnboardingCompletionState leaves Loading (Requirement 14)
                 if (onboardingState == OnboardingCompletionState.Loading) {
@@ -264,6 +235,13 @@ class MainActivity : ComponentActivity() {
                                 body = draft.body,
                             ),
                         )
+                    }
+
+                    LaunchedEffect(openBackupRequested) {
+                        if (!openBackupRequested) return@LaunchedEffect
+                        pendingOpenBackup.value = false
+                        intent?.removeExtra(NotificationChannelRouter.EXTRA_OPEN_BACKUP)
+                        navController.navigate(AppRoutes.BACKUP)
                     }
 
                     NavHost(
@@ -478,9 +456,10 @@ class MainActivity : ComponentActivity() {
                         }
 
                         composable(AppRoutes.BACKUP) {
+                            val vm: BackupSettingsViewModel = hiltViewModel()
                             PrivateSmsTheme(useBackupPalette = true) {
                                 BackupSettingsRoute(
-                                    viewModel = backupViewModel,
+                                    viewModel = vm,
                                     onNavigateBack = { navController.popBackStack() },
                                 )
                             }

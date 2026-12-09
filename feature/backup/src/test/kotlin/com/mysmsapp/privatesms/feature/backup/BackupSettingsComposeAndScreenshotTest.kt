@@ -10,6 +10,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import com.mysmsapp.privatesms.core.designsystem.PrivateSmsTheme
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
@@ -17,6 +18,7 @@ import com.mysmsapp.privatesms.core.model.DriveSyncStatus
 import com.mysmsapp.privatesms.core.model.OAuthPublishingMode
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SafProviderType
+import com.mysmsapp.privatesms.core.security.BackupPassphraseSession
 import com.mysmsapp.privatesms.core.security.KdfAlgorithm
 import com.mysmsapp.privatesms.core.security.KdfSpec
 import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
@@ -29,6 +31,8 @@ import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsScreen
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsUiState
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
+import com.mysmsapp.privatesms.feature.backup.ui.PassphrasePromptPurpose
+import com.mysmsapp.privatesms.feature.backup.ui.PassphrasePromptState
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -182,6 +186,85 @@ class BackupSettingsComposeAndScreenshotTest {
         val errorBannerScreenshot = File("/tmp/backup_settings_oauth_error.png")
         saveAllRootViewsScreenshot(errorBannerScreenshot)
         assertTrue("Error banner screenshot must be non-empty", errorBannerScreenshot.length() > 1024)
+    }
+
+    @Test
+    fun lockedSessionManualBackup_showsPassphraseUnlockPrompt_andCapturesScreenshot() {
+        val safDir = tempFolder.newFolder("prompt_saf")
+        val syncthingUri = "content://com.nutomic.syncthingandroid.documents/tree/Documents%2FSMSBackups"
+        val safGateway = DirectoryBackedSafTreeGateway(safDir).apply {
+            grantPersistablePermission(syncthingUri)
+        }
+        val logger = RedactingPrivacySafeLogger()
+        val session = BackupPassphraseSession()
+        val baseRepo = FakeBackupConfigRepository(
+            safFolderConfig = SafFolderConfig(
+                treeUri = syncthingUri,
+                displayPath = "Documents/SMSBackups",
+                providerType = SafProviderType.SYNCTHING,
+                hasPersistedReadWritePermission = true,
+            ),
+        )
+        val repo = object : com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository by baseRepo {
+            override fun getPassphraseChars(): CharArray? = session.copyPassphraseChars()
+            override fun getPrintableRecoveryKey(): String? = session.copyRecoveryKeyString()
+        }
+        val viewModel = BackupSettingsViewModel(
+            configRepository = repo,
+            orchestrator = BackupOrchestrator(
+                configRepository = repo,
+                safStorage = SafBackupStorage(safGateway, logger),
+                driveSyncClient = DriveSyncClientFactory.create(logger),
+                logger = logger,
+                kdfSpec = KdfSpec(
+                    algorithm = KdfAlgorithm.ARGON2ID,
+                    argon2MemoryKiB = KdfSpec.MIN_ARGON2_MEMORY_KIB,
+                    argon2Iterations = KdfSpec.MIN_ARGON2_ITERATIONS,
+                    argon2Parallelism = 1,
+                ),
+            ),
+            restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),
+            passphraseSession = session,
+            isDriveSupportedOverride = true,
+        )
+
+        composeRule.setContent {
+            val state by viewModel.uiState.collectAsState()
+            PrivateSmsTheme {
+                BackupSettingsScreen(
+                    state = state,
+                    onBackUpNow = viewModel::onTriggerBackupNow,
+                    onSubmitPassphrasePrompt = viewModel::onSubmitPassphrasePrompt,
+                    onDismissPassphrasePrompt = viewModel::onDismissPassphrasePrompt,
+                    onRequestBiometricUnlock = viewModel::onRequestBiometricUnlock,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        viewModel.onTriggerBackupNow()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Unlock backup passphrase").assertIsDisplayed()
+        composeRule.onNodeWithTag("passphrase_prompt_input").assertIsDisplayed()
+
+        val promptScreenshot = File("/tmp/backup_settings_passphrase_prompt.png")
+        saveAllRootViewsScreenshot(promptScreenshot)
+        assertTrue("Passphrase prompt screenshot must be non-empty", promptScreenshot.length() > 1024)
+
+        composeRule.onNodeWithTag("passphrase_prompt_input").performTextInput("interactive-passphrase-2026")
+        composeRule.onNodeWithTag("passphrase_prompt_confirm_btn").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(
+            "Passphrase prompt should dismiss after submitting a valid passphrase",
+            null,
+            viewModel.uiState.value.passphrasePrompt,
+        )
+        assertTrue(
+            "Session should hold passphrase in memory after unlock",
+            session.isUnlocked(),
+        )
     }
 
     private fun saveAllRootViewsScreenshot(outputFile: File) {
