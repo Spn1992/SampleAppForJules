@@ -25,6 +25,8 @@ import android.telephony.SubscriptionManager
 import androidx.core.content.FileProvider
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.logging.AppLogger
+import com.mysmsapp.privatesms.core.logging.LogAttributeValue
+import com.mysmsapp.privatesms.core.logging.LogEvent
 import com.mysmsapp.privatesms.core.telephony.OnboardingCompletionState
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
@@ -470,16 +472,21 @@ class MmsTransportAndProviderRobolectricTest {
     private class CapturingAuditLogger : AppLogger {
         private val lines = mutableListOf<String>()
 
-        override fun info(tag: String, event: String) {
-            lines += "I/$tag: $event"
+        override fun info(tag: String, event: LogEvent, attributes: Map<String, LogAttributeValue>) {
+            lines += "I/$tag: ${event.code} ${attributes.entries.joinToString(" ") { "${it.key}=${it.value.render()}" }}"
         }
 
-        override fun warn(tag: String, event: String) {
-            lines += "W/$tag: $event"
+        override fun warn(tag: String, event: LogEvent, attributes: Map<String, LogAttributeValue>) {
+            lines += "W/$tag: ${event.code} ${attributes.entries.joinToString(" ") { "${it.key}=${it.value.render()}" }}"
         }
 
-        override fun error(tag: String, event: String, throwableClass: String?) {
-            lines += "E/$tag: $event (${throwableClass.orEmpty()})"
+        override fun error(
+            tag: String,
+            event: LogEvent,
+            throwable: Throwable?,
+            attributes: Map<String, LogAttributeValue>,
+        ) {
+            lines += "E/$tag: ${event.code} (${throwable?.javaClass?.simpleName.orEmpty()}) ${attributes.entries.joinToString(" ") { "${it.key}=${it.value.render()}" }}"
         }
 
         fun assertZeroPii(forbiddenSubstrings: List<String>) {
