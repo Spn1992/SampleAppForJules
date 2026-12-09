@@ -9,6 +9,8 @@ import android.os.Build
 import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
 import com.mysmsapp.privatesms.core.logging.AppLogger
+import com.mysmsapp.privatesms.core.logging.LogAttributeValue
+import com.mysmsapp.privatesms.core.logging.LogEvent
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
@@ -270,7 +272,14 @@ class DefaultMmsTransportCoordinator(
         val encodedBytes = MmsPduCodec.encode(sendReq)
         if (encodedBytes.size > carrierConfig.maxMessageSizeBytes) {
             val error = MmsErrorMapper.payloadTooLarge(encodedBytes.size, carrierConfig.maxMessageSizeBytes)
-            logger.warn(LOG_TAG, "event=mms_send_size_cap_rejected bytes=${encodedBytes.size} cap=${carrierConfig.maxMessageSizeBytes}")
+            logger.warn(
+                LOG_TAG,
+                LogEvent.MMS_SEND_SIZE_CAP_REJECTED,
+                mapOf(
+                    "bytes" to LogAttributeValue.of(encodedBytes.size),
+                    "cap" to LogAttributeValue.of(carrierConfig.maxMessageSizeBytes),
+                ),
+            )
             recordFailureState(transferKey = newTransferId(), mmsId = null, subId = request.subscriptionId, error = error)
             return MmsSubmissionResult.Rejected(error)
         }
@@ -311,7 +320,11 @@ class DefaultMmsTransportCoordinator(
                 configOverrides = null,
                 sentIntent = pendingIntent,
             )
-            logger.info(LOG_TAG, "event=mms_send_dispatched parts=${parts.size}")
+            logger.info(
+                LOG_TAG,
+                LogEvent.MMS_SEND_DISPATCHED,
+                mapOf("parts" to LogAttributeValue.of(parts.size)),
+            )
             MmsSubmissionResult.InFlight(
                 transferId = transferId,
                 mmsId = mmsId,
@@ -324,7 +337,7 @@ class DefaultMmsTransportCoordinator(
             persistenceAdapter.markOutboundFailed(mmsId)
             val error = MmsErrorMapper.mapSmsManagerError(SmsManager.MMS_ERROR_UNSPECIFIED)
             recordFailureState(transferId, mmsId, request.subscriptionId, error)
-            logger.error(LOG_TAG, "event=mms_send_dispatch_exception", t::class.java.simpleName)
+            logger.error(LOG_TAG, LogEvent.MMS_SEND_DISPATCH_EXCEPTION, throwable = t)
             MmsSubmissionResult.Rejected(error)
         }
     }
@@ -340,7 +353,11 @@ class DefaultMmsTransportCoordinator(
 
         return when (val decoded = MmsPduCodec.decode(rawPduBytes, decoderLimits)) {
             is MmsDecodeResult.Rejected -> {
-                logger.warn(LOG_TAG, "event=mms_wap_push_rejected reason=${decoded.reason.name}")
+                logger.warn(
+                    LOG_TAG,
+                    LogEvent.MMS_WAP_PUSH_REJECTED,
+                    mapOf("reason" to LogAttributeValue.of(decoded.reason)),
+                )
                 val error = MmsErrorMapper.corruptPayload(decoded.reason, canRetryDownload = false)
                 recordFailureState(newTransferId(), mmsId = null, subId = subscriptionId, error = error)
                 InboundWapPushOutcome.Rejected(error)
@@ -383,14 +400,25 @@ class DefaultMmsTransportCoordinator(
                     }
                     is DeliveryIndPdu -> {
                         val updated = persistenceAdapter.applyDeliveryReport(pdu)
-                        logger.info(LOG_TAG, "event=mms_delivery_ind_applied status=${pdu.status.name} rows=$updated")
+                        logger.info(
+                            LOG_TAG,
+                            LogEvent.MMS_DELIVERY_IND_APPLIED,
+                            mapOf(
+                                "status" to LogAttributeValue.of(pdu.status),
+                                "rows" to LogAttributeValue.of(updated),
+                            ),
+                        )
                         InboundWapPushOutcome.DeliveryReportApplied(
                             updatedRowCount = updated,
                             status = pdu.status,
                         )
                     }
                     else -> {
-                        logger.warn(LOG_TAG, "event=mms_wap_push_unexpected_type type=${pdu.messageType.name}")
+                        logger.warn(
+                            LOG_TAG,
+                            LogEvent.MMS_WAP_PUSH_UNEXPECTED_TYPE,
+                            mapOf("type" to LogAttributeValue.of(pdu.messageType)),
+                        )
                         val error = MmsErrorMapper.corruptPayload(
                             reason = com.mysmsapp.privatesms.core.telephony.mms.codec.MmsDecodeFailureReason.UNSUPPORTED_OR_MISSING_MESSAGE_TYPE,
                             canRetryDownload = false,
@@ -436,7 +464,11 @@ class DefaultMmsTransportCoordinator(
 
             when (transfer.kind) {
                 TransferKind.OUTBOUND_ACK -> {
-                    logger.info(LOG_TAG, "event=mms_ack_completed result=$resultCode")
+                    logger.info(
+                        LOG_TAG,
+                        LogEvent.MMS_ACK_COMPLETED,
+                        mapOf("result" to LogAttributeValue.of(resultCode)),
+                    )
                 }
                 TransferKind.OUTBOUND_SEND -> handleSendCompletion(
                     transfer = transfer,
@@ -493,7 +525,7 @@ class DefaultMmsTransportCoordinator(
                 configOverrides = null,
                 downloadedIntent = pendingIntent,
             )
-            logger.info(LOG_TAG, "event=mms_download_dispatched")
+            logger.info(LOG_TAG, LogEvent.MMS_DOWNLOAD_DISPATCHED)
             MmsSubmissionResult.InFlight(
                 transferId = transferId,
                 mmsId = notificationMmsId,
@@ -505,7 +537,7 @@ class DefaultMmsTransportCoordinator(
             stagingStore.deleteSlot(downloadSlot.slotId)
             val error = MmsErrorMapper.mapSmsManagerError(SmsManager.MMS_ERROR_UNSPECIFIED)
             recordFailureState(transferId, notificationMmsId, subscriptionId, error)
-            logger.error(LOG_TAG, "event=mms_download_dispatch_exception", t::class.java.simpleName)
+            logger.error(LOG_TAG, LogEvent.MMS_DOWNLOAD_DISPATCH_EXCEPTION, throwable = t)
             MmsSubmissionResult.Rejected(error)
         }
     }
@@ -520,7 +552,14 @@ class DefaultMmsTransportCoordinator(
             persistenceAdapter.markOutboundFailed(transfer.mmsId)
             val error = MmsErrorMapper.mapSmsManagerError(resultCode, httpStatusCode)
             recordFailureState(transfer.transferId, transfer.mmsId, transfer.subscriptionId, error)
-            logger.warn(LOG_TAG, "event=mms_send_failed code=${error.code.name} platform=$resultCode")
+            logger.warn(
+                LOG_TAG,
+                LogEvent.MMS_SEND_FAILED,
+                mapOf(
+                    "code" to LogAttributeValue.of(error.code),
+                    "platform" to LogAttributeValue.of(resultCode),
+                ),
+            )
             return
         }
 
@@ -533,7 +572,11 @@ class DefaultMmsTransportCoordinator(
             persistenceAdapter.markOutboundFailed(transfer.mmsId, sendConf.responseStatus)
             val error = MmsErrorMapper.mapSendConfFailure(sendConf.responseStatus)
             recordFailureState(transfer.transferId, transfer.mmsId, transfer.subscriptionId, error)
-            logger.warn(LOG_TAG, "event=mms_send_conf_rejected status=${sendConf.responseStatus.name}")
+            logger.warn(
+                LOG_TAG,
+                LogEvent.MMS_SEND_CONF_REJECTED,
+                mapOf("status" to LogAttributeValue.of(sendConf.responseStatus)),
+            )
             return
         }
 
@@ -545,7 +588,7 @@ class DefaultMmsTransportCoordinator(
         _transferStates.update { current ->
             current + (transfer.transferId to MmsTransferState.Sent(transfer.mmsId, transfer.subscriptionId))
         }
-        logger.info(LOG_TAG, "event=mms_send_completed")
+        logger.info(LOG_TAG, LogEvent.MMS_SEND_COMPLETED)
     }
 
     private fun handleDownloadCompletion(
@@ -556,7 +599,14 @@ class DefaultMmsTransportCoordinator(
         if (resultCode != Activity.RESULT_OK) {
             val error = MmsErrorMapper.mapSmsManagerError(resultCode, httpStatusCode)
             recordFailureState(transfer.transferId, transfer.mmsId, transfer.subscriptionId, error)
-            logger.warn(LOG_TAG, "event=mms_download_failed code=${error.code.name} platform=$resultCode")
+            logger.warn(
+                LOG_TAG,
+                LogEvent.MMS_DOWNLOAD_FAILED,
+                mapOf(
+                    "code" to LogAttributeValue.of(error.code),
+                    "platform" to LogAttributeValue.of(resultCode),
+                ),
+            )
             return
         }
 
@@ -565,7 +615,7 @@ class DefaultMmsTransportCoordinator(
         }.getOrElse { t ->
             val error = MmsErrorMapper.mapSmsManagerError(SmsManager.MMS_ERROR_IO_ERROR)
             recordFailureState(transfer.transferId, transfer.mmsId, transfer.subscriptionId, error)
-            logger.error(LOG_TAG, "event=mms_download_read_error", t::class.java.simpleName)
+            logger.error(LOG_TAG, LogEvent.MMS_DOWNLOAD_READ_ERROR, throwable = t)
             return
         }
 
@@ -573,7 +623,11 @@ class DefaultMmsTransportCoordinator(
             is MmsDecodeResult.Rejected -> {
                 val error = MmsErrorMapper.corruptPayload(decoded.reason, canRetryDownload = true)
                 recordFailureState(transfer.transferId, transfer.mmsId, transfer.subscriptionId, error)
-                logger.warn(LOG_TAG, "event=mms_retrieve_decode_rejected reason=${decoded.reason.name}")
+                logger.warn(
+                    LOG_TAG,
+                    LogEvent.MMS_RETRIEVE_DECODE_REJECTED,
+                    mapOf("reason" to LogAttributeValue.of(decoded.reason)),
+                )
             }
             is MmsDecodeResult.Success -> {
                 val retrieveConf = decoded.pdu as? RetrieveConfPdu
@@ -588,7 +642,11 @@ class DefaultMmsTransportCoordinator(
                 if (!retrieveConf.retrieveStatus.isSuccess) {
                     val error = MmsErrorMapper.mapRetrieveConfFailure(retrieveConf.retrieveStatus)
                     recordFailureState(transfer.transferId, transfer.mmsId, transfer.subscriptionId, error)
-                    logger.warn(LOG_TAG, "event=mms_retrieve_status_failed status=${retrieveConf.retrieveStatus.name}")
+                    logger.warn(
+                        LOG_TAG,
+                        LogEvent.MMS_RETRIEVE_STATUS_FAILED,
+                        mapOf("status" to LogAttributeValue.of(retrieveConf.retrieveStatus)),
+                    )
                     return
                 }
 
@@ -601,7 +659,11 @@ class DefaultMmsTransportCoordinator(
                 _transferStates.update { current ->
                     current + (transfer.transferId to MmsTransferState.Downloaded(persistedId, transfer.subscriptionId))
                 }
-                logger.info(LOG_TAG, "event=mms_download_completed parts=${retrieveConf.parts.size}")
+                logger.info(
+                    LOG_TAG,
+                    LogEvent.MMS_DOWNLOAD_COMPLETED,
+                    mapOf("parts" to LogAttributeValue.of(retrieveConf.parts.size)),
+                )
 
                 if (transfer.sendAckOnDownload) {
                     val ackTxId = retrieveConf.transactionId ?: transfer.transactionId

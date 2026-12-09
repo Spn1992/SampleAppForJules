@@ -25,6 +25,8 @@ import android.telephony.SubscriptionManager
 import androidx.core.content.FileProvider
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.logging.AppLogger
+import com.mysmsapp.privatesms.core.logging.LogAttributeValue
+import com.mysmsapp.privatesms.core.logging.LogEvent
 import com.mysmsapp.privatesms.core.telephony.OnboardingCompletionState
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
@@ -470,16 +472,41 @@ class MmsTransportAndProviderRobolectricTest {
     private class CapturingAuditLogger : AppLogger {
         private val lines = mutableListOf<String>()
 
-        override fun info(tag: String, event: String) {
-            lines += "I/$tag: $event"
+        override fun info(
+            tag: String,
+            event: LogEvent,
+            attributes: Map<String, LogAttributeValue>,
+        ) {
+            lines += formatLine("I", tag, event, attributes, null)
         }
 
-        override fun warn(tag: String, event: String) {
-            lines += "W/$tag: $event"
+        override fun warn(
+            tag: String,
+            event: LogEvent,
+            attributes: Map<String, LogAttributeValue>,
+        ) {
+            lines += formatLine("W", tag, event, attributes, null)
         }
 
-        override fun error(tag: String, event: String, throwableClass: String?) {
-            lines += "E/$tag: $event (${throwableClass.orEmpty()})"
+        override fun error(
+            tag: String,
+            event: LogEvent,
+            throwable: Throwable?,
+            attributes: Map<String, LogAttributeValue>,
+        ) {
+            lines += formatLine("E", tag, event, attributes, throwable)
+        }
+
+        private fun formatLine(
+            level: String,
+            tag: String,
+            event: LogEvent,
+            attributes: Map<String, LogAttributeValue>,
+            throwable: Throwable?,
+        ): String {
+            val attrs = attributes.entries.joinToString(" ") { (k, v) -> "$k=${v.render()}" }
+            val err = throwable?.let { " (${it::class.java.simpleName})" }.orEmpty()
+            return "$level/$tag: event=${event.code}${if (attrs.isNotEmpty()) " $attrs" else ""}$err"
         }
 
         fun assertZeroPii(forbiddenSubstrings: List<String>) {
