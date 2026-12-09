@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -42,6 +43,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,6 +62,7 @@ import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.PhishingBanner
 import com.mysmsapp.privatesms.core.model.RuleScope
+import com.mysmsapp.privatesms.core.model.ScamSignalResult
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.TraiHeaderInfo
 
@@ -73,7 +79,8 @@ data class ConversationMoveUiState(
     val selectedMessageId: String?,
     val activeSheetMode: ActiveSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
     val selectedDestination: SmsCategory = SmsCategory.PROMOTIONS,
-    val selectedScope: RuleScope = RuleScope.SIMILAR_MESSAGES
+    val selectedScope: RuleScope = RuleScope.SIMILAR_MESSAGES,
+    val scamSignals: Map<String, ScamSignalResult> = emptyMap(),
 ) {
     val selectedItem: EvaluatedSmsMessage?
         get() = messages.firstOrNull { it.sms.messageId == selectedMessageId }
@@ -97,6 +104,7 @@ fun ConversationMoveRuleScreen(
 ) {
     val colors = MaterialTheme.colorScheme
     val selectedItem = state.selectedItem
+    var inspectedUrl by remember { mutableStateOf<String?>(null) }
 
     Box(
         modifier = modifier
@@ -135,19 +143,27 @@ fun ConversationMoveRuleScreen(
                     }
                 }
 
-                // Requirement 2: Phishing banner when OTP or banking text arrives on -P
-                val activePhishingBanner = state.messages
-                    .firstNotNullOfOrNull { it.decision.phishingBanner }
-                if (activePhishingBanner != null) {
-                    PromotionalPhishingWarningBanner(banner = activePhishingBanner)
+                // Requirement 2 & 7: Red Scam Shield banner for general scam signals or -P header mismatches
+                val highestScamSignal = state.scamSignals.values.maxByOrNull { it.severity.ordinal }
+                if (highestScamSignal != null) {
+                    ScamShieldWarningBanner(signal = highestScamSignal)
+                } else {
+                    val activePhishingBanner = state.messages
+                        .firstNotNullOfOrNull { it.decision.phishingBanner }
+                    if (activePhishingBanner != null) {
+                        PromotionalPhishingWarningBanner(banner = activePhishingBanner)
+                    }
                 }
 
                 for (item in state.messages) {
                     val isHighlighted = state.activeSheetMode != ActiveSheetMode.NONE &&
                         item.sms.messageId == selectedItem?.sms?.messageId
+                    val itemScam = state.scamSignals[item.sms.messageId]
                     IncomingSmsBubble(
                         item = item,
                         isHighlighted = isHighlighted,
+                        scamSignal = itemScam,
+                        onInspectBlockedUrl = { url -> inspectedUrl = url },
                         onClick = { onSelectMessage(item.sms.messageId) }
                     )
                 }
@@ -193,6 +209,52 @@ fun ConversationMoveRuleScreen(
 
                 ActiveSheetMode.NONE -> Unit
             }
+        }
+
+        inspectedUrl?.let { blockedUrl ->
+            AlertDialog(
+                onDismissRequest = { inspectedUrl = null },
+                icon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Shield,
+                        contentDescription = null,
+                        tint = colors.error,
+                    )
+                },
+                title = { Text("Link Disabled by Scam Shield") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "This link from an unknown or suspicious sender was automatically disabled on-device to protect you from phishing:",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Surface(
+                            color = colors.errorContainer,
+                            shape = RoundedCornerShape(8.dp),
+                        ) {
+                            Text(
+                                text = blockedUrl,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.onErrorContainer,
+                                modifier = Modifier.padding(10.dp),
+                            )
+                        }
+                        Text(
+                            text = "Never enter UPI PINs, OTPs, or KYC details from an SMS link.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = { inspectedUrl = null },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text("Keep Blocked")
+                    }
+                },
+            )
         }
     }
 }
@@ -297,9 +359,63 @@ fun PromotionalPhishingWarningBanner(
 }
 
 @Composable
+fun ScamShieldWarningBanner(
+    signal: ScamSignalResult,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        color = colors.errorContainer,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.5.dp, colors.error),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("scam_shield_warning_banner"),
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Shield,
+                contentDescription = "Scam Shield warning",
+                tint = colors.error,
+                modifier = Modifier
+                    .size(22.dp)
+                    .padding(top = 1.dp),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = "Scam Shield · ${signal.categoryLabel} (${signal.severity.name})",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = colors.onErrorContainer,
+                )
+                Text(
+                    text = signal.explanation,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onErrorContainer,
+                )
+                Text(
+                    text = if (signal.unknownSenderLinksDisabled) {
+                        "Unknown-sender links disabled · Offline rule pack v${signal.rulePackVersion}"
+                    } else {
+                        "Detected on-device · Offline rule pack v${signal.rulePackVersion}"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onErrorContainer.copy(alpha = 0.85f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun IncomingSmsBubble(
     item: EvaluatedSmsMessage,
     isHighlighted: Boolean,
+    scamSignal: ScamSignalResult? = null,
+    onInspectBlockedUrl: (String) -> Unit = {},
     onClick: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -314,10 +430,10 @@ private fun IncomingSmsBubble(
     } else {
         colors.surfaceContainerLowest
     }
-    val borderStroke = if (isHighlighted) {
-        BorderStroke(2.dp, colors.primary)
-    } else {
-        BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.65f))
+    val borderStroke = when {
+        scamSignal != null -> BorderStroke(1.5.dp, colors.error)
+        isHighlighted -> BorderStroke(2.dp, colors.primary)
+        else -> BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.65f))
     }
 
     Surface(
@@ -338,6 +454,38 @@ private fun IncomingSmsBubble(
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurface
             )
+            if (scamSignal != null && scamSignal.unknownSenderLinksDisabled && scamSignal.extractedUrls.isNotEmpty()) {
+                scamSignal.extractedUrls.forEach { blockedUrl ->
+                    Surface(
+                        color = colors.errorContainer,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, colors.error.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clickable { onInspectBlockedUrl(blockedUrl) }
+                            .testTag("disabled_scam_link_${item.sms.messageId}"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Shield,
+                                contentDescription = "Link disabled",
+                                tint = colors.error,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "Link disabled · Tap to inspect safely",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.onErrorContainer,
+                            )
+                        }
+                    }
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

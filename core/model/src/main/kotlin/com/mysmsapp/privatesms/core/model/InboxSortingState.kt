@@ -21,12 +21,21 @@ sealed interface InboxSortingState {
     data class SortingInBackground(
         val processedMessages: Int,
         val totalMessages: Int,
-    ) : InboxSortingState
+        val rulePackVersion: String = "2.4",
+    ) : InboxSortingState {
+        val progressPercent: Int
+            get() = if (totalMessages > 0) {
+                ((processedMessages.toLong() * 100L) / totalMessages.toLong()).toInt().coerceIn(0, 100)
+            } else {
+                0
+            }
+    }
 
     /**
      * Initial history sync and local deterministic sorting finished.
      */
     data class UpToDate(
         val categorizedMessages: Int,
+        val rulePackVersion: String = "2.4",
     ) : InboxSortingState
 }

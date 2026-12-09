@@ -22,6 +22,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.model.GeneralSmartReminder
+import com.mysmsapp.privatesms.core.model.GeneralSmartReminderCategory
 import com.rupeevault.privatesms.core.common.InrCurrencyFormatter
 import com.rupeevault.privatesms.core.common.SmsDateFormatter
 import com.rupeevault.privatesms.core.designsystem.PassbookColors
@@ -32,7 +34,8 @@ import com.rupeevault.privatesms.core.model.SmartReminderItem
 fun RemindersScreen(
     reminders: List<SmartReminderItem>,
     onOpenSourceSms: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    generalReminders: List<GeneralSmartReminder> = emptyList(),
 ) {
     Column(
         modifier = modifier
@@ -56,10 +59,34 @@ fun RemindersScreen(
                     color = PassbookColors.OnSurface
                 )
                 Text(
-                    text = "Synced offline from 24h RBI AutoPay pre-debit notices",
+                    text = "Synced offline from AutoPay, bills, travel PNR, flights, deliveries & appointments",
                     style = MaterialTheme.typography.bodySmall,
                     color = PassbookColors.OnSurfaceVariant
                 )
+            }
+        }
+
+        if (reminders.isEmpty() && generalReminders.isEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = PassbookColors.SurfaceContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "No upcoming reminders yet",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = PassbookColors.OnSurface,
+                    )
+                    Text(
+                        text = "AutoPay notices, bills, IRCTC train PNRs, flights, deliveries, and appointments detected offline will appear here.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PassbookColors.OnSurfaceVariant,
+                    )
+                }
             }
         }
 
@@ -139,6 +166,102 @@ fun RemindersScreen(
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                             color = PassbookColors.OnSurface
                         )
+                    }
+                }
+            }
+
+            items(generalReminders, key = { "general_${it.reminderId}" }) { card ->
+                val (badgeBg, badgeFg, categoryLabel) = when (card.category) {
+                    GeneralSmartReminderCategory.AUTOPAY -> Triple(
+                        PassbookColors.TertiaryFixed,
+                        PassbookColors.OnTertiaryFixedVariant,
+                        "AutoPay Notice",
+                    )
+                    GeneralSmartReminderCategory.BILL -> Triple(
+                        PassbookColors.TertiaryFixed,
+                        PassbookColors.OnTertiaryFixedVariant,
+                        "Bill Due",
+                    )
+                    GeneralSmartReminderCategory.TRAIN_PNR -> Triple(
+                        PassbookColors.PrimaryFixed,
+                        PassbookColors.OnPrimaryFixedVariant,
+                        "Travel · Train PNR",
+                    )
+                    GeneralSmartReminderCategory.FLIGHT -> Triple(
+                        PassbookColors.PrimaryFixed,
+                        PassbookColors.OnPrimaryFixedVariant,
+                        "Travel · Flight",
+                    )
+                    GeneralSmartReminderCategory.DELIVERY -> Triple(
+                        PassbookColors.SurfaceContainer,
+                        PassbookColors.OnSurfaceVariant,
+                        "Delivery",
+                    )
+                    GeneralSmartReminderCategory.APPOINTMENT -> Triple(
+                        PassbookColors.PrimaryContainer,
+                        PassbookColors.OnPrimaryContainer,
+                        "Appointment",
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = PassbookColors.SurfaceContainerLowest,
+                    border = BorderStroke(1.dp, PassbookColors.OutlineVariant.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenSourceSms(card.sourceSmsId) },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = card.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = PassbookColors.OnSurface,
+                            )
+                            Text(
+                                text = "${card.provider} · ${SmsDateFormatter.formatDayMonth(card.dueAtEpochMillis)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PassbookColors.OnSurfaceVariant,
+                            )
+                            val detailParts = listOfNotNull(
+                                card.pnrOrRef?.let { "Ref $it" },
+                                card.secondaryInfo,
+                                "v${card.rulePackVersion}",
+                            )
+                            if (detailParts.isNotEmpty()) {
+                                Text(
+                                    text = detailParts.joinToString(" · "),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = PassbookColors.OnSurfaceVariant,
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = badgeBg,
+                            ) {
+                                Text(
+                                    text = categoryLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = badgeFg,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        card.amountPaise?.let { paise ->
+                            Text(
+                                text = InrCurrencyFormatter.formatRupeesFromPaise(paise),
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                color = PassbookColors.OnSurface,
+                            )
+                        }
                     }
                 }
             }

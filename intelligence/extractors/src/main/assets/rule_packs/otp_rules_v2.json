@@ -1,0 +1,47 @@
+{
+  "version": "2.4.0",
+  "defaultExpiryMinutes": 10,
+  "otpRules": [
+    {
+      "id": "otp.labeled.after_keyword",
+      "pattern": "(?:\\b(?:otp|one[\\s-]time\\s+password|verification\\s+code|login\\s+code|security\\s+code|auth(?:entication)?\\s+code|passcode)\\b\\s*(?:is|:|-|for\\s+[A-Za-z0-9\\s]{1,25}?is)?\\s*)([0-9]{4,8})\\b",
+      "description": "Numeric 4-8 digit OTP following explicit OTP keyword"
+    },
+    {
+      "id": "otp.labeled.before_keyword",
+      "pattern": "\\b([0-9]{4,8})\\s+(?:is\\s+(?:your|the)\\s+(?:[A-Za-z0-9\\-]+\\s+){0,3}(?:otp|one[\\s-]time\\s+password|verification\\s+code|login\\s+code|security\\s+code|code))",
+      "description": "Numeric 4-8 digit OTP preceding 'is your OTP/code'"
+    },
+    {
+      "id": "otp.use_code_with_secret_guard",
+      "pattern": "(?:\\buse\\s+(?:code|otp)\\s*[:\\-]?\\s*)([A-Z0-9]{4,8})\\b(?=[^\\n]{0,120}\\b(?:do\\s+not\\s+share|valid\\s+for|expires|verify|login|sign\\s*in)\\b)",
+      "description": "Alphanumeric 4-8 char OTP with 'use code' and security context"
+    },
+    {
+      "id": "otp.alphanumeric.labeled",
+      "pattern": "(?:\\b(?:otp|verification\\s+code|security\\s+code)\\b\\s*(?:is|:|-)\\s*)((?=[A-Za-z0-9]*[0-9])[A-Za-z0-9]{5,8})\\b",
+      "description": "Alphanumeric 5-8 char OTP following explicit label"
+    }
+  ],
+  "negativeGuardPatterns": [
+    "\\bpnr\\s*(?:no\\.?|[:#-])?\\s*\\d{6,10}\\b",
+    "\\b(?:pre-?approved|loan\\s+offer|win\\s+up\\s+to|cashback\\s+code|coupon\\s+code|promo\\s+code)\\b"
+  ],
+  "brandHints": {
+    "HDFCBK": "HDFC Bank",
+    "ICICIB": "ICICI Bank",
+    "SBIINB": "SBI",
+    "SBIPSG": "SBI",
+    "AXISBK": "Axis Bank",
+    "KOTAKB": "Kotak Bank",
+    "AIRTEL": "Airtel",
+    "JIOINF": "Jio",
+    "PAYTMB": "Paytm",
+    "AMAZON": "Amazon",
+    "FLPKRT": "Flipkart",
+    "SWIGGY": "Swiggy",
+    "ZOMATO": "Zomato",
+    "UIDAI": "Aadhaar",
+    "IRCTCE": "IRCTC"
+  }
+}

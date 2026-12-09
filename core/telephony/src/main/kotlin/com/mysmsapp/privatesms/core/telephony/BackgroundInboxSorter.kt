@@ -549,6 +549,7 @@ class DefaultBackgroundInboxSorter(
     private val inboxCounter: TelephonyInboxCounter,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val threadLoader: TelephonyInboxThreadLoader = EmptyTelephonyInboxThreadLoader,
+    private val indexingScheduler: InboxIndexingScheduler = NoOpInboxIndexingScheduler,
 ) : BackgroundInboxSorter {
 
     @Inject
@@ -558,6 +559,7 @@ class DefaultBackgroundInboxSorter(
         accessGuard: TelephonyAccessGuard,
         inboxCounter: TelephonyInboxCounter,
         threadLoader: TelephonyInboxThreadLoader,
+        indexingScheduler: InboxIndexingScheduler,
     ) : this(
         onboardingStateStore = onboardingStateStore,
         smsRoleController = smsRoleController,
@@ -565,6 +567,7 @@ class DefaultBackgroundInboxSorter(
         inboxCounter = inboxCounter,
         ioDispatcher = Dispatchers.IO,
         threadLoader = threadLoader,
+        indexingScheduler = indexingScheduler,
     )
 
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
@@ -582,6 +585,7 @@ class DefaultBackgroundInboxSorter(
         if (!onboardingStateStore.isOnboardingCompletedSync()) {
             activeSortJob?.cancel()
             activeSortJob = null
+            indexingScheduler.cancelIndexing()
             _threads.value = emptyList()
             _sortingState.value = InboxSortingState.BlockedUntilOnboardingComplete
             return
@@ -589,6 +593,7 @@ class DefaultBackgroundInboxSorter(
         if (!smsRoleController.isSmsRoleHeld()) {
             activeSortJob?.cancel()
             activeSortJob = null
+            indexingScheduler.cancelIndexing()
             _threads.value = emptyList()
             _sortingState.value = InboxSortingState.PausedDefaultSmsRoleLost
             return
@@ -605,6 +610,10 @@ class DefaultBackgroundInboxSorter(
     override fun startInitialSortIfAuthorized() {
         if (!accessGuard.canReadHistoricalTelephony()) {
             syncAuthorizationState()
+            return
+        }
+        if (indexingScheduler !== NoOpInboxIndexingScheduler) {
+            indexingScheduler.enqueueOrResumeIndexing()
             return
         }
         if (activeSortJob?.isActive == true) return
@@ -639,6 +648,11 @@ class DefaultBackgroundInboxSorter(
 
     override fun refreshInboxIfAuthorized() {
         if (!accessGuard.canReadHistoricalTelephony()) {
+            indexingScheduler.cancelIndexing()
+            return
+        }
+        if (indexingScheduler !== NoOpInboxIndexingScheduler) {
+            indexingScheduler.enqueueOrResumeIndexing()
             return
         }
         if (activeSortJob?.isActive == true) return

@@ -63,7 +63,11 @@ class PassbookComposeUiAndScreenshotTest {
 
     @Test
     fun `renders Passbook screen, captures screenshots, links to source SMS, and updates spend chart on reclassification`() {
-        val viewModel = PassbookViewModel()
+        val viewModel = PassbookViewModel(
+            initialMessages = com.rupeevault.privatesms.intelligence.extractors.SamplePassbookCorpus.fifteenSmsBenchmarkCorpus(),
+            initialReferenceTimeMillis = com.rupeevault.privatesms.intelligence.extractors.SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS,
+            monthLabelOverride = "Nov 2026",
+        )
         var navigatedSmsId: String? = null
 
         composeRule.setContent {

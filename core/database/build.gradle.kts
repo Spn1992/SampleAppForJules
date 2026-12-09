@@ -31,6 +31,8 @@ android {
 dependencies {
     api(project(":core:model"))
     api(libs.androidx.room.runtime)
+    api(libs.androidx.paging.runtime.ktx)
+    implementation(libs.androidx.room.paging)
     implementation(project(":core:common"))
     implementation(project(":core:security"))
     implementation(project(":core:logging"))

@@ -24,6 +24,8 @@ class JointSmsScorer(
     private val rulePack: CompiledRulePack = RulePackLoader.loadDefault(),
     private val diagnosticLogger: DiagnosticLogger? = null
 ) {
+    val rulePackVersion: String
+        get() = rulePack.config.version
 
     init {
         TraiHeaderParser.parse("AX-WARMUP-S")

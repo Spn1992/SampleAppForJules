@@ -1,0 +1,48 @@
+{
+  "version": "2.4.0",
+  "personalSenderPattern": "^(?:\\+91|91|0)?[6-9]\\d{9}$",
+  "urlPattern": "(?:https?://[^\\s]+|\\b(?:bit\\.ly|tinyurl\\.com|t\\.co|cutt\\.ly|rb\\.gy|is\\.gd|shorturl\\.at|goo\\.gl)/[^\\s]+)",
+  "impersonationKeywordsPattern": "\\b(?:sbi|hdfc|icici|axis\\s+bank|kotak|pnb|bank\\s+account|kyc|pan\\s+card|aadhaar|electricity\\s+(?:bill|board|connection)|bescom|msedcl|customs|courier\\s+held|income\\s+tax|trai|sim\\s+card|netbanking|yono)\\b",
+  "rules": [
+    {
+      "id": "scam.personal_number_impersonation",
+      "categoryLabel": "Impersonation",
+      "severity": "HIGH",
+      "requiresPersonalSender": true,
+      "requiresPromotionalHeader": false,
+      "pattern": "\\b(?:sbi|hdfc|icici|axis|bank|kyc|electricity|power\\s+supply|bescom|msedcl|courier|customs|income\\s+tax|trai|pan\\s+update|yono)\\b",
+      "title": "Scam Shield · Impersonation",
+      "explanation": "A personal 10-digit mobile number is claiming to be a bank, utility, courier, or government agency. Official institutions use registered TRAI headers."
+    },
+    {
+      "id": "scam.promotional_header_sensitive_mismatch",
+      "categoryLabel": "Header Mismatch",
+      "severity": "HIGH",
+      "requiresPersonalSender": false,
+      "requiresPromotionalHeader": true,
+      "pattern": "\\b(?:otp|one[\\s-]time\\s+password|kyc|account\\s+(?:blocked|suspended)|verify\\s+pan|card\\s+blocked|debited)\\b",
+      "title": "Scam Shield · Header Mismatch",
+      "explanation": "A TRAI Promotional (-P) sender is carrying banking, KYC, or OTP language. Legitimate banks never send security alerts on -P headers."
+    },
+    {
+      "id": "scam.shortened_or_suspicious_url",
+      "categoryLabel": "Suspicious Link",
+      "severity": "HIGH",
+      "requiresPersonalSender": false,
+      "requiresPromotionalHeader": false,
+      "pattern": "(?:\\b(?:bit\\.ly|tinyurl\\.com|t\\.co|cutt\\.ly|rb\\.gy|is\\.gd|shorturl\\.at|goo\\.gl)/|https?://\\d{1,3}(?:\\.\\d{1,3}){3}|xn--|\\bhttp://[^\\s]+|\\.apk\\b)",
+      "title": "Scam Shield · Suspicious Link",
+      "explanation": "Message contains a shortened, raw-IP, punycode, unencrypted HTTP, or APK download URL. Links are disabled for your protection."
+    },
+    {
+      "id": "scam.urgency_threat_language",
+      "categoryLabel": "Urgency Threat",
+      "severity": "MEDIUM",
+      "requiresPersonalSender": false,
+      "requiresPromotionalHeader": false,
+      "pattern": "\\b(?:account\\s+will\\s+be\\s+(?:blocked|suspended|frozen)|kyc\\s+(?:expired|expires\\s+tonight|suspended)|electricity\\s+(?:will\\s+be\\s+)?disconnected\\s+tonight|power\\s+will\\s+be\\s+cut|sim\\s+will\\s+be\\s+blocked|you\\s+(?:have\\s+)?won\\s+(?:rs\\.?|inr|₹|a\\s+prize|lottery)|claim\\s+your\\s+prize|update\\s+(?:kyc|pan)\\s+immediately)\\b",
+      "title": "Scam Shield · Phishing Threat",
+      "explanation": "Message uses high-pressure threat or prize language commonly found in Indian SMS phishing campaigns."
+    }
+  ]
+}

@@ -5,6 +5,7 @@ import com.mysmsapp.privatesms.core.telephony.AndroidSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ContentResolverTelephonyInboxCounter
 import com.mysmsapp.privatesms.core.telephony.ContentResolverTelephonyInboxThreadLoader
+import com.mysmsapp.privatesms.core.telephony.ContentResolverTelephonyPageReader
 import com.mysmsapp.privatesms.core.telephony.DataStoreOnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.DefaultBackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.InstallSourceDetector
@@ -12,6 +13,7 @@ import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyInboxCounter
 import com.mysmsapp.privatesms.core.telephony.TelephonyInboxThreadLoader
+import com.mysmsapp.privatesms.core.telephony.TelephonyPageReader
 import com.mysmsapp.privatesms.core.telephony.custody.AndroidSmsTransportGateway
 import com.mysmsapp.privatesms.core.telephony.custody.MobileDataAvailabilityChecker
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
@@ -55,6 +57,12 @@ abstract class TelephonyModule {
     abstract fun bindTelephonyInboxThreadLoader(
         impl: ContentResolverTelephonyInboxThreadLoader,
     ): TelephonyInboxThreadLoader
+
+    @Binds
+    @Singleton
+    abstract fun bindTelephonyPageReader(
+        impl: ContentResolverTelephonyPageReader,
+    ): TelephonyPageReader
 
     @Binds
     @Singleton

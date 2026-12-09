@@ -1,0 +1,61 @@
+{
+  "version": "2.4.0",
+  "exclusionPattern": "\\b(?:pre-?approved|apply\\s+now|flat\\s+\\d+%\\s+off|use\\s+promo\\s+code|t&c\\s+apply|win\\s+up\\s+to)\\b",
+  "rules": [
+    {
+      "id": "reminder.train.pnr",
+      "category": "TRAIN_PNR",
+      "triggerPattern": "\\bpnr\\s*(?:no\\.?|[:#-])?\\s*(\\d{10})\\b",
+      "refPattern": "\\bpnr\\s*(?:no\\.?|[:#-])?\\s*(\\d{10})\\b",
+      "titleTemplate": "Train Journey · PNR {ref}",
+      "secondaryPattern": "(?:\\btrain\\s*(?:no\\.?|#)?\\s*\\d{4,5}[^\\n,.]{0,30}|\\b\\d{5}\\s+[A-Za-z][A-Za-z\\s]{2,25}(?:Exp|Express|SF|Mail|Shatabdi|Rajdhani|Vande\\s+Bharat)|\\bcoach\\s+[A-Za-z0-9]{1,4}[^\\n,.]{0,20})",
+      "datePattern": "\\b(\\d{1,2}[-/\\s](?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|\\d{1,2})(?:[-/\\s]\\d{2,4})?)\\b",
+      "amountPattern": null,
+      "defaultProvider": "IRCTC"
+    },
+    {
+      "id": "reminder.flight.booking",
+      "category": "FLIGHT",
+      "triggerPattern": "\\b(?:flight|indigo|air\\s+india|vistara|akasa|spicejet|boarding\\s+pass)\\b[^\\n]{0,90}\\b(?:confirmed|pnr|booking|departs|departure|check-?in)\\b",
+      "refPattern": "\\b(?:pnr|booking\\s*(?:ref|id)?)\\s*[:#-]?\\s*([A-Z0-9]{5,7})\\b",
+      "titleTemplate": "Flight · {secondary}",
+      "secondaryPattern": "\\b((?:6E|AI|UK|QP|SG|IX)[-\\s]?\\d{2,4}(?:\\s+[A-Z]{3}[-\\s]+(?:to\\s+)?[A-Z]{3})?)\\b",
+      "datePattern": "\\b(\\d{1,2}[-/\\s](?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|\\d{1,2})(?:[-/\\s]\\d{2,4})?)\\b",
+      "amountPattern": null,
+      "defaultProvider": "Airlines"
+    },
+    {
+      "id": "reminder.bill.utility_or_card",
+      "category": "BILL",
+      "triggerPattern": "\\b(?:electricity|water|gas|broadband|postpaid|dth|credit\\s+card|loan\\s+emi|insurance\\s+premium|mobile\\s+bill)\\b[^\\n]{0,110}\\b(?:bill|due|payable|statement|emi)\\b",
+      "refPattern": "\\b(?:consumer\\s*(?:no\\.?|id)|bill\\s*(?:no\\.?|id)|policy\\s*(?:no\\.?|id)|a/c)\\s*[:#-]?\\s*([A-Z0-9\\-]{4,16})\\b",
+      "titleTemplate": "{provider} Bill Due",
+      "secondaryPattern": "\\b(due\\s+(?:on|by|date)?\\s*[:\\-]?\\s*\\d{1,2}[-/\\s](?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|\\d{1,2})(?:[-/\\s]\\d{2,4})?)\\b",
+      "datePattern": "\\bdue\\s+(?:on|by|date)?\\s*[:\\-]?\\s*(\\d{1,2}[-/\\s](?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|\\d{1,2})(?:[-/\\s]\\d{2,4})?)\\b",
+      "amountPattern": "(?:rs\\.?|inr|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)",
+      "defaultProvider": "Utility Bill"
+    },
+    {
+      "id": "reminder.delivery.parcel",
+      "category": "DELIVERY",
+      "triggerPattern": "\\b(?:out\\s+for\\s+delivery|arriving\\s+today|arriving\\s+tomorrow|scheduled\\s+for\\s+delivery|has\\s+been\\s+(?:shipped|dispatched))\\b",
+      "refPattern": "\\b(?:awb|order|tracking)\\s*(?:no\\.?|id|#)?\\s*[:#-]?\\s*([A-Z0-9\\-]{6,18})\\b",
+      "titleTemplate": "{provider} Delivery",
+      "secondaryPattern": "\\b(out\\s+for\\s+delivery|arriving\\s+today|arriving\\s+tomorrow|dispatched|shipped)\\b",
+      "datePattern": "\\b(\\d{1,2}[-/\\s](?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|\\d{1,2})(?:[-/\\s]\\d{2,4})?)\\b",
+      "amountPattern": null,
+      "defaultProvider": "Courier"
+    },
+    {
+      "id": "reminder.appointment.medical_or_service",
+      "category": "APPOINTMENT",
+      "triggerPattern": "\\b(?:appointment|consultation|lab\\s+test|sample\\s+collection|service\\s+booking)\\b[^\\n]{0,80}\\b(?:confirmed|scheduled|booked|reminder)\\b",
+      "refPattern": "\\b(?:booking|appt|token|ref)\\s*(?:no\\.?|id|#)?\\s*[:#-]?\\s*([A-Z0-9\\-]{4,14})\\b",
+      "titleTemplate": "{provider} Appointment",
+      "secondaryPattern": "(?:\\bDr\\.?\\s+[A-Za-z]+(?:\\s+[A-Za-z]+)?|\\b\\d{1,2}:\\d{2}\\s*(?:AM|PM))",
+      "datePattern": "\\b(\\d{1,2}[-/\\s](?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|\\d{1,2})(?:[-/\\s]\\d{2,4})?)\\b",
+      "amountPattern": null,
+      "defaultProvider": "Appointment"
+    }
+  ]
+}
