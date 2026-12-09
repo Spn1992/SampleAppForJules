@@ -58,6 +58,9 @@ interface PassbookDao {
     @Upsert
     suspend fun upsertSmsMessages(messages: List<SmsMessageMetaEntity>)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertSmsMessagesIgnore(messages: List<SmsMessageMetaEntity>)
+
     @Upsert
     suspend fun upsertAccounts(accounts: List<FinancialAccountEntity>)
 
