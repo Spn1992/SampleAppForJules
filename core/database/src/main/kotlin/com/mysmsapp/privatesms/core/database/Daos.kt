@@ -4,12 +4,21 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
+import com.rupeevault.privatesms.core.database.FinancialAccountEntity
+import com.rupeevault.privatesms.core.database.FinancialTransactionEntity
+import com.rupeevault.privatesms.core.database.SmartReminderEntity
+import com.rupeevault.privatesms.core.database.SmsMessageMetaEntity
+import com.rupeevault.privatesms.core.database.UserTransactionOverrideEntity
 import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ScopedMoveRuleDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertRule(entity: ScopedMoveRuleEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnore(entities: List<ScopedMoveRuleEntity>)
 
     @Query("SELECT * FROM scoped_move_rules WHERE normalizedSender = :normalizedSender ORDER BY updatedAtEpochMs DESC")
     suspend fun getRulesForSender(normalizedSender: String): List<ScopedMoveRuleEntity>
@@ -22,6 +31,9 @@ interface ScopedMoveRuleDao {
 
     @Query("DELETE FROM scoped_move_rules WHERE ruleId = :ruleId")
     suspend fun deleteRuleById(ruleId: String)
+
+    @Query("SELECT COUNT(*) FROM scoped_move_rules")
+    suspend fun countAll(): Int
 }
 
 @Dao
@@ -29,17 +41,26 @@ interface SingleMessageOverrideDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertOverride(entity: SingleMessageOverrideEntity)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnore(entities: List<SingleMessageOverrideEntity>)
+
     @Query("SELECT * FROM single_message_overrides")
     suspend fun getAllOverrides(): List<SingleMessageOverrideEntity>
 
     @Query("DELETE FROM single_message_overrides WHERE messageId = :messageId")
     suspend fun deleteByMessageId(messageId: String)
+
+    @Query("SELECT COUNT(*) FROM single_message_overrides")
+    suspend fun countAll(): Int
 }
 
 @Dao
 interface ClassificationAuditDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(records: List<ClassificationAuditEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnore(records: List<ClassificationAuditEntity>)
 
     @Query("SELECT * FROM classification_audit_records WHERE messageId = :messageId LIMIT 1")
     suspend fun getByMessageId(messageId: String): ClassificationAuditEntity?
@@ -56,6 +77,9 @@ interface PassbookDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIgnoreDuplicate(entity: PassbookEntryEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnore(entities: List<PassbookEntryEntity>)
+
     @Query("DELETE FROM passbook_entries WHERE sourceMessageId = :sourceMessageId")
     suspend fun deleteBySourceMessageId(sourceMessageId: String)
 
@@ -64,4 +88,98 @@ interface PassbookDao {
 
     @Query("SELECT * FROM passbook_entries WHERE sourceMessageId = :sourceMessageId LIMIT 1")
     suspend fun getBySourceMessageId(sourceMessageId: String): PassbookEntryEntity?
+
+    @Query("SELECT COUNT(*) FROM passbook_entries")
+    suspend fun countAll(): Int
+}
+
+@Dao
+interface PassbookLedgerDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSmsMessages(messages: List<SmsMessageMetaEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertSmsMessagesIgnore(messages: List<SmsMessageMetaEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAccounts(accounts: List<FinancialAccountEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAccountsIgnore(accounts: List<FinancialAccountEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTransactions(transactions: List<FinancialTransactionEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertTransactionsIgnore(transactions: List<FinancialTransactionEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertReminders(reminders: List<SmartReminderEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertRemindersIgnore(reminders: List<SmartReminderEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertUserOverride(override: UserTransactionOverrideEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertUserOverridesIgnore(overrides: List<UserTransactionOverrideEntity>)
+
+    @Query("SELECT * FROM sms_message_meta ORDER BY timestampEpochMillis DESC")
+    fun observeAllMessages(): Flow<List<SmsMessageMetaEntity>>
+
+    @Query("SELECT * FROM financial_accounts ORDER BY accountKind ASC, displayName ASC")
+    fun observeAccounts(): Flow<List<FinancialAccountEntity>>
+
+    @Query("SELECT * FROM financial_transactions ORDER BY occurredAtEpochMillis DESC")
+    fun observeTransactions(): Flow<List<FinancialTransactionEntity>>
+
+    @Query("SELECT * FROM user_transaction_overrides")
+    fun observeUserOverrides(): Flow<List<UserTransactionOverrideEntity>>
+
+    @Query("SELECT * FROM smart_reminders ORDER BY dueAtEpochMillis ASC")
+    fun observeReminders(): Flow<List<SmartReminderEntity>>
+
+    @Query("SELECT * FROM sms_message_meta ORDER BY timestampEpochMillis DESC")
+    suspend fun getMessagesSnapshot(): List<SmsMessageMetaEntity>
+
+    @Query("SELECT * FROM financial_accounts ORDER BY accountKind ASC, displayName ASC")
+    suspend fun getAccountsSnapshot(): List<FinancialAccountEntity>
+
+    @Query("SELECT * FROM financial_transactions ORDER BY occurredAtEpochMillis DESC")
+    suspend fun getTransactionsSnapshot(): List<FinancialTransactionEntity>
+
+    @Query("SELECT * FROM user_transaction_overrides")
+    suspend fun getOverridesSnapshot(): List<UserTransactionOverrideEntity>
+
+    @Query("SELECT * FROM smart_reminders ORDER BY dueAtEpochMillis ASC")
+    suspend fun getRemindersSnapshot(): List<SmartReminderEntity>
+
+    @Query("SELECT COUNT(*) FROM sms_message_meta")
+    suspend fun countMessages(): Int
+
+    @Query("SELECT COUNT(*) FROM financial_accounts")
+    suspend fun countAccounts(): Int
+
+    @Query("SELECT COUNT(*) FROM financial_transactions")
+    suspend fun countTransactions(): Int
+
+    @Query("SELECT COUNT(*) FROM user_transaction_overrides")
+    suspend fun countOverrides(): Int
+
+    @Query("SELECT COUNT(*) FROM smart_reminders")
+    suspend fun countReminders(): Int
+
+    @Transaction
+    suspend fun replaceDerivedSnapshot(
+        messages: List<SmsMessageMetaEntity>,
+        accounts: List<FinancialAccountEntity>,
+        transactions: List<FinancialTransactionEntity>,
+        reminders: List<SmartReminderEntity>
+    ) {
+        upsertSmsMessages(messages)
+        upsertAccounts(accounts)
+        upsertTransactions(transactions)
+        upsertReminders(reminders)
+    }
 }

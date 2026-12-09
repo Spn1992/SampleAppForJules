@@ -26,18 +26,52 @@ data class EvaluatedSmsMessage(
  * and privacy-safe persistence in Room/SQLCipher.
  */
 class ScopedInboxRepository(
-    private val database: SmsAppDatabase,
+    private val scopedMoveRuleDao: ScopedMoveRuleDao,
+    private val singleMessageOverrideDao: SingleMessageOverrideDao,
+    private val classificationAuditDao: ClassificationAuditDao,
+    private val passbookDao: PassbookDao,
     val diagnosticLogger: DiagnosticLogger = PrivacySafeLogger(),
     private val scorer: JointSmsScorer = JointSmsScorer(diagnosticLogger = diagnosticLogger),
     private val passbookExtractor: PassbookExtractor = PassbookExtractor(scorer)
 ) {
 
+    constructor(
+        database: PrivateSmsDatabase,
+        diagnosticLogger: DiagnosticLogger = PrivacySafeLogger(),
+        scorer: JointSmsScorer = JointSmsScorer(diagnosticLogger = diagnosticLogger),
+        passbookExtractor: PassbookExtractor = PassbookExtractor(scorer)
+    ) : this(
+        scopedMoveRuleDao = database.scopedMoveRuleDao(),
+        singleMessageOverrideDao = database.singleMessageOverrideDao(),
+        classificationAuditDao = database.classificationAuditDao(),
+        passbookDao = database.passbookDao(),
+        diagnosticLogger = diagnosticLogger,
+        scorer = scorer,
+        passbookExtractor = passbookExtractor
+    )
+
+    @Deprecated("Use PrivateSmsDatabase constructor instead")
+    constructor(
+        database: SmsAppDatabase,
+        diagnosticLogger: DiagnosticLogger = PrivacySafeLogger(),
+        scorer: JointSmsScorer = JointSmsScorer(diagnosticLogger = diagnosticLogger),
+        passbookExtractor: PassbookExtractor = PassbookExtractor(scorer)
+    ) : this(
+        scopedMoveRuleDao = database.scopedMoveRuleDao(),
+        singleMessageOverrideDao = database.singleMessageOverrideDao(),
+        classificationAuditDao = database.classificationAuditDao(),
+        passbookDao = database.passbookDao(),
+        diagnosticLogger = diagnosticLogger,
+        scorer = scorer,
+        passbookExtractor = passbookExtractor
+    )
+
     suspend fun evaluateAndPersistBatch(
         messages: List<IncomingSms>,
         nowEpochMs: Long = System.currentTimeMillis()
     ): List<EvaluatedSmsMessage> {
-        val rules = database.scopedMoveRuleDao().getAllRules().map { it.toModel() }
-        val overrides = database.singleMessageOverrideDao()
+        val rules = scopedMoveRuleDao.getAllRules().map { it.toModel() }
+        val overrides = singleMessageOverrideDao
             .getAllOverrides()
             .associate { it.messageId to it.toModel() }
 
@@ -52,7 +86,7 @@ class ScopedInboxRepository(
         val auditRecords = decisions.map { (_, decision) ->
             ClassificationAuditEntity.fromDecision(decision, nowEpochMs)
         }
-        database.classificationAuditDao().upsertAll(auditRecords)
+        classificationAuditDao.upsertAll(auditRecords)
 
         val validPassbookByMsgId = passbookExtractor
             .extractBatchDeduplicated(decisions)
@@ -61,10 +95,10 @@ class ScopedInboxRepository(
         for ((sms, _) in decisions) {
             val pb = validPassbookByMsgId[sms.messageId]
             if (pb != null) {
-                database.passbookDao().insertIgnoreDuplicate(PassbookEntryEntity.fromModel(pb))
+                passbookDao.insertIgnoreDuplicate(PassbookEntryEntity.fromModel(pb))
             } else {
                 // Ensure messages moved out of Transactions or rejected by anchors do not linger in Passbook
-                database.passbookDao().deleteBySourceMessageId(sms.messageId)
+                passbookDao.deleteBySourceMessageId(sms.messageId)
             }
         }
 
@@ -92,7 +126,7 @@ class ScopedInboxRepository(
         nowEpochMs: Long = System.currentTimeMillis()
     ): ScopedMoveRule? {
         if (scope == RuleScope.JUST_THIS_MESSAGE) {
-            database.singleMessageOverrideDao().upsertOverride(
+            singleMessageOverrideDao.upsertOverride(
                 SingleMessageOverrideEntity.fromModel(
                     SingleMessageOverride(
                         messageId = anchorSms.messageId,
@@ -125,21 +159,21 @@ class ScopedInboxRepository(
             updatedAtEpochMs = nowEpochMs
         )
 
-        database.scopedMoveRuleDao().upsertRule(ScopedMoveRuleEntity.fromModel(rule))
+        scopedMoveRuleDao.upsertRule(ScopedMoveRuleEntity.fromModel(rule))
         // Clear any single-message override so the scoped rule cleanly governs this message too
-        database.singleMessageOverrideDao().deleteByMessageId(anchorSms.messageId)
+        singleMessageOverrideDao.deleteByMessageId(anchorSms.messageId)
         return rule
     }
 
     suspend fun deleteScopedRule(ruleId: String) {
-        database.scopedMoveRuleDao().deleteRuleById(ruleId)
+        scopedMoveRuleDao.deleteRuleById(ruleId)
     }
 
     suspend fun getAllScopedRules(): List<ScopedMoveRule> =
-        database.scopedMoveRuleDao().getAllRules().map { it.toModel() }
+        scopedMoveRuleDao.getAllRules().map { it.toModel() }
 
     suspend fun getAllPassbookEntries(): List<PassbookEntry> =
-        database.passbookDao().getAllEntries().map { it.toModel() }
+        passbookDao.getAllEntries().map { it.toModel() }
 
     /**
      * Constraint 3: Every message stays reachable in `All Messages` regardless of category scoring
