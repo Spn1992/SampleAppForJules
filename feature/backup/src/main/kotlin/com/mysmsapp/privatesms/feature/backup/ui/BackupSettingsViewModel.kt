@@ -170,12 +170,26 @@ class BackupSettingsViewModel(
         _uiState.update { it.copy(isBackingUp = true, statusMessage = null) }
         viewModelScope.launch {
             try {
-                orchestrator.runBackupNow(clockEpochMs())
+                val report = orchestrator.runBackupNow(clockEpochMs())
+                refreshState()
+                val msgLabel = if (report.messageCount == 1) {
+                    "1 message"
+                } else {
+                    "${report.messageCount} messages"
+                }
+                _uiState.update {
+                    it.copy(
+                        isBackingUp = false,
+                        statusMessage = "Encrypted .psmsbak v2 backup verified ($msgLabel, SHA-256 & structure)",
+                    )
+                }
+            } catch (e: SecurityException) {
                 refreshState()
                 _uiState.update {
                     it.copy(
                         isBackingUp = false,
-                        statusMessage = "Encrypted .psmsbak v2 backup verified (SHA-256 & structure)",
+                        statusMessage = e.message
+                            ?: "SMS read permission (READ_SMS) is required to back up messages",
                     )
                 }
             } catch (e: Exception) {

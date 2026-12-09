@@ -39,6 +39,9 @@ data class BackupExecutionReport(
     val safResult: SafWriteAndVerifyResult,
     val driveMirrored: Boolean,
     val driveError: DriveOAuthErrorType = DriveOAuthErrorType.NONE,
+    val messageCount: Int = 0,
+    val senderRuleCount: Int = 0,
+    val financeRecordCount: Int = 0,
 )
 
 class BackupOrchestrator(
@@ -69,6 +72,9 @@ class BackupOrchestrator(
             ?: throw IllegalStateException("Backup encryption key bundle is not configured")
 
         val payload = configRepository.collectCurrentPayload(nowEpochMs)
+        val messageCount = payload.messages.size
+        val senderRuleCount = payload.senderRules.size
+        val financeRecordCount = payload.financeTransactions.size
         val schedule = configRepository.getScheduleConfig()
 
         val archiveBytes = PsmsbakArchiveCodec.encryptArchiveV2(
@@ -98,6 +104,9 @@ class BackupOrchestrator(
             return BackupExecutionReport(
                 safResult = safResult,
                 driveMirrored = false,
+                messageCount = messageCount,
+                senderRuleCount = senderRuleCount,
+                financeRecordCount = financeRecordCount,
             )
         }
 
@@ -117,6 +126,9 @@ class BackupOrchestrator(
                 safResult = safResult,
                 driveMirrored = false,
                 driveError = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+                messageCount = messageCount,
+                senderRuleCount = senderRuleCount,
+                financeRecordCount = financeRecordCount,
             )
         }
 
@@ -129,6 +141,9 @@ class BackupOrchestrator(
                 safResult = safResult,
                 driveMirrored = false,
                 driveError = DriveOAuthErrorType.INVALID_GRANT,
+                messageCount = messageCount,
+                senderRuleCount = senderRuleCount,
+                financeRecordCount = financeRecordCount,
             )
         }
 
@@ -153,6 +168,9 @@ class BackupOrchestrator(
                     safResult = safResult,
                     driveMirrored = true,
                     driveError = DriveOAuthErrorType.NONE,
+                    messageCount = messageCount,
+                    senderRuleCount = senderRuleCount,
+                    financeRecordCount = financeRecordCount,
                 )
             }
             is DriveUploadOutcome.Failure -> {
@@ -163,6 +181,9 @@ class BackupOrchestrator(
                     safResult = safResult,
                     driveMirrored = false,
                     driveError = upload.errorType,
+                    messageCount = messageCount,
+                    senderRuleCount = senderRuleCount,
+                    financeRecordCount = financeRecordCount,
                 )
             }
         }

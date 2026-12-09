@@ -5,6 +5,7 @@ import androidx.work.Configuration
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.feature.backup.worker.BackupWorkerFactory
+import dagger.Lazy
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 
@@ -18,13 +19,13 @@ class PrivateSmsApplication : Application(), Configuration.Provider {
     lateinit var notificationDispatcher: SmsNotificationDispatcher
 
     @Inject
-    lateinit var backupWorkerFactory: BackupWorkerFactory
+    lateinit var backupWorkerFactory: Lazy<BackupWorkerFactory>
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
             .apply {
                 if (::backupWorkerFactory.isInitialized) {
-                    setWorkerFactory(backupWorkerFactory)
+                    setWorkerFactory(backupWorkerFactory.get())
                 }
             }
             .build()

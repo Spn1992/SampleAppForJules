@@ -171,4 +171,8 @@ abstract class SecurityModule {
     abstract fun bindHybridBackupPublicKeyStore(
         impl: NoBackupDirHybridKeyStore,
     ): HybridBackupPublicKeyStore
+
+    @Binds
+    @Singleton
+    abstract fun bindBackupCredentialStore(impl: KeystoreBackupCredentialStore): BackupCredentialStore
 }

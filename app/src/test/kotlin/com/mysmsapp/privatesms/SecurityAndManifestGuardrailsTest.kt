@@ -95,21 +95,10 @@ class SecurityAndManifestGuardrailsTest {
 
     @Test
     fun `production sources contain zero EnhancedConfirmationManager SystemApi or reflection calls`() {
-        val repoRoot = generateSequence(File(System.getProperty("user.dir") ?: ".")) { it.parentFile }
-            .firstOrNull { File(it, "settings.gradle.kts").exists() }
-            ?: error("Could not locate repository root")
+        val repoRoot = locateRepoRoot()
+        val moduleProdDirs = locateProductionSourceDirs(repoRoot)
 
-        val moduleMainDirs = listOf("app", "domain", "core", "intelligence", "feature")
-            .map { File(repoRoot, it) }
-            .filter { it.exists() }
-            .flatMap { top ->
-                top.walkTopDown()
-                    .onEnter { it.name != "build" }
-                    .filter { it.isDirectory && it.invariantSeparatorsPath.endsWith("/src/main") }
-                    .toList()
-            }
-
-        assertTrue("Expected non-empty production source directories", moduleMainDirs.isNotEmpty())
+        assertTrue("Expected non-empty production source directories", moduleProdDirs.isNotEmpty())
 
         val forbiddenTokens = listOf(
             "android.app.ecm.EnhancedConfirmationManager",
@@ -120,15 +109,11 @@ class SecurityAndManifestGuardrailsTest {
         )
 
         val violations = mutableListOf<String>()
-        for (dir in moduleMainDirs) {
+        for (dir in moduleProdDirs) {
             dir.walkTopDown()
-                .filter { it.isFile && it.extension == "kt" }
+                .filter { it.isFile && (it.extension == "kt" || it.extension == "java") }
                 .forEach { file ->
-                    val codeOnly = file.readText()
-                        .replace(Regex("/\\*[\\s\\S]*?\\*/"), "")
-                        .lines()
-                        .filterNot { it.trimStart().startsWith("//") }
-                        .joinToString("\n")
+                    val codeOnly = stripComments(file.readText())
                     for (token in forbiddenTokens) {
                         if (token in codeOnly) {
                             violations += "${file.relativeTo(repoRoot)}: forbidden token '$token'"
@@ -166,6 +151,156 @@ class SecurityAndManifestGuardrailsTest {
         assertFalse(
             "Default androidx.work.WorkManagerInitializer must be removed from merged manifest",
             hasDefaultWorkManagerInitializer,
+        )
+    }
+
+    @Test
+    fun `production sources ban raw android util Log println and printableCode or body logging outside core logging`() {
+        val repoRoot = locateRepoRoot()
+        val moduleProdDirs = locateProductionSourceDirs(repoRoot)
+        assertTrue("Expected non-empty production source directories", moduleProdDirs.isNotEmpty())
+
+        val violations = mutableListOf<String>()
+        for (dir in moduleProdDirs) {
+            dir.walkTopDown()
+                .filter { it.isFile && (it.extension == "kt" || it.extension == "java") }
+                .forEach { file ->
+                    val relPath = file.relativeTo(repoRoot).invariantSeparatorsPath
+                    val isCoreLogging = relPath.startsWith("core/logging/")
+                    violations += auditLoggingGuardrails(
+                        relativePath = relPath,
+                        rawSource = file.readText(),
+                        isCoreLoggingModule = isCoreLogging,
+                    )
+                }
+        }
+
+        assertTrue(
+            "Found forbidden logging or PII leak patterns in production sources:\n${violations.joinToString("\n")}",
+            violations.isEmpty(),
+        )
+
+        // Verify R8 release rules strip non-fatal android.util.Log and PrivacySafeLogger calls
+        val appProguard = File(repoRoot, "app/proguard-rules.pro").readText()
+        val loggingConsumerProguard = File(repoRoot, "core/logging/consumer-rules.pro").readText()
+        for (level in listOf("v(...);", "d(...);", "i(...);", "w(...);", "e(...);")) {
+            assertTrue("app/proguard-rules.pro must strip Log.$level", appProguard.contains("public static int $level"))
+            assertTrue(
+                "core/logging/consumer-rules.pro must strip Log.$level",
+                loggingConsumerProguard.contains("public static int $level"),
+            )
+        }
+        assertTrue(
+            "core/logging/consumer-rules.pro must strip PrivacySafeLogger calls",
+            loggingConsumerProguard.contains("com.mysmsapp.privatesms.core.logging.PrivacySafeLogger"),
+        )
+    }
+
+    @Test
+    fun `logging guardrail scanner catches raw Log println printableCode and message body leaks`() {
+        assertTrue(
+            auditLoggingGuardrails(
+                relativePath = "feature/inbox/src/main/kotlin/Sample.kt",
+                rawSource = "import android.util.Log\nfun x() { Log.i(\"T\", \"hello\") }",
+                isCoreLoggingModule = false,
+            ).isNotEmpty(),
+        )
+        assertTrue(
+            auditLoggingGuardrails(
+                relativePath = "feature/inbox/src/main/kotlin/Sample.kt",
+                rawSource = "fun x() { println(\"debug\") }",
+                isCoreLoggingModule = false,
+            ).isNotEmpty(),
+        )
+        assertTrue(
+            auditLoggingGuardrails(
+                relativePath = "feature/backup/src/main/kotlin/Sample.kt",
+                rawSource = "fun x() { logger.error(\"fail\", mapOf(\"k\" to recoveryKey.printableCode)) }",
+                isCoreLoggingModule = false,
+            ).isNotEmpty(),
+        )
+        assertTrue(
+            auditLoggingGuardrails(
+                relativePath = "feature/inbox/src/main/kotlin/Sample.kt",
+                rawSource = "fun x() { appLogger.info(\"sms\", sms.body) }",
+                isCoreLoggingModule = false,
+            ).isNotEmpty(),
+        )
+    }
+
+    private fun locateRepoRoot(): File =
+        generateSequence(File(System.getProperty("user.dir") ?: ".")) { it.parentFile }
+            .firstOrNull { File(it, "settings.gradle.kts").exists() }
+            ?: error("Could not locate repository root")
+
+    private fun locateProductionSourceDirs(repoRoot: File): List<File> =
+        listOf("app", "domain", "core", "intelligence", "feature")
+            .map { File(repoRoot, it) }
+            .filter { it.exists() }
+            .flatMap { top ->
+                top.walkTopDown()
+                    .onEnter { it.name != "build" }
+                    .filter { dir ->
+                        dir.isDirectory && (
+                            dir.invariantSeparatorsPath.endsWith("/src/main") ||
+                                dir.invariantSeparatorsPath.endsWith("/src/standard") ||
+                                dir.invariantSeparatorsPath.endsWith("/src/offline")
+                            )
+                    }
+                    .toList()
+            }
+
+    private fun stripComments(source: String): String =
+        source
+            .replace(Regex("/\\*[\\s\\S]*?\\*/"), "")
+            .lines()
+            .filterNot { it.trimStart().startsWith("//") }
+            .joinToString("\n")
+
+    private fun auditLoggingGuardrails(
+        relativePath: String,
+        rawSource: String,
+        isCoreLoggingModule: Boolean,
+    ): List<String> {
+        val codeOnly = stripComments(rawSource)
+        val findings = mutableListOf<String>()
+
+        if (!isCoreLoggingModule) {
+            if (codeOnly.contains("import android.util.Log") ||
+                codeOnly.contains("android.util.Log.") ||
+                RAW_LOG_CALL_REGEX.containsMatchIn(codeOnly)
+            ) {
+                findings += "$relativePath: raw android.util.Log usage is forbidden outside :core:logging"
+            }
+        }
+
+        if (PRINTLN_CALL_REGEX.containsMatchIn(codeOnly)) {
+            findings += "$relativePath: println / System.out / printStackTrace is forbidden in production code"
+        }
+
+        if (PRINTABLE_CODE_INTERP_REGEX.containsMatchIn(codeOnly)) {
+            findings += "$relativePath: string interpolation of printableCode is forbidden"
+        }
+
+        if (SENSITIVE_LOG_ARG_REGEX.containsMatchIn(codeOnly)) {
+            findings += "$relativePath: logging printableCode or message body is strictly forbidden"
+        }
+
+        return findings
+    }
+
+    companion object {
+        private val RAW_LOG_CALL_REGEX = Regex(
+            """\bLog\s*\.\s*(?:v|d|i|w|e|wtf|println|getStackTraceString)\s*\("""
+        )
+        private val PRINTLN_CALL_REGEX = Regex(
+            """(?<![.\w])println\s*\(|System\.(?:out|err)\.print(?:ln)?\s*\(|\.printStackTrace\s*\("""
+        )
+        private val PRINTABLE_CODE_INTERP_REGEX = Regex(
+            """\$\{?[^}\n]*\bprintableCode\b"""
+        )
+        private val SENSITIVE_LOG_ARG_REGEX = Regex(
+            """(?i)\b(?:[A-Za-z0-9_]*log(?:ger)?|Log|println|print)\s*(?:\.\s*(?:v|d|i|w|e|wtf|info|warn|error|debug|verbose|record\w*))?\s*\([^;{}]{0,400}?(?:\bprintableCode\b|\.\s*body\b|\bsmsBody\b|\bmmsBody\b|\brawBody\b|\bmessageBody\b)"""
         )
     }
 }
