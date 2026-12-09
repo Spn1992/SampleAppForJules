@@ -5,6 +5,12 @@ plugins {
 android {
     namespace = "com.mysmsapp.privatesms.feature.finance"
 
+    sourceSets {
+        named("testRelease") {
+            kotlin.srcDir("../../intelligence/extractors/src/debug/kotlin")
+        }
+    }
+
     testOptions {
         unitTests.all { test ->
             test.systemProperty("roborazzi.test.record", "true")
