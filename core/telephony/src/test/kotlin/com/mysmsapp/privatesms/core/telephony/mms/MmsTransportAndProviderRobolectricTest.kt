@@ -473,11 +473,11 @@ class MmsTransportAndProviderRobolectricTest {
         private val lines = mutableListOf<String>()
 
         override fun info(tag: String, event: LogEvent, attributes: Map<String, LogAttributeValue>) {
-            lines += "I/$tag: ${event.code} $attributes"
+            lines += "I/$tag: ${event.code} ${attributes.entries.joinToString(" ") { "${it.key}=${it.value.render()}" }}"
         }
 
         override fun warn(tag: String, event: LogEvent, attributes: Map<String, LogAttributeValue>) {
-            lines += "W/$tag: ${event.code} $attributes"
+            lines += "W/$tag: ${event.code} ${attributes.entries.joinToString(" ") { "${it.key}=${it.value.render()}" }}"
         }
 
         override fun error(
@@ -486,7 +486,7 @@ class MmsTransportAndProviderRobolectricTest {
             throwable: Throwable?,
             attributes: Map<String, LogAttributeValue>,
         ) {
-            lines += "E/$tag: ${event.code} (${throwable?.javaClass?.simpleName.orEmpty()}) $attributes"
+            lines += "E/$tag: ${event.code} (${throwable?.javaClass?.simpleName.orEmpty()}) ${attributes.entries.joinToString(" ") { "${it.key}=${it.value.render()}" }}"
         }
 
         fun assertZeroPii(forbiddenSubstrings: List<String>) {
