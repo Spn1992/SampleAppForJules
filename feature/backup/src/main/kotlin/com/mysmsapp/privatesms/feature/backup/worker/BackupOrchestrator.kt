@@ -52,6 +52,9 @@ data class BackupExecutionReport(
     val driveBlobsUploaded: Int = 0,
     val driveBlobsSkipped: Int = 0,
     val driveBlobsPruned: Int = 0,
+    val messageCount: Int = 0,
+    val senderRuleCount: Int = 0,
+    val financeRecordCount: Int = 0,
 )
 
 class BackupOrchestrator(
@@ -85,6 +88,10 @@ class BackupOrchestrator(
 
         var newBlobsEncrypted = 0
         var existingBlobsSkipped = 0
+        var smsCount = 0
+        var mmsCount = 0
+        var senderRuleCount = 0
+        var financeRecordCount = 0
         val referencedBlobTable = LinkedHashMap<String, SidecarBlobReference>()
 
         try {
@@ -116,6 +123,7 @@ class BackupOrchestrator(
 
                 for (sms in dataSource.smsMessages()) {
                     ndjsonWriter.writeRecord(NdjsonArchiveRecord.Sms(sms))
+                    smsCount++
                 }
 
                 for (mmsSource in dataSource.mmsMessages()) {
@@ -201,22 +209,27 @@ class BackupOrchestrator(
                             ),
                         ),
                     )
+                    mmsCount++
                 }
 
                 for (rule in dataSource.senderRules()) {
                     ndjsonWriter.writeRecord(NdjsonArchiveRecord.Rule(rule))
+                    senderRuleCount++
                 }
                 for (reminder in dataSource.reminders()) {
                     ndjsonWriter.writeRecord(NdjsonArchiveRecord.Reminder(reminder))
                 }
                 for (finance in dataSource.financeTransactions()) {
                     ndjsonWriter.writeRecord(NdjsonArchiveRecord.Finance(finance))
+                    financeRecordCount++
                 }
                 for (blobRef in referencedBlobTable.values) {
                     ndjsonWriter.writeRecord(NdjsonArchiveRecord.BlobRef(blobRef))
                 }
                 ndjsonWriter.flush()
             }
+
+            val messageCount = smsCount + mmsCount
 
             configRepository.updateSafFolderConfig(
                 safConfig.copy(
@@ -234,6 +247,9 @@ class BackupOrchestrator(
                     driveMirrored = false,
                     newBlobsEncrypted = newBlobsEncrypted,
                     existingBlobsSkipped = existingBlobsSkipped,
+                    messageCount = messageCount,
+                    senderRuleCount = senderRuleCount,
+                    financeRecordCount = financeRecordCount,
                 )
             }
 
@@ -255,6 +271,9 @@ class BackupOrchestrator(
                     driveError = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
                     newBlobsEncrypted = newBlobsEncrypted,
                     existingBlobsSkipped = existingBlobsSkipped,
+                    messageCount = messageCount,
+                    senderRuleCount = senderRuleCount,
+                    financeRecordCount = financeRecordCount,
                 )
             }
 
@@ -269,6 +288,9 @@ class BackupOrchestrator(
                     driveError = DriveOAuthErrorType.INVALID_GRANT,
                     newBlobsEncrypted = newBlobsEncrypted,
                     existingBlobsSkipped = existingBlobsSkipped,
+                    messageCount = messageCount,
+                    senderRuleCount = senderRuleCount,
+                    financeRecordCount = financeRecordCount,
                 )
             }
 
@@ -303,6 +325,9 @@ class BackupOrchestrator(
                                 existingBlobsSkipped = existingBlobsSkipped,
                                 driveBlobsUploaded = driveBlobsUploaded,
                                 driveBlobsSkipped = driveBlobsSkipped,
+                                messageCount = messageCount,
+                                senderRuleCount = senderRuleCount,
+                                financeRecordCount = financeRecordCount,
                             )
                         }
                     }
@@ -347,6 +372,9 @@ class BackupOrchestrator(
                         driveBlobsUploaded = driveBlobsUploaded,
                         driveBlobsSkipped = driveBlobsSkipped,
                         driveBlobsPruned = drivePruned,
+                        messageCount = messageCount,
+                        senderRuleCount = senderRuleCount,
+                        financeRecordCount = financeRecordCount,
                     )
                 }
                 is DriveUploadOutcome.Failure -> {
@@ -361,6 +389,9 @@ class BackupOrchestrator(
                         existingBlobsSkipped = existingBlobsSkipped,
                         driveBlobsUploaded = driveBlobsUploaded,
                         driveBlobsSkipped = driveBlobsSkipped,
+                        messageCount = messageCount,
+                        senderRuleCount = senderRuleCount,
+                        financeRecordCount = financeRecordCount,
                     )
                 }
             }
