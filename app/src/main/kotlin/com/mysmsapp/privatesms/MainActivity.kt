@@ -244,7 +244,7 @@ class MainActivity : ComponentActivity() {
                     ) {}
                 } else {
                     val navController = rememberNavController()
-                    val passbookViewModel = remember { PassbookViewModel() }
+                    val passbookViewModel: PassbookViewModel = hiltViewModel()
                     val passbookState by passbookViewModel.uiState.collectAsState()
                     val startDestination = remember {
                         if (onboardingState == OnboardingCompletionState.Completed) {

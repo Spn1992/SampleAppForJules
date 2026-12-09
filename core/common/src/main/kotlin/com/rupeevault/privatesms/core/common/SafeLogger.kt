@@ -1,27 +1,17 @@
 package com.rupeevault.privatesms.core.common
 
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
+
 /**
- * Privacy-safe structured logger enforcing SPEC.md Section 3 & Section 5.1.7:
- * Never log SMS message content, phone numbers, OTPs, amounts, merchant names, or account digits.
+ * Phase 2 compatibility adapter delegating to the canonical Hilt-bound [PrivacySafeLogger] in `:core:logging`.
  */
+@Deprecated("Use com.mysmsapp.privatesms.core.logging.PrivacySafeLogger instead")
 class SafeLogger(
-    private val sink: (String) -> Unit = {}
+    sink: (String) -> Unit = {},
 ) {
-    private val forbiddenKeyPattern = Regex(
-        "(body|message|sms|otp|amount|balance|limit|merchant|payee|account|card|pan|phone|sender)",
-        RegexOption.IGNORE_CASE
-    )
-    private val rawDigitsPattern = Regex("\\d{4,}")
+    private val delegate: PrivacySafeLogger = PrivacySafeLogger(sink = sink)
 
     fun info(event: String, attributes: Map<String, String> = emptyMap()) {
-        val sanitized = attributes.entries.associate { (key, value) ->
-            val safeValue = if (forbiddenKeyPattern.containsMatchIn(key) || rawDigitsPattern.containsMatchIn(value)) {
-                "[REDACTED]"
-            } else {
-                value
-            }
-            key to safeValue
-        }
-        sink("event=$event attrs=$sanitized")
+        delegate.info(event, attributes)
     }
 }

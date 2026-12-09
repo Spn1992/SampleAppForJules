@@ -1,6 +1,8 @@
 package com.rupeevault.privatesms.feature.finance
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.mysmsapp.privatesms.intelligence.extractors.PassbookIngestionPort
 import com.rupeevault.privatesms.core.database.OfflinePassbookRepository
 import com.rupeevault.privatesms.core.model.FinancialTransaction
 import com.rupeevault.privatesms.core.model.FinancialTransactionState
@@ -9,12 +11,12 @@ import com.rupeevault.privatesms.core.model.SmsMessageRecord
 import com.rupeevault.privatesms.core.model.UserTransactionOverride
 import com.rupeevault.privatesms.intelligence.extractors.PassbookLedgerEngine
 import com.rupeevault.privatesms.intelligence.extractors.SamplePassbookCorpus
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -25,8 +27,8 @@ data class PassbookUiState(
     val isFinanceLocked: Boolean = false,
     val selectedTransactionId: String? = null,
     val highlightedSmsId: String? = null,
-    val referenceTimeMillis: Long = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS,
-    val userOverrides: Map<String, UserTransactionOverride> = emptyMap()
+    val referenceTimeMillis: Long = System.currentTimeMillis(),
+    val userOverrides: Map<String, UserTransactionOverride> = emptyMap(),
 ) {
     val selectedTransaction: FinancialTransaction?
         get() = summary.allTransactions.firstOrNull { it.id == selectedTransactionId }
@@ -38,31 +40,85 @@ data class PassbookUiState(
         }
 }
 
-class PassbookViewModel(
-    initialMessages: List<SmsMessageRecord> = SamplePassbookCorpus.fifteenSmsBenchmarkCorpus(),
-    initialReferenceTimeMillis: Long = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS,
-    private val engine: PassbookLedgerEngine = PassbookLedgerEngine(),
-    private val repository: OfflinePassbookRepository? = null
+@HiltViewModel
+class PassbookViewModel private constructor(
+    initialMessages: List<SmsMessageRecord>,
+    initialReferenceTimeMillis: Long,
+    private val ingestionPort: PassbookIngestionPort,
+    private val repository: OfflinePassbookRepository?,
+    private val monthLabelOverride: String?,
+    observeRepository: Boolean,
 ) : ViewModel() {
 
-    private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    @Inject
+    constructor(
+        repository: OfflinePassbookRepository,
+        ingestionPort: PassbookIngestionPort,
+    ) : this(
+        initialMessages = emptyList(),
+        initialReferenceTimeMillis = System.currentTimeMillis(),
+        ingestionPort = ingestionPort,
+        repository = repository,
+        monthLabelOverride = null,
+        observeRepository = true,
+    )
+
+    constructor(
+        initialMessages: List<SmsMessageRecord> = SamplePassbookCorpus.fifteenSmsBenchmarkCorpus(),
+        initialReferenceTimeMillis: Long = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS,
+        engine: PassbookLedgerEngine = PassbookLedgerEngine(),
+        repository: OfflinePassbookRepository? = null,
+    ) : this(
+        initialMessages = initialMessages,
+        initialReferenceTimeMillis = initialReferenceTimeMillis,
+        ingestionPort = PassbookIngestionPort(ledgerEngine = engine),
+        repository = repository,
+        monthLabelOverride = "Nov 2026",
+        observeRepository = false,
+    )
 
     private val _uiState: MutableStateFlow<PassbookUiState> = MutableStateFlow(
         PassbookUiState(
             messages = initialMessages,
-            summary = engine.processCorpus(
+            summary = ingestionPort.processCorpus(
                 messages = initialMessages,
                 userOverrides = emptyMap(),
                 referenceTimeEpochMillis = initialReferenceTimeMillis,
-                monthLabelOverride = "Nov 2026"
+                monthLabelOverride = monthLabelOverride,
             ),
-            referenceTimeMillis = initialReferenceTimeMillis
-        )
+            referenceTimeMillis = initialReferenceTimeMillis,
+        ),
     )
     val uiState: StateFlow<PassbookUiState> = _uiState.asStateFlow()
 
     init {
-        persistSnapshotAsync(_uiState.value)
+        if (observeRepository && repository != null) {
+            viewModelScope.launch {
+                combine(
+                    repository.observeAllMessages(),
+                    repository.observeUserOverrides(),
+                ) { messages, overrides -> messages to overrides }
+                    .collect { (messages, overrides) ->
+                        _uiState.update { current ->
+                            val refTime = messages.maxOfOrNull { it.timestampEpochMillis }
+                                ?: current.referenceTimeMillis
+                            current.copy(
+                                messages = messages,
+                                userOverrides = overrides,
+                                referenceTimeMillis = refTime,
+                                summary = ingestionPort.processCorpus(
+                                    messages = messages,
+                                    userOverrides = overrides,
+                                    referenceTimeEpochMillis = refTime,
+                                    monthLabelOverride = monthLabelOverride,
+                                ),
+                            )
+                        }
+                    }
+            }
+        } else {
+            persistSnapshotAsync(_uiState.value)
+        }
     }
 
     fun toggleHideBalances() {
@@ -83,15 +139,15 @@ class PassbookViewModel(
 
     fun setReferenceTime(epochMillis: Long) {
         _uiState.update { current ->
-            val recomputed = engine.processCorpus(
+            val recomputed = ingestionPort.processCorpus(
                 messages = current.messages,
                 userOverrides = current.userOverrides,
                 referenceTimeEpochMillis = epochMillis,
-                monthLabelOverride = "Nov 2026"
+                monthLabelOverride = monthLabelOverride,
             )
             current.copy(
                 referenceTimeMillis = epochMillis,
-                summary = recomputed
+                summary = recomputed,
             )
         }
     }
@@ -99,31 +155,31 @@ class PassbookViewModel(
     fun applyTransactionOverride(
         transactionId: String,
         newState: FinancialTransactionState,
-        newMerchantName: String?
+        newMerchantName: String?,
     ) {
         val now = _uiState.value.referenceTimeMillis
         val override = UserTransactionOverride(
             transactionId = transactionId,
             overriddenState = newState,
             overriddenMerchantName = newMerchantName?.trim()?.takeIf { it.isNotEmpty() },
-            updatedAtEpochMillis = now
+            updatedAtEpochMillis = now,
         )
         _uiState.update { current ->
             val nextOverrides = current.userOverrides + (transactionId to override)
-            val nextSummary = engine.processCorpus(
+            val nextSummary = ingestionPort.processCorpus(
                 messages = current.messages,
                 userOverrides = nextOverrides,
                 referenceTimeEpochMillis = current.referenceTimeMillis,
-                monthLabelOverride = "Nov 2026"
+                monthLabelOverride = monthLabelOverride,
             )
             current.copy(
                 userOverrides = nextOverrides,
-                summary = nextSummary
+                summary = nextSummary,
             )
         }
 
         repository?.let { repo ->
-            bgScope.launch {
+            viewModelScope.launch {
                 repo.saveUserOverride(transactionId, newState, newMerchantName, now)
                 repo.persistComputedLedger(_uiState.value.messages, _uiState.value.summary, now)
             }
@@ -132,7 +188,7 @@ class PassbookViewModel(
 
     private fun persistSnapshotAsync(state: PassbookUiState) {
         repository?.let { repo ->
-            bgScope.launch {
+            viewModelScope.launch {
                 repo.persistComputedLedger(state.messages, state.summary, state.referenceTimeMillis)
             }
         }

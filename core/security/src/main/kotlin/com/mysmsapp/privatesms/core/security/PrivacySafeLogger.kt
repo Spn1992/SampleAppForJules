@@ -1,15 +1,11 @@
 package com.mysmsapp.privatesms.core.security
 
-import java.util.concurrent.CopyOnWriteArrayList
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger as CanonicalPrivacySafeLogger
+import com.mysmsapp.privatesms.core.logging.SafeLogEntry as CanonicalSafeLogEntry
 
-data class SafeLogEntry(
-    val level: LogLevel,
-    val event: String,
-    val attributes: Map<String, String>,
-) {
-    enum class LogLevel { INFO, WARN, ERROR }
-}
+typealias SafeLogEntry = CanonicalSafeLogEntry
 
+@Deprecated("Use com.mysmsapp.privatesms.core.logging.StructuredLogger instead")
 interface PrivacySafeLogger {
     fun info(event: String, attributes: Map<String, String> = emptyMap())
     fun warn(event: String, attributes: Map<String, String> = emptyMap())
@@ -17,89 +13,25 @@ interface PrivacySafeLogger {
 }
 
 /**
- * Privacy-first structured logger.
- * Guardrail: Never logs message bodies, phone numbers, OTP codes, financial balances,
- * passphrases, or recovery keys. Any attribute key or value matching sensitive patterns is redacted.
+ * Phase 2 compatibility adapter delegating to the canonical Hilt-bound [CanonicalPrivacySafeLogger]
+ * in `:core:logging`.
  */
-class RedactingPrivacySafeLogger : PrivacySafeLogger {
-    private val entries = CopyOnWriteArrayList<SafeLogEntry>()
+@Deprecated("Use com.mysmsapp.privatesms.core.logging.PrivacySafeLogger instead")
+class RedactingPrivacySafeLogger(
+    private val delegate: CanonicalPrivacySafeLogger = CanonicalPrivacySafeLogger(),
+) : PrivacySafeLogger {
 
-    private val forbiddenKeyFragments = listOf(
-        "body",
-        "message",
-        "sms",
-        "text",
-        "phone",
-        "address",
-        "sender",
-        "recipient",
-        "otp",
-        "code",
-        "balance",
-        "amount",
-        "passphrase",
-        "password",
-        "secret",
-        "recovery",
-        "token",
-    )
-
-    private val phoneOrOtpRegex = Regex("""(\+?\d[\d\s\-]{3,}\d)|(\b\d{4,8}\b)""")
-    private val currencyAmountRegex = Regex("""(?i)(₹|\$|rs\.?|inr|usd)\s*[\d,]+(\.\d+)?""")
-    private val recoveryKeyRegex = Regex("""\b[A-Z2-9]{4}(-[A-Z2-9]{4}){3,}\b""")
-
-    fun recordedEntries(): List<SafeLogEntry> = entries.toList()
+    fun recordedEntries(): List<SafeLogEntry> = delegate.recordedEntries()
 
     override fun info(event: String, attributes: Map<String, String>) {
-        record(SafeLogEntry.LogLevel.INFO, event, attributes)
+        delegate.info(event, attributes)
     }
 
     override fun warn(event: String, attributes: Map<String, String>) {
-        record(SafeLogEntry.LogLevel.WARN, event, attributes)
+        delegate.warn(event, attributes)
     }
 
     override fun error(event: String, attributes: Map<String, String>) {
-        record(SafeLogEntry.LogLevel.ERROR, event, attributes)
-    }
-
-    private fun record(
-        level: SafeLogEntry.LogLevel,
-        event: String,
-        attributes: Map<String, String>,
-    ) {
-        val safeEvent = scrubValue("event", event)
-        val safeAttributes = attributes.mapValues { (key, value) ->
-            val lowerKey = key.lowercase()
-            if (forbiddenKeyFragments.any { lowerKey.contains(it) }) {
-                "[REDACTED]"
-            } else {
-                scrubValue(key, value)
-            }
-        }
-        entries.add(SafeLogEntry(level = level, event = safeEvent, attributes = safeAttributes))
-    }
-
-    private fun scrubValue(key: String, raw: String): String {
-        val allowNumericKey = key in ALLOWED_NUMERIC_KEYS
-        if (allowNumericKey && raw.all { it.isDigit() }) {
-            return raw
-        }
-        return raw
-            .replace(recoveryKeyRegex, "[REDACTED_KEY]")
-            .replace(currencyAmountRegex, "[REDACTED_AMOUNT]")
-            .replace(phoneOrOtpRegex, "[REDACTED_NUM]")
-    }
-
-    companion object {
-        private val ALLOWED_NUMERIC_KEYS = setOf(
-            "archiveCount",
-            "rotatedCount",
-            "sizeBytes",
-            "daysRemaining",
-            "statusCode",
-            "schemaVersion",
-            "insertedCount",
-            "duplicatesSkipped",
-        )
+        delegate.error(event, attributes)
     }
 }
