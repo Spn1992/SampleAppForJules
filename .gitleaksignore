@@ -7,3 +7,6 @@ d410ad0d5e2dfd985a6ca85d1b0ef5dbb7dc2ee4:core/security/src/main/kotlin/com/mysms
 # 3. Synthetic sequential 0123-4567-89AB... Crockford Base32 unit test redaction fixtures
 cdb607bcf865f72d7a9703b55eb7ce0362409e90:core/logging/src/test/kotlin/com/mysmsapp/privatesms/core/logging/SensitiveDataRedactorTest.kt:generic-api-key:29
 cdb607bcf865f72d7a9703b55eb7ce0362409e90:core/logging/src/test/kotlin/com/mysmsapp/privatesms/core/logging/SensitiveDataRedactorTest.kt:generic-api-key:31
+# 4. Synthetic legacy passphrase & sequential Crockford Base32 unit test fixtures (PR #29)
+811ae3e86aae740ab7782130e0eaff891c450cfb:feature/backup/src/test/kotlin/com/mysmsapp/privatesms/feature/backup/BackupProductionWiringTest.kt:generic-api-key:108
+811ae3e86aae740ab7782130e0eaff891c450cfb:core/security/src/test/kotlin/com/mysmsapp/privatesms/core/security/KeystoreBackupCredentialStoreTest.kt:generic-api-key:46
