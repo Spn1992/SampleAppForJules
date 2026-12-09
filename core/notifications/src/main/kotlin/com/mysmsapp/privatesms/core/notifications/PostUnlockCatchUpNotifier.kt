@@ -234,7 +234,7 @@ class AndroidPostUnlockCatchUpNotifier @Inject constructor(
 
 @Module
 @InstallIn(SingletonComponent::class)
-abstract class NotificationsModule {
+abstract class PostUnlockCatchUpNotificationsModule {
     @Binds
     @Singleton
     abstract fun bindPostUnlockCatchUpNotifier(

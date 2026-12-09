@@ -7,10 +7,13 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.UserManager
 import androidx.core.content.ContextCompat
+import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.domain.LifecycleReconcileTrigger
 import com.mysmsapp.privatesms.feature.scheduler.receiver.ScheduleLifecycleReceiver
 import com.mysmsapp.privatesms.feature.scheduler.receiver.ScheduleOrchestratorLocator
 import dagger.hilt.android.HiltAndroidApp
+import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -18,6 +21,12 @@ import kotlinx.coroutines.launch
 
 @HiltAndroidApp
 class PrivateSmsApplication : Application() {
+
+    @Inject
+    lateinit var onboardingStateStore: OnboardingStateStore
+
+    @Inject
+    lateinit var notificationDispatcher: SmsNotificationDispatcher
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -31,6 +40,10 @@ class PrivateSmsApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        if (::notificationDispatcher.isInitialized) {
+            notificationDispatcher.ensureChannelsRegistered()
+        }
+
         runCatching {
             ContextCompat.registerReceiver(
                 this,
