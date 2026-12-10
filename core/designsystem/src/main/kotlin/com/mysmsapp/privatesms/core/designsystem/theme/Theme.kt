@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.sp
 import com.mysmsapp.privatesms.core.designsystem.DarkExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.LightExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.designsystem.SchedulerDesignTokens
 
 val StitchTealPrimary = Color(0xFF005050)
 val StitchTealPrimaryContainer = Color(0xFF006A6A)
@@ -142,15 +143,53 @@ private val MySmsTypography = Typography(
     ),
 )
 
+val SchedulerLightColorScheme = lightColorScheme(
+    primary = SchedulerDesignTokens.Primary,
+    onPrimary = SchedulerDesignTokens.OnPrimary,
+    primaryContainer = SchedulerDesignTokens.PrimaryContainer,
+    onPrimaryContainer = SchedulerDesignTokens.OnPrimaryContainer,
+    secondary = SchedulerDesignTokens.Secondary,
+    onSecondary = SchedulerDesignTokens.OnSecondary,
+    secondaryContainer = SchedulerDesignTokens.SecondaryContainer,
+    onSecondaryContainer = SchedulerDesignTokens.OnSecondaryContainer,
+    tertiary = SchedulerDesignTokens.Tertiary,
+    onTertiary = SchedulerDesignTokens.OnTertiary,
+    tertiaryContainer = SchedulerDesignTokens.TertiaryContainer,
+    onTertiaryContainer = SchedulerDesignTokens.OnTertiaryContainer,
+    error = SchedulerDesignTokens.Error,
+    onError = SchedulerDesignTokens.OnError,
+    errorContainer = SchedulerDesignTokens.ErrorContainer,
+    onErrorContainer = SchedulerDesignTokens.OnErrorContainer,
+    background = SchedulerDesignTokens.Background,
+    onBackground = SchedulerDesignTokens.OnSurface,
+    surface = SchedulerDesignTokens.Surface,
+    onSurface = SchedulerDesignTokens.OnSurface,
+    surfaceVariant = SchedulerDesignTokens.SurfaceContainerHighest,
+    onSurfaceVariant = SchedulerDesignTokens.OnSurfaceVariant,
+    surfaceContainerLowest = SchedulerDesignTokens.SurfaceContainerLowest,
+    surfaceContainerLow = SchedulerDesignTokens.SurfaceContainerLow,
+    surfaceContainer = SchedulerDesignTokens.SurfaceContainer,
+    surfaceContainerHigh = SchedulerDesignTokens.SurfaceContainerHigh,
+    surfaceContainerHighest = SchedulerDesignTokens.SurfaceContainerHighest,
+    outline = SchedulerDesignTokens.Outline,
+    outlineVariant = SchedulerDesignTokens.OutlineVariant,
+)
+
 @Composable
 fun MySmsTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    useSchedulerPalette: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val extended = if (darkTheme) DarkExtendedColors else LightExtendedColors
+    val colorScheme = when {
+        darkTheme -> DarkColors
+        useSchedulerPalette -> SchedulerLightColorScheme
+        else -> LightColors
+    }
     CompositionLocalProvider(LocalPrivateSmsExtendedColors provides extended) {
         MaterialTheme(
-            colorScheme = if (darkTheme) DarkColors else LightColors,
+            colorScheme = colorScheme,
             typography = MySmsTypography,
             content = content,
         )

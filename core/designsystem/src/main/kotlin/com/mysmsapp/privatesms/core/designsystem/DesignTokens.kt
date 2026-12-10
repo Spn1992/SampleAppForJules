@@ -89,6 +89,44 @@ object SmsDesignTokens {
 }
 
 /**
+ * Approved Stitch Scheduled Messages & Reminders Material 3 design tokens
+ * (Reference Node ID: 1cb61b2633d94232adf242f3ee809dce).
+ */
+object SchedulerDesignTokens {
+    val Primary = Color(0xFF00433C)
+    val OnPrimary = Color(0xFFFFFFFF)
+    val PrimaryContainer = Color(0xFF0F5C53)
+    val OnPrimaryContainer = Color(0xFFFFFFFF)
+
+    val Secondary = Color(0xFF4F625F)
+    val OnSecondary = Color(0xFFFFFFFF)
+    val SecondaryContainer = Color(0xFFD2E7E3)
+    val OnSecondaryContainer = Color(0xFF0F5C53)
+
+    val Tertiary = Color(0xFF7D0004)
+    val OnTertiary = Color(0xFFFFFFFF)
+    val TertiaryContainer = Color(0xFFA21814)
+    val OnTertiaryContainer = Color(0xFFFFB2A8)
+
+    val Error = Color(0xFFBA1A1A)
+    val OnError = Color(0xFFFFFFFF)
+    val ErrorContainer = Color(0xFFFFDAD6)
+    val OnErrorContainer = Color(0xFF93000A)
+
+    val Background = Color(0xFFFBF9F4)
+    val Surface = Color(0xFFFBF9F4)
+    val SurfaceContainerLowest = Color(0xFFFFFFFF)
+    val SurfaceContainerLow = Color(0xFFF5F3EE)
+    val SurfaceContainer = Color(0xFFF0EEE9)
+    val SurfaceContainerHigh = Color(0xFFEAE8E3)
+    val SurfaceContainerHighest = Color(0xFFE4E2DD)
+    val OnSurface = Color(0xFF1B1C19)
+    val OnSurfaceVariant = Color(0xFF3F4947)
+    val Outline = Color(0xFF6F7977)
+    val OutlineVariant = Color(0xFFBEC9C6)
+}
+
+/**
  * Semantic Passbook ledger accent & surface tokens used within [com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme].
  */
 object PassbookColors {
