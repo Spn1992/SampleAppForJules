@@ -16,10 +16,16 @@ import android.provider.Telephony
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.ListenableWorker
 import androidx.work.testing.TestListenableWorkerBuilder
-import com.mysmsapp.privatesms.core.database.PassbookEntryEntity
+import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
-import com.mysmsapp.privatesms.core.database.SmsAppDatabase
+import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
+import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.BackupPayload
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
+import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SafProviderType
@@ -37,7 +43,6 @@ import com.mysmsapp.privatesms.core.security.KdfAlgorithm
 import com.mysmsapp.privatesms.core.security.KdfSpec
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
 import com.mysmsapp.privatesms.core.security.RecoveryKeyGenerator
-import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
 import com.mysmsapp.privatesms.feature.backup.data.PersistentSmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.data.TelephonyAndDatabaseBackupPayloadProvider
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClientFactory
@@ -133,7 +138,7 @@ class InMemoryPassphraseUnlockAcceptanceTest {
         val safDir = tempFolder.newFolder("locked_worker_saf")
         val safUri = "content://com.android.externalstorage.documents/tree/primary%3ABackups"
         val gateway = DirectoryBackedSafTreeGateway(safDir).apply { grantPersistablePermission(safUri) }
-        val logger = RedactingPrivacySafeLogger()
+        val logger = PrivacySafeLogger()
         val session = BackupPassphraseSession()
         val repo = SharedPrefsBackupConfigRepository(
             context = context,
@@ -206,7 +211,7 @@ class InMemoryPassphraseUnlockAcceptanceTest {
         )
 
         // Seed SQLCipher Room database (in-memory for Robolectric JVM test)
-        val sourceDb = SmsAppDatabase.buildInMemoryForTest(context)
+        val sourceDb = PrivateSmsDatabase.buildInMemoryForTest(context)
         sourceDb.scopedMoveRuleDao().upsertRule(
             ScopedMoveRuleEntity.fromModel(
                 ScopedMoveRule(
@@ -223,22 +228,54 @@ class InMemoryPassphraseUnlockAcceptanceTest {
                 ),
             ),
         )
-        sourceDb.passbookDao().insertIgnoreDuplicate(
-            PassbookEntryEntity(
-                entryId = "tx-1",
-                sourceMessageId = "1",
-                deduplicationKey = "dedup-tx-1",
-                senderHeader = "AX-HDFCBK-T",
-                direction = TransactionDirection.DEBIT.name,
-                amountPaise = 250_000L,
-                amountFormatted = "INR 2500.00",
-                currency = "INR",
-                accountOrCardLast4 = "4821",
-                merchantOrPayee = "AMAZON",
-                availableBalancePaise = null,
-                referenceId = "RRN123",
-                ruleId = "rule-tx",
-                timestampEpochMs = 1_765_000_000_000L,
+        sourceDb.passbookDao().upsertSmsMessages(
+            listOf(
+                SmsMessageMetaEntity(
+                    smsId = "1",
+                    senderAddress = "AX-HDFCBK-T",
+                    previewBody = "INR 2,500.00 debited from A/c XX4821",
+                    timestampEpochMillis = 1_765_000_000_000L,
+                    simSlot = 1,
+                    category = SmsCategory.TRANSACTIONS.name,
+                    createdAt = 1_765_000_000_000L,
+                    updatedAt = 1_765_000_000_000L,
+                ),
+            ),
+        )
+        sourceDb.passbookDao().upsertTransactions(
+            listOf(
+                FinancialTransactionEntity(
+                    id = "tx-1",
+                    sourceSmsId = "1",
+                    pairedSourceSmsId = null,
+                    accountId = "hdfc_4821",
+                    counterpartyAccountId = null,
+                    institution = "AX-HDFCBK-T",
+                    accountKind = AccountKind.BANK_ACCOUNT,
+                    last4 = "4821",
+                    counterpartyLast4 = null,
+                    state = FinancialTransactionState.POSTED_EXPENSE,
+                    mandateStatus = MandateLifecycleStatus.NONE,
+                    supersededByTransactionId = null,
+                    matchedMandateId = null,
+                    umnOrMandateRef = null,
+                    rrn = "RRN123",
+                    merchantRaw = "AMAZON",
+                    merchantNormalized = "amazon",
+                    merchantDisplayName = "AMAZON",
+                    amountPaise = 250_000L,
+                    maxMandateCapPaise = null,
+                    scheduledDebitEpochMillis = null,
+                    occurredAtEpochMillis = 1_765_000_000_000L,
+                    paymentRail = PaymentRail.UPI,
+                    direction = TransactionDirection.DEBIT,
+                    reportedBalanceAfterPaise = null,
+                    availableLimitAfterPaise = null,
+                    confidence = 1.0f,
+                    userOverridden = false,
+                    createdAt = 1_765_000_000_000L,
+                    updatedAt = 1_765_000_000_000L,
+                ),
             ),
         )
 
@@ -262,9 +299,9 @@ class InMemoryPassphraseUnlockAcceptanceTest {
 
         // Wipe provider and create fresh target DB simulating restore on a clean device.
         smsProvider.clear()
-        val targetDb = SmsAppDatabase.buildInMemoryForTest(context)
+        val targetDb = PrivateSmsDatabase.buildInMemoryForTest(context)
         val restoreStore = PersistentSmsRestoreStore(context, targetDb)
-        val restoreManager = BackupRestoreManager(restoreStore, RedactingPrivacySafeLogger())
+        val restoreManager = BackupRestoreManager(restoreStore, PrivacySafeLogger())
 
         val outcome = restoreManager.restoreFromArchiveBytes(
             archiveBytes = archiveBytes,
@@ -278,7 +315,7 @@ class InMemoryPassphraseUnlockAcceptanceTest {
 
         assertEquals(2, restoreStore.currentMessages().size)
         assertEquals(1, targetDb.scopedMoveRuleDao().getAllRules().size)
-        assertEquals(1, targetDb.passbookDao().getAllEntries().size)
+        assertEquals(1, targetDb.passbookDao().getTransactionsSnapshot().size)
 
         sourceDb.close()
         targetDb.close()
@@ -290,7 +327,7 @@ class InMemoryPassphraseUnlockAcceptanceTest {
         val safDir = tempFolder.newFolder("vm_unlock_saf")
         val safUri = "content://com.android.externalstorage.documents/tree/primary%3ABackups"
         val gateway = DirectoryBackedSafTreeGateway(safDir).apply { grantPersistablePermission(safUri) }
-        val logger = RedactingPrivacySafeLogger()
+        val logger = PrivacySafeLogger()
 
         val invalidatedVault = object : BiometricPassphraseVault {
             private var slotPresent = true

@@ -8,11 +8,16 @@ import android.os.Build
 import android.provider.BaseColumns
 import android.provider.Telephony
 import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
-import com.mysmsapp.privatesms.core.database.PassbookEntryEntity
+import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
-import com.mysmsapp.privatesms.core.database.SmsAppDatabase
+import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
+import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
+import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.ReminderRecord
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.ScopedMoveRule
@@ -118,17 +123,17 @@ internal object TelephonySmsTableAccess {
 
 /**
  * Collects real SMS records from `Telephony.Sms` and SQLCipher metadata (scoped move rules,
- * single-message overrides, classification audit metadata, and passbook entries) from [SmsAppDatabase].
+ * single-message overrides, classification audit metadata, and passbook entries) from [PrivateSmsDatabase].
  */
 @Singleton
 class TelephonyAndDatabaseBackupPayloadProvider @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val databaseLazy: Lazy<SmsAppDatabase>,
+    private val databaseLazy: Lazy<PrivateSmsDatabase>,
 ) : BackupPayloadProvider {
 
     constructor(
         context: Context,
-        database: SmsAppDatabase,
+        database: PrivateSmsDatabase,
     ) : this(
         context = context,
         databaseLazy = Lazy { database },
@@ -147,7 +152,7 @@ class TelephonyAndDatabaseBackupPayloadProvider @Inject constructor(
             runCatching { it.classificationAuditDao().getAllReachableInAllMessages() }.getOrDefault(emptyList())
         }.orEmpty()
         val passbookEntries = db?.let {
-            runCatching { it.passbookDao().getAllEntries() }.getOrDefault(emptyList())
+            runCatching { it.passbookDao().getTransactionsSnapshot() }.getOrDefault(emptyList())
         }.orEmpty()
 
         val auditById = audits.associateBy { it.messageId }
@@ -169,14 +174,14 @@ class TelephonyAndDatabaseBackupPayloadProvider @Inject constructor(
 
         val financeRecords = passbookEntries.map { entry ->
             FinanceTransactionRecord(
-                id = entry.entryId,
-                institution = entry.senderHeader,
-                isCredit = entry.direction == TransactionDirection.CREDIT.name,
+                id = entry.id,
+                institution = entry.institution,
+                isCredit = entry.direction == TransactionDirection.CREDIT,
                 amountMinorUnits = entry.amountPaise,
-                currency = entry.currency,
-                maskedAccountLast4 = entry.accountOrCardLast4.orEmpty(),
-                timestampEpochMs = entry.timestampEpochMs,
-                sourceMessageFingerprint = entry.sourceMessageId,
+                currency = "INR",
+                maskedAccountLast4 = entry.last4,
+                timestampEpochMs = entry.occurredAtEpochMillis,
+                sourceMessageFingerprint = entry.sourceSmsId,
             )
         }
 
@@ -190,17 +195,17 @@ class TelephonyAndDatabaseBackupPayloadProvider @Inject constructor(
 }
 
 /**
- * Persistent [SmsRestoreStore] backed by Android's `Telephony.Sms` provider and SQLCipher [SmsAppDatabase].
+ * Persistent [SmsRestoreStore] backed by Android's `Telephony.Sms` provider and SQLCipher [PrivateSmsDatabase].
  */
 @Singleton
 class PersistentSmsRestoreStore @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val databaseLazy: Lazy<SmsAppDatabase>,
+    private val databaseLazy: Lazy<PrivateSmsDatabase>,
 ) : SmsRestoreStore {
 
     constructor(
         context: Context,
-        database: SmsAppDatabase,
+        database: PrivateSmsDatabase,
     ) : this(
         context = context,
         databaseLazy = Lazy { database },
@@ -310,58 +315,91 @@ class PersistentSmsRestoreStore @Inject constructor(
     override fun currentFinanceTransactions(): List<FinanceTransactionRecord> = runBlocking(Dispatchers.IO) {
         val db = runCatching { databaseLazy.get() }.getOrNull() ?: return@runBlocking emptyList()
         runCatching {
-            db.passbookDao().getAllEntries().map { entry ->
+            db.passbookDao().getTransactionsSnapshot().map { entry ->
                 FinanceTransactionRecord(
-                    id = entry.entryId,
-                    institution = entry.senderHeader,
-                    isCredit = entry.direction == TransactionDirection.CREDIT.name,
+                    id = entry.id,
+                    institution = entry.institution,
+                    isCredit = entry.direction == TransactionDirection.CREDIT,
                     amountMinorUnits = entry.amountPaise,
-                    currency = entry.currency,
-                    maskedAccountLast4 = entry.accountOrCardLast4.orEmpty(),
-                    timestampEpochMs = entry.timestampEpochMs,
-                    sourceMessageFingerprint = entry.sourceMessageId,
+                    currency = "INR",
+                    maskedAccountLast4 = entry.last4,
+                    timestampEpochMs = entry.occurredAtEpochMillis,
+                    sourceMessageFingerprint = entry.sourceSmsId,
                 )
             }
         }.getOrDefault(emptyList())
     }
 
-    override fun replaceFinanceTransactions(transactions: List<FinanceTransactionRecord>) =
+    override fun replaceFinanceTransactions(transactions: List<FinanceTransactionRecord>) {
         runBlocking(Dispatchers.IO) {
             val db = runCatching { databaseLazy.get() }.getOrNull() ?: return@runBlocking
             val dao = db.passbookDao()
+            val parentSmsMeta = mutableListOf<SmsMessageMetaEntity>()
+            val entities = mutableListOf<FinancialTransactionEntity>()
             for (tx in transactions) {
-                val safeLast4 = tx.maskedAccountLast4.takeLast(4).ifBlank { null }
-                val amountFormatted = String.format(
-                    Locale.US,
-                    "%s %.2f",
-                    tx.currency,
-                    tx.amountMinorUnits.toDouble() / 100.0,
+                val safeLast4 = tx.maskedAccountLast4
+                    .filter { it.isDigit() }
+                    .takeLast(4)
+                    .padStart(4, '0')
+                val sourceId = tx.sourceMessageFingerprint.ifBlank { tx.id }
+                val normalizedInst = tx.institution.trim().ifBlank { "UNKNOWN" }
+                parentSmsMeta += SmsMessageMetaEntity(
+                    smsId = sourceId,
+                    senderAddress = normalizedInst,
+                    previewBody = "",
+                    timestampEpochMillis = tx.timestampEpochMs,
+                    simSlot = 1,
+                    category = SmsCategory.TRANSACTIONS.name,
+                    createdAt = tx.timestampEpochMs,
+                    updatedAt = tx.timestampEpochMs,
                 )
-                val entity = PassbookEntryEntity(
-                    entryId = tx.id,
-                    sourceMessageId = tx.sourceMessageFingerprint.ifBlank { tx.id },
-                    deduplicationKey = "${tx.id}:${tx.timestampEpochMs}:${tx.amountMinorUnits}",
-                    senderHeader = tx.institution,
-                    direction = if (tx.isCredit) {
-                        TransactionDirection.CREDIT.name
-                    } else {
-                        TransactionDirection.DEBIT.name
-                    },
+                entities += FinancialTransactionEntity(
+                    id = tx.id,
+                    sourceSmsId = sourceId,
+                    pairedSourceSmsId = null,
+                    accountId = "${normalizedInst.lowercase(Locale.ROOT)}_$safeLast4",
+                    counterpartyAccountId = null,
+                    institution = normalizedInst,
+                    accountKind = AccountKind.BANK_ACCOUNT,
+                    last4 = safeLast4,
+                    counterpartyLast4 = null,
+                    state = FinancialTransactionState.POSTED_EXPENSE,
+                    mandateStatus = MandateLifecycleStatus.NONE,
+                    supersededByTransactionId = null,
+                    matchedMandateId = null,
+                    umnOrMandateRef = null,
+                    rrn = null,
+                    merchantRaw = normalizedInst,
+                    merchantNormalized = normalizedInst.lowercase(Locale.ROOT),
+                    merchantDisplayName = normalizedInst,
                     amountPaise = tx.amountMinorUnits,
-                    amountFormatted = amountFormatted,
-                    currency = tx.currency,
-                    accountOrCardLast4 = safeLast4,
-                    merchantOrPayee = null,
-                    availableBalancePaise = null,
-                    referenceId = null,
-                    ruleId = "restored_backup",
-                    timestampEpochMs = tx.timestampEpochMs,
+                    maxMandateCapPaise = null,
+                    scheduledDebitEpochMillis = null,
+                    occurredAtEpochMillis = tx.timestampEpochMs,
+                    paymentRail = PaymentRail.UPI,
+                    direction = if (tx.isCredit) {
+                        TransactionDirection.CREDIT
+                    } else {
+                        TransactionDirection.DEBIT
+                    },
+                    reportedBalanceAfterPaise = null,
+                    availableLimitAfterPaise = null,
+                    confidence = 1.0f,
+                    userOverridden = false,
+                    createdAt = tx.timestampEpochMs,
+                    updatedAt = tx.timestampEpochMs,
                 )
-                runCatching {
-                    dao.insertIgnoreDuplicate(entity)
+            }
+            runCatching {
+                if (parentSmsMeta.isNotEmpty()) {
+                    dao.insertSmsMessagesIgnore(parentSmsMeta)
+                }
+                if (entities.isNotEmpty()) {
+                    dao.upsertTransactions(entities)
                 }
             }
         }
+    }
 
     private fun parseCategoryOrDefault(raw: String): SmsCategory {
         return SmsCategory.entries.firstOrNull {

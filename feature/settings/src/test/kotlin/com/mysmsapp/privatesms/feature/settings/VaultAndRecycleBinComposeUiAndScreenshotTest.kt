@@ -21,7 +21,7 @@ import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.RoborazziTaskType
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
-import com.mysmsapp.privatesms.core.designsystem.PrivateSmsTheme
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.HiddenThreadSummary
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
@@ -130,7 +130,7 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         )
 
         composeRule.setContent {
-            PrivateSmsTheme(darkTheme = false) {
+            MySmsTheme(darkTheme = false) {
                 Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                     VaultAndRecycleBinScreen(
                         inventory = sampleInventory,
@@ -195,7 +195,7 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         var providerCountAtPickerLaunch = -1
 
         composeRule.setContent {
-            PrivateSmsTheme(darkTheme = false) {
+            MySmsTheme(darkTheme = false) {
                 Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                     VaultAndRecycleBinStatefulRoute(
                         stateMachine = stateMachine,
@@ -281,7 +281,7 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         }
 
         composeRule.setContent {
-            PrivateSmsTheme(darkTheme = false) {
+            MySmsTheme(darkTheme = false) {
                 Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                     VaultAndRecycleBinStatefulRoute(
                         stateMachine = stateMachine,

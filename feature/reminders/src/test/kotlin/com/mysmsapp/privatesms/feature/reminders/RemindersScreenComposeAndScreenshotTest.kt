@@ -10,7 +10,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.designsystem.PrivateSmsTheme
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import java.io.File
 import java.io.FileOutputStream
 import org.junit.Assert.assertEquals
@@ -36,7 +36,7 @@ class RemindersScreenComposeAndScreenshotTest {
         var retriedSmsUuid: String? = null
 
         composeRule.setContent {
-            PrivateSmsTheme(useSchedulerPalette = true) {
+            MySmsTheme {
                 RemindersScreen(
                     state = RemindersUiState.previewMockupState(),
                     onBackClick = {},
