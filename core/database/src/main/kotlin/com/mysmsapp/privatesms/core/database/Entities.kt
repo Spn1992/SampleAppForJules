@@ -5,12 +5,10 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.MessageLabel
-import com.mysmsapp.privatesms.core.model.PassbookEntry
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.ScopedMoveRule
 import com.mysmsapp.privatesms.core.model.SingleMessageOverride
 import com.mysmsapp.privatesms.core.model.SmsCategory
-import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.intelligence.rules.SmsTemplateNormalizer
 
 /**
@@ -175,71 +173,5 @@ data class ClassificationAuditEntity(
             visibleInAllMessages = true,
             evaluatedAtEpochMs = evaluatedAtEpochMs
         )
-    }
-}
-
-@Entity(
-    tableName = "passbook_entries",
-    indices = [
-        Index(value = ["sourceMessageId"], unique = true),
-        Index(value = ["deduplicationKey"], unique = true)
-    ]
-)
-data class PassbookEntryEntity(
-    @PrimaryKey
-    val entryId: String,
-    val sourceMessageId: String,
-    val deduplicationKey: String,
-    val senderHeader: String,
-    val direction: String,
-    val amountPaise: Long,
-    val amountFormatted: String,
-    val currency: String,
-    val accountOrCardLast4: String?,
-    val merchantOrPayee: String?,
-    val availableBalancePaise: Long?,
-    val referenceId: String?,
-    val ruleId: String,
-    val timestampEpochMs: Long
-) {
-    fun toModel(): PassbookEntry = PassbookEntry(
-        entryId = entryId,
-        sourceMessageId = sourceMessageId,
-        senderHeader = senderHeader,
-        direction = TransactionDirection.valueOf(direction),
-        amountPaise = amountPaise,
-        amountFormatted = amountFormatted,
-        currency = currency,
-        accountOrCardLast4 = accountOrCardLast4,
-        merchantOrPayee = merchantOrPayee,
-        availableBalancePaise = availableBalancePaise,
-        referenceId = referenceId,
-        deduplicationKey = deduplicationKey,
-        ruleId = ruleId,
-        timestampEpochMs = timestampEpochMs
-    )
-
-    companion object {
-        fun fromModel(entry: PassbookEntry): PassbookEntryEntity {
-            require(entry.accountOrCardLast4 == null || entry.accountOrCardLast4!!.length <= 4) {
-                "Never store full card or account numbers in Passbook."
-            }
-            return PassbookEntryEntity(
-                entryId = entry.entryId,
-                sourceMessageId = entry.sourceMessageId,
-                deduplicationKey = entry.deduplicationKey,
-                senderHeader = entry.senderHeader,
-                direction = entry.direction.name,
-                amountPaise = entry.amountPaise,
-                amountFormatted = entry.amountFormatted,
-                currency = entry.currency,
-                accountOrCardLast4 = entry.accountOrCardLast4,
-                merchantOrPayee = entry.merchantOrPayee,
-                availableBalancePaise = entry.availableBalancePaise,
-                referenceId = entry.referenceId,
-                ruleId = entry.ruleId,
-                timestampEpochMs = entry.timestampEpochMs
-            )
-        }
     }
 }

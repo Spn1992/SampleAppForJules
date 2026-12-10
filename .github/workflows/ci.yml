@@ -37,9 +37,10 @@ jobs:
       - name: Make scripts executable
         run: chmod +x gradlew scripts/ci/verify_restricted_onboarding.sh
 
-      - name: Verify dependency graphs, bytecode, manifests, and assemble debug flavors
+      - name: Verify architecture boundaries, dependency graphs, bytecode, manifests, and assemble debug flavors
         run: |
           ./gradlew \
+            verifyArchitectureBoundaries \
             verifyResolvedDependencies \
             verifyBytecodeIsolation \
             :app:processOfflineDebugManifest \
