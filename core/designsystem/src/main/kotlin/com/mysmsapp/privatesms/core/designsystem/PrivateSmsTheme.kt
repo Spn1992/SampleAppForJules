@@ -297,12 +297,83 @@ val PrivateSmsTypography = Typography(
     ),
 )
 
+/**
+ * Approved Stitch Scheduled Messages & Reminders Material 3 design tokens
+ * (Reference Node ID: 1cb61b2633d94232adf242f3ee809dce).
+ */
+object SchedulerDesignTokens {
+    val Primary = Color(0xFF00433C)
+    val OnPrimary = Color(0xFFFFFFFF)
+    val PrimaryContainer = Color(0xFF0F5C53)
+    val OnPrimaryContainer = Color(0xFFFFFFFF)
+
+    val Secondary = Color(0xFF4F625F)
+    val OnSecondary = Color(0xFFFFFFFF)
+    val SecondaryContainer = Color(0xFFD2E7E3)
+    val OnSecondaryContainer = Color(0xFF0F5C53)
+
+    val Tertiary = Color(0xFF7D0004)
+    val OnTertiary = Color(0xFFFFFFFF)
+    val TertiaryContainer = Color(0xFFA21814)
+    val OnTertiaryContainer = Color(0xFFFFB2A8)
+
+    val Error = Color(0xFFBA1A1A)
+    val OnError = Color(0xFFFFFFFF)
+    val ErrorContainer = Color(0xFFFFDAD6)
+    val OnErrorContainer = Color(0xFF93000A)
+
+    val Background = Color(0xFFFBF9F4)
+    val Surface = Color(0xFFFBF9F4)
+    val SurfaceContainerLowest = Color(0xFFFFFFFF)
+    val SurfaceContainerLow = Color(0xFFF5F3EE)
+    val SurfaceContainer = Color(0xFFF0EEE9)
+    val SurfaceContainerHigh = Color(0xFFEAE8E3)
+    val SurfaceContainerHighest = Color(0xFFE4E2DD)
+    val OnSurface = Color(0xFF1B1C19)
+    val OnSurfaceVariant = Color(0xFF3F4947)
+    val Outline = Color(0xFF6F7977)
+    val OutlineVariant = Color(0xFFBEC9C6)
+}
+
+val SchedulerLightColorScheme = lightColorScheme(
+    primary = SchedulerDesignTokens.Primary,
+    onPrimary = SchedulerDesignTokens.OnPrimary,
+    primaryContainer = SchedulerDesignTokens.PrimaryContainer,
+    onPrimaryContainer = SchedulerDesignTokens.OnPrimaryContainer,
+    secondary = SchedulerDesignTokens.Secondary,
+    onSecondary = SchedulerDesignTokens.OnSecondary,
+    secondaryContainer = SchedulerDesignTokens.SecondaryContainer,
+    onSecondaryContainer = SchedulerDesignTokens.OnSecondaryContainer,
+    tertiary = SchedulerDesignTokens.Tertiary,
+    onTertiary = SchedulerDesignTokens.OnTertiary,
+    tertiaryContainer = SchedulerDesignTokens.TertiaryContainer,
+    onTertiaryContainer = SchedulerDesignTokens.OnTertiaryContainer,
+    error = SchedulerDesignTokens.Error,
+    onError = SchedulerDesignTokens.OnError,
+    errorContainer = SchedulerDesignTokens.ErrorContainer,
+    onErrorContainer = SchedulerDesignTokens.OnErrorContainer,
+    background = SchedulerDesignTokens.Background,
+    onBackground = SchedulerDesignTokens.OnSurface,
+    surface = SchedulerDesignTokens.Surface,
+    onSurface = SchedulerDesignTokens.OnSurface,
+    surfaceVariant = SchedulerDesignTokens.SurfaceContainerHighest,
+    onSurfaceVariant = SchedulerDesignTokens.OnSurfaceVariant,
+    surfaceContainerLowest = SchedulerDesignTokens.SurfaceContainerLowest,
+    surfaceContainerLow = SchedulerDesignTokens.SurfaceContainerLow,
+    surfaceContainer = SchedulerDesignTokens.SurfaceContainer,
+    surfaceContainerHigh = SchedulerDesignTokens.SurfaceContainerHigh,
+    surfaceContainerHighest = SchedulerDesignTokens.SurfaceContainerHighest,
+    outline = SchedulerDesignTokens.Outline,
+    outlineVariant = SchedulerDesignTokens.OutlineVariant,
+)
+
 @Composable
 fun PrivateSmsTheme(
     darkTheme: Boolean? = null,
     themePreference: ThemePreference = ThemePreference.SYSTEM,
     dynamicColor: Boolean = false,
     useBackupPalette: Boolean = false,
+    useSchedulerPalette: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val systemDark = isSystemInDarkTheme()
@@ -320,6 +391,7 @@ fun PrivateSmsTheme(
         }
         useDark -> DarkColorScheme
         useBackupPalette -> BackupLightColorScheme
+        useSchedulerPalette -> SchedulerLightColorScheme
         else -> LightColorScheme
     }
     val extended = if (useDark) DarkExtendedColors else LightExtendedColors
