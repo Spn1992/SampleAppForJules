@@ -132,6 +132,7 @@ fun LostDefaultSmsBanner(
 fun SettingsRoute(
     viewModel: SettingsViewModel,
     onBackClick: (() -> Unit)?,
+    onOpenVaultAndRecycleBinClick: (() -> Unit)? = null,
     onOpenBackupClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -188,6 +189,7 @@ fun SettingsRoute(
         onRetryRolePromptClick = viewModel::onManualRetryRoleClicked,
         onToggleOemGuide = viewModel::onToggleOemGuide,
         onSelectOemSkin = viewModel::onSelectOemSkin,
+        onOpenVaultAndRecycleBinClick = onOpenVaultAndRecycleBinClick,
         onOpenBackupClick = onOpenBackupClick,
         modifier = modifier,
     )
@@ -203,6 +205,7 @@ fun SettingsScreen(
     onToggleOemGuide: () -> Unit,
     onSelectOemSkin: (OemSkin) -> Unit,
     onOpenDefaultAppsClick: () -> Unit = {},
+    onOpenVaultAndRecycleBinClick: (() -> Unit)? = null,
     onOpenBackupClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -403,6 +406,47 @@ fun SettingsScreen(
                                     color = MaterialTheme.colorScheme.primary,
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            if (onOpenVaultAndRecycleBinClick != null) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "Private Vault & 30-Day Recycle Bin",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Manage encrypted Private Conversations, review 30-day Recycle Bin items, or restore hidden messages before switching default SMS apps.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Button(
+                            onClick = onOpenVaultAndRecycleBinClick,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_open_vault_recycle_bin_button"),
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                        ) {
+                            Text(
+                                text = "Open Vault & Recycle Bin",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
                         }
                     }
                 }

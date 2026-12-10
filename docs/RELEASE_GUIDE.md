@@ -1,10 +1,15 @@
 # Release & Signing Guide (`docs/RELEASE_GUIDE.md`)
 
-## 1. Immutability Warning (`applicationId`)
+## 1. Product Flavors & `applicationId` Immutability Warning
 Per the official [Android Guide for App Modules](https://developer.android.com/build/configure-app-module) and `SPEC.md` Section 0:
-- `applicationId` in [`gradle.properties`](../gradle.properties) is `com.mysmsapp.privatesms` (`com.mysmsapp.privatesms.offline` for the `offline` flavor).
+
+| Flavor | Application ID | Network Permissions | Intended Use |
+|---|---|---|---|
+| `standard` | `com.mysmsapp.privatesms` | `INTERNET`, `ACCESS_NETWORK_STATE` (scoped exclusively to `:feature:backup` Drive E2EE backup) | Daily driver with optional Google Drive `appDataFolder` + local SAF backups |
+| `offline` | `com.mysmsapp.privatesms.offline` | **None** (`INTERNET` and `ACCESS_NETWORK_STATE` stripped at manifest level) | Strict air-gapped / zero-network sideload builds (local SAF backups only) |
+
 - If you want a custom reverse-DNS package identifier or custom `appName`, edit **`gradle.properties` BEFORE signing and installing your first production release**.
-- **NEVER change `applicationId` after the first signed release**, or Android / Google Play will treat updates as an unrelated app, breaking upgrades and stranding your encrypted SQLCipher database.
+- **NEVER change `applicationId` after the first signed release**, or Android / Google Play will treat updates as an unrelated app, breaking upgrades and stranding your encrypted SQLCipher database and Tink attachment store.
 
 ---
 
@@ -29,19 +34,22 @@ Per the official [Android Guide for App Modules](https://developer.android.com/b
 ## 3. Release Hardening & Pre-Release Verification Checklist
 Before producing any release APK or AAB:
 
-1. **Run Full Static & Unit Verification**:
+1. **Run Full Static, Native 16 KB, Unit & Lint Verification**:
    ```bash
    ./gradlew \
      verifyNetworkIsolation \
+     verifyNative16KbAlignment \
      assembleStandardDebug \
      assembleOfflineDebug \
      verifyOfflineManifestNoInternet \
-     test \
-     lintStandardDebug
+     testStandardDebugUnitTest \
+     testOfflineDebugUnitTest \
+     lintStandardDebug \
+     lintOfflineDebug
    ```
 2. **Verify Release R8 Shrinking & Debug Log Stripping**:
    - `isMinifyEnabled = true` and `isShrinkResources = true` are active on `release` buildTypes in `AndroidApplicationConventionPlugin`.
-   - `core/logging/consumer-rules.pro` and `app/proguard-rules.pro` strip `PrivacySafeLogger` logcat calls and non-fatal `android.util.Log` (`v`, `d`, `i`, `w`, `e`) via `-assumenosideeffects` while preserving SQLCipher JNI bindings.
+   - `core/logging/consumer-rules.pro` and `app/proguard-rules.pro` strip `PrivacySafeLogger` logcat calls and non-fatal `android.util.Log` (`v`, `d`, `i`, `w`, `e`) via `-assumenosideeffects` while preserving SQLCipher JNI bindings, Tink keyset serialization classes, and Room generated adapters.
 3. **Verify `offline` Release APK Contains Zero Network Permissions**:
    ```bash
    $ANDROID_HOME/build-tools/35.0.0/aapt2 dump permissions app/build/outputs/apk/offline/release/app-offline-release*.apk
@@ -62,6 +70,7 @@ Before producing any release APK or AAB:
 3. Safe Preview containment note (until full Phase 3 SMS/MMS persistence ships):
    - `MySMSApp` launches in **Safe Preview Mode** (`SmsPersistenceCapability.IS_ENABLED = false`) with its `ROLE_SMS` manifest components disabled (`android:enabled="false"`). **Do not** set `MySMSApp` as your default SMS app (`RoleManager.ROLE_SMS`) yet—keep Google Messages or your stock messaging app active so live carrier OTPs and MMS messages continue arriving safely.
    - If you are upgrading an earlier sideloaded build that already holds `ROLE_SMS`, tap **Open Default Apps Settings** on the in-app role-handoff prompt immediately to restore your stock SMS handler.
+   - Once Phase 3 persistence is enabled, on Android 13–15 sideloaded APKs where special permissions are greyed out, `MySMSApp`'s guided Restricted Settings onboarding (`:feature:onboarding`) walks you through **System Settings → Apps → MySMSApp → top-right `⋮` menu → Allow restricted settings**.
 
 ### Path B: Optional Google Play Publishing (`SPEC.md` Section 5.5)
 If publishing to Google Play in Phase 8:
