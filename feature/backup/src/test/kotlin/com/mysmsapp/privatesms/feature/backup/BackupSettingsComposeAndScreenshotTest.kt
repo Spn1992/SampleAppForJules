@@ -12,7 +12,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
-import com.mysmsapp.privatesms.core.designsystem.PrivateSmsTheme
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
@@ -26,7 +27,6 @@ import com.mysmsapp.privatesms.core.security.KdfAlgorithm
 import com.mysmsapp.privatesms.core.security.KdfSpec
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
 import com.mysmsapp.privatesms.core.security.RecoveryKeyGenerator
-import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthTokenTracker
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClientFactory
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
@@ -68,7 +68,7 @@ class BackupSettingsComposeAndScreenshotTest {
     @Test
     fun backupSettingsScreen_matchesApprovedDesignMockup_andCapturesPrimaryScreenshot() {
         composeRule.setContent {
-            PrivateSmsTheme {
+            MySmsTheme {
                 BackupSettingsScreen(
                     state = BackupSettingsUiState.previewMockupState(),
                 )
@@ -100,7 +100,7 @@ class BackupSettingsComposeAndScreenshotTest {
         val safGateway = DirectoryBackedSafTreeGateway(safDir).apply {
             grantPersistablePermission(syncthingUri)
         }
-        val logger = RedactingPrivacySafeLogger()
+        val logger = PrivacySafeLogger()
         val repo = FakeBackupConfigRepository(
             safFolderConfig = SafFolderConfig(
                 treeUri = syncthingUri,
@@ -140,7 +140,7 @@ class BackupSettingsComposeAndScreenshotTest {
 
         composeRule.setContent {
             val state by viewModel.uiState.collectAsState()
-            PrivateSmsTheme {
+            MySmsTheme {
                 BackupSettingsScreen(
                     state = state,
                     onToggleDriveSync = viewModel::onToggleDriveSync,
@@ -230,7 +230,7 @@ class BackupSettingsComposeAndScreenshotTest {
         }
 
         val safDir = tempFolder.newFolder("restore_ui_saf")
-        val logger = RedactingPrivacySafeLogger()
+        val logger = PrivacySafeLogger()
         val restoreStore = InMemorySmsRestoreStore()
         val getPassphraseCalls = AtomicInteger(0)
         val repo = object : FakeBackupConfigRepository(
@@ -258,7 +258,7 @@ class BackupSettingsComposeAndScreenshotTest {
 
         composeRule.setContent {
             val state by viewModel.uiState.collectAsState()
-            PrivateSmsTheme {
+            MySmsTheme {
                 BackupSettingsScreen(
                     state = state,
                     onClickRestoreFile = {
@@ -314,7 +314,7 @@ class BackupSettingsComposeAndScreenshotTest {
     @Test
     fun credentialRecoveryNotice_displaysRecoveryBanner_andCapturesScreenshot() {
         composeRule.setContent {
-            PrivateSmsTheme {
+            MySmsTheme {
                 BackupSettingsScreen(
                     state = BackupSettingsUiState.previewMockupState(
                         credentialRecoveryNotice = BackupSettingsViewModel.CREDENTIAL_RECOVERY_NOTICE_TEXT,

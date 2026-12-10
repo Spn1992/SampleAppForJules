@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
@@ -18,7 +19,6 @@ import com.mysmsapp.privatesms.core.security.KdfSpec
 import com.mysmsapp.privatesms.core.security.KeystoreBackupCredentialStore
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
 import com.mysmsapp.privatesms.core.security.RecoveryKeyGenerator
-import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthAuthenticator
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthResult
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
@@ -101,7 +101,7 @@ class BackupRestoreUnlockAndOAuthTest {
                 isIncoming = true,
             )
             val restoreStore = InMemorySmsRestoreStore(initialMessages = listOf(existingLocalMessage))
-            val logger = RedactingPrivacySafeLogger()
+            val logger = PrivacySafeLogger()
 
             val getPassphraseCalls = AtomicInteger(0)
             val repo = object : FakeBackupConfigRepository(
@@ -181,7 +181,7 @@ class BackupRestoreUnlockAndOAuthTest {
             val gateway = DirectoryBackedSafTreeGateway(safDir).apply {
                 grantPersistablePermission(safUri)
             }
-            val logger = RedactingPrivacySafeLogger()
+            val logger = PrivacySafeLogger()
             val repo = FakeBackupConfigRepository(
                 safFolderConfig = SafFolderConfig(
                     treeUri = safUri,
@@ -315,7 +315,7 @@ class BackupRestoreUnlockAndOAuthTest {
                 prefs = prefs,
                 credentialStore = recoveredStore,
             )
-            val logger = RedactingPrivacySafeLogger()
+            val logger = PrivacySafeLogger()
             val safDir = tempFolder.newFolder("recovery_saf")
 
             // Constructing BackupSettingsViewModel must NOT throw synchronously or asynchronously.

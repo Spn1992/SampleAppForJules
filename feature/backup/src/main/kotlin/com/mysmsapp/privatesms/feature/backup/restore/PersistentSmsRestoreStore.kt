@@ -5,17 +5,22 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
 import android.provider.Telephony
-import com.mysmsapp.privatesms.core.database.PassbookEntryEntity
+import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
-import com.mysmsapp.privatesms.core.database.SmsAppDatabase
+import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
+import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
+import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.ReminderRecord
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SenderRuleRecord
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.model.TransactionDirection
-import com.mysmsapp.privatesms.core.security.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.Locale
@@ -28,12 +33,12 @@ import kotlinx.coroutines.runBlocking
 /**
  * Production [SmsRestoreStore] that persists merged SMS rows into [Telephony.Sms] when the app
  * holds the default SMS role, and persists sender rules and finance passbook records into the
- * SQLCipher-encrypted [SmsAppDatabase].
+ * SQLCipher-encrypted [PrivateSmsDatabase].
  */
 @Singleton
 class PersistentSmsRestoreStore @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val databaseProvider: Provider<SmsAppDatabase>,
+    private val databaseProvider: Provider<PrivateSmsDatabase>,
     private val smsRoleController: SmsRoleController,
     private val logger: PrivacySafeLogger,
 ) : SmsRestoreStore {
@@ -162,16 +167,16 @@ class PersistentSmsRestoreStore @Inject constructor(
     override fun currentFinanceTransactions(): List<FinanceTransactionRecord> {
         val db = databaseProvider.get()
         return runBlocking(Dispatchers.IO) {
-            db.passbookDao().getAllEntries().map { entity ->
+            db.passbookDao().getTransactionsSnapshot().map { entity ->
                 FinanceTransactionRecord(
-                    id = entity.entryId,
-                    institution = entity.senderHeader,
-                    isCredit = entity.direction == TransactionDirection.CREDIT.name,
+                    id = entity.id,
+                    institution = entity.institution,
+                    isCredit = entity.direction == TransactionDirection.CREDIT,
                     amountMinorUnits = entity.amountPaise,
-                    currency = entity.currency,
-                    maskedAccountLast4 = entity.accountOrCardLast4.orEmpty(),
-                    timestampEpochMs = entity.timestampEpochMs,
-                    sourceMessageFingerprint = entity.sourceMessageId,
+                    currency = "INR",
+                    maskedAccountLast4 = entity.last4,
+                    timestampEpochMs = entity.occurredAtEpochMillis,
+                    sourceMessageFingerprint = entity.sourceSmsId,
                 )
             }
         }
@@ -181,33 +186,67 @@ class PersistentSmsRestoreStore @Inject constructor(
         val db = databaseProvider.get()
         runBlocking(Dispatchers.IO) {
             val dao = db.passbookDao()
+            val parentSmsMeta = mutableListOf<SmsMessageMetaEntity>()
+            val entities = mutableListOf<FinancialTransactionEntity>()
             for (tx in transactions) {
                 val safeLast4 = tx.maskedAccountLast4
                     .filter { it.isDigit() }
                     .takeLast(4)
-                    .ifBlank { null }
+                    .padStart(4, '0')
                 val sourceId = tx.sourceMessageFingerprint.ifBlank { tx.id }
-                val entity = PassbookEntryEntity(
-                    entryId = tx.id,
-                    sourceMessageId = sourceId,
-                    deduplicationKey = "restore:${tx.id}:${tx.timestampEpochMs}:${tx.amountMinorUnits}",
-                    senderHeader = tx.institution,
-                    direction = if (tx.isCredit) {
-                        TransactionDirection.CREDIT.name
-                    } else {
-                        TransactionDirection.DEBIT.name
-                    },
-                    amountPaise = tx.amountMinorUnits,
-                    amountFormatted = formatMinorUnits(tx.amountMinorUnits, tx.currency),
-                    currency = tx.currency,
-                    accountOrCardLast4 = safeLast4,
-                    merchantOrPayee = null,
-                    availableBalancePaise = null,
-                    referenceId = null,
-                    ruleId = RESTORE_RULE_ID,
-                    timestampEpochMs = tx.timestampEpochMs,
+                val normalizedInst = tx.institution.trim().ifBlank { "UNKNOWN" }
+                parentSmsMeta += SmsMessageMetaEntity(
+                    smsId = sourceId,
+                    senderAddress = normalizedInst,
+                    previewBody = "",
+                    timestampEpochMillis = tx.timestampEpochMs,
+                    simSlot = 1,
+                    category = SmsCategory.TRANSACTIONS.name,
+                    createdAt = tx.timestampEpochMs,
+                    updatedAt = tx.timestampEpochMs,
                 )
-                dao.insertIgnoreDuplicate(entity)
+                entities += FinancialTransactionEntity(
+                    id = tx.id,
+                    sourceSmsId = sourceId,
+                    pairedSourceSmsId = null,
+                    accountId = "${normalizedInst.lowercase(Locale.ROOT)}_$safeLast4",
+                    counterpartyAccountId = null,
+                    institution = normalizedInst,
+                    accountKind = AccountKind.BANK_ACCOUNT,
+                    last4 = safeLast4,
+                    counterpartyLast4 = null,
+                    state = FinancialTransactionState.POSTED_EXPENSE,
+                    mandateStatus = MandateLifecycleStatus.NONE,
+                    supersededByTransactionId = null,
+                    matchedMandateId = null,
+                    umnOrMandateRef = null,
+                    rrn = null,
+                    merchantRaw = normalizedInst,
+                    merchantNormalized = normalizedInst.lowercase(Locale.ROOT),
+                    merchantDisplayName = normalizedInst,
+                    amountPaise = tx.amountMinorUnits,
+                    maxMandateCapPaise = null,
+                    scheduledDebitEpochMillis = null,
+                    occurredAtEpochMillis = tx.timestampEpochMs,
+                    paymentRail = PaymentRail.UPI,
+                    direction = if (tx.isCredit) {
+                        TransactionDirection.CREDIT
+                    } else {
+                        TransactionDirection.DEBIT
+                    },
+                    reportedBalanceAfterPaise = null,
+                    availableLimitAfterPaise = null,
+                    confidence = 1.0f,
+                    userOverridden = false,
+                    createdAt = tx.timestampEpochMs,
+                    updatedAt = tx.timestampEpochMs,
+                )
+            }
+            if (parentSmsMeta.isNotEmpty()) {
+                dao.insertSmsMessagesIgnore(parentSmsMeta)
+            }
+            if (entities.isNotEmpty()) {
+                dao.upsertTransactions(entities)
             }
         }
     }
@@ -282,14 +321,7 @@ class PersistentSmsRestoreStore @Inject constructor(
             ?: SmsCategory.PERSONAL
     }
 
-    private fun formatMinorUnits(amountMinorUnits: Long, currency: String): String {
-        val major = amountMinorUnits / 100.0
-        return String.format(Locale.US, "%s %.2f", currency, major)
-    }
-
     companion object {
-        private const val RESTORE_RULE_ID = "backup_restore"
-
         private val SMS_PROJECTION = arrayOf(
             Telephony.Sms._ID,
             Telephony.Sms.ADDRESS,

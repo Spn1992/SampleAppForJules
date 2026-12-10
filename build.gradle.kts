@@ -292,6 +292,84 @@ val verifyOfflineManifestNoInternet by tasks.registering {
     dependsOn("verifyManifestPermissionsAndIsolation")
 }
 
+val verifyArchitectureBoundaries by tasks.registering {
+    group = "verification"
+    description = "Verifies single namespace (com.mysmsapp.privatesms), single Room @Database (PrivateSmsDatabase), exportSchema=true, no destructive migrations, and consolidated theme/logger boundaries."
+
+    doLast {
+        val violations = mutableListOf<String>()
+        val databaseDeclarations = mutableListOf<String>()
+
+        subprojects.forEach { sub ->
+            val srcRoot = sub.file("src")
+            if (srcRoot.exists()) {
+                srcRoot.walkTopDown().forEach { entry ->
+                    val rel = entry.relativeTo(sub.projectDir).invariantSeparatorsPath
+                    if (entry.isDirectory && entry.name == "rupeevault") {
+                        violations += "${sub.path}/$rel: forbidden legacy 'rupeevault' source directory"
+                    }
+                    if (entry.isFile && (entry.extension == "kt" || entry.extension == "java")) {
+                        val isTestSource = rel.startsWith("src/test") || rel.startsWith("src/androidTest")
+                        val text = entry.readText()
+
+                        if (text.contains("com.rupeevault")) {
+                            violations += "${sub.path}/$rel: contains forbidden 'com.rupeevault' reference"
+                        }
+
+                        if (!isTestSource) {
+                            if (Regex("""@Database\s*\(""").containsMatchIn(text)) {
+                                databaseDeclarations += "${sub.path}/$rel"
+                                if (sub.path != ":core:database" || !text.contains("class PrivateSmsDatabase")) {
+                                    violations += "${sub.path}/$rel: @Database must only be PrivateSmsDatabase in :core:database"
+                                }
+                            }
+                            if (Regex("""exportSchema\s*=\s*false""").containsMatchIn(text)) {
+                                violations += "${sub.path}/$rel: exportSchema = false is forbidden"
+                            }
+                            if (Regex("""fallbackToDestructiveMigration\w*\s*\(""").containsMatchIn(text)) {
+                                violations += "${sub.path}/$rel: fallbackToDestructiveMigration is strictly forbidden"
+                            }
+                            val forbiddenLegacySymbols = listOf(
+                                "SmsAppDatabase",
+                                "SqlCipherKeyManager",
+                                "PassbookEntryEntity",
+                                "PassbookExtractor",
+                                "RedactingPrivacySafeLogger",
+                                "RupeeVaultTheme",
+                                "PrivateSmsTheme",
+                                "PassbookColors",
+                            )
+                            forbiddenLegacySymbols.forEach { symbol ->
+                                if (text.contains(symbol)) {
+                                    violations += "${sub.path}/$rel: references retired legacy symbol '$symbol'"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (databaseDeclarations.size != 1) {
+            violations += "Expected exactly 1 Room @Database declaration across all modules, found ${databaseDeclarations.size}: $databaseDeclarations"
+        }
+
+        val schemaDir = file("core/database/schemas/com.mysmsapp.privatesms.core.database.PrivateSmsDatabase")
+        listOf("1.json", "2.json").forEach { schemaFile ->
+            if (!schemaDir.resolve(schemaFile).isFile) {
+                violations += "Missing exported Room schema file: ${schemaDir.relativeTo(projectDir)}/$schemaFile"
+            }
+        }
+
+        if (violations.isNotEmpty()) {
+            throw GradleException(
+                "Architecture boundary verification failed:\n" +
+                    violations.joinToString(separator = "\n") { " - $it" }
+            )
+        }
+    }
+}
+
 tasks.named("check") {
     dependsOn(
         verifyNative16KbAlignment,
@@ -299,6 +377,7 @@ tasks.named("check") {
         "verifyBytecodeIsolation",
         "verifyManifestPermissionsAndIsolation",
         verifyNetworkIsolation,
+        verifyArchitectureBoundaries,
     )
 }
 
