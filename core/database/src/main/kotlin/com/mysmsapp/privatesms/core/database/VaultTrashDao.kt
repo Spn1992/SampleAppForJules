@@ -1,0 +1,285 @@
+package com.mysmsapp.privatesms.core.database
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.Update
+import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.model.MessageStorageState
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface VaultTrashDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMessageMeta(entity: MessageMetaEntity): Long
+
+    @Update
+    suspend fun updateMessageMeta(entity: MessageMetaEntity)
+
+    @Query("SELECT * FROM message_meta WHERE message_meta_id = :messageMetaId LIMIT 1")
+    suspend fun getMessageMetaById(messageMetaId: Long): MessageMetaEntity?
+
+    @Query("SELECT * FROM message_meta WHERE message_meta_id IN (:ids)")
+    suspend fun getMessageMetasByIds(ids: List<Long>): List<MessageMetaEntity>
+
+    @Query(
+        """
+        SELECT * FROM message_meta
+        WHERE protocol = :protocol AND provider_message_id = :providerMessageId
+        LIMIT 1
+        """
+    )
+    suspend fun findByProviderMessage(
+        protocol: MessageProtocol,
+        providerMessageId: Long,
+    ): MessageMetaEntity?
+
+    @Query("SELECT * FROM message_meta ORDER BY timestamp_millis DESC")
+    suspend fun getAllMessageMetas(): List<MessageMetaEntity>
+
+    @Query("SELECT * FROM message_meta WHERE storage_state = :state ORDER BY timestamp_millis DESC")
+    suspend fun getMessagesByState(state: MessageStorageState): List<MessageMetaEntity>
+
+    @Query("SELECT * FROM message_meta WHERE storage_state = :state ORDER BY timestamp_millis DESC")
+    fun observeMessagesByState(state: MessageStorageState): Flow<List<MessageMetaEntity>>
+
+    @Query(
+        """
+        SELECT * FROM message_meta
+        WHERE storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+        ORDER BY timestamp_millis DESC
+        """
+    )
+    fun observeAllHiddenMessages(): Flow<List<MessageMetaEntity>>
+
+    @Query(
+        """
+        SELECT * FROM message_meta
+        WHERE storage_state = 'TRASH_OWNED'
+          AND purge_eligible_at_millis IS NOT NULL
+          AND purge_eligible_at_millis <= :cutoffMillis
+        """
+    )
+    suspend fun getExpiredTrashMessages(cutoffMillis: Long): List<MessageMetaEntity>
+
+    @Query("DELETE FROM message_meta WHERE message_meta_id = :messageMetaId")
+    suspend fun deleteMessageMetaById(messageMetaId: Long)
+
+    @Query("DELETE FROM message_meta WHERE message_meta_id IN (:ids)")
+    suspend fun deleteMessageMetasByIds(ids: List<Long>)
+
+    // --- Archived SMS Envelope ---
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertArchivedSms(entity: ArchivedSmsEnvelopeEntity)
+
+    @Query("SELECT * FROM archived_sms_envelope WHERE message_meta_id = :messageMetaId LIMIT 1")
+    suspend fun getArchivedSms(messageMetaId: Long): ArchivedSmsEnvelopeEntity?
+
+    @Query("DELETE FROM archived_sms_envelope WHERE message_meta_id = :messageMetaId")
+    suspend fun deleteArchivedSms(messageMetaId: Long)
+
+    // --- Archived MMS Envelope (pdu + addr + part) ---
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertArchivedMmsPdu(entity: ArchivedMmsPduEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertArchivedMmsAddrs(entities: List<ArchivedMmsAddrEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertArchivedMmsParts(entities: List<ArchivedMmsPartEntity>)
+
+    @Query("SELECT * FROM archived_mms_pdu WHERE message_meta_id = :messageMetaId LIMIT 1")
+    suspend fun getArchivedMmsPdu(messageMetaId: Long): ArchivedMmsPduEntity?
+
+    @Query(
+        """
+        SELECT * FROM archived_mms_addr
+        WHERE message_meta_id = :messageMetaId
+        ORDER BY seq_order ASC
+        """
+    )
+    suspend fun getArchivedMmsAddrs(messageMetaId: Long): List<ArchivedMmsAddrEntity>
+
+    @Query(
+        """
+        SELECT * FROM archived_mms_part
+        WHERE message_meta_id = :messageMetaId
+        ORDER BY seq_order ASC
+        """
+    )
+    suspend fun getArchivedMmsParts(messageMetaId: Long): List<ArchivedMmsPartEntity>
+
+    @Query(
+        """
+        SELECT encrypted_file_relative_path FROM archived_mms_part
+        WHERE message_meta_id IN (:messageMetaIds)
+          AND encrypted_file_relative_path IS NOT NULL
+        """
+    )
+    suspend fun getEncryptedAttachmentPathsForMessages(messageMetaIds: List<Long>): List<String>
+
+    @Query("DELETE FROM archived_mms_pdu WHERE message_meta_id = :messageMetaId")
+    suspend fun deleteArchivedMmsCascade(messageMetaId: Long)
+
+    // --- Suppression Tombstones ---
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSuppressionTombstone(entity: SuppressionTombstoneEntity)
+
+    @Query("SELECT * FROM suppression_tombstone WHERE message_meta_id = :messageMetaId LIMIT 1")
+    suspend fun getTombstoneForMessage(messageMetaId: Long): SuppressionTombstoneEntity?
+
+    @Query(
+        """
+        SELECT * FROM suppression_tombstone
+        WHERE protocol = :protocol AND suppressed_provider_id = :providerId
+        LIMIT 1
+        """
+    )
+    suspend fun findTombstoneByProviderId(
+        protocol: MessageProtocol,
+        providerId: Long,
+    ): SuppressionTombstoneEntity?
+
+    @Query(
+        """
+        SELECT * FROM suppression_tombstone
+        WHERE suppressed_provider_uri = :uri
+        LIMIT 1
+        """
+    )
+    suspend fun findTombstoneByUri(uri: String): SuppressionTombstoneEntity?
+
+    @Query("SELECT * FROM suppression_tombstone")
+    suspend fun getAllSuppressionTombstones(): List<SuppressionTombstoneEntity>
+
+    @Query("DELETE FROM suppression_tombstone WHERE message_meta_id = :messageMetaId")
+    suspend fun deleteTombstoneForMessage(messageMetaId: Long)
+
+    // --- Vaulted Thread Rules ---
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertVaultedThread(entity: VaultedThreadEntity)
+
+    @Query("SELECT * FROM vaulted_thread_rule WHERE thread_id = :threadId LIMIT 1")
+    suspend fun getVaultedThread(threadId: Long): VaultedThreadEntity?
+
+    @Query("SELECT * FROM vaulted_thread_rule")
+    suspend fun getAllVaultedThreads(): List<VaultedThreadEntity>
+
+    @Query("DELETE FROM vaulted_thread_rule WHERE thread_id = :threadId")
+    suspend fun deleteVaultedThread(threadId: Long)
+
+    // --- FTS Search Index (strictly PROVIDER_BACKED) ---
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertFtsEntry(entry: MessageSearchFtsEntity)
+
+    @Query("DELETE FROM message_search_fts WHERE rowid = :messageMetaId")
+    suspend fun deleteFtsEntry(messageMetaId: Long)
+
+    @Query(
+        """
+        SELECT m.* FROM message_meta AS m
+        INNER JOIN message_search_fts AS fts ON m.message_meta_id = fts.rowid
+        WHERE m.storage_state = 'PROVIDER_BACKED'
+          AND message_search_fts MATCH :ftsQuery
+        ORDER BY m.timestamp_millis DESC
+        """
+    )
+    suspend fun searchProviderBackedMessages(ftsQuery: String): List<MessageMetaEntity>
+
+    // --- Atomic SQLCipher State Machine Transactions ---
+
+    @Transaction
+    suspend fun commitSmsSnapshotAndSuppressBeforeProviderDelete(
+        updatedMeta: MessageMetaEntity,
+        smsEnvelope: ArchivedSmsEnvelopeEntity,
+        tombstone: SuppressionTombstoneEntity,
+        vaultThreadRule: VaultedThreadEntity?,
+    ) {
+        updateMessageMeta(updatedMeta)
+        upsertArchivedSms(smsEnvelope)
+        upsertSuppressionTombstone(tombstone)
+        deleteFtsEntry(updatedMeta.messageMetaId)
+        if (vaultThreadRule != null) {
+            upsertVaultedThread(vaultThreadRule)
+        }
+    }
+
+    @Transaction
+    suspend fun commitMmsSnapshotAndSuppressBeforeProviderDelete(
+        updatedMeta: MessageMetaEntity,
+        pdu: ArchivedMmsPduEntity,
+        addrs: List<ArchivedMmsAddrEntity>,
+        parts: List<ArchivedMmsPartEntity>,
+        tombstone: SuppressionTombstoneEntity,
+        vaultThreadRule: VaultedThreadEntity?,
+    ) {
+        updateMessageMeta(updatedMeta)
+        deleteArchivedMmsCascade(updatedMeta.messageMetaId)
+        upsertArchivedMmsPdu(pdu)
+        insertArchivedMmsAddrs(addrs)
+        insertArchivedMmsParts(parts)
+        upsertSuppressionTombstone(tombstone)
+        deleteFtsEntry(updatedMeta.messageMetaId)
+        if (vaultThreadRule != null) {
+            upsertVaultedThread(vaultThreadRule)
+        }
+    }
+
+    @Transaction
+    suspend fun rollbackToProviderBackedAfterProviderDeleteFailure(
+        restoredMeta: MessageMetaEntity,
+        restoredFts: MessageSearchFtsEntity?,
+    ) {
+        deleteArchivedSms(restoredMeta.messageMetaId)
+        deleteArchivedMmsCascade(restoredMeta.messageMetaId)
+        deleteTombstoneForMessage(restoredMeta.messageMetaId)
+        updateMessageMeta(restoredMeta)
+        if (restoredFts != null) {
+            upsertFtsEntry(restoredFts)
+        }
+    }
+
+    @Transaction
+    suspend fun finalizeRematerializationToProviderBacked(
+        restoredMeta: MessageMetaEntity,
+        ftsEntry: MessageSearchFtsEntity,
+        clearVaultThreadIfEmpty: Boolean,
+    ) {
+        deleteArchivedSms(restoredMeta.messageMetaId)
+        deleteArchivedMmsCascade(restoredMeta.messageMetaId)
+        deleteTombstoneForMessage(restoredMeta.messageMetaId)
+        updateMessageMeta(restoredMeta)
+        upsertFtsEntry(ftsEntry)
+        if (clearVaultThreadIfEmpty) {
+            val remainingVaultInThread = getMessagesByState(MessageStorageState.VAULT_OWNED)
+                .count { it.threadId == restoredMeta.threadId }
+            if (remainingVaultInThread == 0) {
+                deleteVaultedThread(restoredMeta.threadId)
+            }
+        }
+    }
+
+    @Transaction
+    suspend fun transitionEncryptedOwnershipWithoutProviderIo(
+        updatedMeta: MessageMetaEntity,
+        updatedTombstoneState: MessageStorageState,
+    ) {
+        updateMessageMeta(updatedMeta)
+        deleteFtsEntry(updatedMeta.messageMetaId)
+        val existingTombstone = getTombstoneForMessage(updatedMeta.messageMetaId)
+        if (existingTombstone != null) {
+            upsertSuppressionTombstone(existingTombstone.copy(ownershipState = updatedTombstoneState))
+        }
+        if (updatedTombstoneState == MessageStorageState.VAULT_OWNED) {
+            upsertVaultedThread(
+                VaultedThreadEntity(
+                    threadId = updatedMeta.threadId,
+                    normalizedAddressKey = updatedMeta.address,
+                    lockedAtMillis = updatedMeta.updatedAtMillis,
+                )
+            )
+        }
+    }
+}

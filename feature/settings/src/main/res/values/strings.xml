@@ -1,0 +1,50 @@
+<resources>
+    <string name="vault_bin_screen_title">Vault &amp; Recycle Bin</string>
+    <string name="vault_bin_nav_back">Go back</string>
+
+    <string name="assurance_card_title">Zero cleartext in system SMS storage</string>
+    <string name="assurance_card_body">Vaulted and trashed chats are encrypted inside this app with attachments protected on device.</string>
+
+    <string name="private_vault_title">Private Vault</string>
+    <string name="private_vault_counts_format">%1$d conversations · %2$d MMS photos</string>
+    <string name="private_vault_counts_singular_format">%1$d conversation · %2$d MMS photos</string>
+    <string name="private_vault_badge_locked">Biometric locked</string>
+    <string name="private_vault_badge_unlocked">Unlocked session</string>
+    <string name="private_vault_description">Removed from Android SMS storage and OS backups</string>
+    <string name="private_vault_manage_cta">Manage vault</string>
+
+    <string name="recycle_bin_title">Recycle Bin</string>
+    <string name="recycle_bin_counts_format">%1$d messages · Auto-purges in 30 days</string>
+    <string name="recycle_bin_counts_singular_format">%1$d message · Auto-purges in 30 days</string>
+    <string name="recycle_bin_badge_encrypted">Encrypted locally</string>
+    <string name="recycle_bin_lead_and_others_format">%1$s and %2$d others can be restored anytime</string>
+    <string name="recycle_bin_single_item_format">%1$s can be restored anytime</string>
+    <string name="recycle_bin_empty_description">Deleted chats stay encrypted here for 30 days before permanent purge</string>
+    <string name="recycle_bin_review_cta">Review</string>
+    <string name="recycle_bin_empty_cta">Empty bin</string>
+
+    <string name="offboarding_card_title">Switching default SMS app?</string>
+    <string name="offboarding_card_body">Hidden and trashed messages live only in your encrypted vault. Restore them to Android SMS storage or save an encrypted backup before switching apps.</string>
+    <string name="offboarding_card_primary_cta">Restore or backup before switching</string>
+    <string name="offboarding_card_secondary_cta">Check default SMS status</string>
+
+    <string name="offboarding_flow_title">Restore hidden messages before switching default SMS app</string>
+    <string name="offboarding_flow_subtitle">Selected chats will be decrypted and re-materialized into Android SMS/MMS storage before opening the system SMS app picker.</string>
+    <string name="offboarding_counts_banner">Hidden inventory: %1$d Private Vault threads (%2$d MMS photos) · %3$d Recycle Bin messages</string>
+    <string name="offboarding_select_all">Select all hidden chats</string>
+    <string name="offboarding_clear_selection">Clear selection</string>
+    <string name="offboarding_backup_first_cta">Save encrypted backup first</string>
+    <string name="offboarding_restore_and_switch_cta">Restore %1$d selected &amp; switch SMS app</string>
+    <string name="offboarding_switch_without_restore_cta">Keep encrypted &amp; open SMS app picker</string>
+    <string name="offboarding_no_hidden_items">No hidden or trashed messages remain outside Android SMS storage. It is safe to switch default SMS apps.</string>
+
+    <string name="vault_detail_locked_title">Authenticate to open Private Vault</string>
+    <string name="vault_detail_locked_body">Biometric or app PIN verification unlocks viewing. Encryption keys remain protected independently of biometric changes.</string>
+    <string name="vault_detail_unlock_cta">Unlock with biometrics</string>
+    <string name="vault_detail_unvault_cta">Restore to Inbox</string>
+    <string name="vault_detail_trash_cta">Move to Bin</string>
+
+    <string name="bin_detail_restore_inbox_cta">Restore to Inbox</string>
+    <string name="bin_detail_restore_vault_cta">Restore to Vault</string>
+    <string name="bin_detail_days_left_format">%1$d days left</string>
+</resources>

@@ -1,14 +1,15 @@
 # End-to-End Encrypted Backup, Restore & Migration (`docs/BACKUP_AND_RESTORE.md`)
 
-This document specifies the encrypted `.psmsbak` archive formats (`PSMSBAK1` structured envelope and `PSMSBK01` streaming envelope), primary Storage Access Framework (SAF) folder configuration, optional visible Google Drive (`drive.file`) mirroring, protocol-aware canonical restore fingerprints (`RestoreFingerprinter`), browser download steps from `drive.google.com`, independent cross-keystore restore on a second phone, and third-party migration.
+This document specifies the encrypted `.psmsbak` archive formats (`PSMSBK01` active streaming envelope + ZIP/NDJSON container and legacy `PSMSBAK1` read-only restore compatibility), full Vault (`VAULT_OWNED`) & Recycle Bin (`TRASH_OWNED`) archive coverage (`EncryptedBackupService`), primary Storage Access Framework (SAF) folder configuration, optional visible Google Drive (`drive.file`) mirroring, protocol-aware canonical restore fingerprints (`RestoreFingerprinter`), browser download steps from `drive.google.com`, independent cross-keystore restore on a second phone, and third-party migration.
 
 ---
 
 ## 1. Security Invariant & Architecture Overview: SAF Primary + Visible `drive.file`
 
-`MySMSApp` (`com.mysmsapp.privatesms`) encrypts all backup archives **end-to-end on the device** before writing a single byte to Storage Access Framework (SAF) folders or Google Drive (`SPEC.md` Section 4.11 & Section 5.1). Transport-layer HTTPS is **not** end-to-end encryption: neither Google Drive nor any storage provider ever receives plaintext messages, MMS attachments, categories, rules, reminders, financial records, encryption keys, or passphrases.
+`MySMSApp` (`com.mysmsapp.privatesms`) encrypts all backup archives **end-to-end on the device** before writing a single byte to Storage Access Framework (SAF) folders or Google Drive (`SPEC.md` Section 4.11 & Section 5.1). Transport-layer HTTPS is **not** end-to-end encryption: neither Google Drive nor any storage provider ever receives plaintext messages, MMS attachments, Vault/Trash envelopes, categories, rules, reminders, financial records, encryption keys, or passphrases.
 
-Backups in **MySMSApp** are strictly opt-in and **end-to-end encrypted on-device** before leaving app memory (`SPEC.md` Section 4.11 & Section 5.1). Neither Google nor any storage provider ever receives plaintext messages, MMS attachments, categories, rules, reminders, financial records, or encryption keys.
+Backups in **MySMSApp** are strictly opt-in and **end-to-end encrypted on-device** before leaving app memory (`SPEC.md` Section 4.11 & Section 5.1):
+- **Vault & Trash Archive Coverage (`EncryptedBackupService`)**: Backups include `PROVIDER_BACKED`, `VAULT_OWNED`, and `TRASH_OWNED` SMS/MMS envelopes (`pdu`, ordered `addr` roles, SMIL/text `part` rows, and decrypted-in-stream MMS attachments with `plaintextSha256`) plus `VaultedThreadRule` entries.
 
 Sideloaded Android builds face two critical failure modes when relying solely on hidden Google Drive `appDataFolder` backups:
 
@@ -114,11 +115,12 @@ When **Optional Google Drive Sync** is enabled with **Visible Drive folder (`dri
 1. Install `MySMSApp` (`standard` or `offline` APK, signed with any keystore) on the new Android phone and grant the **Default SMS App** role (`RoleManager.ROLE_SMS`).
 2. Open **Settings → Backup & restore** and tap **Restore from .psmsbak file**.
 3. Select the `.psmsbak` file via SAF (`ACTION_OPEN_DOCUMENT`) from `Downloads`, USB OTG, or your synced SAF folder.
-4. Enter **either** your backup passphrase (Slot 1) **or** your printable recovery key (Slot 2).
-5. **Pre-Write Integrity Gate & Safe Merge**:
+4. Enter **either** your backup passphrase (Slot 1) **or** your printable recovery key (Slot 2 — case-insensitive, ignores spaces/hyphens, and normalizes `O` -> `0` and `I`/`L` -> `1`).
+5. **Pre-Write Integrity Gate, Cleartext-Free Vault/Trash Restore & Safe Merge**:
    - Authenticates AEAD tags and `SHA-256` checksums completely **before** modifying any database or Telephony row.
    - Writes `EpochMillis.value` directly to `Telephony.Sms.DATE` / `DATE_SENT`, and converts `EpochMillis` via `toMmsProviderSeconds()` (`value / 1000L`) for `content://mms`.
-   - Deduplicates via canonical `RestoreFingerprint`s (`RestoreDeduplicator`) and **never** overwrites conflicting messages without explicit user confirmation.
+   - Deduplicates `PROVIDER_BACKED` records via canonical `RestoreFingerprint`s (`RestoreDeduplicator`) and **never** overwrites conflicting messages without explicit user confirmation.
+   - **`VAULT_OWNED` and `TRASH_OWNED` records restore directly into SQLCipher + fresh Tink `.tink` files** alongside `SuppressionTombstoneEntity` rows — **never** written in cleartext to `TelephonyProvider`, keeping Private Vault threads locked and Recycle Bin items within their remaining 30-day window.
 
 ---
 
