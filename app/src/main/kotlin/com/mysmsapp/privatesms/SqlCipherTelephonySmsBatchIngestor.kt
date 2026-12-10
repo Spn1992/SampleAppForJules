@@ -1,15 +1,15 @@
 package com.mysmsapp.privatesms
 
+import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MessageLabel
+import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.IngestedTelephonyMessage
 import com.mysmsapp.privatesms.core.telephony.TelephonySmsBatchIngestor
-import com.rupeevault.privatesms.core.database.OfflinePassbookRepository
-import com.rupeevault.privatesms.core.model.SmsMessageRecord
-import com.rupeevault.privatesms.intelligence.extractors.PassbookLedgerEngine
+import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -75,7 +75,7 @@ class SqlCipherTelephonySmsBatchIngestor(
             } else {
                 decision?.category?.name ?: SmsCategory.GENERAL.name
             }
-            SmsMessageRecord(
+            PassbookSmsRecord(
                 smsId = msg.smsId,
                 senderAddress = msg.senderAddress,
                 body = msg.body,
@@ -125,6 +125,7 @@ class SqlCipherTelephonySmsBatchIngestor(
             messages = emptyList(),
             summary = summary,
             nowMillis = nowMs,
+            clearExistingDerived = true,
         )
     }
 

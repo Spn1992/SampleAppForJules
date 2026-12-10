@@ -2,13 +2,11 @@ package com.mysmsapp.privatesms
 
 import android.content.Context
 import android.os.Build
-import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
-import com.mysmsapp.privatesms.core.database.SmsAppDatabase
 import com.mysmsapp.privatesms.core.telephony.IngestedTelephonyMessage
-import com.rupeevault.privatesms.core.database.OfflinePassbookRepository
-import com.rupeevault.privatesms.core.database.PrivateSmsDatabase
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -23,7 +21,6 @@ import org.robolectric.annotation.Config
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
 class SqlCipherTelephonySmsBatchIngestorTest {
 
-    private lateinit var smsAppDb: SmsAppDatabase
     private lateinit var passbookDb: PrivateSmsDatabase
     private lateinit var offlinePassbookRepository: OfflinePassbookRepository
     private lateinit var ingestor: SqlCipherTelephonySmsBatchIngestor
@@ -31,26 +28,19 @@ class SqlCipherTelephonySmsBatchIngestorTest {
     @Before
     fun setUp() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        smsAppDb = Room.inMemoryDatabaseBuilder(context, SmsAppDatabase::class.java)
-            .allowMainThreadQueries()
-            .setQueryExecutor(Runnable::run)
-            .setTransactionExecutor(Runnable::run)
-            .build()
-        passbookDb = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
-            .allowMainThreadQueries()
-            .setQueryExecutor(Runnable::run)
-            .setTransactionExecutor(Runnable::run)
-            .build()
+        passbookDb = PrivateSmsDatabase.buildInMemoryForTest(context)
         offlinePassbookRepository = OfflinePassbookRepository(passbookDb.passbookDao())
         ingestor = SqlCipherTelephonySmsBatchIngestor(
-            scopedInboxRepository = ScopedInboxRepository(smsAppDb),
+            scopedInboxRepository = ScopedInboxRepository(
+                database = passbookDb,
+                passbookRepository = offlinePassbookRepository,
+            ),
             offlinePassbookRepository = offlinePassbookRepository,
         )
     }
 
     @After
     fun tearDown() {
-        smsAppDb.close()
         passbookDb.close()
     }
 

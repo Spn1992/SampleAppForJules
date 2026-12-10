@@ -4,6 +4,8 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -53,15 +55,173 @@ interface ClassificationAuditDao {
 
 @Dao
 interface PassbookDao {
+    @Upsert
+    suspend fun upsertSmsMessages(messages: List<SmsMessageMetaEntity>)
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertIgnoreDuplicate(entity: PassbookEntryEntity): Long
+    suspend fun insertSmsMessagesIgnore(messages: List<SmsMessageMetaEntity>)
 
-    @Query("DELETE FROM passbook_entries WHERE sourceMessageId = :sourceMessageId")
-    suspend fun deleteBySourceMessageId(sourceMessageId: String)
+    @Upsert
+    suspend fun upsertAccounts(accounts: List<FinancialAccountEntity>)
 
-    @Query("SELECT * FROM passbook_entries ORDER BY timestampEpochMs DESC")
-    suspend fun getAllEntries(): List<PassbookEntryEntity>
+    @Upsert
+    suspend fun upsertTransactions(transactions: List<FinancialTransactionEntity>)
 
-    @Query("SELECT * FROM passbook_entries WHERE sourceMessageId = :sourceMessageId LIMIT 1")
-    suspend fun getBySourceMessageId(sourceMessageId: String): PassbookEntryEntity?
+    @Upsert
+    suspend fun upsertReminders(reminders: List<SmartReminderEntity>)
+
+    @Upsert
+    suspend fun upsertUserOverride(override: UserTransactionOverrideEntity)
+
+    @Query("DELETE FROM financial_transactions WHERE sourceSmsId = :sourceSmsId")
+    suspend fun deleteTransactionsBySourceSmsId(sourceSmsId: String)
+
+    @Query("SELECT * FROM sms_message_meta ORDER BY timestampEpochMillis DESC")
+    fun observeAllMessages(): Flow<List<SmsMessageMetaEntity>>
+
+    @Query("SELECT * FROM sms_message_meta ORDER BY timestampEpochMillis DESC")
+    suspend fun getAllMessagesSnapshot(): List<SmsMessageMetaEntity>
+
+    @Query(
+        """
+        SELECT * FROM sms_message_meta
+        WHERE category = :category
+        ORDER BY timestampEpochMillis DESC
+        """
+    )
+    suspend fun getMessagesByCategorySnapshot(category: String): List<SmsMessageMetaEntity>
+
+    @Query(
+        """
+        SELECT smsId FROM sms_message_meta
+        WHERE smsId > :afterSmsId
+        ORDER BY smsId ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun getSmsIdsPage(afterSmsId: String, limit: Int): List<String>
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM sms_message_meta
+        WHERE smsId IN (:smsIds) AND category = :category
+        """
+    )
+    suspend fun countMessagesByIdsAndCategory(smsIds: List<String>, category: String): Int
+
+    @Query("DELETE FROM smart_reminders WHERE sourceSmsId IN (:smsIds)")
+    suspend fun deleteRemindersBySourceSmsIds(smsIds: List<String>): Int
+
+    @Query("DELETE FROM financial_transactions WHERE sourceSmsId IN (:smsIds) OR pairedSourceSmsId IN (:smsIds)")
+    suspend fun deleteTransactionsBySourceSmsIds(smsIds: List<String>): Int
+
+    @Query("DELETE FROM sms_message_meta WHERE smsId IN (:smsIds)")
+    suspend fun deleteSmsMessagesByIds(smsIds: List<String>): Int
+
+    @Query(
+        """
+        DELETE FROM financial_accounts
+        WHERE accountId NOT IN (SELECT DISTINCT accountId FROM financial_transactions)
+        """
+    )
+    suspend fun deleteOrphanedAccounts(): Int
+
+    @Query("DELETE FROM smart_reminders")
+    suspend fun clearReminders(): Int
+
+    @Query("DELETE FROM financial_transactions")
+    suspend fun clearTransactions(): Int
+
+    @Query("DELETE FROM financial_accounts")
+    suspend fun clearAccounts(): Int
+
+    @Query(
+        """
+        SELECT * FROM sms_message_meta
+        WHERE previewBody LIKE '%' || :query || '%' COLLATE NOCASE
+           OR senderAddress LIKE '%' || :query || '%' COLLATE NOCASE
+           OR smsId LIKE '%' || :query || '%' COLLATE NOCASE
+        ORDER BY timestampEpochMillis DESC
+        """
+    )
+    fun searchMessages(query: String): Flow<List<SmsMessageMetaEntity>>
+
+    @Query(
+        """
+        SELECT * FROM sms_message_meta
+        WHERE senderAddress = :senderAddress COLLATE NOCASE
+        ORDER BY timestampEpochMillis ASC
+        """
+    )
+    fun observeMessagesBySender(senderAddress: String): Flow<List<SmsMessageMetaEntity>>
+
+    @Query("SELECT * FROM financial_accounts ORDER BY accountKind ASC, displayName ASC")
+    fun observeAccounts(): Flow<List<FinancialAccountEntity>>
+
+    @Query("SELECT * FROM financial_transactions ORDER BY occurredAtEpochMillis DESC")
+    fun observeTransactions(): Flow<List<FinancialTransactionEntity>>
+
+    @Query("SELECT * FROM user_transaction_overrides")
+    fun observeUserOverrides(): Flow<List<UserTransactionOverrideEntity>>
+
+    @Query("SELECT * FROM smart_reminders ORDER BY dueAtEpochMillis ASC")
+    fun observeReminders(): Flow<List<SmartReminderEntity>>
+
+    @Query("SELECT * FROM financial_transactions ORDER BY occurredAtEpochMillis DESC")
+    suspend fun getTransactionsSnapshot(): List<FinancialTransactionEntity>
+
+    @Query("SELECT * FROM financial_accounts ORDER BY accountKind ASC, displayName ASC")
+    suspend fun getAccountsSnapshot(): List<FinancialAccountEntity>
+
+    @Query("SELECT * FROM smart_reminders ORDER BY dueAtEpochMillis ASC")
+    suspend fun getRemindersSnapshot(): List<SmartReminderEntity>
+
+    @Query("SELECT * FROM user_transaction_overrides")
+    suspend fun getOverridesSnapshot(): List<UserTransactionOverrideEntity>
+
+    @Transaction
+    suspend fun deleteMessagesAndDerivedByIds(smsIds: List<String>): Int {
+        if (smsIds.isEmpty()) return 0
+        var deletedMessages = 0
+        for (chunk in smsIds.distinct().chunked(DELETE_CHUNK_SIZE)) {
+            deleteRemindersBySourceSmsIds(chunk)
+            deleteTransactionsBySourceSmsIds(chunk)
+            deletedMessages += deleteSmsMessagesByIds(chunk)
+        }
+        if (deletedMessages > 0) {
+            deleteOrphanedAccounts()
+        }
+        return deletedMessages
+    }
+
+    @Transaction
+    suspend fun replaceDerivedSnapshot(
+        messages: List<SmsMessageMetaEntity>,
+        accounts: List<FinancialAccountEntity>,
+        transactions: List<FinancialTransactionEntity>,
+        reminders: List<SmartReminderEntity>,
+        clearExistingDerived: Boolean = false,
+    ) {
+        if (messages.isNotEmpty()) {
+            upsertSmsMessages(messages)
+        }
+        if (clearExistingDerived) {
+            clearReminders()
+            clearTransactions()
+            clearAccounts()
+        }
+        if (accounts.isNotEmpty()) {
+            upsertAccounts(accounts)
+        }
+        if (transactions.isNotEmpty()) {
+            upsertTransactions(transactions)
+        }
+        if (reminders.isNotEmpty()) {
+            upsertReminders(reminders)
+        }
+    }
+
+    companion object {
+        private const val DELETE_CHUNK_SIZE = 250
+    }
 }

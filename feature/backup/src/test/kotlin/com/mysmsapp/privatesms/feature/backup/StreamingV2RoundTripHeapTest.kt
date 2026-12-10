@@ -23,7 +23,7 @@ import com.mysmsapp.privatesms.core.security.MmsAttachmentBinarySource
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
 import com.mysmsapp.privatesms.core.security.PsmsbakHeader
 import com.mysmsapp.privatesms.core.security.RecoveryKeyGenerator
-import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.UnlockSlot
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
@@ -83,7 +83,7 @@ class StreamingV2RoundTripHeapTest {
         val safGateway = DirectoryBackedSafTreeGateway(safRoot).apply {
             grantPersistablePermission(safUri)
         }
-        val logger = RedactingPrivacySafeLogger()
+        val logger = PrivacySafeLogger()
         val safStorage = SafBackupStorage(safGateway, logger)
 
         val passphrase = "100k-sms-260mb-mms-passphrase!".toCharArray()
@@ -279,7 +279,7 @@ class StreamingV2RoundTripHeapTest {
         val fullLength = archiveFile.length()
         val cutLengths = listOf(8L, 64L, 2L * 1024L * 1024L + 100_000L, fullLength - 1L)
         val store = CountingStreamingRestoreStore()
-        val restoreManager = BackupRestoreManager(store, RedactingPrivacySafeLogger())
+        val restoreManager = BackupRestoreManager(store, PrivacySafeLogger())
 
         for (cut in cutLengths) {
             val truncated = File(tempDir, "truncated-$cut.psmsbak")
