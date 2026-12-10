@@ -1,0 +1,437 @@
+package com.mysmsapp.privatesms.core.database
+
+import androidx.room.ColumnInfo
+import androidx.room.Dao
+import androidx.room.Embedded
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Relation
+import androidx.room.Transaction
+import androidx.room.Upsert
+import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
+import com.mysmsapp.privatesms.core.model.ScheduledMessageState
+import kotlinx.coroutines.flow.Flow
+
+@Entity(
+    tableName = "reminders",
+    indices = [
+        Index(value = ["status", "event_epoch_millis"], name = "idx_rem_status_time"),
+        Index(value = ["source_message_id"], name = "idx_rem_source_msg"),
+    ],
+)
+data class ReminderEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "reminder_id")
+    val reminderId: String,
+    @ColumnInfo(name = "source_message_id")
+    val sourceMessageId: Long? = null,
+    @ColumnInfo(name = "reminder_type")
+    val reminderType: String,
+    @ColumnInfo(name = "title")
+    val title: String,
+    @ColumnInfo(name = "provider_name")
+    val providerName: String? = null,
+    @ColumnInfo(name = "event_epoch_millis")
+    val eventEpochMillis: Long,
+    @ColumnInfo(name = "amount_paise")
+    val amountPaise: Long? = null,
+    @ColumnInfo(name = "reference_code")
+    val referenceCode: String? = null,
+    @ColumnInfo(name = "status")
+    val status: String,
+    @ColumnInfo(name = "recurrence_rule")
+    val recurrenceRule: String? = null,
+    @ColumnInfo(name = "created_at_epoch_millis")
+    val createdAtEpochMillis: Long,
+    @ColumnInfo(name = "updated_at_epoch_millis")
+    val updatedAtEpochMillis: Long,
+)
+
+@Entity(
+    tableName = "reminder_schedules",
+    foreignKeys = [
+        ForeignKey(
+            entity = ReminderEntity::class,
+            parentColumns = ["reminder_id"],
+            childColumns = ["reminder_id"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [
+        Index(value = ["reminder_id"], name = "idx_rem_sched_reminder"),
+        Index(value = ["trigger_epoch_millis"], name = "idx_rem_sched_trigger"),
+    ],
+)
+data class ReminderScheduleEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "schedule_id")
+    val scheduleId: String,
+    @ColumnInfo(name = "reminder_id")
+    val reminderId: String,
+    @ColumnInfo(name = "trigger_epoch_millis")
+    val triggerEpochMillis: Long,
+    @ColumnInfo(name = "exact_alarm_granted")
+    val exactAlarmGranted: Boolean,
+    @ColumnInfo(name = "fired_at_epoch_millis")
+    val firedAtEpochMillis: Long? = null,
+    @ColumnInfo(name = "fired_in_direct_boot")
+    val firedInDirectBoot: Boolean = false,
+    @ColumnInfo(name = "snoozed_until_millis")
+    val snoozedUntilMillis: Long? = null,
+    @ColumnInfo(name = "created_at_epoch_millis")
+    val createdAtEpochMillis: Long,
+    @ColumnInfo(name = "updated_at_epoch_millis")
+    val updatedAtEpochMillis: Long,
+)
+
+data class ReminderWithSchedules(
+    @Embedded
+    val reminder: ReminderEntity,
+    @Relation(
+        parentColumn = "reminder_id",
+        entityColumn = "reminder_id",
+    )
+    val schedules: List<ReminderScheduleEntity>,
+)
+
+@Entity(
+    tableName = "scheduled_messages",
+    indices = [
+        Index(value = ["state", "scheduled_for_epoch_millis"], name = "idx_sched_state_time"),
+    ],
+)
+data class ScheduledMessageEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "schedule_uuid")
+    val scheduleUuid: String,
+    @ColumnInfo(name = "conversation_id")
+    val conversationId: Long,
+    @ColumnInfo(name = "recipient_address")
+    val recipientAddress: String,
+    @ColumnInfo(name = "recipient_display_name")
+    val recipientDisplayName: String,
+    @ColumnInfo(name = "body_text")
+    val bodyText: String,
+    @ColumnInfo(name = "sub_id")
+    val subId: Int? = null,
+    @ColumnInfo(name = "sim_label")
+    val simLabel: String? = null,
+    @ColumnInfo(name = "scheduled_for_epoch_millis")
+    val scheduledForEpochMillis: Long,
+    @ColumnInfo(name = "exact_alarm_granted")
+    val exactAlarmGranted: Boolean,
+    @ColumnInfo(name = "state")
+    val state: String,
+    @ColumnInfo(name = "attempt_count")
+    val attemptCount: Int,
+    @ColumnInfo(name = "created_at_epoch_millis")
+    val createdAtEpochMillis: Long,
+    @ColumnInfo(name = "updated_at_epoch_millis")
+    val updatedAtEpochMillis: Long,
+)
+
+/**
+ * Per-segment scheduled SMS radio ledger (`docs/DATABASE_SCHEMA.md`).
+ *
+ * Tracks every multipart segment across `QUEUED`, `DISPATCHED_TO_RADIO`, `SENT`, and `FAILED`
+ * using deterministic [requestCode]s per `(schedule_uuid, part_index)` and character slice offsets
+ * into [ScheduledMessageEntity.bodyText] so SMS body text is not duplicated across tables.
+ */
+@Entity(
+    tableName = "scheduled_message_parts",
+    primaryKeys = ["schedule_uuid", "part_index"],
+    foreignKeys = [
+        ForeignKey(
+            entity = ScheduledMessageEntity::class,
+            parentColumns = ["schedule_uuid"],
+            childColumns = ["schedule_uuid"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [
+        Index(value = ["schedule_uuid"], name = "idx_sched_parts_uuid"),
+        Index(value = ["state"], name = "idx_sched_parts_state"),
+        Index(value = ["request_code"], name = "idx_sched_parts_req_code"),
+    ],
+)
+data class ScheduledMessagePartEntity(
+    @ColumnInfo(name = "schedule_uuid")
+    val scheduleUuid: String,
+    @ColumnInfo(name = "part_index")
+    val partIndex: Int,
+    @ColumnInfo(name = "total_parts")
+    val totalParts: Int,
+    @ColumnInfo(name = "char_start_offset")
+    val charStartOffset: Int,
+    @ColumnInfo(name = "char_end_offset")
+    val charEndOffset: Int,
+    @ColumnInfo(name = "state")
+    val state: String,
+    @ColumnInfo(name = "request_code")
+    val requestCode: Int,
+    @ColumnInfo(name = "attempt_count")
+    val attemptCount: Int,
+    @ColumnInfo(name = "dispatched_at_epoch_millis")
+    val dispatchedAtEpochMillis: Long? = null,
+    @ColumnInfo(name = "completed_at_epoch_millis")
+    val completedAtEpochMillis: Long? = null,
+    @ColumnInfo(name = "radio_result_code")
+    val radioResultCode: Int? = null,
+    @ColumnInfo(name = "failure_reason")
+    val failureReason: String? = null,
+    @ColumnInfo(name = "created_at_epoch_millis")
+    val createdAtEpochMillis: Long,
+    @ColumnInfo(name = "updated_at_epoch_millis")
+    val updatedAtEpochMillis: Long,
+)
+
+data class ScheduledMessageWithParts(
+    @Embedded
+    val message: ScheduledMessageEntity,
+    @Relation(
+        parentColumn = "schedule_uuid",
+        entityColumn = "schedule_uuid",
+    )
+    val parts: List<ScheduledMessagePartEntity>,
+) {
+    val orderedParts: List<ScheduledMessagePartEntity>
+        get() = parts.sortedBy { it.partIndex }
+
+    fun slicePartText(part: ScheduledMessagePartEntity): String {
+        val start = part.charStartOffset.coerceIn(0, message.bodyText.length)
+        val end = part.charEndOffset.coerceIn(start, message.bodyText.length)
+        return message.bodyText.substring(start, end)
+    }
+}
+
+@Dao
+interface ReminderScheduleDao {
+    @Upsert
+    suspend fun upsertReminder(reminder: ReminderEntity)
+
+    @Upsert
+    suspend fun upsertSchedule(schedule: ReminderScheduleEntity)
+
+    @Transaction
+    suspend fun upsertReminderWithSchedule(
+        reminder: ReminderEntity,
+        schedule: ReminderScheduleEntity,
+    ) {
+        upsertReminder(reminder)
+        upsertSchedule(schedule)
+    }
+
+    @Transaction
+    @Query("SELECT * FROM reminders ORDER BY event_epoch_millis ASC")
+    fun observeAllRemindersWithSchedules(): Flow<List<ReminderWithSchedules>>
+
+    @Transaction
+    @Query("SELECT * FROM reminders WHERE reminder_id = :reminderId LIMIT 1")
+    suspend fun getReminderWithSchedules(reminderId: String): ReminderWithSchedules?
+
+    @Query("SELECT * FROM reminder_schedules WHERE schedule_id = :scheduleId LIMIT 1")
+    suspend fun getScheduleById(scheduleId: String): ReminderScheduleEntity?
+
+    @Query(
+        """
+        SELECT rs.* FROM reminder_schedules rs
+        INNER JOIN reminders r ON r.reminder_id = rs.reminder_id
+        WHERE r.status = 'ACTIVE' AND rs.fired_at_epoch_millis IS NULL
+        ORDER BY COALESCE(rs.snoozed_until_millis, rs.trigger_epoch_millis) ASC
+        """,
+    )
+    suspend fun getPendingActiveSchedules(): List<ReminderScheduleEntity>
+
+    @Query(
+        """
+        UPDATE reminder_schedules
+        SET exact_alarm_granted = :exactAlarmGranted,
+            updated_at_epoch_millis = :updatedAtEpochMillis
+        WHERE fired_at_epoch_millis IS NULL
+        """,
+    )
+    suspend fun updatePendingExactAlarmFlag(
+        exactAlarmGranted: Boolean,
+        updatedAtEpochMillis: Long,
+    )
+
+    @Query(
+        """
+        UPDATE reminder_schedules
+        SET fired_at_epoch_millis = :firedAtEpochMillis,
+            fired_in_direct_boot = :firedInDirectBoot,
+            updated_at_epoch_millis = :updatedAtEpochMillis
+        WHERE schedule_id = :scheduleId
+        """,
+    )
+    suspend fun markScheduleFired(
+        scheduleId: String,
+        firedAtEpochMillis: Long,
+        firedInDirectBoot: Boolean,
+        updatedAtEpochMillis: Long,
+    )
+
+    @Query(
+        """
+        UPDATE reminders
+        SET status = :status,
+            updated_at_epoch_millis = :updatedAtEpochMillis
+        WHERE reminder_id = :reminderId
+        """,
+    )
+    suspend fun updateReminderStatus(
+        reminderId: String,
+        status: String,
+        updatedAtEpochMillis: Long,
+    )
+}
+
+@Dao
+interface ScheduledMessageLedgerDao {
+    @Upsert
+    suspend fun upsertMessage(message: ScheduledMessageEntity)
+
+    @Upsert
+    suspend fun upsertParts(parts: List<ScheduledMessagePartEntity>)
+
+    @Transaction
+    suspend fun insertScheduledMessageWithParts(
+        message: ScheduledMessageEntity,
+        parts: List<ScheduledMessagePartEntity>,
+    ) {
+        upsertMessage(message)
+        upsertParts(parts)
+    }
+
+    @Transaction
+    suspend fun upsertMessageWithParts(
+        message: ScheduledMessageEntity,
+        parts: List<ScheduledMessagePartEntity>,
+    ) = insertScheduledMessageWithParts(message, parts)
+
+    @Transaction
+    @Query("SELECT * FROM scheduled_messages ORDER BY scheduled_for_epoch_millis ASC")
+    fun observeAllWithParts(): Flow<List<ScheduledMessageWithParts>>
+
+    @Transaction
+    @Query("SELECT * FROM scheduled_messages ORDER BY scheduled_for_epoch_millis ASC")
+    suspend fun getAllWithParts(): List<ScheduledMessageWithParts>
+
+    @Transaction
+    @Query("SELECT * FROM scheduled_messages WHERE schedule_uuid = :scheduleUuid LIMIT 1")
+    suspend fun getWithParts(scheduleUuid: String): ScheduledMessageWithParts?
+
+    suspend fun getMessageWithParts(scheduleUuid: String): ScheduledMessageWithParts? =
+        getWithParts(scheduleUuid)
+
+    @Query("SELECT * FROM scheduled_messages WHERE state = 'SCHEDULED' ORDER BY scheduled_for_epoch_millis ASC")
+    suspend fun getPendingScheduledMessages(): List<ScheduledMessageEntity>
+
+    @Query(
+        """
+        UPDATE scheduled_messages
+        SET exact_alarm_granted = :exactAlarmGranted,
+            updated_at_epoch_millis = :updatedAtEpochMillis
+        WHERE state = 'SCHEDULED'
+        """,
+    )
+    suspend fun updatePendingExactAlarmFlag(
+        exactAlarmGranted: Boolean,
+        updatedAtEpochMillis: Long,
+    )
+
+    @Query(
+        """
+        UPDATE scheduled_messages
+        SET state = :state,
+            attempt_count = :attemptCount,
+            updated_at_epoch_millis = :updatedAtEpochMillis
+        WHERE schedule_uuid = :scheduleUuid
+        """,
+    )
+    suspend fun updateMessageStateAndAttempts(
+        scheduleUuid: String,
+        state: String,
+        attemptCount: Int,
+        updatedAtEpochMillis: Long,
+    )
+
+    @Query(
+        """
+        UPDATE scheduled_messages
+        SET state = :state,
+            updated_at_epoch_millis = :updatedAtEpochMillis
+        WHERE schedule_uuid = :scheduleUuid
+        """,
+    )
+    suspend fun updateMessageState(
+        scheduleUuid: String,
+        state: String,
+        updatedAtEpochMillis: Long,
+    )
+
+    @Query(
+        """
+        UPDATE scheduled_message_parts
+        SET state = :state,
+            attempt_count = attempt_count + 1,
+            dispatched_at_epoch_millis = :dispatchedAtEpochMillis,
+            radio_result_code = NULL,
+            failure_reason = NULL,
+            updated_at_epoch_millis = :dispatchedAtEpochMillis
+        WHERE schedule_uuid = :scheduleUuid AND part_index IN (:partIndices)
+        """,
+    )
+    suspend fun markPartsDispatchedToRadio(
+        scheduleUuid: String,
+        partIndices: List<Int>,
+        state: String = ScheduledMessagePartState.DISPATCHED_TO_RADIO.name,
+        dispatchedAtEpochMillis: Long,
+    )
+
+    @Query(
+        """
+        UPDATE scheduled_message_parts
+        SET state = :state,
+            completed_at_epoch_millis = :completedAtEpochMillis,
+            radio_result_code = :radioResultCode,
+            failure_reason = :failureReason,
+            updated_at_epoch_millis = :completedAtEpochMillis
+        WHERE schedule_uuid = :scheduleUuid AND part_index = :partIndex
+        """,
+    )
+    suspend fun updatePartRadioOutcome(
+        scheduleUuid: String,
+        partIndex: Int,
+        state: String,
+        completedAtEpochMillis: Long,
+        radioResultCode: Int,
+        failureReason: String?,
+    )
+
+    @Query("DELETE FROM scheduled_messages WHERE schedule_uuid = :scheduleUuid")
+    suspend fun deleteScheduledMessage(scheduleUuid: String)
+
+    @Transaction
+    suspend fun markPartsDispatchedBeforeSend(
+        scheduleUuid: String,
+        partIndices: List<Int>,
+        dispatchedAtEpochMillis: Long,
+    ) {
+        val current = getWithParts(scheduleUuid) ?: return
+        updateMessageStateAndAttempts(
+            scheduleUuid = scheduleUuid,
+            state = ScheduledMessageState.SENDING.name,
+            attemptCount = current.message.attemptCount + 1,
+            updatedAtEpochMillis = dispatchedAtEpochMillis,
+        )
+        markPartsDispatchedToRadio(
+            scheduleUuid = scheduleUuid,
+            partIndices = partIndices,
+            dispatchedAtEpochMillis = dispatchedAtEpochMillis,
+        )
+    }
+}
