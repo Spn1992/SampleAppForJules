@@ -43,112 +43,6 @@ val StitchOnSurfaceVariant = Color(0xFF3E4948)
 val StitchOutline = Color(0xFF6E7979)
 val StitchOutlineVariant = Color(0xFFBEC9C8)
 
-/**
- * Approved Stitch Backup & Restore Material 3 design tokens
- * (Reference Node ID: 133cd9e6c41a42fea1a6f81e181bab8f).
- */
-object BackupDesignTokens {
-    val Primary = Color(0xFF252C50)
-    val OnPrimary = Color(0xFFFFFFFF)
-    val PrimaryContainer = Color(0xFF3B4268)
-    val OnPrimaryContainer = Color(0xFFA9AFDC)
-
-    val Secondary = Color(0xFF176B4B)
-    val OnSecondary = Color(0xFFFFFFFF)
-    val SecondaryContainer = Color(0xFFA1F0C7)
-    val OnSecondaryContainer = Color(0xFF1D704F)
-
-    val Tertiary = Color(0xFF492500)
-    val OnTertiary = Color(0xFFFFFFFF)
-    val TertiaryFixed = Color(0xFFFFDCC1)
-    val OnTertiaryFixed = Color(0xFF2E1500)
-    val OnTertiaryFixedVariant = Color(0xFF6C3A00)
-
-    val Error = Color(0xFFBA1A1A)
-    val ErrorContainer = Color(0xFFFFDAD6)
-    val OnErrorContainer = Color(0xFF93000A)
-
-    val Background = Color(0xFFFBF9F4)
-    val Surface = Color(0xFFFBF9F4)
-    val SurfaceContainerLow = Color(0xFFF5F3EE)
-    val SurfaceContainer = Color(0xFFF0EEE9)
-    val SurfaceContainerHigh = Color(0xFFEAE8E3)
-    val SurfaceContainerHighest = Color(0xFFE4E2DD)
-    val OnSurface = Color(0xFF1B1C19)
-    val OnSurfaceVariant = Color(0xFF46464E)
-    val Outline = Color(0xFF76767F)
-    val OutlineVariant = Color(0xFFC7C5CF)
-}
-
-val BackupLightColorScheme = lightColorScheme(
-    primary = BackupDesignTokens.Primary,
-    onPrimary = BackupDesignTokens.OnPrimary,
-    primaryContainer = BackupDesignTokens.PrimaryContainer,
-    onPrimaryContainer = BackupDesignTokens.OnPrimaryContainer,
-    secondary = BackupDesignTokens.Secondary,
-    onSecondary = BackupDesignTokens.OnSecondary,
-    secondaryContainer = BackupDesignTokens.SecondaryContainer,
-    onSecondaryContainer = BackupDesignTokens.OnSecondaryContainer,
-    tertiary = BackupDesignTokens.Tertiary,
-    onTertiary = BackupDesignTokens.OnTertiary,
-    tertiaryContainer = BackupDesignTokens.TertiaryFixed,
-    onTertiaryContainer = BackupDesignTokens.OnTertiaryFixed,
-    error = BackupDesignTokens.Error,
-    errorContainer = BackupDesignTokens.ErrorContainer,
-    onErrorContainer = BackupDesignTokens.OnErrorContainer,
-    background = BackupDesignTokens.Background,
-    onBackground = BackupDesignTokens.OnSurface,
-    surface = BackupDesignTokens.Surface,
-    onSurface = BackupDesignTokens.OnSurface,
-    surfaceVariant = BackupDesignTokens.SurfaceContainerHighest,
-    onSurfaceVariant = BackupDesignTokens.OnSurfaceVariant,
-    surfaceContainerLow = BackupDesignTokens.SurfaceContainerLow,
-    surfaceContainer = BackupDesignTokens.SurfaceContainer,
-    surfaceContainerHigh = BackupDesignTokens.SurfaceContainerHigh,
-    surfaceContainerHighest = BackupDesignTokens.SurfaceContainerHighest,
-    outline = BackupDesignTokens.Outline,
-    outlineVariant = BackupDesignTokens.OutlineVariant,
-)
-
-/**
- * Approved Stitch Teal & Soft-Slate Material 3 design tokens
- * (Reference Node ID: 4ad8edad544e48678085d389db61edc0).
- */
-object SmsDesignTokens {
-    val Primary = Color(0xFF005C55)
-    val OnPrimary = Color(0xFFFFFFFF)
-    val PrimaryContainer = Color(0xFF0F766E)
-    val OnPrimaryContainer = Color(0xFFA3FAEF)
-
-    val Secondary = Color(0xFF006A61)
-    val OnSecondary = Color(0xFFFFFFFF)
-    val SecondaryContainer = Color(0xFF86F2E4)
-    val OnSecondaryContainer = Color(0xFF006F66)
-
-    val Tertiary = Color(0xFF7F4025)
-    val TertiaryContainer = Color(0xFF9C573A)
-
-    val Surface = Color(0xFFF8F9FF)
-    val SurfaceContainerLowest = Color(0xFFFFFFFF)
-    val SurfaceContainerLow = Color(0xFFEFF4FF)
-    val SurfaceContainer = Color(0xFFE6EEFF)
-    val SurfaceContainerHigh = Color(0xFFDCE9FF)
-    val SurfaceVariant = Color(0xFFD5E3FC)
-
-    val OnSurface = Color(0xFF0D1C2E)
-    val OnSurfaceVariant = Color(0xFF3E4947)
-    val Outline = Color(0xFF6E7977)
-    val OutlineVariant = Color(0xFFBDC9C6)
-
-    val Error = Color(0xFFBA1A1A)
-    val OnError = Color(0xFFFFFFFF)
-    val ErrorContainer = Color(0xFFFFDAD6)
-    val OnErrorContainer = Color(0xFF93000A)
-}
-
-/**
- * Extended palette tokens derived from the approved Stitch design (`0e20fc6b46954d77b442ac4857ad4ac1`).
- */
 @Immutable
 data class PrivateSmsExtendedColors(
     val primaryFixed: Color,
@@ -206,10 +100,10 @@ private val LightColors = lightColorScheme(
     onSecondary = Color.White,
     secondaryContainer = StitchSecondaryContainer,
     onSecondaryContainer = StitchOnSecondaryVariant,
-    tertiary = Color(0xFF334863),
+    tertiary = Color(0xFF6E5E0D),
     onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFD2E4FF),
-    onTertiaryContainer = Color(0xFF031C35),
+    tertiaryContainer = Color(0xFFFBF1CA),
+    onTertiaryContainer = Color(0xFF534600),
     background = StitchSurface,
     onBackground = StitchOnSurface,
     surface = StitchSurface,
@@ -238,6 +132,10 @@ private val DarkColors = darkColorScheme(
     onSecondary = Color(0xFF1C3435),
     secondaryContainer = Color(0xFF324B4B),
     onSecondaryContainer = StitchSecondaryContainer,
+    tertiary = Color(0xFFDCC66E),
+    onTertiary = Color(0xFF3B2F00),
+    tertiaryContainer = Color(0xFF534600),
+    onTertiaryContainer = Color(0xFFF9E287),
     background = Color(0xFF121413),
     onBackground = Color(0xFFE2E3E0),
     surface = Color(0xFF121413),
@@ -251,141 +149,90 @@ private val DarkColors = darkColorScheme(
     surfaceContainerHighest = Color(0xFF333634),
     outline = Color(0xFF889392),
     outlineVariant = Color(0xFF3F4948),
+    error = Color(0xFFFFB4AB),
+    onError = Color(0xFF690005),
+    errorContainer = Color(0xFF93000A),
+    onErrorContainer = Color(0xFFFFDAD6),
 )
 
 private val AmoledColors = DarkColors.copy(
     background = Color.Black,
     surface = Color.Black,
     surfaceContainerLowest = Color.Black,
+    surfaceContainerLow = Color(0xFF0C0E0D),
+    surfaceContainer = Color(0xFF121413),
+    surfaceContainerHigh = Color(0xFF1A1C1B),
+    surfaceContainerHighest = Color(0xFF222524),
 )
 
 private val MySmsTypography = Typography(
     headlineMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
         fontSize = 24.sp,
         lineHeight = 32.sp,
         fontWeight = FontWeight.SemiBold,
         letterSpacing = (-0.2).sp,
     ),
     headlineSmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
         fontSize = 20.sp,
         lineHeight = 28.sp,
         fontWeight = FontWeight.SemiBold,
     ),
     titleLarge = TextStyle(
+        fontFamily = FontFamily.SansSerif,
         fontSize = 18.sp,
         lineHeight = 24.sp,
         fontWeight = FontWeight.SemiBold,
     ),
     titleMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
         fontSize = 16.sp,
         lineHeight = 22.sp,
         fontWeight = FontWeight.SemiBold,
     ),
     titleSmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
         fontSize = 14.sp,
         lineHeight = 20.sp,
         fontWeight = FontWeight.SemiBold,
     ),
     bodyLarge = TextStyle(
+        fontFamily = FontFamily.SansSerif,
         fontSize = 16.sp,
         lineHeight = 24.sp,
         fontWeight = FontWeight.Normal,
     ),
     bodyMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
         fontSize = 14.sp,
         lineHeight = 20.sp,
         fontWeight = FontWeight.Normal,
     ),
     bodySmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
         fontSize = 12.sp,
         lineHeight = 16.sp,
         fontWeight = FontWeight.Normal,
     ),
     labelLarge = TextStyle(
+        fontFamily = FontFamily.SansSerif,
         fontSize = 14.sp,
         lineHeight = 20.sp,
         fontWeight = FontWeight.Medium,
     ),
     labelMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
         fontSize = 12.sp,
         lineHeight = 16.sp,
         fontWeight = FontWeight.Medium,
     ),
     labelSmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
         fontSize = 11.sp,
         lineHeight = 14.sp,
         fontWeight = FontWeight.Medium,
     ),
-)
-
-/**
- * Approved Stitch Scheduled Messages & Reminders Material 3 design tokens
- * (Reference Node ID: 1cb61b2633d94232adf242f3ee809dce).
- */
-object SchedulerDesignTokens {
-    val Primary = Color(0xFF00433C)
-    val OnPrimary = Color(0xFFFFFFFF)
-    val PrimaryContainer = Color(0xFF0F5C53)
-    val OnPrimaryContainer = Color(0xFFFFFFFF)
-
-    val Secondary = Color(0xFF4F625F)
-    val OnSecondary = Color(0xFFFFFFFF)
-    val SecondaryContainer = Color(0xFFD2E7E3)
-    val OnSecondaryContainer = Color(0xFF0F5C53)
-
-    val Tertiary = Color(0xFF7D0004)
-    val OnTertiary = Color(0xFFFFFFFF)
-    val TertiaryContainer = Color(0xFFA21814)
-    val OnTertiaryContainer = Color(0xFFFFB2A8)
-
-    val Error = Color(0xFFBA1A1A)
-    val OnError = Color(0xFFFFFFFF)
-    val ErrorContainer = Color(0xFFFFDAD6)
-    val OnErrorContainer = Color(0xFF93000A)
-
-    val Background = Color(0xFFFBF9F4)
-    val Surface = Color(0xFFFBF9F4)
-    val SurfaceContainerLowest = Color(0xFFFFFFFF)
-    val SurfaceContainerLow = Color(0xFFF5F3EE)
-    val SurfaceContainer = Color(0xFFF0EEE9)
-    val SurfaceContainerHigh = Color(0xFFEAE8E3)
-    val SurfaceContainerHighest = Color(0xFFE4E2DD)
-    val OnSurface = Color(0xFF1B1C19)
-    val OnSurfaceVariant = Color(0xFF3F4947)
-    val Outline = Color(0xFF6F7977)
-    val OutlineVariant = Color(0xFFBEC9C6)
-}
-
-val SchedulerLightColorScheme = lightColorScheme(
-    primary = SchedulerDesignTokens.Primary,
-    onPrimary = SchedulerDesignTokens.OnPrimary,
-    primaryContainer = SchedulerDesignTokens.PrimaryContainer,
-    onPrimaryContainer = SchedulerDesignTokens.OnPrimaryContainer,
-    secondary = SchedulerDesignTokens.Secondary,
-    onSecondary = SchedulerDesignTokens.OnSecondary,
-    secondaryContainer = SchedulerDesignTokens.SecondaryContainer,
-    onSecondaryContainer = SchedulerDesignTokens.OnSecondaryContainer,
-    tertiary = SchedulerDesignTokens.Tertiary,
-    onTertiary = SchedulerDesignTokens.OnTertiary,
-    tertiaryContainer = SchedulerDesignTokens.TertiaryContainer,
-    onTertiaryContainer = SchedulerDesignTokens.OnTertiaryContainer,
-    error = SchedulerDesignTokens.Error,
-    onError = SchedulerDesignTokens.OnError,
-    errorContainer = SchedulerDesignTokens.ErrorContainer,
-    onErrorContainer = SchedulerDesignTokens.OnErrorContainer,
-    background = SchedulerDesignTokens.Background,
-    onBackground = SchedulerDesignTokens.OnSurface,
-    surface = SchedulerDesignTokens.Surface,
-    onSurface = SchedulerDesignTokens.OnSurface,
-    surfaceVariant = SchedulerDesignTokens.SurfaceContainerHighest,
-    onSurfaceVariant = SchedulerDesignTokens.OnSurfaceVariant,
-    surfaceContainerLowest = SchedulerDesignTokens.SurfaceContainerLowest,
-    surfaceContainerLow = SchedulerDesignTokens.SurfaceContainerLow,
-    surfaceContainer = SchedulerDesignTokens.SurfaceContainer,
-    surfaceContainerHigh = SchedulerDesignTokens.SurfaceContainerHigh,
-    surfaceContainerHighest = SchedulerDesignTokens.SurfaceContainerHighest,
-    outline = SchedulerDesignTokens.Outline,
-    outlineVariant = SchedulerDesignTokens.OutlineVariant,
 )
 
 @Composable
@@ -393,15 +240,14 @@ fun MySmsTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     themePreference: ThemePreference? = null,
     dynamicColor: Boolean = false,
-    useBackupPalette: Boolean = false,
-    useSchedulerPalette: Boolean = false,
     content: @Composable () -> Unit,
 ) {
+    val systemDark = isSystemInDarkTheme()
     val useDark = when (themePreference) {
-        null -> darkTheme
-        ThemePreference.SYSTEM -> isSystemInDarkTheme()
+        ThemePreference.SYSTEM -> systemDark
         ThemePreference.LIGHT -> false
         ThemePreference.DARK, ThemePreference.AMOLED -> true
+        null -> darkTheme
     }
 
     val context = LocalContext.current
@@ -411,8 +257,6 @@ fun MySmsTheme(
             if (useDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
         useDark -> DarkColors
-        useBackupPalette -> BackupLightColorScheme
-        useSchedulerPalette -> SchedulerLightColorScheme
         else -> LightColors
     }
 

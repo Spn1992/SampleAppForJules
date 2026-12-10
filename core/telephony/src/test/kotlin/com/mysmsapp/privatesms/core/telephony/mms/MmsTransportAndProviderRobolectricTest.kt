@@ -27,7 +27,6 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.logging.AppLogger
 import com.mysmsapp.privatesms.core.logging.LogAttributeValue
 import com.mysmsapp.privatesms.core.logging.LogEvent
-import com.mysmsapp.privatesms.core.logging.SafeLogEntry
 import com.mysmsapp.privatesms.core.telephony.OnboardingCompletionState
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
@@ -472,19 +471,6 @@ class MmsTransportAndProviderRobolectricTest {
 
     private class CapturingAuditLogger : AppLogger {
         private val lines = mutableListOf<String>()
-        private val entries = mutableListOf<SafeLogEntry>()
-
-        override fun info(tag: String, event: String) {
-            lines += "I/$tag: $event"
-        }
-
-        override fun warn(tag: String, event: String) {
-            lines += "W/$tag: $event"
-        }
-
-        override fun error(tag: String, event: String, throwableClass: String?) {
-            lines += "E/$tag: $event (${throwableClass.orEmpty()})"
-        }
 
         override fun info(tag: String, event: LogEvent, attributes: Map<String, LogAttributeValue>) {
             lines += "I/$tag: event=${event.code} ${attributes.entries.joinToString(" ") { "${it.key}=${it.value.render()}" }}"
@@ -503,22 +489,17 @@ class MmsTransportAndProviderRobolectricTest {
             lines += "E/$tag: event=${event.code} ${attributes.entries.joinToString(" ") { "${it.key}=${it.value.render()}" }} (${throwable?.javaClass?.simpleName.orEmpty()})"
         }
 
-        override fun info(event: String, attributes: Map<String, String>) {
-            entries += SafeLogEntry(SafeLogEntry.LogLevel.INFO, event, attributes)
-            lines += "I: $event attrs=$attributes"
+        override fun info(tag: String, event: String) {
+            lines += "I/$tag: $event"
         }
 
-        override fun warn(event: String, attributes: Map<String, String>) {
-            entries += SafeLogEntry(SafeLogEntry.LogLevel.WARN, event, attributes)
-            lines += "W: $event attrs=$attributes"
+        override fun warn(tag: String, event: String) {
+            lines += "W/$tag: $event"
         }
 
-        override fun error(event: String, attributes: Map<String, String>) {
-            entries += SafeLogEntry(SafeLogEntry.LogLevel.ERROR, event, attributes)
-            lines += "E: $event attrs=$attributes"
+        override fun error(tag: String, event: String, throwableClass: String?) {
+            lines += "E/$tag: $event (${throwableClass.orEmpty()})"
         }
-
-        override fun recordedEntries(): List<SafeLogEntry> = entries.toList()
 
         fun assertZeroPii(forbiddenSubstrings: List<String>) {
             for (line in lines) {

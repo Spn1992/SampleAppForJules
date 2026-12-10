@@ -294,68 +294,71 @@ val verifyOfflineManifestNoInternet by tasks.registering {
 
 val verifyArchitectureBoundaries by tasks.registering {
     group = "verification"
-    description = "Enforces single-package (com.mysmsapp.privatesms), single-Room-database, exported schemas, no destructive migration, and removal of deprecated legacy types."
+    description = "Verifies single namespace (com.mysmsapp.privatesms), single Room @Database (PrivateSmsDatabase), exportSchema=true, no destructive migrations, and consolidated theme/logger boundaries."
 
     doLast {
         val violations = mutableListOf<String>()
-        val databaseClasses = mutableListOf<String>()
-
-        val forbiddenLegacySymbols = listOf(
-            "SmsAppDatabase",
-            "SqlCipherKeyManager",
-            "RupeeVaultTheme",
-            "PrivateSmsTheme",
-            "PassbookColors",
-            "SafeLogger",
-            "RedactingPrivacySafeLogger",
-            "PassbookExtractor",
-        )
+        val databaseDeclarations = mutableListOf<String>()
 
         subprojects.forEach { sub ->
             val srcRoot = sub.file("src")
             if (srcRoot.exists()) {
-                srcRoot.walkTopDown()
-                    .filter { it.isFile && (it.extension == "kt" || it.extension == "java") }
-                    .forEach { sourceFile ->
-                        val rel = sourceFile.relativeTo(sub.projectDir).invariantSeparatorsPath
-                        val isTestSource = rel.startsWith("src/test/") ||
-                            rel.startsWith("src/androidTest/") ||
-                            rel.startsWith("src/testStandard/") ||
-                            rel.startsWith("src/testOffline/")
-                        val text = sourceFile.readText()
+                srcRoot.walkTopDown().forEach { entry ->
+                    val rel = entry.relativeTo(sub.projectDir).invariantSeparatorsPath
+                    if (entry.isDirectory && entry.name == "rupeevault") {
+                        violations += "${sub.path}/$rel: forbidden legacy 'rupeevault' source directory"
+                    }
+                    if (entry.isFile && (entry.extension == "kt" || entry.extension == "java")) {
+                        val isTestSource = rel.startsWith("src/test") || rel.startsWith("src/androidTest")
+                        val text = entry.readText()
 
-                        if (Regex("""\bcom\.rupeevault\b""").containsMatchIn(text)) {
-                            violations += "${sub.path}/$rel contains forbidden 'com.rupeevault' reference"
+                        if (text.contains("com.rupeevault")) {
+                            violations += "${sub.path}/$rel: contains forbidden 'com.rupeevault' reference"
                         }
 
                         if (!isTestSource) {
-                            if (text.contains("@Database(")) {
-                                databaseClasses += "${sub.path}/$rel"
-                                if (Regex("""exportSchema\s*=\s*false""").containsMatchIn(text)) {
-                                    violations += "${sub.path}/$rel sets exportSchema = false on @Database"
+                            if (Regex("""@Database\s*\(""").containsMatchIn(text)) {
+                                databaseDeclarations += "${sub.path}/$rel"
+                                if (sub.path != ":core:database" || !text.contains("class PrivateSmsDatabase")) {
+                                    violations += "${sub.path}/$rel: @Database must only be PrivateSmsDatabase in :core:database"
                                 }
                             }
-                            if (Regex("""\.fallbackToDestructiveMigration\w*\s*\(""").containsMatchIn(text)) {
-                                violations += "${sub.path}/$rel uses forbidden fallbackToDestructiveMigration"
+                            if (Regex("""exportSchema\s*=\s*false""").containsMatchIn(text)) {
+                                violations += "${sub.path}/$rel: exportSchema = false is forbidden"
                             }
-                            forbiddenLegacySymbols.forEach { sym ->
-                                if (Regex("""\b$sym\b""").containsMatchIn(text)) {
-                                    violations += "${sub.path}/$rel references retired legacy symbol '$sym'"
+                            if (Regex("""fallbackToDestructiveMigration\w*\s*\(""").containsMatchIn(text)) {
+                                violations += "${sub.path}/$rel: fallbackToDestructiveMigration is strictly forbidden"
+                            }
+                            val forbiddenLegacySymbols = listOf(
+                                "SmsAppDatabase",
+                                "SqlCipherKeyManager",
+                                "PassbookEntryEntity",
+                                "PassbookExtractor",
+                                "RedactingPrivacySafeLogger",
+                                "RupeeVaultTheme",
+                                "PrivateSmsTheme",
+                                "PassbookColors",
+                            )
+                            forbiddenLegacySymbols.forEach { symbol ->
+                                if (text.contains(symbol)) {
+                                    violations += "${sub.path}/$rel: references retired legacy symbol '$symbol'"
                                 }
                             }
                         }
                     }
+                }
             }
         }
 
-        if (databaseClasses.size != 1) {
-            violations += "Expected exactly 1 @Database class across repository, found ${databaseClasses.size}: $databaseClasses"
+        if (databaseDeclarations.size != 1) {
+            violations += "Expected exactly 1 Room @Database declaration across all modules, found ${databaseDeclarations.size}: $databaseDeclarations"
         }
 
         val schemaDir = file("core/database/schemas/com.mysmsapp.privatesms.core.database.PrivateSmsDatabase")
-        val schemaFiles = schemaDir.listFiles { f -> f.isFile && f.extension == "json" }?.map { it.name }?.sorted().orEmpty()
-        if (!schemaFiles.containsAll(listOf("1.json", "2.json"))) {
-            violations += "Missing required exported Room schema JSONs (1.json, 2.json) in ${schemaDir.relativeTo(projectDir)}; found $schemaFiles"
+        listOf("1.json", "2.json").forEach { schemaFile ->
+            if (!schemaDir.resolve(schemaFile).isFile) {
+                violations += "Missing exported Room schema file: ${schemaDir.relativeTo(projectDir)}/$schemaFile"
+            }
         }
 
         if (violations.isNotEmpty()) {

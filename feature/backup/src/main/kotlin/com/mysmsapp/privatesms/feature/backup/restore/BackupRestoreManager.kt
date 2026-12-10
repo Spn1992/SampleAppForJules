@@ -12,7 +12,7 @@ import com.mysmsapp.privatesms.core.model.SenderRuleRecord
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.security.BackupArchiveStreamVisitor
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
-import com.mysmsapp.privatesms.core.logging.StructuredLogger
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.feature.backup.MmsAddressRole
@@ -303,7 +303,7 @@ object MessageDeduplicator {
 
 class BackupRestoreManager(
     private val store: SmsRestoreStore,
-    private val logger: StructuredLogger,
+    private val logger: PrivacySafeLogger,
     private val smsBatchSize: Int = DEFAULT_SMS_BATCH_SIZE,
     private val mmsBatchSize: Int = DEFAULT_MMS_BATCH_SIZE,
 ) {

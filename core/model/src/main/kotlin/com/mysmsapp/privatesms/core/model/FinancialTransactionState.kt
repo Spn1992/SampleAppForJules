@@ -91,3 +91,10 @@ enum class PaymentRail {
     NEFT,
     CARD
 }
+
+enum class TransactionDirection {
+    DEBIT,
+    CREDIT,
+    NEUTRAL,
+    NOTICE
+}

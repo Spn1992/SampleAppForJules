@@ -17,6 +17,7 @@ import androidx.room.Upsert
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
+import com.mysmsapp.privatesms.core.logging.DiagnosticLogger
 import com.mysmsapp.privatesms.core.security.AndroidKeystoreMasterKeyWrapper
 import com.mysmsapp.privatesms.core.security.DatabaseKeyProvider
 import com.mysmsapp.privatesms.core.security.MasterKeyWrapper
@@ -67,129 +68,28 @@ object DatabaseMigrations {
     const val DATABASE_NAME = "privatesms_encrypted.db"
     const val ALLOW_DESTRUCTIVE_MIGRATION = false
 
-    val MIGRATION_1_2: Migration
-        get() = PrivateSmsDatabase.MIGRATION_1_2
-
     /**
-     * Non-destructive v2 -> v3 migration adding credential-encrypted `reminders`,
-     * `reminder_schedules`, `scheduled_messages`, and `scheduled_message_parts` tables.
+     * Non-destructive migration from v1 (`app_metadata` and optional legacy `message_meta`)
+     * to consolidated v2 (scoped inbox rules, classification audit, multi-state Passbook +
+     * Smart Reminders, and SQLCipher Vault/Trash archive, tombstone, and FTS4 tables).
      */
-    val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+    val MIGRATION_1_2: Migration = object : Migration(1, 2) {
         override fun migrate(db: SupportSQLiteDatabase) {
             db.execSQL(
                 """
-                CREATE TABLE IF NOT EXISTS `reminders` (
-                    `reminder_id` TEXT NOT NULL,
-                    `source_message_id` INTEGER,
-                    `reminder_type` TEXT NOT NULL,
-                    `title` TEXT NOT NULL,
-                    `provider_name` TEXT,
-                    `event_epoch_millis` INTEGER NOT NULL,
-                    `amount_paise` INTEGER,
-                    `reference_code` TEXT,
-                    `status` TEXT NOT NULL,
-                    `recurrence_rule` TEXT,
+                CREATE TABLE IF NOT EXISTS `app_metadata` (
+                    `metadata_key` TEXT NOT NULL,
+                    `metadata_value` TEXT NOT NULL,
                     `created_at_epoch_millis` INTEGER NOT NULL,
                     `updated_at_epoch_millis` INTEGER NOT NULL,
-                    PRIMARY KEY(`reminder_id`)
+                    PRIMARY KEY(`metadata_key`)
                 )
                 """.trimIndent(),
             )
             db.execSQL(
-                "CREATE INDEX IF NOT EXISTS `idx_rem_status_time` ON `reminders` (`status`, `event_epoch_millis`)",
-            )
-            db.execSQL(
-                "CREATE INDEX IF NOT EXISTS `idx_rem_source_msg` ON `reminders` (`source_message_id`)",
+                "CREATE INDEX IF NOT EXISTS `index_app_metadata_updated_at_epoch_millis` ON `app_metadata` (`updated_at_epoch_millis`)",
             )
 
-            db.execSQL(
-                """
-                CREATE TABLE IF NOT EXISTS `reminder_schedules` (
-                    `schedule_id` TEXT NOT NULL,
-                    `reminder_id` TEXT NOT NULL,
-                    `trigger_epoch_millis` INTEGER NOT NULL,
-                    `exact_alarm_granted` INTEGER NOT NULL,
-                    `fired_at_epoch_millis` INTEGER,
-                    `fired_in_direct_boot` INTEGER NOT NULL,
-                    `snoozed_until_millis` INTEGER,
-                    `created_at_epoch_millis` INTEGER NOT NULL,
-                    `updated_at_epoch_millis` INTEGER NOT NULL,
-                    PRIMARY KEY(`schedule_id`),
-                    FOREIGN KEY(`reminder_id`) REFERENCES `reminders`(`reminder_id`) ON UPDATE NO ACTION ON DELETE CASCADE
-                )
-                """.trimIndent(),
-            )
-            db.execSQL(
-                "CREATE INDEX IF NOT EXISTS `idx_rem_sched_reminder` ON `reminder_schedules` (`reminder_id`)",
-            )
-            db.execSQL(
-                "CREATE INDEX IF NOT EXISTS `idx_rem_sched_trigger` ON `reminder_schedules` (`trigger_epoch_millis`)",
-            )
-
-            db.execSQL(
-                """
-                CREATE TABLE IF NOT EXISTS `scheduled_messages` (
-                    `schedule_uuid` TEXT NOT NULL,
-                    `conversation_id` INTEGER NOT NULL,
-                    `recipient_address` TEXT NOT NULL,
-                    `recipient_display_name` TEXT NOT NULL,
-                    `body_text` TEXT NOT NULL,
-                    `sub_id` INTEGER,
-                    `sim_label` TEXT,
-                    `scheduled_for_epoch_millis` INTEGER NOT NULL,
-                    `exact_alarm_granted` INTEGER NOT NULL,
-                    `state` TEXT NOT NULL,
-                    `attempt_count` INTEGER NOT NULL,
-                    `created_at_epoch_millis` INTEGER NOT NULL,
-                    `updated_at_epoch_millis` INTEGER NOT NULL,
-                    PRIMARY KEY(`schedule_uuid`)
-                )
-                """.trimIndent(),
-            )
-            db.execSQL(
-                "CREATE INDEX IF NOT EXISTS `idx_sched_state_time` ON `scheduled_messages` (`state`, `scheduled_for_epoch_millis`)",
-            )
-
-            db.execSQL(
-                """
-                CREATE TABLE IF NOT EXISTS `scheduled_message_parts` (
-                    `schedule_uuid` TEXT NOT NULL,
-                    `part_index` INTEGER NOT NULL,
-                    `total_parts` INTEGER NOT NULL,
-                    `char_start_offset` INTEGER NOT NULL,
-                    `char_end_offset` INTEGER NOT NULL,
-                    `state` TEXT NOT NULL,
-                    `request_code` INTEGER NOT NULL,
-                    `attempt_count` INTEGER NOT NULL,
-                    `dispatched_at_epoch_millis` INTEGER,
-                    `completed_at_epoch_millis` INTEGER,
-                    `radio_result_code` INTEGER,
-                    `failure_reason` TEXT,
-                    `created_at_epoch_millis` INTEGER NOT NULL,
-                    `updated_at_epoch_millis` INTEGER NOT NULL,
-                    PRIMARY KEY(`schedule_uuid`, `part_index`),
-                    FOREIGN KEY(`schedule_uuid`) REFERENCES `scheduled_messages`(`schedule_uuid`) ON UPDATE NO ACTION ON DELETE CASCADE
-                )
-                """.trimIndent(),
-            )
-            db.execSQL(
-                "CREATE INDEX IF NOT EXISTS `idx_sched_parts_uuid` ON `scheduled_message_parts` (`schedule_uuid`)",
-            )
-            db.execSQL(
-                "CREATE INDEX IF NOT EXISTS `idx_sched_parts_state` ON `scheduled_message_parts` (`state`)",
-            )
-            db.execSQL(
-                "CREATE INDEX IF NOT EXISTS `idx_sched_parts_req_code` ON `scheduled_message_parts` (`request_code`)",
-            )
-        }
-    }
-
-    /**
-     * Non-destructive v3 -> v4 migration consolidating scoped move rules, classification audit,
-     * and Passbook ledger tables into `privatesms_encrypted.db`.
-     */
-    val MIGRATION_3_4: Migration = object : Migration(3, 4) {
-        override fun migrate(db: SupportSQLiteDatabase) {
             db.execSQL(
                 """
                 CREATE TABLE IF NOT EXISTS `scoped_move_rules` (
@@ -255,34 +155,6 @@ object DatabaseMigrations {
             )
             db.execSQL(
                 "CREATE INDEX IF NOT EXISTS `index_classification_audit_records_normalizedTemplateHash` ON `classification_audit_records` (`normalizedTemplateHash`)",
-            )
-
-            db.execSQL(
-                """
-                CREATE TABLE IF NOT EXISTS `passbook_entries` (
-                    `entryId` TEXT NOT NULL,
-                    `sourceMessageId` TEXT NOT NULL,
-                    `deduplicationKey` TEXT NOT NULL,
-                    `senderHeader` TEXT NOT NULL,
-                    `direction` TEXT NOT NULL,
-                    `amountPaise` INTEGER NOT NULL,
-                    `amountFormatted` TEXT NOT NULL,
-                    `currency` TEXT NOT NULL,
-                    `accountOrCardLast4` TEXT,
-                    `merchantOrPayee` TEXT,
-                    `availableBalancePaise` INTEGER,
-                    `referenceId` TEXT,
-                    `ruleId` TEXT NOT NULL,
-                    `timestampEpochMs` INTEGER NOT NULL,
-                    PRIMARY KEY(`entryId`)
-                )
-                """.trimIndent(),
-            )
-            db.execSQL(
-                "CREATE UNIQUE INDEX IF NOT EXISTS `index_passbook_entries_sourceMessageId` ON `passbook_entries` (`sourceMessageId`)",
-            )
-            db.execSQL(
-                "CREATE UNIQUE INDEX IF NOT EXISTS `index_passbook_entries_deduplicationKey` ON `passbook_entries` (`deduplicationKey`)",
             )
 
             db.execSQL(
@@ -415,11 +287,364 @@ object DatabaseMigrations {
             db.execSQL(
                 "CREATE UNIQUE INDEX IF NOT EXISTS `index_smart_reminders_linkedTransactionId` ON `smart_reminders` (`linkedTransactionId`)",
             )
+
+            val existingMessageMetaColumns = mutableSetOf<String>()
+            db.query("PRAGMA table_info(`message_meta`)").use { cursor ->
+                val nameIndex = cursor.getColumnIndex("name")
+                while (cursor.moveToNext()) {
+                    if (nameIndex >= 0) {
+                        existingMessageMetaColumns += cursor.getString(nameIndex)
+                    }
+                }
+            }
+
+            if (existingMessageMetaColumns.isEmpty()) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `message_meta` (
+                        `message_meta_id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `thread_id` INTEGER NOT NULL,
+                        `address` TEXT NOT NULL,
+                        `protocol` TEXT NOT NULL,
+                        `provider_message_id` INTEGER,
+                        `storage_state` TEXT NOT NULL,
+                        `origin_before_trash` TEXT,
+                        `timestamp_millis` INTEGER NOT NULL,
+                        `is_read` INTEGER NOT NULL,
+                        `display_title` TEXT NOT NULL,
+                        `preview_summary` TEXT NOT NULL,
+                        `attachment_count` INTEGER NOT NULL,
+                        `mms_photo_count` INTEGER NOT NULL,
+                        `trashed_at_millis` INTEGER,
+                        `purge_eligible_at_millis` INTEGER,
+                        `created_at_millis` INTEGER NOT NULL,
+                        `updated_at_millis` INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+            } else {
+                if ("storage_state" !in existingMessageMetaColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `message_meta` ADD COLUMN `storage_state` TEXT NOT NULL DEFAULT 'PROVIDER_BACKED'",
+                    )
+                }
+                if ("origin_before_trash" !in existingMessageMetaColumns) {
+                    db.execSQL("ALTER TABLE `message_meta` ADD COLUMN `origin_before_trash` TEXT")
+                }
+                if ("trashed_at_millis" !in existingMessageMetaColumns) {
+                    db.execSQL("ALTER TABLE `message_meta` ADD COLUMN `trashed_at_millis` INTEGER")
+                }
+                if ("purge_eligible_at_millis" !in existingMessageMetaColumns) {
+                    db.execSQL("ALTER TABLE `message_meta` ADD COLUMN `purge_eligible_at_millis` INTEGER")
+                }
+            }
+
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_message_meta_storage_state` ON `message_meta` (`storage_state`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_message_meta_thread_id_storage_state` ON `message_meta` (`thread_id`, `storage_state`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_message_meta_protocol_provider_message_id` ON `message_meta` (`protocol`, `provider_message_id`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_message_meta_purge_eligible_at_millis` ON `message_meta` (`purge_eligible_at_millis`)",
+            )
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `archived_sms_envelope` (
+                    `message_meta_id` INTEGER NOT NULL,
+                    `original_provider_id` INTEGER NOT NULL,
+                    `original_thread_id` INTEGER NOT NULL,
+                    `address` TEXT NOT NULL,
+                    `body` TEXT NOT NULL,
+                    `date_millis` INTEGER NOT NULL,
+                    `date_sent_millis` INTEGER NOT NULL,
+                    `sms_type` INTEGER NOT NULL,
+                    `read` INTEGER NOT NULL,
+                    `seen` INTEGER NOT NULL,
+                    `status` INTEGER NOT NULL,
+                    `subject` TEXT,
+                    `service_center` TEXT,
+                    `protocol_id` INTEGER,
+                    `reply_path_present` INTEGER NOT NULL,
+                    `locked` INTEGER NOT NULL,
+                    `sub_id` INTEGER NOT NULL,
+                    `error_code` INTEGER NOT NULL,
+                    `creator` TEXT,
+                    `person` INTEGER,
+                    PRIMARY KEY(`message_meta_id`),
+                    FOREIGN KEY(`message_meta_id`) REFERENCES `message_meta`(`message_meta_id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS `index_archived_sms_envelope_message_meta_id` ON `archived_sms_envelope` (`message_meta_id`)",
+            )
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `archived_mms_pdu` (
+                    `message_meta_id` INTEGER NOT NULL,
+                    `original_pdu_id` INTEGER NOT NULL,
+                    `original_thread_id` INTEGER NOT NULL,
+                    `msg_box` INTEGER NOT NULL,
+                    `date_seconds` INTEGER NOT NULL,
+                    `date_sent_seconds` INTEGER NOT NULL,
+                    `read` INTEGER NOT NULL,
+                    `seen` INTEGER NOT NULL,
+                    `m_id` TEXT,
+                    `sub` TEXT,
+                    `sub_cs` INTEGER,
+                    `ct_t` TEXT NOT NULL,
+                    `ct_l` TEXT,
+                    `exp` INTEGER,
+                    `m_cls` TEXT,
+                    `m_type` INTEGER NOT NULL,
+                    `v` INTEGER NOT NULL,
+                    `m_size` INTEGER,
+                    `pri` INTEGER NOT NULL,
+                    `rr` INTEGER,
+                    `rpt_a` INTEGER,
+                    `resp_st` INTEGER,
+                    `st` INTEGER,
+                    `tr_id` TEXT,
+                    `retr_st` INTEGER,
+                    `retr_txt` TEXT,
+                    `retr_txt_cs` INTEGER,
+                    `read_status` INTEGER,
+                    `ct_cls` INTEGER,
+                    `resp_txt` TEXT,
+                    `d_tm` INTEGER,
+                    `d_rpt` INTEGER,
+                    `locked` INTEGER NOT NULL,
+                    `sub_id` INTEGER NOT NULL,
+                    `text_only` INTEGER NOT NULL,
+                    `creator` TEXT,
+                    PRIMARY KEY(`message_meta_id`),
+                    FOREIGN KEY(`message_meta_id`) REFERENCES `message_meta`(`message_meta_id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS `index_archived_mms_pdu_message_meta_id` ON `archived_mms_pdu` (`message_meta_id`)",
+            )
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `archived_mms_addr` (
+                    `archived_addr_id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `message_meta_id` INTEGER NOT NULL,
+                    `seq_order` INTEGER NOT NULL,
+                    `address` TEXT NOT NULL,
+                    `addr_type` INTEGER NOT NULL,
+                    `charset` INTEGER NOT NULL,
+                    FOREIGN KEY(`message_meta_id`) REFERENCES `archived_mms_pdu`(`message_meta_id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_archived_mms_addr_message_meta_id_seq_order` ON `archived_mms_addr` (`message_meta_id`, `seq_order`)",
+            )
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `archived_mms_part` (
+                    `archived_part_id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `message_meta_id` INTEGER NOT NULL,
+                    `seq_order` INTEGER NOT NULL,
+                    `seq` INTEGER NOT NULL,
+                    `ct` TEXT NOT NULL,
+                    `name` TEXT,
+                    `chset` INTEGER,
+                    `cd` TEXT,
+                    `fn` TEXT,
+                    `cid` TEXT,
+                    `cl` TEXT,
+                    `ctt_t` TEXT,
+                    `text_content` TEXT,
+                    `original_part_id` INTEGER,
+                    `encrypted_file_relative_path` TEXT,
+                    `plaintext_sha256` TEXT,
+                    `ciphertext_sha256` TEXT,
+                    `plaintext_byte_size` INTEGER,
+                    `associated_data` TEXT,
+                    FOREIGN KEY(`message_meta_id`) REFERENCES `archived_mms_pdu`(`message_meta_id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_archived_mms_part_message_meta_id_seq_order` ON `archived_mms_part` (`message_meta_id`, `seq_order`)",
+            )
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `suppression_tombstone` (
+                    `tombstone_id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `message_meta_id` INTEGER NOT NULL,
+                    `protocol` TEXT NOT NULL,
+                    `suppressed_provider_id` INTEGER NOT NULL,
+                    `suppressed_provider_uri` TEXT NOT NULL,
+                    `envelope_fingerprint` TEXT NOT NULL,
+                    `ownership_state` TEXT NOT NULL,
+                    `created_at_millis` INTEGER NOT NULL,
+                    FOREIGN KEY(`message_meta_id`) REFERENCES `message_meta`(`message_meta_id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS `index_suppression_tombstone_message_meta_id` ON `suppression_tombstone` (`message_meta_id`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_suppression_tombstone_protocol_suppressed_provider_id` ON `suppression_tombstone` (`protocol`, `suppressed_provider_id`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_suppression_tombstone_suppressed_provider_uri` ON `suppression_tombstone` (`suppressed_provider_uri`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_suppression_tombstone_envelope_fingerprint` ON `suppression_tombstone` (`envelope_fingerprint`)",
+            )
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `vaulted_thread_rule` (
+                    `thread_id` INTEGER NOT NULL,
+                    `normalized_address_key` TEXT NOT NULL,
+                    `locked_at_millis` INTEGER NOT NULL,
+                    PRIMARY KEY(`thread_id`)
+                )
+                """.trimIndent(),
+            )
+
+            db.execSQL(
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS `message_search_fts` USING FTS4(
+                    `sender_address` TEXT NOT NULL,
+                    `display_title` TEXT NOT NULL,
+                    `searchable_body` TEXT NOT NULL
+                )
+                """.trimIndent(),
+            )
         }
     }
 
-    val allMigrations: Array<Migration>
-        get() = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+    /**
+     * Non-destructive v2 -> v3 migration adding credential-encrypted `reminders`,
+     * `reminder_schedules`, `scheduled_messages`, and `scheduled_message_parts` tables.
+     */
+    val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `reminders` (
+                    `reminder_id` TEXT NOT NULL,
+                    `source_message_id` INTEGER,
+                    `reminder_type` TEXT NOT NULL,
+                    `title` TEXT NOT NULL,
+                    `provider_name` TEXT,
+                    `event_epoch_millis` INTEGER NOT NULL,
+                    `amount_paise` INTEGER,
+                    `reference_code` TEXT,
+                    `status` TEXT NOT NULL,
+                    `recurrence_rule` TEXT,
+                    `created_at_epoch_millis` INTEGER NOT NULL,
+                    `updated_at_epoch_millis` INTEGER NOT NULL,
+                    PRIMARY KEY(`reminder_id`)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `idx_rem_status_time` ON `reminders` (`status`, `event_epoch_millis`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `idx_rem_source_msg` ON `reminders` (`source_message_id`)",
+            )
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `reminder_schedules` (
+                    `schedule_id` TEXT NOT NULL,
+                    `reminder_id` TEXT NOT NULL,
+                    `trigger_epoch_millis` INTEGER NOT NULL,
+                    `exact_alarm_granted` INTEGER NOT NULL,
+                    `fired_at_epoch_millis` INTEGER,
+                    `fired_in_direct_boot` INTEGER NOT NULL,
+                    `snoozed_until_millis` INTEGER,
+                    `created_at_epoch_millis` INTEGER NOT NULL,
+                    `updated_at_epoch_millis` INTEGER NOT NULL,
+                    PRIMARY KEY(`schedule_id`),
+                    FOREIGN KEY(`reminder_id`) REFERENCES `reminders`(`reminder_id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `idx_rem_sched_reminder` ON `reminder_schedules` (`reminder_id`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `idx_rem_sched_trigger` ON `reminder_schedules` (`trigger_epoch_millis`)",
+            )
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `scheduled_messages` (
+                    `schedule_uuid` TEXT NOT NULL,
+                    `conversation_id` INTEGER NOT NULL,
+                    `recipient_address` TEXT NOT NULL,
+                    `recipient_display_name` TEXT NOT NULL,
+                    `body_text` TEXT NOT NULL,
+                    `sub_id` INTEGER,
+                    `sim_label` TEXT,
+                    `scheduled_for_epoch_millis` INTEGER NOT NULL,
+                    `exact_alarm_granted` INTEGER NOT NULL,
+                    `state` TEXT NOT NULL,
+                    `attempt_count` INTEGER NOT NULL,
+                    `created_at_epoch_millis` INTEGER NOT NULL,
+                    `updated_at_epoch_millis` INTEGER NOT NULL,
+                    PRIMARY KEY(`schedule_uuid`)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `idx_sched_state_time` ON `scheduled_messages` (`state`, `scheduled_for_epoch_millis`)",
+            )
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `scheduled_message_parts` (
+                    `schedule_uuid` TEXT NOT NULL,
+                    `part_index` INTEGER NOT NULL,
+                    `total_parts` INTEGER NOT NULL,
+                    `char_start_offset` INTEGER NOT NULL,
+                    `char_end_offset` INTEGER NOT NULL,
+                    `state` TEXT NOT NULL,
+                    `request_code` INTEGER NOT NULL,
+                    `attempt_count` INTEGER NOT NULL,
+                    `dispatched_at_epoch_millis` INTEGER,
+                    `completed_at_epoch_millis` INTEGER,
+                    `radio_result_code` INTEGER,
+                    `failure_reason` TEXT,
+                    `created_at_epoch_millis` INTEGER NOT NULL,
+                    `updated_at_epoch_millis` INTEGER NOT NULL,
+                    PRIMARY KEY(`schedule_uuid`, `part_index`),
+                    FOREIGN KEY(`schedule_uuid`) REFERENCES `scheduled_messages`(`schedule_uuid`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `idx_sched_parts_uuid` ON `scheduled_message_parts` (`schedule_uuid`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `idx_sched_parts_state` ON `scheduled_message_parts` (`state`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `idx_sched_parts_req_code` ON `scheduled_message_parts` (`request_code`)",
+            )
+        }
+    }
+
+    val allMigrations: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
 }
 
 @Database(
@@ -428,7 +653,6 @@ object DatabaseMigrations {
         ScopedMoveRuleEntity::class,
         SingleMessageOverrideEntity::class,
         ClassificationAuditEntity::class,
-        PassbookEntryEntity::class,
         SmsMessageMetaEntity::class,
         FinancialAccountEntity::class,
         FinancialTransactionEntity::class,
@@ -447,294 +671,30 @@ object DatabaseMigrations {
         ScheduledMessageEntity::class,
         ScheduledMessagePartEntity::class,
     ],
-    version = 4,
+    version = 3,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
 abstract class PrivateSmsDatabase : RoomDatabase() {
     abstract fun appMetadataDao(): AppMetadataDao
-    abstract fun vaultTrashDao(): VaultTrashDao
     abstract fun scopedMoveRuleDao(): ScopedMoveRuleDao
     abstract fun singleMessageOverrideDao(): SingleMessageOverrideDao
     abstract fun classificationAuditDao(): ClassificationAuditDao
     abstract fun passbookDao(): PassbookDao
-    abstract fun passbookLedgerDao(): PassbookLedgerDao
+    abstract fun vaultTrashDao(): VaultTrashDao
     abstract fun reminderScheduleDao(): ReminderScheduleDao
     abstract fun scheduledMessageLedgerDao(): ScheduledMessageLedgerDao
 
     companion object {
         const val DATABASE_NAME = DatabaseMigrations.DATABASE_NAME
+        val MIGRATION_1_2: Migration = DatabaseMigrations.MIGRATION_1_2
 
         fun buildInMemoryForTest(context: Context): PrivateSmsDatabase =
             Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
                 .allowMainThreadQueries()
+                .setQueryExecutor(Runnable::run)
+                .setTransactionExecutor(Runnable::run)
                 .build()
-
-        /**
-         * Explicit, non-destructive migration (`SPEC.md` Section 6: never use
-         * `fallbackToDestructiveMigration` in production).
-         * Supports migrating from both v1 bootstrap (`app_metadata` only) and v1 `message_meta`
-         * rows (defaulting active rows to `PROVIDER_BACKED`), creating all SQLCipher vault/trash
-         * archive, tombstone, and FTS4 tables.
-         */
-        val MIGRATION_1_2 = object : Migration(1, 2) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `app_metadata` (
-                        `metadata_key` TEXT NOT NULL,
-                        `metadata_value` TEXT NOT NULL,
-                        `created_at_epoch_millis` INTEGER NOT NULL,
-                        `updated_at_epoch_millis` INTEGER NOT NULL,
-                        PRIMARY KEY(`metadata_key`)
-                    )
-                    """.trimIndent(),
-                )
-                db.execSQL(
-                    "CREATE INDEX IF NOT EXISTS `index_app_metadata_updated_at_epoch_millis` ON `app_metadata` (`updated_at_epoch_millis`)",
-                )
-
-                val existingMessageMetaColumns = mutableSetOf<String>()
-                db.query("PRAGMA table_info(`message_meta`)").use { cursor ->
-                    val nameIndex = cursor.getColumnIndex("name")
-                    while (cursor.moveToNext()) {
-                        if (nameIndex >= 0) {
-                            existingMessageMetaColumns += cursor.getString(nameIndex)
-                        }
-                    }
-                }
-
-                if (existingMessageMetaColumns.isEmpty()) {
-                    db.execSQL(
-                        """
-                        CREATE TABLE IF NOT EXISTS `message_meta` (
-                            `message_meta_id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-                            `thread_id` INTEGER NOT NULL,
-                            `address` TEXT NOT NULL,
-                            `protocol` TEXT NOT NULL,
-                            `provider_message_id` INTEGER,
-                            `storage_state` TEXT NOT NULL,
-                            `origin_before_trash` TEXT,
-                            `timestamp_millis` INTEGER NOT NULL,
-                            `is_read` INTEGER NOT NULL,
-                            `display_title` TEXT NOT NULL,
-                            `preview_summary` TEXT NOT NULL,
-                            `attachment_count` INTEGER NOT NULL,
-                            `mms_photo_count` INTEGER NOT NULL,
-                            `trashed_at_millis` INTEGER,
-                            `purge_eligible_at_millis` INTEGER,
-                            `created_at_millis` INTEGER NOT NULL,
-                            `updated_at_millis` INTEGER NOT NULL
-                        )
-                        """.trimIndent(),
-                    )
-                } else {
-                    if ("storage_state" !in existingMessageMetaColumns) {
-                        db.execSQL(
-                            "ALTER TABLE `message_meta` ADD COLUMN `storage_state` TEXT NOT NULL DEFAULT 'PROVIDER_BACKED'",
-                        )
-                    }
-                    if ("origin_before_trash" !in existingMessageMetaColumns) {
-                        db.execSQL("ALTER TABLE `message_meta` ADD COLUMN `origin_before_trash` TEXT")
-                    }
-                    if ("trashed_at_millis" !in existingMessageMetaColumns) {
-                        db.execSQL("ALTER TABLE `message_meta` ADD COLUMN `trashed_at_millis` INTEGER")
-                    }
-                    if ("purge_eligible_at_millis" !in existingMessageMetaColumns) {
-                        db.execSQL("ALTER TABLE `message_meta` ADD COLUMN `purge_eligible_at_millis` INTEGER")
-                    }
-                }
-
-                db.execSQL(
-                    "CREATE INDEX IF NOT EXISTS `index_message_meta_storage_state` ON `message_meta` (`storage_state`)",
-                )
-                db.execSQL(
-                    "CREATE INDEX IF NOT EXISTS `index_message_meta_thread_id_storage_state` ON `message_meta` (`thread_id`, `storage_state`)",
-                )
-                db.execSQL(
-                    "CREATE INDEX IF NOT EXISTS `index_message_meta_protocol_provider_message_id` ON `message_meta` (`protocol`, `provider_message_id`)",
-                )
-                db.execSQL(
-                    "CREATE INDEX IF NOT EXISTS `index_message_meta_purge_eligible_at_millis` ON `message_meta` (`purge_eligible_at_millis`)",
-                )
-
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `archived_sms_envelope` (
-                        `message_meta_id` INTEGER NOT NULL,
-                        `original_provider_id` INTEGER NOT NULL,
-                        `original_thread_id` INTEGER NOT NULL,
-                        `address` TEXT NOT NULL,
-                        `body` TEXT NOT NULL,
-                        `date_millis` INTEGER NOT NULL,
-                        `date_sent_millis` INTEGER NOT NULL,
-                        `sms_type` INTEGER NOT NULL,
-                        `read` INTEGER NOT NULL,
-                        `seen` INTEGER NOT NULL,
-                        `status` INTEGER NOT NULL,
-                        `subject` TEXT,
-                        `service_center` TEXT,
-                        `protocol_id` INTEGER,
-                        `reply_path_present` INTEGER NOT NULL,
-                        `locked` INTEGER NOT NULL,
-                        `sub_id` INTEGER NOT NULL,
-                        `error_code` INTEGER NOT NULL,
-                        `creator` TEXT,
-                        `person` INTEGER,
-                        PRIMARY KEY(`message_meta_id`),
-                        FOREIGN KEY(`message_meta_id`) REFERENCES `message_meta`(`message_meta_id`) ON UPDATE NO ACTION ON DELETE CASCADE
-                    )
-                    """.trimIndent(),
-                )
-                db.execSQL(
-                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_archived_sms_envelope_message_meta_id` ON `archived_sms_envelope` (`message_meta_id`)",
-                )
-
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `archived_mms_pdu` (
-                        `message_meta_id` INTEGER NOT NULL,
-                        `original_pdu_id` INTEGER NOT NULL,
-                        `original_thread_id` INTEGER NOT NULL,
-                        `msg_box` INTEGER NOT NULL,
-                        `date_seconds` INTEGER NOT NULL,
-                        `date_sent_seconds` INTEGER NOT NULL,
-                        `read` INTEGER NOT NULL,
-                        `seen` INTEGER NOT NULL,
-                        `m_id` TEXT,
-                        `sub` TEXT,
-                        `sub_cs` INTEGER,
-                        `ct_t` TEXT NOT NULL,
-                        `ct_l` TEXT,
-                        `exp` INTEGER,
-                        `m_cls` TEXT,
-                        `m_type` INTEGER NOT NULL,
-                        `v` INTEGER NOT NULL,
-                        `m_size` INTEGER,
-                        `pri` INTEGER NOT NULL,
-                        `rr` INTEGER,
-                        `rpt_a` INTEGER,
-                        `resp_st` INTEGER,
-                        `st` INTEGER,
-                        `tr_id` TEXT,
-                        `retr_st` INTEGER,
-                        `retr_txt` TEXT,
-                        `retr_txt_cs` INTEGER,
-                        `read_status` INTEGER,
-                        `ct_cls` INTEGER,
-                        `resp_txt` TEXT,
-                        `d_tm` INTEGER,
-                        `d_rpt` INTEGER,
-                        `locked` INTEGER NOT NULL,
-                        `sub_id` INTEGER NOT NULL,
-                        `text_only` INTEGER NOT NULL,
-                        `creator` TEXT,
-                        PRIMARY KEY(`message_meta_id`),
-                        FOREIGN KEY(`message_meta_id`) REFERENCES `message_meta`(`message_meta_id`) ON UPDATE NO ACTION ON DELETE CASCADE
-                    )
-                    """.trimIndent(),
-                )
-                db.execSQL(
-                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_archived_mms_pdu_message_meta_id` ON `archived_mms_pdu` (`message_meta_id`)",
-                )
-
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `archived_mms_addr` (
-                        `archived_addr_id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-                        `message_meta_id` INTEGER NOT NULL,
-                        `seq_order` INTEGER NOT NULL,
-                        `address` TEXT NOT NULL,
-                        `addr_type` INTEGER NOT NULL,
-                        `charset` INTEGER NOT NULL,
-                        FOREIGN KEY(`message_meta_id`) REFERENCES `archived_mms_pdu`(`message_meta_id`) ON UPDATE NO ACTION ON DELETE CASCADE
-                    )
-                    """.trimIndent(),
-                )
-                db.execSQL(
-                    "CREATE INDEX IF NOT EXISTS `index_archived_mms_addr_message_meta_id_seq_order` ON `archived_mms_addr` (`message_meta_id`, `seq_order`)",
-                )
-
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `archived_mms_part` (
-                        `archived_part_id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-                        `message_meta_id` INTEGER NOT NULL,
-                        `seq_order` INTEGER NOT NULL,
-                        `seq` INTEGER NOT NULL,
-                        `ct` TEXT NOT NULL,
-                        `name` TEXT,
-                        `chset` INTEGER,
-                        `cd` TEXT,
-                        `fn` TEXT,
-                        `cid` TEXT,
-                        `cl` TEXT,
-                        `ctt_t` TEXT,
-                        `text_content` TEXT,
-                        `original_part_id` INTEGER,
-                        `encrypted_file_relative_path` TEXT,
-                        `plaintext_sha256` TEXT,
-                        `ciphertext_sha256` TEXT,
-                        `plaintext_byte_size` INTEGER,
-                        `associated_data` TEXT,
-                        FOREIGN KEY(`message_meta_id`) REFERENCES `archived_mms_pdu`(`message_meta_id`) ON UPDATE NO ACTION ON DELETE CASCADE
-                    )
-                    """.trimIndent(),
-                )
-                db.execSQL(
-                    "CREATE INDEX IF NOT EXISTS `index_archived_mms_part_message_meta_id_seq_order` ON `archived_mms_part` (`message_meta_id`, `seq_order`)",
-                )
-
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `suppression_tombstone` (
-                        `tombstone_id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-                        `message_meta_id` INTEGER NOT NULL,
-                        `protocol` TEXT NOT NULL,
-                        `suppressed_provider_id` INTEGER NOT NULL,
-                        `suppressed_provider_uri` TEXT NOT NULL,
-                        `envelope_fingerprint` TEXT NOT NULL,
-                        `ownership_state` TEXT NOT NULL,
-                        `created_at_millis` INTEGER NOT NULL,
-                        FOREIGN KEY(`message_meta_id`) REFERENCES `message_meta`(`message_meta_id`) ON UPDATE NO ACTION ON DELETE CASCADE
-                    )
-                    """.trimIndent(),
-                )
-                db.execSQL(
-                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_suppression_tombstone_message_meta_id` ON `suppression_tombstone` (`message_meta_id`)",
-                )
-                db.execSQL(
-                    "CREATE INDEX IF NOT EXISTS `index_suppression_tombstone_protocol_suppressed_provider_id` ON `suppression_tombstone` (`protocol`, `suppressed_provider_id`)",
-                )
-                db.execSQL(
-                    "CREATE INDEX IF NOT EXISTS `index_suppression_tombstone_suppressed_provider_uri` ON `suppression_tombstone` (`suppressed_provider_uri`)",
-                )
-                db.execSQL(
-                    "CREATE INDEX IF NOT EXISTS `index_suppression_tombstone_envelope_fingerprint` ON `suppression_tombstone` (`envelope_fingerprint`)",
-                )
-
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `vaulted_thread_rule` (
-                        `thread_id` INTEGER NOT NULL,
-                        `normalized_address_key` TEXT NOT NULL,
-                        `locked_at_millis` INTEGER NOT NULL,
-                        PRIMARY KEY(`thread_id`)
-                    )
-                    """.trimIndent(),
-                )
-
-                db.execSQL(
-                    """
-                    CREATE VIRTUAL TABLE IF NOT EXISTS `message_search_fts` USING FTS4(
-                        `sender_address` TEXT NOT NULL,
-                        `display_title` TEXT NOT NULL,
-                        `searchable_body` TEXT NOT NULL
-                    )
-                    """.trimIndent(),
-                )
-            }
-        }
     }
 }
 
@@ -765,18 +725,16 @@ object DatabaseModule {
                 .allowMainThreadQueries()
                 .build()
         }
-
-        val builder = Room.databaseBuilder(
-            context,
-            PrivateSmsDatabase::class.java,
-            DatabaseMigrations.DATABASE_NAME,
-        ).addMigrations(*DatabaseMigrations.allMigrations)
-
         System.loadLibrary("sqlcipher")
         val rawKeyBytes = keyProvider.getOrCreateDatabaseKey()
         val sqlCipherFactory = SupportOpenHelperFactory(rawKeyBytes)
-        return builder
+        return Room.databaseBuilder(
+            context,
+            PrivateSmsDatabase::class.java,
+            DatabaseMigrations.DATABASE_NAME,
+        )
             .openHelperFactory(sqlCipherFactory)
+            .addMigrations(*DatabaseMigrations.allMigrations)
             .build()
     }
 
@@ -793,10 +751,10 @@ object DatabaseModule {
         database.scheduledMessageLedgerDao()
 
     @Provides
-    fun provideVaultTrashDao(database: PrivateSmsDatabase): VaultTrashDao = database.vaultTrashDao()
+    fun provideScopedMoveRuleDao(database: PrivateSmsDatabase): ScopedMoveRuleDao = database.scopedMoveRuleDao()
 
     @Provides
-    fun provideScopedMoveRuleDao(database: PrivateSmsDatabase): ScopedMoveRuleDao = database.scopedMoveRuleDao()
+    fun provideVaultTrashDao(database: PrivateSmsDatabase): VaultTrashDao = database.vaultTrashDao()
 
     @Provides
     fun provideSingleMessageOverrideDao(database: PrivateSmsDatabase): SingleMessageOverrideDao =
@@ -810,13 +768,16 @@ object DatabaseModule {
     fun providePassbookDao(database: PrivateSmsDatabase): PassbookDao = database.passbookDao()
 
     @Provides
-    fun providePassbookLedgerDao(database: PrivateSmsDatabase): PassbookLedgerDao = database.passbookLedgerDao()
-
-    @Provides
     @Singleton
     fun provideScopedInboxRepository(
         database: PrivateSmsDatabase,
-    ): ScopedInboxRepository = ScopedInboxRepository(database = database)
+        diagnosticLogger: DiagnosticLogger,
+        passbookRepository: OfflinePassbookRepository,
+    ): ScopedInboxRepository = ScopedInboxRepository(
+        database = database,
+        diagnosticLogger = diagnosticLogger,
+        passbookRepository = passbookRepository,
+    )
 }
 
 /**
@@ -843,7 +804,7 @@ object SqlCipherDatabaseFactory {
         )
             .openHelperFactory(factory)
             .addMigrations(*DatabaseMigrations.allMigrations)
-            // Never call fallbackToDestructiveMigration() — user data safety is top priority.
+            // Destructive migrations are strictly forbidden — user data safety is top priority.
             .build()
     }
 }

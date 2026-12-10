@@ -36,7 +36,7 @@ class SchedulerScreenComposeAndScreenshotTest {
         var editedScheduleUuid: String? = null
 
         composeRule.setContent {
-            MySmsTheme(useSchedulerPalette = true) {
+            MySmsTheme {
                 SchedulerScreen(
                     state = SchedulerUiState.previewStitchMockupState(),
                     onAllowExactTimingClick = { exactAlarmClicked++ },

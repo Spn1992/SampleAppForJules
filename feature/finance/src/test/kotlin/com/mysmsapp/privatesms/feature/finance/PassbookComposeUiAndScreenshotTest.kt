@@ -1,11 +1,11 @@
 package com.mysmsapp.privatesms.feature.finance
 
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -37,20 +37,28 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
-import com.mysmsapp.privatesms.core.model.PassbookSmsMessage
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.feature.reminders.RemindersScreen
+import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import com.mysmsapp.privatesms.intelligence.extractors.SamplePassbookCorpus
+import java.io.File
+import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -60,12 +68,40 @@ class PassbookComposeUiAndScreenshotTest {
     @get:Rule
     val composeRule = createComposeRule()
 
+    private lateinit var database: PrivateSmsDatabase
+    private lateinit var repository: OfflinePassbookRepository
+    private val engine = PassbookLedgerEngine()
+
+    @Before
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        database = PrivateSmsDatabase.buildInMemoryForTest(context)
+        repository = OfflinePassbookRepository(database.passbookDao())
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+    }
+
+    private fun createSeededViewModel(
+        messages: List<PassbookSmsRecord> = SamplePassbookCorpus.fifteenSmsBenchmarkCorpus(),
+        referenceTimeMillis: Long = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS,
+    ): PassbookViewModel {
+        val vm = PassbookViewModel(repository = repository, engine = engine)
+        runBlocking {
+            vm.ingestMessages(
+                messages = messages,
+                referenceTimeMillis = referenceTimeMillis,
+                monthLabelOverride = "Nov 2026",
+            )
+        }
+        return vm
+    }
+
     @Test
     fun `renders Passbook screen, captures screenshots, links to source SMS, and updates spend chart on reclassification`() {
-        val viewModel = PassbookViewModel(
-            initialMessages = SamplePassbookCorpus.fifteenSmsBenchmarkCorpus(),
-            initialReferenceTimeMillis = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS,
-        )
+        val viewModel = createSeededViewModel()
         var navigatedSmsId: String? = null
 
         composeRule.setContent {
@@ -133,16 +169,44 @@ class PassbookComposeUiAndScreenshotTest {
     }
 
     @Test
+    fun `overrides persist across PassbookViewModel restarts against PrivateSmsDatabase`() {
+        val firstViewModel = createSeededViewModel()
+        val txnId = firstViewModel.uiState.value.summary.allTransactions
+            .first { it.sourceSmsId == "SMS-11" }
+            .id
+
+        firstViewModel.applyTransactionOverride(
+            transactionId = txnId,
+            newState = FinancialTransactionState.POSTED_EXPENSE,
+            newMerchantName = "Paytm Groceries",
+        )
+        composeRule.waitForIdle()
+
+        // Instantiate a brand-new PassbookViewModel against the same repository/database
+        val restartedViewModel = PassbookViewModel(repository = repository, engine = engine)
+        restartedViewModel.setReferenceTime(
+            epochMillis = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS,
+            monthLabelOverride = "Nov 2026",
+        )
+        composeRule.waitForIdle()
+
+        val persistedOverride = restartedViewModel.uiState.value.userOverrides[txnId]
+        assertEquals(FinancialTransactionState.POSTED_EXPENSE, persistedOverride?.overriddenState)
+        assertEquals("Paytm Groceries", persistedOverride?.overriddenMerchantName)
+        assertEquals(1_349_900L, restartedViewModel.uiState.value.summary.netSpendPaise)
+    }
+
+    @Test
     fun `captures Stitch-aligned Passbook with active 24h Upcoming AutoPay and synced Smart Reminders`() {
-        val viewModel = PassbookViewModel(
-            initialMessages = SamplePassbookCorpus.fifteenSmsBenchmarkCorpus() +
-                PassbookSmsMessage(
+        val viewModel = createSeededViewModel(
+            messages = SamplePassbookCorpus.fifteenSmsBenchmarkCorpus() +
+                PassbookSmsRecord(
                     smsId = "SMS-16",
                     senderAddress = "AD-HDFCBK-T",
                     body = "Pre-debit notice: INR 1,499.00 will be debited on 01 Dec 2026 from HDFC Bank A/c XX1234 towards Annual Gym Plan. Mandate UMN5544.",
                     timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 30, 9, 0)
                 ),
-            initialReferenceTimeMillis = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS
+            referenceTimeMillis = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS
         )
 
         composeRule.setContent {
@@ -174,10 +238,7 @@ class PassbookComposeUiAndScreenshotTest {
 
     @Test
     fun `captures Smart Reminders synced from AutoPay notices`() {
-        val viewModel = PassbookViewModel(
-            initialMessages = SamplePassbookCorpus.fifteenSmsBenchmarkCorpus(),
-            initialReferenceTimeMillis = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS,
-        )
+        val viewModel = createSeededViewModel()
         composeRule.setContent {
             MySmsTheme {
                 val uiState by viewModel.uiState.collectAsState()

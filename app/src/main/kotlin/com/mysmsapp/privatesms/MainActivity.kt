@@ -83,12 +83,12 @@ import androidx.core.util.Consumer
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import androidx.lifecycle.lifecycleScope
 import com.mysmsapp.privatesms.core.database.LegacyDatabaseImporter
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
@@ -102,7 +102,8 @@ import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.IntelligenceCapabilityFlags
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
-import com.mysmsapp.privatesms.core.model.PassbookSmsMessage
+import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
+import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.security.AndroidKeystoreMasterKeyWrapper
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
@@ -121,12 +122,17 @@ import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
 import com.mysmsapp.privatesms.feature.compose.ComposeDestination
 import com.mysmsapp.privatesms.feature.compose.ComposeRoute
 import com.mysmsapp.privatesms.feature.compose.ComposeViewModel
+import com.mysmsapp.privatesms.feature.finance.PassbookScreen
+import com.mysmsapp.privatesms.feature.finance.PassbookUiState
+import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
+import com.mysmsapp.privatesms.feature.inbox.AllMessagesScreen
 import com.mysmsapp.privatesms.feature.inbox.ConversationMoveRuleScreen
 import com.mysmsapp.privatesms.feature.inbox.LiveConversationViewModel
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingRoute
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingViewModel
 import com.mysmsapp.privatesms.feature.reminders.RemindersDestination
 import com.mysmsapp.privatesms.feature.reminders.RemindersRoute
+import com.mysmsapp.privatesms.feature.reminders.RemindersScreen
 import com.mysmsapp.privatesms.feature.reminders.RemindersViewModel
 import com.mysmsapp.privatesms.feature.scheduler.SchedulerDestination
 import com.mysmsapp.privatesms.feature.scheduler.SchedulerRoute
@@ -134,13 +140,7 @@ import com.mysmsapp.privatesms.feature.scheduler.SchedulerViewModel
 import com.mysmsapp.privatesms.feature.settings.LostDefaultSmsBanner
 import com.mysmsapp.privatesms.feature.settings.SettingsRoute
 import com.mysmsapp.privatesms.feature.settings.SettingsViewModel
-import com.mysmsapp.privatesms.feature.finance.PassbookScreen
-import com.mysmsapp.privatesms.feature.finance.PassbookUiState
-import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
-import com.mysmsapp.privatesms.feature.inbox.AllMessagesScreen
-import com.mysmsapp.privatesms.feature.reminders.RemindersScreen
 import com.mysmsapp.privatesms.feature.settings.VaultAndRecycleBinStatefulRoute
-import com.mysmsapp.privatesms.intelligence.extractors.PassbookIngestionPort
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
@@ -205,16 +205,13 @@ class MainActivity : ComponentActivity() {
     lateinit var backgroundInboxSorter: BackgroundInboxSorter
 
     @Inject
-    lateinit var legacyDatabaseImporter: LegacyDatabaseImporter
-
-    @Inject
     lateinit var privacySafeLogger: PrivacySafeLogger
 
     @Inject
-    lateinit var passbookIngestionPort: PassbookIngestionPort
+    lateinit var encryptedDatabase: dagger.Lazy<PrivateSmsDatabase>
 
     @Inject
-    lateinit var encryptedDatabase: dagger.Lazy<PrivateSmsDatabase>
+    lateinit var legacyDatabaseImporter: dagger.Lazy<LegacyDatabaseImporter>
 
     @Inject
     lateinit var directBootScheduleCoordinator: DirectBootScheduleCoordinator
@@ -233,14 +230,9 @@ class MainActivity : ComponentActivity() {
         val bootstrapMetadata = getBootstrapMetadataUseCase()
 
         lifecycleScope.launch(Dispatchers.IO) {
-            runCatching { legacyDatabaseImporter.importIfNeeded() }
-                .onFailure { err ->
-                    privacySafeLogger.error(
-                        tag = "LegacyDbImport",
-                        event = "Legacy database import failed",
-                        throwableClass = err::class.java.simpleName,
-                    )
-                }
+            runCatching {
+                legacyDatabaseImporter.get().importIfNeeded()
+            }
         }
 
         extractComposeDraftFromActivityIntent(intent)?.let { draft ->
@@ -637,7 +629,7 @@ private fun MainWorkspaceShell(
     onOpenVaultAndRecycleBinClick: (() -> Unit)? = null,
     threads: List<InboxThreadSummary> = emptyList(),
     capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
-    searchMessages: (String) -> Flow<List<PassbookSmsMessage>> = { flowOf(passbookState.messages) },
+    searchMessages: (String) -> Flow<List<PassbookSmsRecord>> = { flowOf(passbookState.messages) },
     onOpenComposeClick: () -> Unit = {},
     onOpenRemindersClick: () -> Unit = {},
     onOpenSchedulerClick: () -> Unit = {},
@@ -1026,7 +1018,7 @@ private fun InboxCapabilityNoticeCard(
 
 @Composable
 private fun OfflineSearchTab(
-    results: List<PassbookSmsMessage>,
+    results: List<PassbookSmsRecord>,
     highlightedSmsId: String?,
     query: String,
     onQueryChange: (String) -> Unit,

@@ -12,7 +12,7 @@ import org.junit.Test
 class PassbookExtractorTest {
 
     private val scorer = JointSmsScorer()
-    private val extractor = PassbookIngestionPort(scorer)
+    private val engine = PassbookLedgerEngine(scorer = scorer)
 
     private val twelveServiceExplicitOffers = listOf(
         IncomingSms(
@@ -88,9 +88,9 @@ class PassbookExtractorTest {
                 SmsCategory.PROMOTIONS,
                 decision.category
             )
-            val entry = extractor.extract(offer, decision)
+            val entry = engine.extractGated(offer, decision)
             assertNull(
-                "Offer ${offer.messageId} must be rejected by PassbookExtractor",
+                "Offer ${offer.messageId} must be rejected by PassbookLedgerEngine",
                 entry
             )
 
@@ -98,7 +98,7 @@ class PassbookExtractorTest {
             val forcedTxDecision = decision.copy(category = SmsCategory.TRANSACTIONS)
             assertNull(
                 "Offer ${offer.messageId} without verified financial anchor must still be rejected",
-                extractor.extract(offer, forcedTxDecision)
+                engine.extractGated(offer, forcedTxDecision)
             )
         }
     }
@@ -126,19 +126,20 @@ class PassbookExtractorTest {
             sms to decision
         }
 
-        val entries = extractor.extractBatchDeduplicated(evaluatedPairs)
+        val summary = engine.processClassifiedBatch(evaluatedPairs)
+        val entries = summary.allTransactions.sortedBy { it.occurredAtEpochMillis }
         assertEquals(2, entries.size)
 
         val first = entries[0]
         assertEquals(TransactionDirection.DEBIT, first.direction)
         assertEquals(1_845_000L, first.amountPaise)
-        assertEquals("4821", first.accountOrCardLast4)
-        assertEquals("AMAZON", first.merchantOrPayee)
+        assertEquals("4821", first.last4)
+        assertEquals("Amazon", first.merchantDisplayName)
 
         val second = entries[1]
         assertEquals(TransactionDirection.DEBIT, second.direction)
         assertEquals(4_299_900L, second.amountPaise)
-        assertEquals("4821", second.accountOrCardLast4)
+        assertEquals("4821", second.last4)
     }
 
     @Test
@@ -149,12 +150,12 @@ class PassbookExtractorTest {
             body = "INR 15,000.50 credited to A/c 0011223344559901 on 05-Dec-2026 by IMPS Ref 634099887766. Avl Bal: INR 55,000.50",
             timestampEpochMs = 1_764_930_000_000L
         )
-        val creditEntry = extractor.evaluateAndExtract(creditSms)
+        val creditEntry = engine.evaluateAndExtract(creditSms)
         assertNotNull(creditEntry)
         assertEquals(TransactionDirection.CREDIT, creditEntry!!.direction)
         assertEquals(1_500_050L, creditEntry.amountPaise)
-        assertEquals("9901", creditEntry.accountOrCardLast4)
-        assertEquals(5_500_050L, creditEntry.availableBalancePaise)
+        assertEquals("9901", creditEntry.last4)
+        assertEquals(5_500_050L, creditEntry.reportedBalanceAfterPaise)
 
         val declinedSms = IncomingSms(
             messageId = "declined-1",
@@ -162,6 +163,6 @@ class PassbookExtractorTest {
             body = "Txn of INR 4,500.00 on Card XX4821 at SWIGGY declined due to wrong PIN.",
             timestampEpochMs = 1_764_931_000_000L
         )
-        assertNull(extractor.evaluateAndExtract(declinedSms))
+        assertNull(engine.evaluateAndExtract(declinedSms))
     }
 }

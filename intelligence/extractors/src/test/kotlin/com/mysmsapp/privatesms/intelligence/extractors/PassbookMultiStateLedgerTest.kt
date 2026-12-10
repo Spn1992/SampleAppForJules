@@ -4,8 +4,8 @@ import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
+import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
-import com.mysmsapp.privatesms.core.model.PassbookSmsMessage
 import com.mysmsapp.privatesms.core.model.UserTransactionOverride
 import org.json.JSONArray
 import org.json.JSONObject
@@ -129,13 +129,13 @@ class PassbookMultiStateLedgerTest {
 
     @Test
     fun `48-hour mandate matching rejects non-12-digit RRN and rejects debits arriving past 48 hours`() {
-        val notice = PassbookSmsMessage(
+        val notice = PassbookSmsRecord(
             smsId = "N-1",
             senderAddress = "AD-HDFCBK-T",
             body = "Pre-debit notice: INR 999.00 will be debited on 10 Nov 2026 from HDFC Bank A/c XX1234 towards Hotstar. Mandate UMN7777.",
             timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 9, 9, 0)
         )
-        val shortRefDebit = PassbookSmsMessage(
+        val shortRefDebit = PassbookSmsRecord(
             smsId = "D-SHORT",
             senderAddress = "AD-HDFCBK-T",
             body = "INR 999.00 debited from HDFC Bank A/c XX1234 to Hotstar. Ref 12345.",
@@ -148,7 +148,7 @@ class PassbookMultiStateLedgerTest {
         assertEquals(1, summaryShortRef.openUpcomingMandates.size)
         assertEquals(0, summaryShortRef.supersededNoticeCount)
 
-        val lateDebit = PassbookSmsMessage(
+        val lateDebit = PassbookSmsRecord(
             smsId = "D-LATE",
             senderAddress = "AD-HDFCBK-T",
             body = "INR 999.00 debited from HDFC Bank A/c XX1234 to Hotstar via UPI. RRN 639911223344.",
@@ -206,7 +206,7 @@ class PassbookMultiStateLedgerTest {
 
         for (i in 0 until jsonArray.length()) {
             val item: JSONObject = jsonArray.getJSONObject(i)
-            val sms = PassbookSmsMessage(
+            val sms = PassbookSmsRecord(
                 smsId = item.getString("id"),
                 senderAddress = item.getString("sender"),
                 body = item.getString("body"),
@@ -280,8 +280,7 @@ class PassbookMultiStateLedgerTest {
         }
 
         // Verify PrivacySafeLogger redacts sensitive keys and digit sequences
-        val capturedLogs = mutableListOf<String>()
-        val logger = PrivacySafeLogger(sink = { capturedLogs.add(it) })
+        val logger = PrivacySafeLogger()
         logger.info(
             "sms_processed",
             mapOf(
@@ -291,7 +290,7 @@ class PassbookMultiStateLedgerTest {
                 "state" to "POSTED_EXPENSE"
             )
         )
-        val joinedLog = capturedLogs.joinToString("\n")
+        val joinedLog = logger.recordedEntries().joinToString("\n")
         assertFalse(joinedLog.contains("998811"))
         assertFalse(joinedLog.contains("50100099881234"))
         assertFalse(joinedLog.contains("4321876509879012"))
@@ -328,6 +327,6 @@ class PassbookMultiStateLedgerTest {
                     assertFalse("Forbidden network dependency $netPkg in ${ktFile.path}", src.contains(netPkg))
                 }
             }
-        assertNull(extractor.extract(PassbookSmsMessage("OTP-1", "AD-HDFCBK-T", "123456 is your OTP for login.", 1000L)))
+        assertNull(extractor.extract(PassbookSmsRecord("OTP-1", "AD-HDFCBK-T", "123456 is your OTP for login.", 1000L)))
     }
 }

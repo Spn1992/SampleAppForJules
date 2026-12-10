@@ -36,7 +36,7 @@ class RemindersScreenComposeAndScreenshotTest {
         var retriedSmsUuid: String? = null
 
         composeRule.setContent {
-            MySmsTheme(useSchedulerPalette = true) {
+            MySmsTheme {
                 RemindersScreen(
                     state = RemindersUiState.previewMockupState(),
                     onBackClick = {},

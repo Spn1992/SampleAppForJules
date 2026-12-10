@@ -2,7 +2,7 @@ package com.mysmsapp.privatesms.feature.backup.drive
 
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
-import com.mysmsapp.privatesms.core.logging.StructuredLogger
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -41,7 +41,7 @@ private data class DriveCreateFileMetadata(
 )
 
 class OkHttpGoogleDriveSyncClient(
-    private val logger: StructuredLogger,
+    private val logger: PrivacySafeLogger,
     private val baseApiUrl: String = DEFAULT_DRIVE_API_BASE_URL,
     private val httpClient: OkHttpClient = OkHttpClient(),
 ) : DriveSyncClient {
@@ -267,5 +267,5 @@ class OkHttpGoogleDriveSyncClient(
 }
 
 object DriveSyncClientFactory {
-    fun create(logger: StructuredLogger): DriveSyncClient = OkHttpGoogleDriveSyncClient(logger)
+    fun create(logger: PrivacySafeLogger): DriveSyncClient = OkHttpGoogleDriveSyncClient(logger)
 }

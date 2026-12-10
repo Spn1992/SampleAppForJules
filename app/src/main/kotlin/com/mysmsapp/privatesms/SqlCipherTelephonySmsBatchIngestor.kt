@@ -4,10 +4,10 @@ import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.IncomingSms
-import com.mysmsapp.privatesms.core.model.PassbookSmsMessage
+import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.telephony.IngestedTelephonyMessage
 import com.mysmsapp.privatesms.core.telephony.TelephonySmsBatchIngestor
-import com.mysmsapp.privatesms.intelligence.extractors.PassbookIngestionPort
+import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -23,8 +23,9 @@ import javax.inject.Singleton
 class SqlCipherTelephonySmsBatchIngestor @Inject constructor(
     private val scopedInboxRepository: ScopedInboxRepository,
     private val offlinePassbookRepository: OfflinePassbookRepository,
-    private val passbookIngestionPort: PassbookIngestionPort,
 ) : TelephonySmsBatchIngestor {
+
+    private val ledgerEngine = PassbookLedgerEngine()
 
     override suspend fun ingestBatch(
         messages: List<IngestedTelephonyMessage>,
@@ -48,7 +49,7 @@ class SqlCipherTelephonySmsBatchIngestor @Inject constructor(
 
         val records = messages.map { msg ->
             val categoryName = decisionById[msg.smsId]?.category?.name ?: "GENERAL"
-            PassbookSmsMessage(
+            PassbookSmsRecord(
                 smsId = msg.smsId,
                 senderAddress = msg.senderAddress,
                 body = msg.body,
@@ -66,7 +67,7 @@ class SqlCipherTelephonySmsBatchIngestor @Inject constructor(
         val overrides = offlinePassbookRepository.getUserOverridesSnapshot()
         val nowMs = System.currentTimeMillis()
         val referenceTime = allMessages.maxOfOrNull { it.timestampEpochMillis } ?: nowMs
-        val summary = passbookIngestionPort.processCorpus(
+        val summary = ledgerEngine.processCorpus(
             messages = allMessages,
             userOverrides = overrides,
             referenceTimeEpochMillis = referenceTime,

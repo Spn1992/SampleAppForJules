@@ -64,7 +64,7 @@ import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
-import com.mysmsapp.privatesms.core.model.PassbookSmsMessage
+import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.SpendBreakdownBucket
 
 @Composable
@@ -499,7 +499,7 @@ private fun UpcomingAutoPayBanner(
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.tertiaryContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("upcoming_autopay_banner")
@@ -765,7 +765,7 @@ fun StateBadgePill(
 @Composable
 private fun TransactionDetailOverlay(
     transaction: FinancialTransaction,
-    sourceSms: PassbookSmsMessage?,
+    sourceSms: PassbookSmsRecord?,
     onDismiss: () -> Unit,
     onSaveOverride: (FinancialTransactionState, String?) -> Unit,
     onOpenSourceSms: (String) -> Unit

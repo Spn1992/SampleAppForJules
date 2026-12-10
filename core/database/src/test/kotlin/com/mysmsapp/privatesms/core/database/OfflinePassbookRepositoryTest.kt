@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.core.database
 
 import android.content.Context
-import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
@@ -9,10 +8,10 @@ import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
 import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
+import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
 import com.mysmsapp.privatesms.core.model.SmartReminderItem
-import com.mysmsapp.privatesms.core.model.PassbookSmsMessage
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -34,7 +33,7 @@ class OfflinePassbookRepositoryTest {
     fun setUp() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         database = PrivateSmsDatabase.buildInMemoryForTest(context)
-        repository = OfflinePassbookRepository(database.passbookLedgerDao())
+        repository = OfflinePassbookRepository(database.passbookDao())
     }
 
     @After
@@ -44,7 +43,7 @@ class OfflinePassbookRepositoryTest {
 
     @Test
     fun `persists messages, multi-state transactions, reminders, and local overrides cleanly`() = runTest {
-        val sms = PassbookSmsMessage(
+        val sms = PassbookSmsRecord(
             smsId = "SMS-06",
             senderAddress = "AD-HDFCBK-T",
             body = "Pre-debit notice: INR 1,499.00 will be debited on 15 Nov 2026 from HDFC Bank A/c XX1234",
@@ -122,7 +121,7 @@ class OfflinePassbookRepositoryTest {
 
         val storedMessages = repository.observeAllMessages().first()
         val storedOverrides = repository.observeUserOverrides().first()
-        val storedTxns = database.passbookLedgerDao().getTransactionsSnapshot()
+        val storedTxns = database.passbookDao().getTransactionsSnapshot()
 
         assertEquals(1, storedMessages.size)
         assertEquals("SMS-06", storedMessages.single().smsId)

@@ -11,10 +11,10 @@ import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
+import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
 import com.mysmsapp.privatesms.core.model.SmartReminderItem
-import com.mysmsapp.privatesms.core.model.PassbookSmsMessage
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.model.UserTransactionOverride
 
@@ -77,7 +77,7 @@ data class SmsMessageMetaEntity(
     val createdAt: Long,
     val updatedAt: Long
 ) {
-    fun toDomain(): PassbookSmsMessage = PassbookSmsMessage(
+    fun toDomain(): PassbookSmsRecord = PassbookSmsRecord(
         smsId = smsId,
         senderAddress = senderAddress,
         body = previewBody,

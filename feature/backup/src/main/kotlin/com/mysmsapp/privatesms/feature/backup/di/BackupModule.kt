@@ -3,7 +3,7 @@ package com.mysmsapp.privatesms.feature.backup.di
 import android.content.Context
 import androidx.work.WorkManager
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
-import com.mysmsapp.privatesms.core.logging.StructuredLogger
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.BackupCredentialStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
@@ -66,7 +66,7 @@ object BackupModule {
     @Singleton
     fun provideSafBackupStorage(
         gateway: SafTreeGateway,
-        logger: StructuredLogger,
+        logger: PrivacySafeLogger,
     ): SafBackupStorage = SafBackupStorage(
         gateway = gateway,
         logger = logger,
@@ -75,7 +75,7 @@ object BackupModule {
     @Provides
     @Singleton
     fun provideDriveSyncClient(
-        logger: StructuredLogger,
+        logger: PrivacySafeLogger,
     ): DriveSyncClient = DriveSyncClientFactory.create(logger)
 
     @Provides
@@ -84,7 +84,7 @@ object BackupModule {
         configRepository: BackupConfigRepository,
         safStorage: SafBackupStorage,
         driveSyncClient: DriveSyncClient,
-        logger: StructuredLogger,
+        logger: PrivacySafeLogger,
     ): BackupOrchestrator = BackupOrchestrator(
         configRepository = configRepository,
         safStorage = safStorage,
@@ -98,7 +98,7 @@ object BackupModule {
         @ApplicationContext context: Context,
         databaseProvider: Provider<PrivateSmsDatabase>,
         smsRoleController: SmsRoleController,
-        logger: StructuredLogger,
+        logger: PrivacySafeLogger,
     ): SmsRestoreStore = PersistentSmsRestoreStore(
         context = context,
         databaseProvider = databaseProvider,
@@ -110,7 +110,7 @@ object BackupModule {
     @Singleton
     fun provideBackupRestoreManager(
         store: SmsRestoreStore,
-        logger: StructuredLogger,
+        logger: PrivacySafeLogger,
     ): BackupRestoreManager = BackupRestoreManager(
         store = store,
         logger = logger,

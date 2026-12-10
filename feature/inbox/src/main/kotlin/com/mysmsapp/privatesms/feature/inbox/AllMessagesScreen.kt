@@ -19,7 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.model.AccountMaskValidator
-import com.mysmsapp.privatesms.core.model.PassbookSmsMessage
+import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 
 /**
  * Enforces SPEC.md Section 4.1 Golden Rule:
@@ -27,12 +27,12 @@ import com.mysmsapp.privatesms.core.model.PassbookSmsMessage
  */
 @Composable
 fun AllMessagesScreen(
-    messages: List<PassbookSmsMessage>,
+    messages: List<PassbookSmsRecord>,
     highlightedSmsId: String?,
     modifier: Modifier = Modifier
 ) {
     val ordered = messages.sortedWith(
-        compareByDescending<PassbookSmsMessage> { it.smsId == highlightedSmsId }
+        compareByDescending<PassbookSmsRecord> { it.smsId == highlightedSmsId }
             .thenByDescending { it.timestampEpochMillis }
     )
 
@@ -85,7 +85,7 @@ fun AllMessagesScreen(
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = if (isHighlighted) {
-                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
+                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
                         } else {
                             MaterialTheme.colorScheme.surfaceContainerLowest
                         },

@@ -56,7 +56,7 @@ class BackupSettingsComposeAndScreenshotTest {
     @Test
     fun backupSettingsScreen_matchesApprovedDesignMockup_andCapturesPrimaryScreenshot() {
         composeRule.setContent {
-            MySmsTheme(useBackupPalette = true) {
+            MySmsTheme {
                 BackupSettingsScreen(
                     state = BackupSettingsUiState.previewMockupState(),
                 )
@@ -128,7 +128,7 @@ class BackupSettingsComposeAndScreenshotTest {
 
         composeRule.setContent {
             val state by viewModel.uiState.collectAsState()
-            MySmsTheme(useBackupPalette = true) {
+            MySmsTheme {
                 BackupSettingsScreen(
                     state = state,
                     onToggleDriveSync = viewModel::onToggleDriveSync,

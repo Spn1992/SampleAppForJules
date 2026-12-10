@@ -108,10 +108,10 @@ class ScopedInboxRepositoryTest {
         assertEquals(7, db.classificationAuditDao().getAllReachableInAllMessages().size)
 
         // Passbook contains ONLY the single verified card debit
-        val passbookEntries = repository.getAllPassbookEntries()
-        assertEquals(1, passbookEntries.size)
-        assertEquals("msg-debit", passbookEntries.single().sourceMessageId)
-        assertEquals(1_845_000L, passbookEntries.single().amountPaise)
+        val passbookTransactions = repository.getAllPassbookTransactions()
+        assertEquals(1, passbookTransactions.size)
+        assertEquals("msg-debit", passbookTransactions.single().sourceSmsId)
+        assertEquals(1_845_000L, passbookTransactions.single().amountPaise)
 
         // Constraint 4: Audit & rule rows and diagnostic logs never contain raw SMS bodies, OTPs, or rupee amounts
         val rawRuleEntities = db.scopedMoveRuleDao().getAllRules()

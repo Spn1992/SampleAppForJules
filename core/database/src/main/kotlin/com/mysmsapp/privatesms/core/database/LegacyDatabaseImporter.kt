@@ -42,7 +42,6 @@ sealed interface LegacyImportResult {
         val scopedMoveRuleCount: Int,
         val singleMessageOverrideCount: Int,
         val classificationAuditCount: Int,
-        val passbookEntryCount: Int,
         val deletedLegacyFiles: List<String>,
     ) : LegacyImportResult
 }
@@ -200,7 +199,7 @@ class LegacyDatabaseImporter(
 
         // Commit all imported rows atomically inside a single transaction on privatesms_encrypted.db
         targetDatabase.withTransaction {
-            val ledgerDao = targetDatabase.passbookLedgerDao()
+            val ledgerDao = targetDatabase.passbookDao()
             if (snapshot.smsMessages.isNotEmpty()) {
                 ledgerDao.insertSmsMessagesIgnore(snapshot.smsMessages)
             }
@@ -224,9 +223,6 @@ class LegacyDatabaseImporter(
             }
             if (snapshot.auditRecords.isNotEmpty()) {
                 targetDatabase.classificationAuditDao().insertAllIgnore(snapshot.auditRecords)
-            }
-            if (snapshot.passbookEntries.isNotEmpty()) {
-                targetDatabase.passbookDao().insertAllIgnore(snapshot.passbookEntries)
             }
         }
 
@@ -262,7 +258,6 @@ class LegacyDatabaseImporter(
             scopedMoveRuleCount = snapshot.moveRules.size,
             singleMessageOverrideCount = snapshot.singleMessageOverrides.size,
             classificationAuditCount = snapshot.auditRecords.size,
-            passbookEntryCount = snapshot.passbookEntries.size,
             deletedLegacyFiles = deletedFiles,
         )
     }
@@ -279,7 +274,7 @@ class LegacyDatabaseImporter(
     }
 
     private suspend fun verifyCommittedCountsAndKeys(snapshot: LegacyImportSnapshot): Boolean {
-        val ledgerDao = targetDatabase.passbookLedgerDao()
+        val ledgerDao = targetDatabase.passbookDao()
         if (ledgerDao.countMessages() < snapshot.smsMessages.size) return false
         if (ledgerDao.countAccounts() < snapshot.accounts.size) return false
         if (ledgerDao.countTransactions() < snapshot.transactions.size) return false
@@ -288,7 +283,6 @@ class LegacyDatabaseImporter(
         if (targetDatabase.scopedMoveRuleDao().countAll() < snapshot.moveRules.size) return false
         if (targetDatabase.singleMessageOverrideDao().countAll() < snapshot.singleMessageOverrides.size) return false
         if (targetDatabase.classificationAuditDao().countAll() < snapshot.auditRecords.size) return false
-        if (targetDatabase.passbookDao().countAll() < snapshot.passbookEntries.size) return false
 
         val committedTxnIds = ledgerDao.getTransactionsSnapshot().mapTo(HashSet()) { it.id }
         if (!snapshot.transactions.all { it.id in committedTxnIds }) return false
@@ -314,7 +308,6 @@ class LegacyDatabaseImporter(
         val moveRules = mutableListOf<ScopedMoveRuleEntity>()
         val singleOverrides = mutableListOf<SingleMessageOverrideEntity>()
         val auditRecords = mutableListOf<ClassificationAuditEntity>()
-        val passbookEntries = mutableListOf<PassbookEntryEntity>()
 
         if (rupeeVaultFile != null) {
             val helper = opener.openReadOnly(rupeeVaultFile, LEGACY_RUPEEVAULT_DB_NAME)
@@ -353,9 +346,6 @@ class LegacyDatabaseImporter(
                 if (tableExists(db, "classification_audit_records")) {
                     auditRecords += readClassificationAudits(db)
                 }
-                if (tableExists(db, "passbook_entries")) {
-                    passbookEntries += readPassbookEntries(db)
-                }
             }
         }
 
@@ -368,7 +358,6 @@ class LegacyDatabaseImporter(
             moveRules = moveRules,
             singleMessageOverrides = singleOverrides,
             auditRecords = auditRecords,
-            passbookEntries = passbookEntries,
         )
     }
 
@@ -563,31 +552,6 @@ class LegacyDatabaseImporter(
         return rows
     }
 
-    private fun readPassbookEntries(db: SupportSQLiteDatabase): List<PassbookEntryEntity> {
-        val rows = mutableListOf<PassbookEntryEntity>()
-        db.query("SELECT * FROM passbook_entries").use { c ->
-            while (c.moveToNext()) {
-                rows += PassbookEntryEntity(
-                    entryId = c.str("entryId"),
-                    sourceMessageId = c.str("sourceMessageId"),
-                    deduplicationKey = c.str("deduplicationKey"),
-                    senderHeader = c.str("senderHeader"),
-                    direction = c.str("direction"),
-                    amountPaise = c.lng("amountPaise"),
-                    amountFormatted = c.str("amountFormatted"),
-                    currency = c.str("currency"),
-                    accountOrCardLast4 = c.strOrNull("accountOrCardLast4"),
-                    merchantOrPayee = c.strOrNull("merchantOrPayee"),
-                    availableBalancePaise = c.lngOrNull("availableBalancePaise"),
-                    referenceId = c.strOrNull("referenceId"),
-                    ruleId = c.str("ruleId"),
-                    timestampEpochMs = c.lng("timestampEpochMs"),
-                )
-            }
-        }
-        return rows
-    }
-
     private fun deleteDatabaseAndSidecars(dbFile: File): List<String> {
         val deleted = mutableListOf<String>()
         val candidates = listOf(
@@ -635,5 +599,4 @@ data class LegacyImportSnapshot(
     val moveRules: List<ScopedMoveRuleEntity>,
     val singleMessageOverrides: List<SingleMessageOverrideEntity>,
     val auditRecords: List<ClassificationAuditEntity>,
-    val passbookEntries: List<PassbookEntryEntity>,
 )

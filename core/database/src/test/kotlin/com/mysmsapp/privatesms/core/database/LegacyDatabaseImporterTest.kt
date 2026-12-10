@@ -142,15 +142,14 @@ class LegacyDatabaseImporterTest {
         assertEquals(1, migrated.scopedMoveRuleCount)
         assertEquals(1, migrated.singleMessageOverrideCount)
         assertEquals(1, migrated.classificationAuditCount)
-        assertEquals(1, migrated.passbookEntryCount)
 
         // Verify all records exist in canonical privatesms_encrypted.db
-        val txns = targetDb.passbookLedgerDao().getTransactionsSnapshot()
+        val txns = targetDb.passbookDao().getTransactionsSnapshot()
         assertEquals(1, txns.size)
         assertEquals("txn_legacy_1", txns.single().id)
         assertEquals(149_900L, txns.single().amountPaise)
 
-        val overrides = targetDb.passbookLedgerDao().getOverridesSnapshot()
+        val overrides = targetDb.passbookDao().getOverridesSnapshot()
         assertEquals(1, overrides.size)
         assertEquals(FinancialTransactionState.INTERNAL_TRANSFER, overrides.single().overriddenState)
         assertEquals("Rent Transfer", overrides.single().overriddenMerchantName)
@@ -171,8 +170,8 @@ class LegacyDatabaseImporterTest {
         // Second run is a clean idempotent no-op with zero duplicate rows
         val secondResult = importer.importIfNeeded()
         assertEquals(LegacyImportResult.AlreadyCompleted, secondResult)
-        assertEquals(1, targetDb.passbookLedgerDao().countTransactions())
-        assertEquals(1, targetDb.passbookLedgerDao().countOverrides())
+        assertEquals(1, targetDb.passbookDao().countTransactions())
+        assertEquals(1, targetDb.passbookDao().countOverrides())
         assertEquals(1, targetDb.scopedMoveRuleDao().countAll())
         assertEquals(1, keyCleanupCalls.get())
     }
@@ -401,27 +400,6 @@ class LegacyDatabaseImporterTest {
                 )
                 """.trimIndent(),
             )
-            db.execSQL(
-                """
-                CREATE TABLE passbook_entries (
-                    entryId TEXT PRIMARY KEY NOT NULL,
-                    sourceMessageId TEXT NOT NULL,
-                    deduplicationKey TEXT NOT NULL,
-                    senderHeader TEXT NOT NULL,
-                    direction TEXT NOT NULL,
-                    amountPaise INTEGER NOT NULL,
-                    amountFormatted TEXT NOT NULL,
-                    currency TEXT NOT NULL,
-                    accountOrCardLast4 TEXT,
-                    merchantOrPayee TEXT,
-                    availableBalancePaise INTEGER,
-                    referenceId TEXT,
-                    ruleId TEXT NOT NULL,
-                    timestampEpochMs INTEGER NOT NULL
-                )
-                """.trimIndent(),
-            )
-
             val hash64 = "b".repeat(64)
             db.execSQL(
                 "INSERT INTO scoped_move_rules VALUES ('rule_legacy_1', 'HDFCBK', 'AX-HDFCBK-S', 'SIMILAR_MESSAGES', 'PROMOTIONS', NULL, '$hash64', 'HDFCBK|$hash64|OFFER', 'OFFER', 2000, 2000)",
@@ -431,9 +409,6 @@ class LegacyDatabaseImporterTest {
             )
             db.execSQL(
                 "INSERT INTO classification_audit_records VALUES ('msg_legacy_override_1', 'PROMOTIONS', NULL, 'OFFER', 0.1, 0.9, 0.95, 'S', 0.2, 'rule_legacy_1', '1.0', '$hash64', 0, 0, 1, 2000)",
-            )
-            db.execSQL(
-                "INSERT INTO passbook_entries VALUES ('pb_legacy_1', 'sms_legacy_1', 'dedup_legacy_1', 'HDFCBK', 'DEBIT', 149900, 'INR 1499.00', 'INR', '1234', 'SWIGGY', 5000000, '432198765432', 'rule_debit', 1763100000000)",
             )
         }
     }

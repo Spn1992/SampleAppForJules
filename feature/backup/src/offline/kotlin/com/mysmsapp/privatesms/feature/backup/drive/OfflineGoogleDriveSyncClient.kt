@@ -2,7 +2,7 @@ package com.mysmsapp.privatesms.feature.backup.drive
 
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
-import com.mysmsapp.privatesms.core.logging.StructuredLogger
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import java.io.InputStream
 
 class OfflineGoogleDriveSyncClient : DriveSyncClient {
@@ -24,6 +24,6 @@ class OfflineGoogleDriveSyncClient : DriveSyncClient {
 }
 
 object DriveSyncClientFactory {
-    fun create(@Suppress("UNUSED_PARAMETER") logger: StructuredLogger): DriveSyncClient =
+    fun create(@Suppress("UNUSED_PARAMETER") logger: PrivacySafeLogger): DriveSyncClient =
         OfflineGoogleDriveSyncClient()
 }

@@ -48,7 +48,7 @@ object AccountMaskValidator {
         }
 }
 
-data class PassbookSmsMessage(
+data class PassbookSmsRecord(
     val smsId: String,
     val senderAddress: String,
     val body: String,

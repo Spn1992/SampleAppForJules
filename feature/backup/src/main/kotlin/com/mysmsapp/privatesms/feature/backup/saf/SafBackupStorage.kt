@@ -4,7 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
-import com.mysmsapp.privatesms.core.logging.StructuredLogger
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
 import com.mysmsapp.privatesms.core.security.StreamingEncryptionResult
 import java.io.BufferedInputStream
@@ -257,7 +257,7 @@ data class SafWriteAndVerifyResult(
 
 class SafBackupStorage(
     private val gateway: SafTreeGateway,
-    private val logger: StructuredLogger,
+    private val logger: PrivacySafeLogger,
 ) {
     private val timestampFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
         .withZone(ZoneOffset.UTC)

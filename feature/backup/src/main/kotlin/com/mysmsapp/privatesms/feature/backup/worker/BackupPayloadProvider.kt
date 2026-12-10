@@ -51,16 +51,16 @@ class DeviceBackupPayloadProvider @Inject constructor(
                     updatedAtEpochMs = entity.updatedAtEpochMs,
                 )
             }
-            val finance = db.passbookDao().getAllEntries().map { entity ->
+            val finance = db.passbookDao().getTransactionsSnapshot().map { entity ->
                 FinanceTransactionRecord(
-                    id = entity.entryId,
-                    institution = entity.senderHeader,
-                    isCredit = entity.direction == TransactionDirection.CREDIT.name,
+                    id = entity.id,
+                    institution = entity.institution,
+                    isCredit = entity.direction == TransactionDirection.CREDIT,
                     amountMinorUnits = entity.amountPaise,
-                    currency = entity.currency,
-                    maskedAccountLast4 = entity.accountOrCardLast4.orEmpty(),
-                    timestampEpochMs = entity.timestampEpochMs,
-                    sourceMessageFingerprint = entity.sourceMessageId,
+                    currency = "INR",
+                    maskedAccountLast4 = entity.last4,
+                    timestampEpochMs = entity.occurredAtEpochMillis,
+                    sourceMessageFingerprint = entity.sourceSmsId,
                 )
             }
             val audits = db.classificationAuditDao()

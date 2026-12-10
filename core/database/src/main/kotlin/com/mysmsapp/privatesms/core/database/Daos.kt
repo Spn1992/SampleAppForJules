@@ -13,9 +13,6 @@ interface ScopedMoveRuleDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertRule(entity: ScopedMoveRuleEntity)
 
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertAllIgnore(entities: List<ScopedMoveRuleEntity>)
-
     @Query("SELECT * FROM scoped_move_rules WHERE normalizedSender = :normalizedSender ORDER BY updatedAtEpochMs DESC")
     suspend fun getRulesForSender(normalizedSender: String): List<ScopedMoveRuleEntity>
 
@@ -25,11 +22,14 @@ interface ScopedMoveRuleDao {
     @Query("SELECT * FROM scoped_move_rules ORDER BY updatedAtEpochMs DESC")
     fun observeAllRules(): Flow<List<ScopedMoveRuleEntity>>
 
-    @Query("DELETE FROM scoped_move_rules WHERE ruleId = :ruleId")
-    suspend fun deleteRuleById(ruleId: String)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnore(entities: List<ScopedMoveRuleEntity>)
 
     @Query("SELECT COUNT(*) FROM scoped_move_rules")
     suspend fun countAll(): Int
+
+    @Query("DELETE FROM scoped_move_rules WHERE ruleId = :ruleId")
+    suspend fun deleteRuleById(ruleId: String)
 }
 
 @Dao
@@ -37,17 +37,17 @@ interface SingleMessageOverrideDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertOverride(entity: SingleMessageOverrideEntity)
 
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertAllIgnore(entities: List<SingleMessageOverrideEntity>)
-
     @Query("SELECT * FROM single_message_overrides")
     suspend fun getAllOverrides(): List<SingleMessageOverrideEntity>
 
-    @Query("DELETE FROM single_message_overrides WHERE messageId = :messageId")
-    suspend fun deleteByMessageId(messageId: String)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnore(entities: List<SingleMessageOverrideEntity>)
 
     @Query("SELECT COUNT(*) FROM single_message_overrides")
     suspend fun countAll(): Int
+
+    @Query("DELETE FROM single_message_overrides WHERE messageId = :messageId")
+    suspend fun deleteByMessageId(messageId: String)
 }
 
 @Dao
@@ -70,27 +70,6 @@ interface ClassificationAuditDao {
 
 @Dao
 interface PassbookDao {
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertIgnoreDuplicate(entity: PassbookEntryEntity): Long
-
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertAllIgnore(entities: List<PassbookEntryEntity>)
-
-    @Query("DELETE FROM passbook_entries WHERE sourceMessageId = :sourceMessageId")
-    suspend fun deleteBySourceMessageId(sourceMessageId: String)
-
-    @Query("SELECT * FROM passbook_entries ORDER BY timestampEpochMs DESC")
-    suspend fun getAllEntries(): List<PassbookEntryEntity>
-
-    @Query("SELECT * FROM passbook_entries WHERE sourceMessageId = :sourceMessageId LIMIT 1")
-    suspend fun getBySourceMessageId(sourceMessageId: String): PassbookEntryEntity?
-
-    @Query("SELECT COUNT(*) FROM passbook_entries")
-    suspend fun countAll(): Int
-}
-
-@Dao
-interface PassbookLedgerDao {
     @Upsert
     suspend fun upsertSmsMessages(messages: List<SmsMessageMetaEntity>)
 
@@ -120,6 +99,9 @@ interface PassbookLedgerDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertUserOverridesIgnore(overrides: List<UserTransactionOverrideEntity>)
+
+    @Query("DELETE FROM financial_transactions WHERE sourceSmsId = :sourceSmsId")
+    suspend fun deleteTransactionsBySourceSmsId(sourceSmsId: String)
 
     @Query("SELECT * FROM sms_message_meta ORDER BY timestampEpochMillis DESC")
     fun observeAllMessages(): Flow<List<SmsMessageMetaEntity>>
@@ -159,20 +141,11 @@ interface PassbookLedgerDao {
     @Query("SELECT * FROM smart_reminders ORDER BY dueAtEpochMillis ASC")
     fun observeReminders(): Flow<List<SmartReminderEntity>>
 
-    @Query("SELECT * FROM sms_message_meta ORDER BY timestampEpochMillis DESC")
-    suspend fun getMessagesSnapshot(): List<SmsMessageMetaEntity>
-
-    @Query("SELECT * FROM financial_accounts ORDER BY accountKind ASC, displayName ASC")
-    suspend fun getAccountsSnapshot(): List<FinancialAccountEntity>
-
     @Query("SELECT * FROM financial_transactions ORDER BY occurredAtEpochMillis DESC")
     suspend fun getTransactionsSnapshot(): List<FinancialTransactionEntity>
 
     @Query("SELECT * FROM user_transaction_overrides")
     suspend fun getOverridesSnapshot(): List<UserTransactionOverrideEntity>
-
-    @Query("SELECT * FROM smart_reminders ORDER BY dueAtEpochMillis ASC")
-    suspend fun getRemindersSnapshot(): List<SmartReminderEntity>
 
     @Query("SELECT COUNT(*) FROM sms_message_meta")
     suspend fun countMessages(): Int
