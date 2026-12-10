@@ -10,6 +10,7 @@ import androidx.core.content.ContextCompat
 import androidx.work.Configuration
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
+import com.mysmsapp.privatesms.core.telephony.TrashPurgeWorker
 import com.mysmsapp.privatesms.domain.LifecycleReconcileTrigger
 import com.mysmsapp.privatesms.feature.backup.worker.BackupWorkerFactory
 import com.mysmsapp.privatesms.feature.scheduler.receiver.ScheduleLifecycleReceiver
@@ -80,6 +81,9 @@ class PrivateSmsApplication : Application(), Configuration.Provider {
             }
         }
 
+        runCatching {
+            TrashPurgeWorker.scheduleDailyPurge(this)
+        }
         val dirsToSweep = listOfNotNull(cacheDir, filesDir)
         startupCleanupExecutor.execute {
             sweepLegacyBackupTempFiles(dirsToSweep)

@@ -1,0 +1,10 @@
+<resources>
+    <string name="role_banner_inactive_title">Default SMS role paused</string>
+    <string name="role_banner_inactive_body">SMS/MMS reading and sending are paused until you set this app as your default SMS handler.</string>
+    <string name="role_banner_inactive_with_hidden_body">SMS sync is paused. %1$d encrypted Vault/Recycle Bin messages remain locked inside this app.</string>
+    <string name="role_banner_set_default_cta">Set as default SMS</string>
+    <string name="role_banner_review_hidden_cta">Restore hidden chats</string>
+    <string name="role_banner_switch_guard_title">Restore hidden messages before switching default SMS app</string>
+    <string name="role_banner_switch_guard_subtitle">%1$d vault threads · %2$d trashed messages stored locally</string>
+    <string name="role_banner_switch_guard_action">Prepare switch</string>
+</resources>
