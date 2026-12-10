@@ -42,27 +42,6 @@ enum class ReminderRecordState {
     DISMISSED,
 }
 
-/**
- * Whole-message lifecycle states (`SPEC.md` Section 4.8).
- */
-enum class ScheduledMessageState {
-    SCHEDULED,
-    SENDING,
-    SENT,
-    FAILED,
-    NEEDS_ATTENTION,
-}
-
-/**
- * Per-segment radio transmission states stored in `scheduled_message_parts`.
- */
-enum class ScheduledMessagePartState {
-    QUEUED,
-    DISPATCHED_TO_RADIO,
-    SENT,
-    FAILED,
-}
-
 enum class NeedsAttentionReason {
     OVERDUE_DURING_LOCK_OR_REBOOT,
     INTERRUPTED_DURING_SENDING,

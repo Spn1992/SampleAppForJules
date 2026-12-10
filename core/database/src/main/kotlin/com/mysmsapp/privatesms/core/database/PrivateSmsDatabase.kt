@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.core.database
 
 import android.content.Context
 import android.os.Build
+import android.os.UserManager
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
@@ -69,11 +70,129 @@ object DatabaseMigrations {
     const val DATABASE_NAME = "privatesms_encrypted.db"
     const val ALLOW_DESTRUCTIVE_MIGRATION = false
 
+    /**
+     * Non-destructive v2 -> v3 migration adding credential-encrypted `reminders`,
+     * `reminder_schedules`, `scheduled_messages`, and `scheduled_message_parts` tables.
+     */
     val MIGRATION_2_3: Migration = object : Migration(2, 3) {
         override fun migrate(db: SupportSQLiteDatabase) {
             db.execSQL(
                 """
                 CREATE TABLE IF NOT EXISTS `reminders` (
+                    `reminder_id` TEXT NOT NULL,
+                    `source_message_id` INTEGER,
+                    `reminder_type` TEXT NOT NULL,
+                    `title` TEXT NOT NULL,
+                    `provider_name` TEXT,
+                    `event_epoch_millis` INTEGER NOT NULL,
+                    `amount_paise` INTEGER,
+                    `reference_code` TEXT,
+                    `status` TEXT NOT NULL,
+                    `recurrence_rule` TEXT,
+                    `created_at_epoch_millis` INTEGER NOT NULL,
+                    `updated_at_epoch_millis` INTEGER NOT NULL,
+                    PRIMARY KEY(`reminder_id`)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `idx_rem_status_time` ON `reminders` (`status`, `event_epoch_millis`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `idx_rem_source_msg` ON `reminders` (`source_message_id`)",
+            )
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `reminder_schedules` (
+                    `schedule_id` TEXT NOT NULL,
+                    `reminder_id` TEXT NOT NULL,
+                    `trigger_epoch_millis` INTEGER NOT NULL,
+                    `exact_alarm_granted` INTEGER NOT NULL,
+                    `fired_at_epoch_millis` INTEGER,
+                    `fired_in_direct_boot` INTEGER NOT NULL,
+                    `snoozed_until_millis` INTEGER,
+                    `created_at_epoch_millis` INTEGER NOT NULL,
+                    `updated_at_epoch_millis` INTEGER NOT NULL,
+                    PRIMARY KEY(`schedule_id`),
+                    FOREIGN KEY(`reminder_id`) REFERENCES `reminders`(`reminder_id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `idx_rem_sched_reminder` ON `reminder_schedules` (`reminder_id`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `idx_rem_sched_trigger` ON `reminder_schedules` (`trigger_epoch_millis`)",
+            )
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `scheduled_messages` (
+                    `schedule_uuid` TEXT NOT NULL,
+                    `conversation_id` INTEGER NOT NULL,
+                    `recipient_address` TEXT NOT NULL,
+                    `recipient_display_name` TEXT NOT NULL,
+                    `body_text` TEXT NOT NULL,
+                    `sub_id` INTEGER,
+                    `sim_label` TEXT,
+                    `scheduled_for_epoch_millis` INTEGER NOT NULL,
+                    `exact_alarm_granted` INTEGER NOT NULL,
+                    `state` TEXT NOT NULL,
+                    `attempt_count` INTEGER NOT NULL,
+                    `created_at_epoch_millis` INTEGER NOT NULL,
+                    `updated_at_epoch_millis` INTEGER NOT NULL,
+                    PRIMARY KEY(`schedule_uuid`)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `idx_sched_state_time` ON `scheduled_messages` (`state`, `scheduled_for_epoch_millis`)",
+            )
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `scheduled_message_parts` (
+                    `schedule_uuid` TEXT NOT NULL,
+                    `part_index` INTEGER NOT NULL,
+                    `total_parts` INTEGER NOT NULL,
+                    `char_start_offset` INTEGER NOT NULL,
+                    `char_end_offset` INTEGER NOT NULL,
+                    `state` TEXT NOT NULL,
+                    `request_code` INTEGER NOT NULL,
+                    `attempt_count` INTEGER NOT NULL,
+                    `dispatched_at_epoch_millis` INTEGER,
+                    `completed_at_epoch_millis` INTEGER,
+                    `radio_result_code` INTEGER,
+                    `failure_reason` TEXT,
+                    `created_at_epoch_millis` INTEGER NOT NULL,
+                    `updated_at_epoch_millis` INTEGER NOT NULL,
+                    PRIMARY KEY(`schedule_uuid`, `part_index`),
+                    FOREIGN KEY(`schedule_uuid`) REFERENCES `scheduled_messages`(`schedule_uuid`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `idx_sched_parts_uuid` ON `scheduled_message_parts` (`schedule_uuid`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `idx_sched_parts_state` ON `scheduled_message_parts` (`state`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `idx_sched_parts_req_code` ON `scheduled_message_parts` (`request_code`)",
+            )
+        }
+    }
+
+    /**
+     * Non-destructive v3 -> v4 migration adding credential-encrypted opt-in alarm clock
+     * and post-unlock catch-up schedule ledger tables (`alarm_opt_in_*`).
+     */
+    val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `alarm_opt_in_reminders` (
                     `reminder_id` TEXT NOT NULL,
                     `source_sms_id` TEXT,
                     `title` TEXT NOT NULL,
@@ -91,15 +210,15 @@ object DatabaseMigrations {
                 """.trimIndent(),
             )
             db.execSQL(
-                "CREATE INDEX IF NOT EXISTS `index_reminders_state_due_at_epoch_millis` ON `reminders` (`state`, `due_at_epoch_millis`)",
+                "CREATE INDEX IF NOT EXISTS `index_alarm_opt_in_reminders_state_due_at_epoch_millis` ON `alarm_opt_in_reminders` (`state`, `due_at_epoch_millis`)",
             )
             db.execSQL(
-                "CREATE INDEX IF NOT EXISTS `index_reminders_source_sms_id` ON `reminders` (`source_sms_id`)",
+                "CREATE INDEX IF NOT EXISTS `index_alarm_opt_in_reminders_source_sms_id` ON `alarm_opt_in_reminders` (`source_sms_id`)",
             )
 
             db.execSQL(
                 """
-                CREATE TABLE IF NOT EXISTS `reminder_schedules` (
+                CREATE TABLE IF NOT EXISTS `alarm_opt_in_reminder_schedules` (
                     `schedule_id` TEXT NOT NULL,
                     `reminder_id` TEXT NOT NULL,
                     `trigger_epoch_millis` INTEGER NOT NULL,
@@ -112,20 +231,20 @@ object DatabaseMigrations {
                     `created_at_epoch_millis` INTEGER NOT NULL,
                     `updated_at_epoch_millis` INTEGER NOT NULL,
                     PRIMARY KEY(`schedule_id`),
-                    FOREIGN KEY(`reminder_id`) REFERENCES `reminders`(`reminder_id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    FOREIGN KEY(`reminder_id`) REFERENCES `alarm_opt_in_reminders`(`reminder_id`) ON UPDATE NO ACTION ON DELETE CASCADE
                 )
                 """.trimIndent(),
             )
             db.execSQL(
-                "CREATE INDEX IF NOT EXISTS `index_reminder_schedules_reminder_id` ON `reminder_schedules` (`reminder_id`)",
+                "CREATE INDEX IF NOT EXISTS `index_alarm_opt_in_reminder_schedules_reminder_id` ON `alarm_opt_in_reminder_schedules` (`reminder_id`)",
             )
             db.execSQL(
-                "CREATE INDEX IF NOT EXISTS `index_reminder_schedules_trigger_epoch_millis` ON `reminder_schedules` (`trigger_epoch_millis`)",
+                "CREATE INDEX IF NOT EXISTS `index_alarm_opt_in_reminder_schedules_trigger_epoch_millis` ON `alarm_opt_in_reminder_schedules` (`trigger_epoch_millis`)",
             )
 
             db.execSQL(
                 """
-                CREATE TABLE IF NOT EXISTS `scheduled_messages` (
+                CREATE TABLE IF NOT EXISTS `alarm_opt_in_scheduled_messages` (
                     `schedule_uuid` TEXT NOT NULL,
                     `conversation_id` INTEGER NOT NULL,
                     `recipient_address` TEXT NOT NULL,
@@ -147,12 +266,12 @@ object DatabaseMigrations {
                 """.trimIndent(),
             )
             db.execSQL(
-                "CREATE INDEX IF NOT EXISTS `index_scheduled_messages_state_scheduled_for_epoch_millis` ON `scheduled_messages` (`state`, `scheduled_for_epoch_millis`)",
+                "CREATE INDEX IF NOT EXISTS `index_alarm_opt_in_scheduled_messages_state_scheduled_for_epoch_millis` ON `alarm_opt_in_scheduled_messages` (`state`, `scheduled_for_epoch_millis`)",
             )
 
             db.execSQL(
                 """
-                CREATE TABLE IF NOT EXISTS `scheduled_message_parts` (
+                CREATE TABLE IF NOT EXISTS `alarm_opt_in_scheduled_message_parts` (
                     `schedule_uuid` TEXT NOT NULL,
                     `part_index` INTEGER NOT NULL,
                     `total_parts` INTEGER NOT NULL,
@@ -166,21 +285,21 @@ object DatabaseMigrations {
                     `created_at_epoch_millis` INTEGER NOT NULL,
                     `updated_at_epoch_millis` INTEGER NOT NULL,
                     PRIMARY KEY(`schedule_uuid`, `part_index`),
-                    FOREIGN KEY(`schedule_uuid`) REFERENCES `scheduled_messages`(`schedule_uuid`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    FOREIGN KEY(`schedule_uuid`) REFERENCES `alarm_opt_in_scheduled_messages`(`schedule_uuid`) ON UPDATE NO ACTION ON DELETE CASCADE
                 )
                 """.trimIndent(),
             )
             db.execSQL(
-                "CREATE INDEX IF NOT EXISTS `index_scheduled_message_parts_schedule_uuid_state` ON `scheduled_message_parts` (`schedule_uuid`, `state`)",
+                "CREATE INDEX IF NOT EXISTS `index_alarm_opt_in_scheduled_message_parts_schedule_uuid_state` ON `alarm_opt_in_scheduled_message_parts` (`schedule_uuid`, `state`)",
             )
             db.execSQL(
-                "CREATE INDEX IF NOT EXISTS `index_scheduled_message_parts_pending_intent_request_code` ON `scheduled_message_parts` (`pending_intent_request_code`)",
+                "CREATE INDEX IF NOT EXISTS `index_alarm_opt_in_scheduled_message_parts_pending_intent_request_code` ON `alarm_opt_in_scheduled_message_parts` (`pending_intent_request_code`)",
             )
         }
     }
 
     val allMigrations: Array<Migration>
-        get() = arrayOf(PrivateSmsDatabase.MIGRATION_1_2, MIGRATION_2_3)
+        get() = arrayOf(PrivateSmsDatabase.MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
 
     fun requireCredentialEncryptedContext(context: Context) {
         require(!context.isDeviceProtectedStorage) {
@@ -204,8 +323,12 @@ object DatabaseMigrations {
         ReminderScheduleEntity::class,
         ScheduledMessageEntity::class,
         ScheduledMessagePartEntity::class,
+        AlarmOptInReminderEntity::class,
+        AlarmOptInReminderScheduleEntity::class,
+        AlarmOptInScheduledMessageEntity::class,
+        AlarmOptInScheduledMessagePartEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 @TypeConverters(DatabaseTypeConverters::class)
@@ -213,6 +336,8 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
     abstract fun appMetadataDao(): AppMetadataDao
     abstract fun scheduleLedgerDao(): ScheduleLedgerDao
     abstract fun vaultTrashDao(): VaultTrashDao
+    abstract fun reminderScheduleDao(): ReminderScheduleDao
+    abstract fun scheduledMessageLedgerDao(): ScheduledMessageLedgerDao
 
     companion object {
         const val DATABASE_NAME = DatabaseMigrations.DATABASE_NAME
@@ -498,6 +623,10 @@ object DatabaseModule {
         keyProvider: DatabaseKeyProvider,
     ): PrivateSmsDatabase {
         DatabaseMigrations.requireCredentialEncryptedContext(context)
+        val userManager = context.getSystemService(UserManager::class.java)
+        check(userManager == null || userManager.isUserUnlocked) {
+            "Refusing to open credential-encrypted SQLCipher database before user unlock (Direct Boot)."
+        }
         require(!keyProvider.policy.userAuthenticationRequired) {
             "Refusing to open SQLCipher database with an authentication-bound master key."
         }
@@ -520,7 +649,16 @@ object DatabaseModule {
     }
 
     @Provides
-    fun provideAppMetadataDao(database: PrivateSmsDatabase): AppMetadataDao = database.appMetadataDao()
+    fun provideAppMetadataDao(database: PrivateSmsDatabase): AppMetadataDao =
+        database.appMetadataDao()
+
+    @Provides
+    fun provideReminderScheduleDao(database: PrivateSmsDatabase): ReminderScheduleDao =
+        database.reminderScheduleDao()
+
+    @Provides
+    fun provideScheduledMessageLedgerDao(database: PrivateSmsDatabase): ScheduledMessageLedgerDao =
+        database.scheduledMessageLedgerDao()
 
     @Provides
     fun provideVaultTrashDao(database: PrivateSmsDatabase): VaultTrashDao = database.vaultTrashDao()

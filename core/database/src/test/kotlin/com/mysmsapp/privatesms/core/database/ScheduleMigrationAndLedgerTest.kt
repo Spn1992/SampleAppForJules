@@ -73,7 +73,7 @@ class ScheduleMigrationAndLedgerTest {
             // 2. New v2 schedule & per-segment ledger tables accept transactional writes and reads
             val dao = migratedDb.scheduleLedgerDao()
             val savedReminder = dao.insertReminderWithSchedule(
-                reminder = ReminderEntity(
+                reminder = AlarmOptInReminderEntity(
                     reminderId = "rem-irctc-12951",
                     sourceSmsId = "sms-irctc-1",
                     title = "IRCTC Train 12951 · Mumbai Rajdhani",
@@ -87,7 +87,7 @@ class ScheduleMigrationAndLedgerTest {
                     createdAtEpochMillis = 1_765_000_000_000L,
                     updatedAtEpochMillis = 1_765_000_000_000L,
                 ),
-                schedule = ReminderScheduleEntity(
+                schedule = AlarmOptInReminderScheduleEntity(
                     scheduleId = "sched-irctc-12951",
                     reminderId = "rem-irctc-12951",
                     triggerEpochMillis = 1_765_095_300_000L,
@@ -106,7 +106,7 @@ class ScheduleMigrationAndLedgerTest {
 
             val scheduleUuid = "sms-maa-multipart-1"
             val savedSms = dao.insertScheduledMessageWithParts(
-                message = ScheduledMessageEntity(
+                message = AlarmOptInScheduledMessageEntity(
                     scheduleUuid = scheduleUuid,
                     conversationId = 101L,
                     recipientAddress = "+91 98201 44120",
@@ -125,7 +125,7 @@ class ScheduleMigrationAndLedgerTest {
                     updatedAtEpochMillis = 1_765_000_000_000L,
                 ),
                 parts = listOf(0, 1, 2).map { idx ->
-                    ScheduledMessagePartEntity(
+                    AlarmOptInScheduledMessagePartEntity(
                         scheduleUuid = scheduleUuid,
                         partIndex = idx,
                         totalParts = 3,

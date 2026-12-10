@@ -32,10 +32,12 @@ dependencies {
     implementation(project(":core:database"))
     implementation(project(":core:notifications"))
     implementation(project(":core:telephony"))
+    implementation(project(":core:security"))
     implementation(project(":core:logging"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.viewmodel.ktx)
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.kotlinx.coroutines.android)
 

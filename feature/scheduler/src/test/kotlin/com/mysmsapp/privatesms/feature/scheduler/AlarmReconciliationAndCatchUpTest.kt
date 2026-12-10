@@ -15,7 +15,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
-import com.mysmsapp.privatesms.core.database.ScheduledMessagePartEntity
+import com.mysmsapp.privatesms.core.database.AlarmOptInScheduledMessagePartEntity
 import com.mysmsapp.privatesms.core.model.DeterministicPartRequestCode
 import com.mysmsapp.privatesms.core.model.NeedsAttentionReason
 import com.mysmsapp.privatesms.core.model.ReminderCategory
@@ -71,7 +71,7 @@ class AlarmReconciliationAndCatchUpTest {
         val subId: Int?,
         val recipientAddress: String,
         val totalParts: Int,
-        val dispatchedParts: List<ScheduledMessagePartEntity>,
+        val dispatchedParts: List<AlarmOptInScheduledMessagePartEntity>,
     )
 
     private class RecordingSmsRadioGateway(
@@ -87,7 +87,7 @@ class AlarmReconciliationAndCatchUpTest {
             subId: Int?,
             recipientAddress: String,
             totalParts: Int,
-            partsToDispatch: List<ScheduledMessagePartEntity>,
+            partsToDispatch: List<AlarmOptInScheduledMessagePartEntity>,
         ) {
             dispatchCalls += RecordedRadioDispatch(
                 subId = subId,

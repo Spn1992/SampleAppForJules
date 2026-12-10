@@ -13,7 +13,7 @@ import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
-import com.mysmsapp.privatesms.core.database.ScheduledMessagePartEntity
+import com.mysmsapp.privatesms.core.database.AlarmOptInScheduledMessagePartEntity
 import com.mysmsapp.privatesms.core.model.DeterministicPartRequestCode
 import com.mysmsapp.privatesms.core.model.ScheduleDeliveryTier
 import com.mysmsapp.privatesms.feature.scheduler.receiver.ScheduleFallbackWorker
@@ -353,7 +353,7 @@ interface SmsRadioGateway {
         subId: Int?,
         recipientAddress: String,
         totalParts: Int,
-        partsToDispatch: List<ScheduledMessagePartEntity>,
+        partsToDispatch: List<AlarmOptInScheduledMessagePartEntity>,
     )
 }
 
@@ -377,7 +377,7 @@ class AndroidSmsRadioGateway @Inject constructor(
         subId: Int?,
         recipientAddress: String,
         totalParts: Int,
-        partsToDispatch: List<ScheduledMessagePartEntity>,
+        partsToDispatch: List<AlarmOptInScheduledMessagePartEntity>,
     ) {
         if (partsToDispatch.isEmpty()) return
         val smsManager = resolveSmsManager(subId)
@@ -409,7 +409,7 @@ class AndroidSmsRadioGateway @Inject constructor(
         }
     }
 
-    fun buildSegmentSentPendingIntent(part: ScheduledMessagePartEntity): PendingIntent {
+    fun buildSegmentSentPendingIntent(part: AlarmOptInScheduledMessagePartEntity): PendingIntent {
         val intent = Intent(context, SmsSegmentSentReceiver::class.java).apply {
             action = SmsSegmentSentReceiver.ACTION_SMS_SEGMENT_SENT
             data = Uri.parse("privatesms://scheduled-part/${part.scheduleUuid}/${part.partIndex}")

@@ -23,13 +23,13 @@ import com.mysmsapp.privatesms.core.model.ScheduledSmsWithParts
 import kotlinx.coroutines.flow.Flow
 
 @Entity(
-    tableName = "reminders",
+    tableName = "alarm_opt_in_reminders",
     indices = [
         Index(value = ["state", "due_at_epoch_millis"]),
         Index(value = ["source_sms_id"]),
     ],
 )
-data class ReminderEntity(
+data class AlarmOptInReminderEntity(
     @PrimaryKey
     @ColumnInfo(name = "reminder_id")
     val reminderId: String,
@@ -58,10 +58,10 @@ data class ReminderEntity(
 )
 
 @Entity(
-    tableName = "reminder_schedules",
+    tableName = "alarm_opt_in_reminder_schedules",
     foreignKeys = [
         ForeignKey(
-            entity = ReminderEntity::class,
+            entity = AlarmOptInReminderEntity::class,
             parentColumns = ["reminder_id"],
             childColumns = ["reminder_id"],
             onDelete = ForeignKey.CASCADE,
@@ -72,7 +72,7 @@ data class ReminderEntity(
         Index(value = ["trigger_epoch_millis"]),
     ],
 )
-data class ReminderScheduleEntity(
+data class AlarmOptInReminderScheduleEntity(
     @PrimaryKey
     @ColumnInfo(name = "schedule_id")
     val scheduleId: String,
@@ -99,12 +99,12 @@ data class ReminderScheduleEntity(
 )
 
 @Entity(
-    tableName = "scheduled_messages",
+    tableName = "alarm_opt_in_scheduled_messages",
     indices = [
         Index(value = ["state", "scheduled_for_epoch_millis"]),
     ],
 )
-data class ScheduledMessageEntity(
+data class AlarmOptInScheduledMessageEntity(
     @PrimaryKey
     @ColumnInfo(name = "schedule_uuid")
     val scheduleUuid: String,
@@ -141,11 +141,11 @@ data class ScheduledMessageEntity(
 )
 
 @Entity(
-    tableName = "scheduled_message_parts",
+    tableName = "alarm_opt_in_scheduled_message_parts",
     primaryKeys = ["schedule_uuid", "part_index"],
     foreignKeys = [
         ForeignKey(
-            entity = ScheduledMessageEntity::class,
+            entity = AlarmOptInScheduledMessageEntity::class,
             parentColumns = ["schedule_uuid"],
             childColumns = ["schedule_uuid"],
             onDelete = ForeignKey.CASCADE,
@@ -156,7 +156,7 @@ data class ScheduledMessageEntity(
         Index(value = ["pending_intent_request_code"]),
     ],
 )
-data class ScheduledMessagePartEntity(
+data class AlarmOptInScheduledMessagePartEntity(
     @ColumnInfo(name = "schedule_uuid")
     val scheduleUuid: String,
     @ColumnInfo(name = "part_index")
@@ -196,7 +196,7 @@ data class ScheduledMessagePartEntity(
     )
 }
 
-fun ScheduledMessageEntity.toDomainModel(parts: List<ScheduledMessagePartEntity>): ScheduledSmsWithParts =
+fun AlarmOptInScheduledMessageEntity.toDomainModel(parts: List<AlarmOptInScheduledMessagePartEntity>): ScheduledSmsWithParts =
     ScheduledSmsWithParts(
         scheduleUuid = scheduleUuid,
         conversationId = conversationId,
@@ -212,10 +212,10 @@ fun ScheduledMessageEntity.toDomainModel(parts: List<ScheduledMessagePartEntity>
         state = ScheduledMessageState.valueOf(state),
         needsAttentionReason = needsAttentionReason?.let(NeedsAttentionReason::valueOf),
         attemptCount = attemptCount,
-        parts = parts.sortedBy { it.partIndex }.map(ScheduledMessagePartEntity::toDomainModel),
+        parts = parts.sortedBy { it.partIndex }.map(AlarmOptInScheduledMessagePartEntity::toDomainModel),
     )
 
-fun ReminderEntity.toDomainModel(schedule: ReminderScheduleEntity): ScheduledReminderItem =
+fun AlarmOptInReminderEntity.toDomainModel(schedule: AlarmOptInReminderScheduleEntity): ScheduledReminderItem =
     ScheduledReminderItem(
         reminderId = reminderId,
         scheduleId = schedule.scheduleId,
@@ -240,78 +240,78 @@ data class PostUnlockScanDbResult(
 )
 
 data class PreparedDispatchPlan(
-    val parent: ScheduledMessageEntity,
-    val partsToDispatch: List<ScheduledMessagePartEntity>,
-    val allPartsAfterPersist: List<ScheduledMessagePartEntity>,
+    val parent: AlarmOptInScheduledMessageEntity,
+    val partsToDispatch: List<AlarmOptInScheduledMessagePartEntity>,
+    val allPartsAfterPersist: List<AlarmOptInScheduledMessagePartEntity>,
 )
 
 @Dao
 interface ScheduleLedgerDao {
 
-    @Query("SELECT * FROM reminders ORDER BY due_at_epoch_millis ASC")
-    fun observeReminderEntities(): Flow<List<ReminderEntity>>
+    @Query("SELECT * FROM alarm_opt_in_reminders ORDER BY due_at_epoch_millis ASC")
+    fun observeReminderEntities(): Flow<List<AlarmOptInReminderEntity>>
 
-    @Query("SELECT * FROM reminder_schedules ORDER BY trigger_epoch_millis ASC")
-    fun observeReminderScheduleEntities(): Flow<List<ReminderScheduleEntity>>
+    @Query("SELECT * FROM alarm_opt_in_reminder_schedules ORDER BY trigger_epoch_millis ASC")
+    fun observeReminderScheduleEntities(): Flow<List<AlarmOptInReminderScheduleEntity>>
 
-    @Query("SELECT * FROM scheduled_messages ORDER BY scheduled_for_epoch_millis ASC")
-    fun observeScheduledMessageEntities(): Flow<List<ScheduledMessageEntity>>
+    @Query("SELECT * FROM alarm_opt_in_scheduled_messages ORDER BY scheduled_for_epoch_millis ASC")
+    fun observeScheduledMessageEntities(): Flow<List<AlarmOptInScheduledMessageEntity>>
 
-    @Query("SELECT * FROM scheduled_message_parts ORDER BY schedule_uuid ASC, part_index ASC")
-    fun observeScheduledMessagePartEntities(): Flow<List<ScheduledMessagePartEntity>>
+    @Query("SELECT * FROM alarm_opt_in_scheduled_message_parts ORDER BY schedule_uuid ASC, part_index ASC")
+    fun observeScheduledMessagePartEntities(): Flow<List<AlarmOptInScheduledMessagePartEntity>>
 
-    @Query("SELECT * FROM reminders WHERE reminder_id = :reminderId LIMIT 1")
-    suspend fun getReminderById(reminderId: String): ReminderEntity?
+    @Query("SELECT * FROM alarm_opt_in_reminders WHERE reminder_id = :reminderId LIMIT 1")
+    suspend fun getReminderById(reminderId: String): AlarmOptInReminderEntity?
 
-    @Query("SELECT * FROM reminder_schedules WHERE reminder_id = :reminderId ORDER BY trigger_epoch_millis ASC")
-    suspend fun getSchedulesForReminder(reminderId: String): List<ReminderScheduleEntity>
+    @Query("SELECT * FROM alarm_opt_in_reminder_schedules WHERE reminder_id = :reminderId ORDER BY trigger_epoch_millis ASC")
+    suspend fun getSchedulesForReminder(reminderId: String): List<AlarmOptInReminderScheduleEntity>
 
-    @Query("SELECT * FROM reminder_schedules WHERE schedule_id = :scheduleId LIMIT 1")
-    suspend fun getReminderScheduleById(scheduleId: String): ReminderScheduleEntity?
+    @Query("SELECT * FROM alarm_opt_in_reminder_schedules WHERE schedule_id = :scheduleId LIMIT 1")
+    suspend fun getReminderScheduleById(scheduleId: String): AlarmOptInReminderScheduleEntity?
 
-    @Query("SELECT * FROM reminder_schedules WHERE fired_at_epoch_millis IS NULL ORDER BY trigger_epoch_millis ASC")
-    suspend fun getPendingReminderSchedules(): List<ReminderScheduleEntity>
+    @Query("SELECT * FROM alarm_opt_in_reminder_schedules WHERE fired_at_epoch_millis IS NULL ORDER BY trigger_epoch_millis ASC")
+    suspend fun getPendingReminderSchedules(): List<AlarmOptInReminderScheduleEntity>
 
-    @Query("SELECT * FROM reminders")
-    suspend fun getAllReminders(): List<ReminderEntity>
+    @Query("SELECT * FROM alarm_opt_in_reminders")
+    suspend fun getAllReminders(): List<AlarmOptInReminderEntity>
 
-    @Query("SELECT * FROM scheduled_messages WHERE schedule_uuid = :scheduleUuid LIMIT 1")
-    suspend fun getScheduledMessageById(scheduleUuid: String): ScheduledMessageEntity?
+    @Query("SELECT * FROM alarm_opt_in_scheduled_messages WHERE schedule_uuid = :scheduleUuid LIMIT 1")
+    suspend fun getScheduledMessageById(scheduleUuid: String): AlarmOptInScheduledMessageEntity?
 
-    @Query("SELECT * FROM scheduled_messages ORDER BY scheduled_for_epoch_millis ASC")
-    suspend fun getAllScheduledMessages(): List<ScheduledMessageEntity>
+    @Query("SELECT * FROM alarm_opt_in_scheduled_messages ORDER BY scheduled_for_epoch_millis ASC")
+    suspend fun getAllScheduledMessages(): List<AlarmOptInScheduledMessageEntity>
 
-    @Query("SELECT * FROM scheduled_messages WHERE state = 'SCHEDULED' ORDER BY scheduled_for_epoch_millis ASC")
-    suspend fun getActiveScheduledMessages(): List<ScheduledMessageEntity>
+    @Query("SELECT * FROM alarm_opt_in_scheduled_messages WHERE state = 'SCHEDULED' ORDER BY scheduled_for_epoch_millis ASC")
+    suspend fun getActiveScheduledMessages(): List<AlarmOptInScheduledMessageEntity>
 
-    @Query("SELECT * FROM scheduled_message_parts WHERE schedule_uuid = :scheduleUuid ORDER BY part_index ASC")
-    suspend fun getPartsForMessage(scheduleUuid: String): List<ScheduledMessagePartEntity>
+    @Query("SELECT * FROM alarm_opt_in_scheduled_message_parts WHERE schedule_uuid = :scheduleUuid ORDER BY part_index ASC")
+    suspend fun getPartsForMessage(scheduleUuid: String): List<AlarmOptInScheduledMessagePartEntity>
 
-    @Query("SELECT * FROM scheduled_message_parts WHERE pending_intent_request_code = :requestCode LIMIT 1")
-    suspend fun getPartByRequestCode(requestCode: Int): ScheduledMessagePartEntity?
-
-    @Upsert
-    suspend fun upsertReminder(entity: ReminderEntity)
+    @Query("SELECT * FROM alarm_opt_in_scheduled_message_parts WHERE pending_intent_request_code = :requestCode LIMIT 1")
+    suspend fun getPartByRequestCode(requestCode: Int): AlarmOptInScheduledMessagePartEntity?
 
     @Upsert
-    suspend fun upsertReminderSchedule(entity: ReminderScheduleEntity)
+    suspend fun upsertReminder(entity: AlarmOptInReminderEntity)
 
     @Upsert
-    suspend fun upsertScheduledMessage(entity: ScheduledMessageEntity)
+    suspend fun upsertReminderSchedule(entity: AlarmOptInReminderScheduleEntity)
+
+    @Upsert
+    suspend fun upsertScheduledMessage(entity: AlarmOptInScheduledMessageEntity)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertScheduledMessageParts(parts: List<ScheduledMessagePartEntity>)
+    suspend fun upsertScheduledMessageParts(parts: List<AlarmOptInScheduledMessagePartEntity>)
 
     @Upsert
-    suspend fun upsertScheduledMessagePart(part: ScheduledMessagePartEntity)
+    suspend fun upsertScheduledMessagePart(part: AlarmOptInScheduledMessagePartEntity)
 
-    @Query("DELETE FROM scheduled_messages WHERE schedule_uuid = :scheduleUuid")
+    @Query("DELETE FROM alarm_opt_in_scheduled_messages WHERE schedule_uuid = :scheduleUuid")
     suspend fun deleteScheduledMessage(scheduleUuid: String)
 
     @Transaction
     suspend fun insertReminderWithSchedule(
-        reminder: ReminderEntity,
-        schedule: ReminderScheduleEntity,
+        reminder: AlarmOptInReminderEntity,
+        schedule: AlarmOptInReminderScheduleEntity,
     ): ScheduledReminderItem {
         upsertReminder(reminder)
         upsertReminderSchedule(schedule)
@@ -320,8 +320,8 @@ interface ScheduleLedgerDao {
 
     @Transaction
     suspend fun insertScheduledMessageWithParts(
-        message: ScheduledMessageEntity,
-        parts: List<ScheduledMessagePartEntity>,
+        message: AlarmOptInScheduledMessageEntity,
+        parts: List<AlarmOptInScheduledMessagePartEntity>,
     ): ScheduledSmsWithParts {
         upsertScheduledMessage(message)
         upsertScheduledMessageParts(parts)
@@ -343,7 +343,7 @@ interface ScheduleLedgerDao {
             updatedAtEpochMillis = nowMillis,
         )
         upsertReminder(updatedReminder)
-        var primaryUpdatedSchedule: ReminderScheduleEntity? = null
+        var primaryUpdatedSchedule: AlarmOptInReminderScheduleEntity? = null
         for (schedule in schedules) {
             val updatedSchedule = schedule.copy(
                 pinAsAlarmClock = pinAsAlarmClock,
@@ -387,8 +387,8 @@ interface ScheduleLedgerDao {
     suspend fun reconcileDeliveryTiers(
         exactAlarmGranted: Boolean,
         nowMillis: Long,
-    ): Pair<List<ReminderScheduleEntity>, List<ScheduledMessageEntity>> {
-        val reconciledReminders = mutableListOf<ReminderScheduleEntity>()
+    ): Pair<List<AlarmOptInReminderScheduleEntity>, List<AlarmOptInScheduledMessageEntity>> {
+        val reconciledReminders = mutableListOf<AlarmOptInReminderScheduleEntity>()
         for (schedule in getPendingReminderSchedules()) {
             if (schedule.triggerEpochMillis > nowMillis) {
                 val tier = computeDeliveryTier(schedule.pinAsAlarmClock, exactAlarmGranted)
@@ -402,7 +402,7 @@ interface ScheduleLedgerDao {
             }
         }
 
-        val reconciledMessages = mutableListOf<ScheduledMessageEntity>()
+        val reconciledMessages = mutableListOf<AlarmOptInScheduledMessageEntity>()
         for (message in getActiveScheduledMessages()) {
             if (message.scheduledForEpochMillis > nowMillis) {
                 val tier = computeDeliveryTier(message.pinAsAlarmClock, exactAlarmGranted)
@@ -565,7 +565,7 @@ interface ScheduleLedgerDao {
         }
 
         val eligibleIndices = eligibleParts.map { it.partIndex }.toSet()
-        val dispatchedParts = mutableListOf<ScheduledMessagePartEntity>()
+        val dispatchedParts = mutableListOf<AlarmOptInScheduledMessagePartEntity>()
         val allUpdatedParts = existingParts.map { part ->
             if (part.partIndex in eligibleIndices) {
                 part.copy(

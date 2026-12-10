@@ -1,11 +1,11 @@
 package com.mysmsapp.privatesms.feature.scheduler.engine
 
 import android.telephony.SmsManager
-import com.mysmsapp.privatesms.core.database.ReminderEntity
-import com.mysmsapp.privatesms.core.database.ReminderScheduleEntity
+import com.mysmsapp.privatesms.core.database.AlarmOptInReminderEntity
+import com.mysmsapp.privatesms.core.database.AlarmOptInReminderScheduleEntity
 import com.mysmsapp.privatesms.core.database.ScheduleLedgerDao
-import com.mysmsapp.privatesms.core.database.ScheduledMessageEntity
-import com.mysmsapp.privatesms.core.database.ScheduledMessagePartEntity
+import com.mysmsapp.privatesms.core.database.AlarmOptInScheduledMessageEntity
+import com.mysmsapp.privatesms.core.database.AlarmOptInScheduledMessagePartEntity
 import com.mysmsapp.privatesms.core.database.toDomainModel
 import com.mysmsapp.privatesms.core.model.DeterministicPartRequestCode
 import com.mysmsapp.privatesms.core.model.PostUnlockCatchUpReport
@@ -96,7 +96,7 @@ class AndroidScheduleOrchestrator @Inject constructor(
             pinAsAlarmClock = request.pinAsAlarmClock,
             exactAlarmGranted = exactGranted,
         )
-        val reminderEntity = ReminderEntity(
+        val reminderEntity = AlarmOptInReminderEntity(
             reminderId = request.reminderId,
             sourceSmsId = request.sourceSmsId,
             title = request.title,
@@ -110,7 +110,7 @@ class AndroidScheduleOrchestrator @Inject constructor(
             createdAtEpochMillis = nowMillis,
             updatedAtEpochMillis = nowMillis,
         )
-        val scheduleEntity = ReminderScheduleEntity(
+        val scheduleEntity = AlarmOptInReminderScheduleEntity(
             scheduleId = request.scheduleId,
             reminderId = request.reminderId,
             triggerEpochMillis = request.triggerEpochMillis,
@@ -174,7 +174,7 @@ class AndroidScheduleOrchestrator @Inject constructor(
         )
         val segments = smsRadioGateway.divideMessage(request.bodyText, request.subId)
         val totalParts = segments.size
-        val messageEntity = ScheduledMessageEntity(
+        val messageEntity = AlarmOptInScheduledMessageEntity(
             scheduleUuid = request.scheduleUuid,
             conversationId = request.conversationId,
             recipientAddress = request.recipientAddress,
@@ -193,7 +193,7 @@ class AndroidScheduleOrchestrator @Inject constructor(
             updatedAtEpochMillis = nowMillis,
         )
         val partEntities = segments.mapIndexed { index, segmentText ->
-            ScheduledMessagePartEntity(
+            AlarmOptInScheduledMessagePartEntity(
                 scheduleUuid = request.scheduleUuid,
                 partIndex = index,
                 totalParts = totalParts,
