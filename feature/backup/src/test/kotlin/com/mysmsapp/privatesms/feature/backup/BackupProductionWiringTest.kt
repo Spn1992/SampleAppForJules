@@ -14,11 +14,18 @@ import android.provider.Telephony
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
-import com.mysmsapp.privatesms.core.database.PassbookEntryEntity
+import com.mysmsapp.privatesms.core.database.DatabaseMigrations
+import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
-import com.mysmsapp.privatesms.core.database.SmsAppDatabase
+import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
+import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
+import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.RuleScope
@@ -32,7 +39,6 @@ import com.mysmsapp.privatesms.core.security.KdfSpec
 import com.mysmsapp.privatesms.core.security.KeystoreBackupCredentialStore
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
 import com.mysmsapp.privatesms.core.security.RecoveryKeyGenerator
-import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClientFactory
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
@@ -81,7 +87,7 @@ class BackupProductionWiringTest {
 
     private lateinit var application: Application
     private lateinit var smsProvider: InMemoryTelephonySmsProvider
-    private lateinit var database: SmsAppDatabase
+    private lateinit var database: PrivateSmsDatabase
 
     private val testArgon2Spec = KdfSpec(
         algorithm = KdfAlgorithm.ARGON2ID,
@@ -97,7 +103,7 @@ class BackupProductionWiringTest {
             InMemoryTelephonySmsProvider::class.java,
             Telephony.Sms.CONTENT_URI.authority,
         )
-        database = SmsAppDatabase.buildInMemoryForTest(application)
+        database = PrivateSmsDatabase.buildInMemoryForTest(application)
     }
 
     @After
@@ -168,7 +174,7 @@ class BackupProductionWiringTest {
                 type = Telephony.Sms.MESSAGE_TYPE_SENT,
             )
 
-            // Populate SQLCipher/Room SmsAppDatabase rows.
+            // Populate SQLCipher/Room PrivateSmsDatabase rows.
             runBlocking {
                 database.scopedMoveRuleDao().upsertRule(
                     ScopedMoveRuleEntity(
@@ -185,22 +191,54 @@ class BackupProductionWiringTest {
                         updatedAtEpochMs = 1_764_900_005_000L,
                     ),
                 )
-                database.passbookDao().insertIgnoreDuplicate(
-                    PassbookEntryEntity(
-                        entryId = "pb-1",
-                        sourceMessageId = "msg-1",
-                        deduplicationKey = "dedup-1",
-                        senderHeader = "AX-HDFCBK-S",
-                        direction = TransactionDirection.DEBIT.name,
-                        amountPaise = 249_900L,
-                        amountFormatted = "INR 2499.00",
-                        currency = "INR",
-                        accountOrCardLast4 = "4821",
-                        merchantOrPayee = "SWIGGY",
-                        availableBalancePaise = null,
-                        referenceId = null,
-                        ruleId = "rule_debit_v1",
-                        timestampEpochMs = 1_764_900_001_000L,
+                database.passbookDao().upsertSmsMessages(
+                    listOf(
+                        SmsMessageMetaEntity(
+                            smsId = "msg-1",
+                            senderAddress = "AX-HDFCBK-S",
+                            previewBody = "HDFC Bank Card XX4821 spent INR 2,499.00 at SWIGGY",
+                            timestampEpochMillis = 1_764_900_001_000L,
+                            simSlot = 1,
+                            category = SmsCategory.TRANSACTIONS.name,
+                            createdAt = 1_764_900_001_000L,
+                            updatedAt = 1_764_900_001_000L,
+                        ),
+                    ),
+                )
+                database.passbookDao().upsertTransactions(
+                    listOf(
+                        FinancialTransactionEntity(
+                            id = "pb-1",
+                            sourceSmsId = "msg-1",
+                            pairedSourceSmsId = null,
+                            accountId = "hdfc_4821",
+                            counterpartyAccountId = null,
+                            institution = "AX-HDFCBK-S",
+                            accountKind = AccountKind.BANK_ACCOUNT,
+                            last4 = "4821",
+                            counterpartyLast4 = null,
+                            state = FinancialTransactionState.POSTED_EXPENSE,
+                            mandateStatus = MandateLifecycleStatus.NONE,
+                            supersededByTransactionId = null,
+                            matchedMandateId = null,
+                            umnOrMandateRef = null,
+                            rrn = null,
+                            merchantRaw = "SWIGGY",
+                            merchantNormalized = "swiggy",
+                            merchantDisplayName = "SWIGGY",
+                            amountPaise = 249_900L,
+                            maxMandateCapPaise = null,
+                            scheduledDebitEpochMillis = null,
+                            occurredAtEpochMillis = 1_764_900_001_000L,
+                            paymentRail = PaymentRail.CARD,
+                            direction = TransactionDirection.DEBIT,
+                            reportedBalanceAfterPaise = null,
+                            availableLimitAfterPaise = null,
+                            confidence = 0.98f,
+                            userOverridden = false,
+                            createdAt = 1_764_900_001_000L,
+                            updatedAt = 1_764_900_001_000L,
+                        ),
                     ),
                 )
             }
@@ -210,7 +248,7 @@ class BackupProductionWiringTest {
             val safGateway = DirectoryBackedSafTreeGateway(safDir).apply {
                 grantPersistablePermission(safUri)
             }
-            val logger = RedactingPrivacySafeLogger()
+            val logger = PrivacySafeLogger()
             val safStorage = SafBackupStorage(safGateway, logger)
 
             val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
@@ -281,7 +319,7 @@ class BackupProductionWiringTest {
 
             // Simulate a clean device restore into an empty SMS provider & empty Room database.
             smsProvider.clearAll()
-            val restoredDb = SmsAppDatabase.buildInMemoryForTest(application)
+            val restoredDb = PrivateSmsDatabase.buildInMemoryForTest(application)
             try {
                 val persistentStore = PersistentSmsRestoreStore(
                     context = application,
@@ -300,7 +338,7 @@ class BackupProductionWiringTest {
                 assertEquals(1, firstRestore.summary.financeRecordsMerged)
                 assertEquals(2, smsProvider.rowCount())
                 assertEquals(1, runBlocking { restoredDb.scopedMoveRuleDao().getAllRules().size })
-                assertEquals(1, runBlocking { restoredDb.passbookDao().getAllEntries().size })
+                assertEquals(1, runBlocking { restoredDb.passbookDao().getTransactionsSnapshot().size })
 
                 // Simulate app restart & re-restore of the same archive: zero duplicates.
                 val secondStore = PersistentSmsRestoreStore(
@@ -317,7 +355,7 @@ class BackupProductionWiringTest {
                 assertEquals(2, secondRestore.summary.duplicatesSkipped)
                 assertEquals(2, smsProvider.rowCount())
                 assertEquals(1, runBlocking { restoredDb.scopedMoveRuleDao().getAllRules().size })
-                assertEquals(1, runBlocking { restoredDb.passbookDao().getAllEntries().size })
+                assertEquals(1, runBlocking { restoredDb.passbookDao().getTransactionsSnapshot().size })
             } finally {
                 restoredDb.close()
             }
@@ -338,7 +376,7 @@ class BackupProductionWiringTest {
             val safGateway = DirectoryBackedSafTreeGateway(safDir).apply {
                 grantPersistablePermission(safUri)
             }
-            val logger = RedactingPrivacySafeLogger()
+            val logger = PrivacySafeLogger()
             val safStorage = SafBackupStorage(safGateway, logger)
 
             val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
@@ -406,7 +444,7 @@ class BackupProductionWiringTest {
     @Test
     fun crossDeviceRestore_withOverlappingProviderIds_insertsAll50WithoutOverwritesOrFalseConflicts_andReRestoreSkips100Percent() {
         Shadows.shadowOf(application).grantPermissions(Manifest.permission.READ_SMS)
-        val logger = RedactingPrivacySafeLogger()
+        val logger = PrivacySafeLogger()
         val passphrase = "cross-device-50-passphrase".toCharArray()
         val recoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
 
@@ -457,7 +495,7 @@ class BackupProductionWiringTest {
         assertEquals(50, smsProvider.rowCount())
         smsProvider.resetUpdateCallCount()
 
-        val deviceBDb = SmsAppDatabase.buildInMemoryForTest(application)
+        val deviceBDb = PrivateSmsDatabase.buildInMemoryForTest(application)
         try {
             val restoreStore = PersistentSmsRestoreStore(
                 context = application,
@@ -508,7 +546,7 @@ class BackupProductionWiringTest {
     @Test
     fun restoreWithoutDefaultSmsRole_returnsRoleRequired_writesZeroRows_andShowsRecoveryPromptInViewModel() {
         Shadows.shadowOf(application).grantPermissions(Manifest.permission.READ_SMS)
-        val logger = RedactingPrivacySafeLogger()
+        val logger = PrivacySafeLogger()
         val passphrase = "role-gate-passphrase".toCharArray()
         val recoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
 
@@ -534,7 +572,7 @@ class BackupProductionWiringTest {
         val archiveBytes = archiveOut.toByteArray()
 
         smsProvider.clearAll()
-        val targetDb = SmsAppDatabase.buildInMemoryForTest(application)
+        val targetDb = PrivateSmsDatabase.buildInMemoryForTest(application)
         try {
             val noRoleStore = PersistentSmsRestoreStore(
                 context = application,
@@ -591,7 +629,7 @@ class BackupProductionWiringTest {
     @Test
     fun fullMetadataRoundTrip_preservesCategoriesLabelsRemindersPassbookFieldsReadSeenAndSmsTypesAcrossDbReopen() {
         Shadows.shadowOf(application).grantPermissions(Manifest.permission.READ_SMS)
-        val logger = RedactingPrivacySafeLogger()
+        val logger = PrivacySafeLogger()
         val passphrase = "full-metadata-passphrase".toCharArray()
         val recoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
 
@@ -692,22 +730,54 @@ class BackupProductionWiringTest {
                     updatedAtEpochMillis = 1_764_900_001_000L,
                 ),
             )
-            database.passbookDao().insertIgnoreDuplicate(
-                PassbookEntryEntity(
-                    entryId = "pb-full-1",
-                    sourceMessageId = "fp-hdfc-msg-1",
-                    deduplicationKey = "dedup-full-1",
-                    senderHeader = "AX-HDFCBK-S",
-                    direction = TransactionDirection.DEBIT.name,
-                    amountPaise = 249_900L,
-                    amountFormatted = "INR 2499.00",
-                    currency = "INR",
-                    accountOrCardLast4 = "4821",
-                    merchantOrPayee = "SWIGGY",
-                    availableBalancePaise = 12_345_600L,
-                    referenceId = "UTR432198765432",
-                    ruleId = "rule_debit_v1",
-                    timestampEpochMs = 1_764_900_001_000L,
+            database.passbookDao().upsertSmsMessages(
+                listOf(
+                    SmsMessageMetaEntity(
+                        smsId = "fp-hdfc-msg-1",
+                        senderAddress = "AX-HDFCBK-S",
+                        previewBody = "HDFC Bank Card XX4821 spent INR 2,499.00 at SWIGGY",
+                        timestampEpochMillis = 1_764_900_001_000L,
+                        simSlot = 1,
+                        category = SmsCategory.TRANSACTIONS.name,
+                        createdAt = 1_764_900_001_000L,
+                        updatedAt = 1_764_900_001_000L,
+                    ),
+                ),
+            )
+            database.passbookDao().upsertTransactions(
+                listOf(
+                    FinancialTransactionEntity(
+                        id = "pb-full-1",
+                        sourceSmsId = "fp-hdfc-msg-1",
+                        pairedSourceSmsId = null,
+                        accountId = "hdfc_4821",
+                        counterpartyAccountId = null,
+                        institution = "AX-HDFCBK-S",
+                        accountKind = AccountKind.BANK_ACCOUNT,
+                        last4 = "4821",
+                        counterpartyLast4 = null,
+                        state = FinancialTransactionState.POSTED_EXPENSE,
+                        mandateStatus = MandateLifecycleStatus.NONE,
+                        supersededByTransactionId = null,
+                        matchedMandateId = null,
+                        umnOrMandateRef = null,
+                        rrn = "UTR432198765432",
+                        merchantRaw = "SWIGGY",
+                        merchantNormalized = "swiggy",
+                        merchantDisplayName = "SWIGGY",
+                        amountPaise = 249_900L,
+                        maxMandateCapPaise = null,
+                        scheduledDebitEpochMillis = null,
+                        occurredAtEpochMillis = 1_764_900_001_000L,
+                        paymentRail = PaymentRail.CARD,
+                        direction = TransactionDirection.DEBIT,
+                        reportedBalanceAfterPaise = 12_345_600L,
+                        availableLimitAfterPaise = null,
+                        confidence = 0.99f,
+                        userOverridden = false,
+                        createdAt = 1_764_900_001_000L,
+                        updatedAt = 1_764_900_001_000L,
+                    ),
                 ),
             )
         }
@@ -736,8 +806,8 @@ class BackupProductionWiringTest {
         val dbName = "full_metadata_roundtrip_test.db"
         application.deleteDatabase(dbName)
 
-        val restoredDb = Room.databaseBuilder(application, SmsAppDatabase::class.java, dbName)
-            .addMigrations(SmsAppDatabase.MIGRATION_1_2)
+        val restoredDb = Room.databaseBuilder(application, PrivateSmsDatabase::class.java, dbName)
+            .addMigrations(*DatabaseMigrations.allMigrations)
             .allowMainThreadQueries()
             .build()
         try {
@@ -780,8 +850,8 @@ class BackupProductionWiringTest {
         assertEquals(Telephony.Sms.MESSAGE_TYPE_DRAFT, restoredDraft.type)
 
         // Reopen database to verify all metadata survives process restart.
-        val reopenedDb = Room.databaseBuilder(application, SmsAppDatabase::class.java, dbName)
-            .addMigrations(SmsAppDatabase.MIGRATION_1_2)
+        val reopenedDb = Room.databaseBuilder(application, PrivateSmsDatabase::class.java, dbName)
+            .addMigrations(*DatabaseMigrations.allMigrations)
             .allowMainThreadQueries()
             .build()
         try {
@@ -803,11 +873,11 @@ class BackupProductionWiringTest {
                 assertEquals(249_900L, reminders.first().amountPaise)
                 assertEquals("fp-hdfc-bill-1", reminders.first().referenceCode)
 
-                val passbook = reopenedDb.passbookDao().getAllEntries()
+                val passbook = reopenedDb.passbookDao().getTransactionsSnapshot()
                 assertEquals(1, passbook.size)
-                assertEquals("SWIGGY", passbook.first().merchantOrPayee)
-                assertEquals(12_345_600L, passbook.first().availableBalancePaise)
-                assertEquals("UTR432198765432", passbook.first().referenceId)
+                assertEquals("SWIGGY", passbook.first().merchantDisplayName)
+                assertEquals(12_345_600L, passbook.first().reportedBalanceAfterPaise)
+                assertEquals("UTR432198765432", passbook.first().rrn)
             }
         } finally {
             reopenedDb.close()
