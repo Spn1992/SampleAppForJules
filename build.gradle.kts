@@ -1,3 +1,4 @@
+import org.gradle.api.tasks.testing.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.zip.ZipFile
@@ -304,7 +305,6 @@ tasks.register("checkArchitectureGates") {
     description = "Runs HTTP isolation, license compliance, permissions doc, and 16 KB ELF alignment gates."
     dependsOn("verifyHttpClientIsolation", "verifyLicenseCompliance", "verifyPermissionsDoc", "verifyNative16KbAlignment")
 }
-
 val nativeAlignmentAudit: Configuration by configurations.creating {
     isCanBeConsumed = false
     isCanBeResolved = true

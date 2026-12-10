@@ -5,6 +5,7 @@ import androidx.work.Configuration
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.StalePduCleanupWorker
+import com.mysmsapp.privatesms.core.telephony.TrashPurgeWorker
 import com.mysmsapp.privatesms.feature.backup.worker.BackupWorkerFactory
 import dagger.Lazy
 import dagger.hilt.android.HiltAndroidApp
@@ -41,6 +42,9 @@ class PrivateSmsApplication : Application(), Configuration.Provider {
         }
         runCatching {
             StalePduCleanupWorker.schedulePeriodicSweep(this)
+        }
+        runCatching {
+            TrashPurgeWorker.scheduleDailyPurge(this)
         }
         val dirsToSweep = listOfNotNull(cacheDir, filesDir)
         startupCleanupExecutor.execute {

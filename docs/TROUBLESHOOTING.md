@@ -39,7 +39,7 @@
 
 ### Android 13–15 blocks special permissions on a sideloaded APK ("Restricted setting")
 - Android's Enhanced Confirmation Mode restricts sideloaded APKs installed via browser/file-manager until confirmed:
-  - Follow the in-app **Restricted Settings Unlock Guide** to open **Settings → Apps → MySMSApp → `⋮` (top right) → Allow restricted settings**, authenticate with your fingerprint/PIN, then return to `MySMSApp` (or install directly via `adb install`).
+  - Follow `MySMSApp`'s in-app **Restricted Settings Unlock Guide** to open **Settings → Apps → MySMSApp → `⋮` (top right) → Allow restricted settings**, authenticate with your fingerprint/PIN, then return to `MySMSApp` (or install directly via `adb install`).
 
 ### Incoming OTPs are intercepted or hidden on Xiaomi / HyperOS / MIUI
 - Open Xiaomi **Security / Settings → Apps → Permissions → Other permissions / Service SMS** and ensure third-party Default SMS apps are permitted to receive service/verification SMS, and enable **Autostart** (`docs/COMPATIBILITY.md`).
@@ -51,11 +51,27 @@
 
 ---
 
-## 4. Database, Encryption & Privacy Diagnostics
+## 4. Private Vault, Recycle Bin & Default SMS Switching
+
+### Hidden messages not visible after switching Default SMS App
+- **Cause**: `Private Vault` (`VAULT_OWNED`) and `Recycle Bin` (`TRASH_OWNED`) items are deliberately removed from Android's shared `TelephonyProvider` so other apps cannot read them in cleartext.
+- **Resolution**: Set `MySMSApp` back as your Default SMS app temporarily, open **Settings → Vault & Recycle Bin → Restore or backup before switching**, select the conversations you want visible in other SMS apps, and tap **Restore selected & switch SMS app**.
+
+### Cannot move Inbox message to Vault or Recycle Bin
+- **Cause**: Android restricts `DELETE` and `INSERT` operations on `content://sms` and `content://mms` exclusively to the active Default SMS role holder.
+- **Resolution**: Tap the **Default SMS role inactive** banner (or **Check default SMS status** in **Vault & Recycle Bin**) to grant `RoleManager.ROLE_SMS`.
+
+### Forgot Private Vault PIN
+- **Cause**: Vault PIN is stored only as an irreversible salted PBKDF2-HMAC-SHA256 hash.
+- **Resolution**: Use Android's `BiometricPrompt` (fingerprint / face / device lock-screen credential fallback) to unlock the Private Vault session and set a new PIN. Because SQLCipher and Tink keys are wrapped without biometric-enrollment invalidation, updating system biometrics will never corrupt your encrypted vault.
+
+---
+
+## 5. Database, Encryption & Privacy Diagnostics
 
 ### SQLCipher `UnsatisfiedLinkError: dlopen failed: library "libsqlcipher.so" not found`
-- Confirm `DatabaseModule` / `PrivateSmsDatabase.buildEncrypted` calls `System.loadLibrary("sqlcipher")` prior to `SupportOpenHelperFactory`, and ensure ABI splits (if enabled in custom builds) include your device's architecture (`arm64-v8a` for modern phones, `x86_64` for emulators).
+- Confirm `SqlCipherDatabaseFactory` / `DatabaseModule` / `PrivateSmsDatabase.buildEncrypted` calls `System.loadLibrary("sqlcipher")` prior to `SupportOpenHelperFactory`, and ensure ABI splits (if enabled in custom builds) include your device's architecture (`arm64-v8a` for modern phones, `x86_64` for emulators).
 
 ### Exporting Redacted Diagnostics Safely
 - Never run raw `adb bugreport` or share unredacted `logcat` dumps publicly if other apps log SMS intents.
-- Use `MySMSApp`'s built-in **Settings → About → Export Redacted Diagnostics** (Phase 6) which passes every line through `SensitiveDataRedactor` (`:core:logging`) and strips OTPs, phone numbers, sender headers, amounts, and message text.
+- Use `MySMSApp`'s built-in **Settings → About → Export Redacted Diagnostics** which passes every line through `SensitiveDataRedactor` (`:core:logging`) and strips OTPs, phone numbers, sender headers, amounts, and message text.

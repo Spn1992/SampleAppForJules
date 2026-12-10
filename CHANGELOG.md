@@ -3,7 +3,7 @@
 All notable changes to this project are documented in this file.
 Format follows Keep a Changelog and Semantic Versioning.
 
-## Unreleased — `0.1.0` (Phase 1–3 Bootstrap, Guided Onboarding, E2E Streaming Backup & Carrier MMS Transport)
+## Unreleased — `0.1.0` (Phase 1–3 Bootstrap, Guided Onboarding, E2E Streaming Backup, Vault/Trash State Machine & Carrier MMS Transport)
 
 ### Added
 - **Specification & Project Memory**:
@@ -21,13 +21,19 @@ Format follows Keep a Changelog and Semantic Versioning.
   - Adapted Apache-2.0 binary MMS PDU codec (`PduComposer`, `PduParser`, `PduPersister`, `PduCache`, `SqliteWrapper`, `ContentType`) from AOSP `packages/apps/Messaging` with root `NOTICE` attribution, malformed-input hardening, and PII-free logging.
   - Implemented `PlatformMmsClient` delegating outbound uploads to `sendMultimediaMessage` and inbound downloads to `downloadMultimediaMessage` with dual-SIM routing (`SubscriptionSmsManagerFactory`), carrier config limit reader (`MmsCarrierConfigReader`), raster image compression & SMIL builder (`MmsPduPayloadBuilder`), and `MMS_ERROR_*` actionable retry mapper (`MmsErrorMapper`).
   - Added scoped `MmsFileProvider` (`cacheDir/mms_pdu_staging`), immediate `PendingIntent` callback zero-wipe (`SecureFileDeleter`), periodic `WorkManager` sweep (`StalePduCleanupWorker`), `Telephony.Mms` persistence (`MmsPersistenceCoordinator`), normalized `EpochMillis` timestamps (`MmsTimestampMapper`), and encrypted Room + SQLCipher metadata synchronization (`PrivateSmsDatabase`).
+- **Vault & Recycle Bin Ownership State Machine & Cryptography (`:core:database`, `:core:security`, `:core:telephony`, `:feature:settings`)**:
+  - Explicit `PROVIDER_BACKED`, `VAULT_OWNED`, and `TRASH_OWNED` message ownership state machine (`VaultTrashStateMachine`) supporting all 8 transitions across SMS and Group MMS (`pdu`, `addr`, SMIL `part`, and `_data` media).
+  - Google Tink `StreamingAead` (`AES256_GCM_HKDF_1MB`) MMS attachment encryption with `FileDescriptor.sync()` disk flush and SHA-256 read-back verification before provider deletion.
+  - Biometric-independent Android Keystore key wrapping (`userAuthenticationRequired = false`) for SQLCipher (`net.zetetic:sqlcipher-android`) and Tink keysets, paired with PBKDF2-HMAC-SHA256 PIN + biometric session locking and `FLAG_SECURE` protection.
+  - `SuppressionTombstoneEntity` and `TelephonySyncReconciler` preventing `ContentObserver` or periodic sync from pruning vaulted or trashed items, plus 30-day automatic Recycle Bin purge via `TrashPurgeWorker` (`WorkManager`).
+  - Jetpack Compose `Vault & Recycle Bin` hub, `Private Vault`, `Recycle Bin`, `DefaultSmsRoleBanner`, and guided *"Restore hidden messages before switching default SMS app"* offboarding flow.
 - **Streaming E2E Backup Cryptography (`:core:security`, `:feature:backup`)**:
-  - Implemented constant-memory Google Tink `StreamingAead` (`AES256_GCM_HKDF_1MB`) backup/restore engine with Argon2id + 256-bit Crockford Base32 recovery-key dual-slot wrapping, `HMAC_SHA256_256BITTAG` header key commitment, and protocol-aware SMS/MMS `RestoreFingerprinter`.
+  - Implemented constant-memory Google Tink `StreamingAead` (`AES256_GCM_HKDF_1MB`) backup/restore engine with Argon2id + 256-bit Crockford Base32 recovery-key dual-slot wrapping, `HMAC_SHA256_256BITTAG` header key commitment, protocol-aware SMS/MMS `RestoreFingerprinter`, and full `VAULT_OWNED` / `TRASH_OWNED` envelope & media support.
 - **Phase 1 Documentation Suite (18 files)**:
   - Authored `README.md`, `SECURITY.md`, `CHANGELOG.md`, and all 15 `docs/*.md` architecture, schema, privacy, permissions, parity, roadmap, status, testing, compatibility, backup, dependency, UI, release, and troubleshooting specifications.
 
 ### Changed
-- Replaced legacy Visual Studio `.gitignore` (which ignored `[Dd]ebug/`, `[Rr]elease/`, and `[Ll]og/` directories) with clean Android/Kotlin/Gradle ignore rules including `sms_samples/private/` and keystore/secret exclusions.
+- Replaced legacy Visual Studio `.gitignore` with clean Android/Kotlin/Gradle ignore rules including `sms_samples/private/` and keystore/secret exclusions.
 
 ### Archived
 - Preserved legacy `.NET 8` Minimal API calculator (`CalculatorApp.slnx`, `Calculator.Api/`, `Calculator.Tests/` — 12 files, 7 passing xUnit tests from commit `0f87f2869deb1eb6961e539f46e6e9107a020acd`) onto `legacy/dotnet-calculator` (`legacy/dotnet-calculator-v1`) and removed `.NET` files from the Android root branch.

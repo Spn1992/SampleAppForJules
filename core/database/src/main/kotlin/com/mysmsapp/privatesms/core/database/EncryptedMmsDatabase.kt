@@ -28,7 +28,7 @@ import kotlinx.coroutines.flow.Flow
         Index(value = ["transaction_id"])
     ]
 )
-data class MessageMetaEntity(
+data class MmsMessageMetaEntity(
     @PrimaryKey(autoGenerate = true)
     @ColumnInfo(name = "id")
     val id: Long = 0L,
@@ -64,7 +64,7 @@ data class MessageMetaEntity(
     tableName = "mms_attachment_meta",
     foreignKeys = [
         ForeignKey(
-            entity = MessageMetaEntity::class,
+            entity = MmsMessageMetaEntity::class,
             parentColumns = ["provider_mms_id"],
             childColumns = ["provider_mms_id"],
             onDelete = ForeignKey.CASCADE
@@ -75,7 +75,7 @@ data class MessageMetaEntity(
         Index(value = ["provider_part_id"], unique = true)
     ]
 )
-data class AttachmentMetaEntity(
+data class MmsAttachmentMetaEntity(
     @PrimaryKey(autoGenerate = true)
     @ColumnInfo(name = "id")
     val id: Long = 0L,
@@ -92,19 +92,19 @@ data class AttachmentMetaEntity(
 @Dao
 interface MmsMetadataDao {
     @Query("SELECT * FROM mms_message_meta WHERE provider_mms_id = :providerMmsId LIMIT 1")
-    suspend fun findByProviderMmsId(providerMmsId: Long): MessageMetaEntity?
+    suspend fun findByProviderMmsId(providerMmsId: Long): MmsMessageMetaEntity?
 
     @Query("SELECT * FROM mms_attachment_meta WHERE provider_mms_id = :providerMmsId ORDER BY provider_part_id ASC")
-    suspend fun getAttachmentsForMessage(providerMmsId: Long): List<AttachmentMetaEntity>
+    suspend fun getAttachmentsForMessage(providerMmsId: Long): List<MmsAttachmentMetaEntity>
 
     @Query("SELECT * FROM mms_message_meta ORDER BY updated_at_millis DESC")
-    fun observeAllMessages(): Flow<List<MessageMetaEntity>>
+    fun observeAllMessages(): Flow<List<MmsMessageMetaEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertMessageMeta(entity: MessageMetaEntity): Long
+    suspend fun upsertMessageMeta(entity: MmsMessageMetaEntity): Long
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertAttachmentMeta(entities: List<AttachmentMetaEntity>)
+    suspend fun upsertAttachmentMeta(entities: List<MmsAttachmentMetaEntity>)
 
     @Query("DELETE FROM mms_attachment_meta WHERE provider_mms_id = :providerMmsId")
     suspend fun deleteAttachmentsForMessage(providerMmsId: Long)
@@ -114,8 +114,8 @@ interface MmsMetadataDao {
 
     @Transaction
     suspend fun replaceMessageAndAttachments(
-        message: MessageMetaEntity,
-        attachments: List<AttachmentMetaEntity>
+        message: MmsMessageMetaEntity,
+        attachments: List<MmsAttachmentMetaEntity>
     ) {
         val existing = findByProviderMmsId(message.providerMmsId)
         val toSave = if (existing != null) {
@@ -169,7 +169,7 @@ class RoomMmsMetadataSyncRepository(
 ) : MmsMetadataSyncRepository {
 
     override suspend fun syncMetadata(metadata: MmsMessageMetadata) {
-        val entity = MessageMetaEntity(
+        val entity = MmsMessageMetaEntity(
             providerMmsId = metadata.providerMmsId,
             threadId = metadata.threadId,
             subscriptionId = metadata.subscriptionId,
@@ -185,7 +185,7 @@ class RoomMmsMetadataSyncRepository(
             updatedAtMillis = metadata.timestampMillis
         )
         val attachmentEntities = metadata.attachments.map { part ->
-            AttachmentMetaEntity(
+            MmsAttachmentMetaEntity(
                 providerMmsId = metadata.providerMmsId,
                 providerPartId = part.providerPartId,
                 mimeType = part.mimeType,
