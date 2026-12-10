@@ -25,7 +25,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
-import com.mysmsapp.privatesms.core.designsystem.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory

@@ -20,9 +20,9 @@ import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.RoborazziTaskType
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
-import com.mysmsapp.privatesms.core.database.SmsAppDatabase
-import com.mysmsapp.privatesms.core.designsystem.PrivateSmsTheme
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import java.io.File
@@ -46,7 +46,7 @@ class ConversationMoveRuleScreenTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private lateinit var db: SmsAppDatabase
+    private lateinit var db: PrivateSmsDatabase
     private lateinit var repository: ScopedInboxRepository
 
     private val threadMessages = listOf(
@@ -69,7 +69,7 @@ class ConversationMoveRuleScreenTest {
     @Before
     fun setUp() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        db = SmsAppDatabase.buildInMemoryForTest(context)
+        db = PrivateSmsDatabase.buildInMemoryForTest(context)
         repository = ScopedInboxRepository(db)
     }
 
@@ -91,7 +91,7 @@ class ConversationMoveRuleScreenTest {
 
         composeRule.setContent {
             val state by controller.uiState.collectAsState()
-            PrivateSmsTheme {
+            MySmsTheme {
                 Box(
                     modifier = Modifier
                         .width(390.dp)
@@ -200,7 +200,7 @@ class ConversationMoveRuleScreenTest {
 
         composeRule.setContent {
             val state by controller.uiState.collectAsState()
-            PrivateSmsTheme {
+            MySmsTheme {
                 Box(
                     modifier = Modifier
                         .width(390.dp)
@@ -236,7 +236,7 @@ class ConversationMoveRuleScreenTest {
 
         composeRule.setContent {
             val state by controller.uiState.collectAsState()
-            PrivateSmsTheme {
+            MySmsTheme {
                 Box(
                     modifier = Modifier
                         .width(390.dp)
