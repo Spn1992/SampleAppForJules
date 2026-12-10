@@ -104,13 +104,21 @@ if [[ "$SELF_TEST" == "true" ]]; then
   exit 0
 fi
 
+if [[ ! -f "$APP_APK" && -f "app/build/outputs/apk/standard/debug/app-standard-debug.apk" ]]; then
+  APP_APK="app/build/outputs/apk/standard/debug/app-standard-debug.apk"
+fi
+
+if [[ ! -f "$TEST_APK" && -f "app/build/outputs/apk/androidTest/standard/debug/app-standard-debug-androidTest.apk" ]]; then
+  TEST_APK="app/build/outputs/apk/androidTest/standard/debug/app-standard-debug-androidTest.apk"
+fi
+
 if [[ ! -f "$APP_APK" ]]; then
-  echo "Missing app APK at $APP_APK. Run ./gradlew :app:assembleDebug first." >&2
+  echo "Missing app APK at $APP_APK. Run ./gradlew :app:assembleStandardDebug first." >&2
   exit 1
 fi
 
 if [[ ! -f "$TEST_APK" ]]; then
-  echo "Missing androidTest APK at $TEST_APK. Run ./gradlew :app:assembleDebugAndroidTest first." >&2
+  echo "Missing androidTest APK at $TEST_APK. Run ./gradlew :app:assembleStandardDebugAndroidTest first." >&2
   exit 1
 fi
 
