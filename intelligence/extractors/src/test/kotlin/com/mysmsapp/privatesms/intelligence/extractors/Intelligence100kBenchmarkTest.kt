@@ -1,8 +1,8 @@
 package com.mysmsapp.privatesms.intelligence.extractors
 
 import com.mysmsapp.privatesms.core.model.IncomingSms
+import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
-import com.rupeevault.privatesms.core.model.SmsMessageRecord
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -44,7 +44,7 @@ class Intelligence100kBenchmarkTest {
             val sms = IncomingSms("warm_$i", sender, body, baseTime + i)
             scorer.classify(sms)
             otpExtractor.extract(sms)
-            reminderExtractor.extract(SmsMessageRecord("warm_$i", sender, body, baseTime + i))
+            reminderExtractor.extract(PassbookSmsRecord("warm_$i", sender, body, baseTime + i))
         }
 
         for (b in 0 until batchCount) {
@@ -56,7 +56,7 @@ class Intelligence100kBenchmarkTest {
                 val sms = IncomingSms(msgId, sender, body, baseTime + idx)
                 scorer.classify(sms)
                 if (otpExtractor.extract(sms) != null) otpCount++
-                if (reminderExtractor.extract(SmsMessageRecord(msgId, sender, body, baseTime + idx)) != null) {
+                if (reminderExtractor.extract(PassbookSmsRecord(msgId, sender, body, baseTime + idx)) != null) {
                     reminderCount++
                 }
             }

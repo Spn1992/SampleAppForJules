@@ -1,0 +1,195 @@
+package com.mysmsapp.privatesms.core.model
+
+/**
+ * Guardrail enforcing SPEC.md Section 4.6 & Section 5:
+ * Never store full account or card numbers in SQLCipher, models, or logs;
+ * retain strictly masked last4 digits.
+ */
+object AccountMaskValidator {
+    private val EXACT_FOUR_DIGITS = Regex("^\\d{4}$")
+    private val LONG_DIGIT_RUN = Regex("\\d{6,19}")
+
+    /**
+     * Extracts strictly the trailing 4 digits from an account/card token, discarding any prefix.
+     * Throws [IllegalArgumentException] if 4 trailing digits cannot be safely isolated.
+     */
+    fun extractSafeLast4(rawToken: String): String {
+        val digitsOnly = rawToken.filter { it.isDigit() }
+        require(digitsOnly.length >= 4) {
+            "Account reference does not contain at least 4 digits"
+        }
+        return digitsOnly.takeLast(4)
+    }
+
+    /**
+     * Validates that a persisted `last4` value contains strictly 4 digits and never a full PAN/account.
+     */
+    fun requireMaskedLast4(last4: String): String {
+        require(EXACT_FOUR_DIGITS.matches(last4)) {
+            "Security violation: last4 must be strictly 4 digits, got length=${last4.length}"
+        }
+        return last4
+    }
+
+    private val RRN_LABEL_PREFIX = Regex("(?:upi\\s*ref(?:\\s*no\\.?)?|rrn|utr)\\s*[:#-]?\\s*$", RegexOption.IGNORE_CASE)
+
+    /**
+     * Redacts any 6-19 digit account or card sequences inside display metadata while preserving
+     * explicit 12-digit UPI RRN / UTR reference numbers.
+     */
+    fun redactAccountRuns(input: String): String =
+        LONG_DIGIT_RUN.replace(input) { match ->
+            val preceding = input.substring(0, match.range.first)
+            if (match.value.length == 12 && RRN_LABEL_PREFIX.containsMatchIn(preceding)) {
+                match.value
+            } else {
+                "··" + match.value.takeLast(4)
+            }
+        }
+}
+
+data class PassbookSmsRecord(
+    val smsId: String,
+    val senderAddress: String,
+    val body: String,
+    val timestampEpochMillis: Long,
+    val simSlot: Int = 1,
+    val category: String = "Transactions"
+)
+
+data class FinancialAccountRef(
+    val accountId: String,
+    val institution: String,
+    val displayName: String,
+    val accountKind: AccountKind,
+    val last4: String,
+    val reportedBalancePaise: Long?,
+    val availableCreditLimitPaise: Long?,
+    val cycleUpiSpendPaise: Long = 0L,
+    val lastSmsTimestampMillis: Long,
+    val lastSmsId: String
+) {
+    init {
+        AccountMaskValidator.requireMaskedLast4(last4)
+    }
+}
+
+data class FinancialTransaction(
+    val id: String,
+    val sourceSmsId: String,
+    val pairedSourceSmsId: String? = null,
+    val accountId: String,
+    val counterpartyAccountId: String? = null,
+    val institution: String,
+    val accountKind: AccountKind,
+    val last4: String,
+    val counterpartyLast4: String? = null,
+    val state: FinancialTransactionState,
+    val mandateStatus: MandateLifecycleStatus = MandateLifecycleStatus.NONE,
+    val supersededByTransactionId: String? = null,
+    val matchedMandateId: String? = null,
+    val umnOrMandateRef: String? = null,
+    val rrn: String? = null,
+    val merchantRaw: String,
+    val merchantNormalized: String,
+    val merchantDisplayName: String,
+    val amountPaise: Long,
+    val maxMandateCapPaise: Long? = null,
+    val scheduledDebitEpochMillis: Long? = null,
+    val occurredAtEpochMillis: Long,
+    val paymentRail: PaymentRail,
+    val direction: TransactionDirection,
+    val reportedBalanceAfterPaise: Long? = null,
+    val availableLimitAfterPaise: Long? = null,
+    val confidence: Float = 0.98f,
+    val userOverridden: Boolean = false
+) {
+    init {
+        AccountMaskValidator.requireMaskedLast4(last4)
+        counterpartyLast4?.let { AccountMaskValidator.requireMaskedLast4(it) }
+    }
+
+    val isAutoPayMatched: Boolean
+        get() = state == FinancialTransactionState.POSTED_EXPENSE && matchedMandateId != null
+
+    val countsTowardMonthlySpend: Boolean
+        get() = state.countsTowardNetSpend && direction == TransactionDirection.DEBIT
+}
+
+data class UserTransactionOverride(
+    val transactionId: String,
+    val overriddenState: FinancialTransactionState?,
+    val overriddenMerchantName: String?,
+    val updatedAtEpochMillis: Long
+)
+
+enum class ReminderLifecycleState {
+    ACTIVE,
+    COMPLETED,
+    EXPIRED,
+    DISMISSED
+}
+
+enum class ReminderCategory(val displayLabel: String) {
+    AUTOPAY("AutoPay"),
+    BILL("Bill"),
+    TRAIN("Train PNR"),
+    FLIGHT("Flight"),
+    DELIVERY("Delivery"),
+    APPOINTMENT("Appointment")
+}
+
+enum class ReminderConfirmationStatus {
+    AUTO_CREATED,
+    NEEDS_CONFIRMATION,
+    CONFIRMED,
+    DISMISSED
+}
+
+data class SmartReminderItem(
+    val reminderId: String,
+    val sourceSmsId: String,
+    val linkedTransactionId: String,
+    val title: String,
+    val provider: String,
+    val amountPaise: Long = 0L,
+    val dueAtEpochMillis: Long,
+    val umnOrMandateRef: String? = null,
+    val accountLast4: String? = null,
+    val state: ReminderLifecycleState,
+    val category: ReminderCategory = ReminderCategory.AUTOPAY,
+    val confirmationStatus: ReminderConfirmationStatus = ReminderConfirmationStatus.AUTO_CREATED,
+    val referenceCode: String? = null,
+    val subtitle: String? = null,
+    val confidence: Float = 0.95f
+) {
+    init {
+        accountLast4?.let { AccountMaskValidator.requireMaskedLast4(it) }
+    }
+}
+
+data class SpendBreakdownBucket(
+    val key: String,
+    val label: String,
+    val amountPaise: Long,
+    val shareFraction: Float
+)
+
+data class MonthlyPassbookSummary(
+    val monthLabel: String,
+    val netSpendPaise: Long,
+    val settledExpenseCount: Int,
+    val excludedInternalTransferPaise: Long,
+    val excludedMandateCapPaise: Long,
+    val expiredOptOutMandatePaise: Long,
+    val supersededNoticeCount: Int,
+    val expiredNoticeCount: Int,
+    val accounts: List<FinancialAccountRef>,
+    val openUpcomingMandates: List<FinancialTransaction>,
+    val expiredMandates: List<FinancialTransaction>,
+    val mandateRegistrations: List<FinancialTransaction>,
+    val settledActivity: List<FinancialTransaction>,
+    val allTransactions: List<FinancialTransaction>,
+    val syncedReminders: List<SmartReminderItem>,
+    val spendChartBuckets: List<SpendBreakdownBucket>
+)

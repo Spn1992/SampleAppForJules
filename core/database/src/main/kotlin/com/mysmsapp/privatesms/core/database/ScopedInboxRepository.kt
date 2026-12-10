@@ -3,13 +3,14 @@ package com.mysmsapp.privatesms.core.database
 import com.mysmsapp.privatesms.core.logging.DiagnosticLogger
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.IncomingSms
-import com.mysmsapp.privatesms.core.model.PassbookEntry
+import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.ScopedMoveRule
 import com.mysmsapp.privatesms.core.model.SingleMessageOverride
 import com.mysmsapp.privatesms.core.model.SmsCategory
-import com.mysmsapp.privatesms.intelligence.extractors.PassbookExtractor
+import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import com.mysmsapp.privatesms.intelligence.rules.SmsTemplateNormalizer
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
@@ -19,7 +20,7 @@ import java.util.UUID
 data class EvaluatedSmsMessage(
     val sms: IncomingSms,
     val decision: ClassificationDecision,
-    val passbookEntry: PassbookEntry?,
+    val financialTransaction: FinancialTransaction?,
     val extractedUrls: List<String> = emptyList(),
     val isUnknownSender: Boolean = false
 )
@@ -29,10 +30,11 @@ data class EvaluatedSmsMessage(
  * scam/phishing detection, and privacy-safe persistence in Room/SQLCipher.
  */
 class ScopedInboxRepository(
-    private val database: SmsAppDatabase,
+    private val database: PrivateSmsDatabase,
     val diagnosticLogger: DiagnosticLogger = PrivacySafeLogger(),
     private val scorer: JointSmsScorer = JointSmsScorer(diagnosticLogger = diagnosticLogger),
-    private val passbookExtractor: PassbookExtractor = PassbookExtractor(scorer),
+    private val passbookLedgerEngine: PassbookLedgerEngine = PassbookLedgerEngine(scorer = scorer),
+    private val passbookRepository: OfflinePassbookRepository = OfflinePassbookRepository(database.passbookDao()),
     private val scamDetector: ScamSignalDetector = ScamSignalDetector()
 ) {
 
@@ -70,17 +72,30 @@ class ScopedInboxRepository(
         }
         database.classificationAuditDao().upsertAll(auditRecords)
 
-        val validPassbookByMsgId = passbookExtractor
-            .extractBatchDeduplicated(decisions)
-            .associateBy { it.sourceMessageId }
+        val smsRecords = decisions.map { (sms, decision) ->
+            PassbookSmsRecord(
+                smsId = sms.messageId,
+                senderAddress = sms.sender,
+                body = sms.body,
+                timestampEpochMillis = sms.timestampEpochMs,
+                category = decision.category.displayName
+            )
+        }
+        val ledgerSummary = passbookLedgerEngine.processClassifiedBatch(
+            items = decisions,
+            referenceTimeEpochMillis = nowEpochMs
+        )
+        val validTxnByMsgId = ledgerSummary.allTransactions.associateBy { it.sourceSmsId }
 
+        passbookRepository.persistComputedLedger(
+            messages = smsRecords,
+            summary = ledgerSummary,
+            nowMillis = nowEpochMs
+        )
         for ((sms, _) in decisions) {
-            val pb = validPassbookByMsgId[sms.messageId]
-            if (pb != null) {
-                database.passbookDao().insertIgnoreDuplicate(PassbookEntryEntity.fromModel(pb))
-            } else {
+            if (validTxnByMsgId[sms.messageId] == null) {
                 // Ensure messages moved out of Transactions or rejected by anchors do not linger in Passbook
-                database.passbookDao().deleteBySourceMessageId(sms.messageId)
+                passbookRepository.deleteTransactionsBySourceSmsId(sms.messageId)
             }
         }
 
@@ -88,7 +103,7 @@ class ScopedInboxRepository(
             EvaluatedSmsMessage(
                 sms = sms,
                 decision = decision,
-                passbookEntry = validPassbookByMsgId[sms.messageId],
+                financialTransaction = validTxnByMsgId[sms.messageId],
                 extractedUrls = scam.extractedUrls,
                 isUnknownSender = scam.isUnknownSender
             )
@@ -156,8 +171,8 @@ class ScopedInboxRepository(
     suspend fun getAllScopedRules(): List<ScopedMoveRule> =
         database.scopedMoveRuleDao().getAllRules().map { it.toModel() }
 
-    suspend fun getAllPassbookEntries(): List<PassbookEntry> =
-        database.passbookDao().getAllEntries().map { it.toModel() }
+    suspend fun getAllPassbookTransactions(): List<com.mysmsapp.privatesms.core.model.FinancialTransaction> =
+        database.passbookDao().getTransactionsSnapshot().map { it.toDomain() }
 
     /**
      * Constraint 3: Every message stays reachable in `All Messages` regardless of category scoring

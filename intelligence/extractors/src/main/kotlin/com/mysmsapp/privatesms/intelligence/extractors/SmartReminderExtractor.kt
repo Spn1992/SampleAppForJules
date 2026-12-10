@@ -1,12 +1,12 @@
 package com.mysmsapp.privatesms.intelligence.extractors
 
+import com.mysmsapp.privatesms.core.model.AccountMaskValidator
+import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
+import com.mysmsapp.privatesms.core.model.ReminderCategory
+import com.mysmsapp.privatesms.core.model.ReminderConfirmationStatus
+import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
+import com.mysmsapp.privatesms.core.model.SmartReminderItem
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
-import com.rupeevault.privatesms.core.model.AccountMaskValidator
-import com.rupeevault.privatesms.core.model.ReminderCategory
-import com.rupeevault.privatesms.core.model.ReminderConfirmationStatus
-import com.rupeevault.privatesms.core.model.ReminderLifecycleState
-import com.rupeevault.privatesms.core.model.SmartReminderItem
-import com.rupeevault.privatesms.core.model.SmsMessageRecord
 import java.time.Instant
 import java.time.LocalDate
 import java.time.Month
@@ -30,7 +30,7 @@ class SmartReminderExtractor : SmartCardExtractorBoundary {
 
     override val moduleStatus: ExtractorKind = ExtractorKind.REMINDER
 
-    fun extract(sms: SmsMessageRecord): SmartReminderItem? {
+    fun extract(sms: PassbookSmsRecord): SmartReminderItem? {
         val body = sms.body
         if (body.isBlank()) return null
 
@@ -45,7 +45,7 @@ class SmartReminderExtractor : SmartCardExtractorBoundary {
             ?: extractAppointment(sms, header.principalEntityCode)
     }
 
-    fun extractAll(messages: List<SmsMessageRecord>): List<SmartReminderItem> {
+    fun extractAll(messages: List<PassbookSmsRecord>): List<SmartReminderItem> {
         val seenIds = HashSet<String>()
         val results = ArrayList<SmartReminderItem>()
         for (sms in messages.sortedByDescending { it.timestampEpochMillis }) {
@@ -57,7 +57,7 @@ class SmartReminderExtractor : SmartCardExtractorBoundary {
         return results.sortedBy { it.dueAtEpochMillis }
     }
 
-    private fun extractTrainPnr(sms: SmsMessageRecord, entityCode: String?): SmartReminderItem? {
+    private fun extractTrainPnr(sms: PassbookSmsRecord, entityCode: String?): SmartReminderItem? {
         val body = sms.body
         val pnrMatch = TRAIN_PNR_REGEX.find(body)
         val hasTrainSignal = TRAIN_KEYWORD_REGEX.containsMatchIn(body) ||
@@ -110,7 +110,7 @@ class SmartReminderExtractor : SmartCardExtractorBoundary {
         )
     }
 
-    private fun extractFlight(sms: SmsMessageRecord, entityCode: String?): SmartReminderItem? {
+    private fun extractFlight(sms: PassbookSmsRecord, entityCode: String?): SmartReminderItem? {
         val body = sms.body
         val hasFlightKeyword = FLIGHT_KEYWORD_REGEX.containsMatchIn(body)
         val flightCodeMatch = FLIGHT_CODE_REGEX.find(body)
@@ -150,7 +150,7 @@ class SmartReminderExtractor : SmartCardExtractorBoundary {
         )
     }
 
-    private fun extractUtilityBill(sms: SmsMessageRecord, entityCode: String?): SmartReminderItem? {
+    private fun extractUtilityBill(sms: PassbookSmsRecord, entityCode: String?): SmartReminderItem? {
         val body = sms.body
         // Do not duplicate RBI 24h AutoPay pre-debit notices already handled by PassbookLedgerEngine
         if (AUTOPAY_PREDEBIT_REGEX.containsMatchIn(body)) return null
@@ -189,7 +189,7 @@ class SmartReminderExtractor : SmartCardExtractorBoundary {
         )
     }
 
-    private fun extractDelivery(sms: SmsMessageRecord, entityCode: String?): SmartReminderItem? {
+    private fun extractDelivery(sms: PassbookSmsRecord, entityCode: String?): SmartReminderItem? {
         val body = sms.body
         if (!DELIVERY_REGEX.containsMatchIn(body)) return null
 
@@ -221,7 +221,7 @@ class SmartReminderExtractor : SmartCardExtractorBoundary {
         )
     }
 
-    private fun extractAppointment(sms: SmsMessageRecord, entityCode: String?): SmartReminderItem? {
+    private fun extractAppointment(sms: PassbookSmsRecord, entityCode: String?): SmartReminderItem? {
         val body = sms.body
         if (!APPOINTMENT_REGEX.containsMatchIn(body)) return null
 

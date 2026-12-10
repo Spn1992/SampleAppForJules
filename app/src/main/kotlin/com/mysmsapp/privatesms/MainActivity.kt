@@ -96,18 +96,21 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
-import com.mysmsapp.privatesms.core.designsystem.PrivateSmsTheme
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.ComposeDraftPayload
 import com.mysmsapp.privatesms.core.model.ExtractedOtp
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.IntelligenceCapabilityFlags
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
+import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.ThreadSmartTag
@@ -129,13 +132,18 @@ import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
 import com.mysmsapp.privatesms.feature.compose.ComposeDestination
 import com.mysmsapp.privatesms.feature.compose.ComposeRoute
 import com.mysmsapp.privatesms.feature.compose.ComposeViewModel
+import com.mysmsapp.privatesms.feature.finance.PassbookScreen
+import com.mysmsapp.privatesms.feature.finance.PassbookUiState
+import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
 import com.mysmsapp.privatesms.feature.inbox.ActiveSheetMode
+import com.mysmsapp.privatesms.feature.inbox.AllMessagesScreen
 import com.mysmsapp.privatesms.feature.inbox.ConversationMoveRuleScreen
 import com.mysmsapp.privatesms.feature.inbox.ConversationMoveUiState
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingRoute
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingViewModel
 import com.mysmsapp.privatesms.feature.reminders.RemindersDestination
 import com.mysmsapp.privatesms.feature.reminders.RemindersRoute
+import com.mysmsapp.privatesms.feature.reminders.RemindersScreen
 import com.mysmsapp.privatesms.feature.reminders.RemindersViewModel
 import com.mysmsapp.privatesms.feature.scheduler.SchedulerDestination
 import com.mysmsapp.privatesms.feature.scheduler.SchedulerRoute
@@ -144,14 +152,6 @@ import com.mysmsapp.privatesms.feature.settings.LostDefaultSmsBanner
 import com.mysmsapp.privatesms.feature.settings.SettingsRoute
 import com.mysmsapp.privatesms.feature.settings.SettingsViewModel
 import com.mysmsapp.privatesms.feature.settings.VaultAndRecycleBinStatefulRoute
-import com.rupeevault.privatesms.core.database.OfflinePassbookRepository
-import com.rupeevault.privatesms.core.designsystem.PassbookColors
-import com.rupeevault.privatesms.core.model.SmsMessageRecord
-import com.rupeevault.privatesms.feature.finance.PassbookScreen
-import com.rupeevault.privatesms.feature.finance.PassbookUiState
-import com.rupeevault.privatesms.feature.finance.PassbookViewModel
-import com.rupeevault.privatesms.feature.inbox.AllMessagesScreen
-import com.rupeevault.privatesms.feature.reminders.RemindersScreen
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
@@ -229,6 +229,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var offlinePassbookRepository: OfflinePassbookRepository
+
+    @Inject
+    lateinit var privacySafeLogger: PrivacySafeLogger
 
     @Inject
     lateinit var encryptedDatabase: dagger.Lazy<PrivateSmsDatabase>
@@ -479,107 +482,105 @@ class MainActivity : ComponentActivity() {
                             val threadKey = remember(encodedKey) { Uri.decode(encodedKey) }
                             val threadVersion by liveInboxCoordinator.threadVersion.collectAsStateWithLifecycle()
 
-                            PrivateSmsTheme {
-                                val (header, evaluatedMessages) = remember(threadKey, threadVersion) {
-                                    liveInboxCoordinator.getThreadMessages(threadKey)
-                                }
-
-                                var selectedMessageId by remember(threadKey) {
-                                    mutableStateOf(evaluatedMessages.lastOrNull()?.sms?.messageId)
-                                }
-                                var activeSheetMode by remember(threadKey) {
-                                    mutableStateOf(ActiveSheetMode.NONE)
-                                }
-                                var selectedDestination by remember(threadKey) {
-                                    mutableStateOf(SmsCategory.PROMOTIONS)
-                                }
-                                var selectedScope by remember(threadKey) {
-                                    mutableStateOf(RuleScope.SIMILAR_MESSAGES)
-                                }
-
-                                val uiState = ConversationMoveUiState(
-                                    threadHeader = header,
-                                    messages = evaluatedMessages,
-                                    selectedMessageId = selectedMessageId
-                                        ?: evaluatedMessages.lastOrNull()?.sms?.messageId,
-                                    activeSheetMode = activeSheetMode,
-                                    selectedDestination = selectedDestination,
-                                    selectedScope = selectedScope,
-                                )
-
-                                ConversationMoveRuleScreen(
-                                    state = uiState,
-                                    onBackClick = { navController.popBackStack() },
-                                    onSelectMessage = { id ->
-                                        selectedMessageId = id
-                                        activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE
-                                    },
-                                    onSelectDestination = { dest ->
-                                        selectedDestination = dest
-                                    },
-                                    onSelectScope = { scope ->
-                                        selectedScope = scope
-                                    },
-                                    onApplyScopedMove = {
-                                        val anchor = uiState.selectedItem?.sms ?: return@ConversationMoveRuleScreen
-                                        coroutineScope.launch {
-                                            liveInboxCoordinator.applyScopedMove(
-                                                threadKey = threadKey,
-                                                anchorSms = anchor,
-                                                targetCategory = selectedDestination,
-                                                scope = selectedScope,
-                                            )
-                                            activeSheetMode = ActiveSheetMode.NONE
-                                            backgroundInboxSorter.refreshInboxIfAuthorized()
-                                        }
-                                    },
-                                    onJustThisMessageClick = {
-                                        val anchor = uiState.selectedItem?.sms ?: return@ConversationMoveRuleScreen
-                                        coroutineScope.launch {
-                                            liveInboxCoordinator.applyScopedMove(
-                                                threadKey = threadKey,
-                                                anchorSms = anchor,
-                                                targetCategory = selectedDestination,
-                                                scope = RuleScope.JUST_THIS_MESSAGE,
-                                            )
-                                            activeSheetMode = ActiveSheetMode.NONE
-                                            backgroundInboxSorter.refreshInboxIfAuthorized()
-                                        }
-                                    },
-                                    onOpenWhyIsThisHere = {
-                                        activeSheetMode = ActiveSheetMode.WHY_IS_THIS_HERE
-                                    },
-                                    onOpenPhishingWhy = {
-                                        activeSheetMode = ActiveSheetMode.PHISHING_WHY
-                                    },
-                                    onEditRuleFromWhySheet = {
-                                        activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE
-                                    },
-                                    onDeleteActiveRule = { ruleId ->
-                                        coroutineScope.launch {
-                                            liveInboxCoordinator.deleteScopedRule(
-                                                threadKey = threadKey,
-                                                ruleId = ruleId,
-                                            )
-                                            activeSheetMode = ActiveSheetMode.NONE
-                                            backgroundInboxSorter.refreshInboxIfAuthorized()
-                                        }
-                                    },
-                                    onDismissSheet = {
-                                        activeSheetMode = ActiveSheetMode.NONE
-                                    },
-                                    onCopySafeUrl = { url ->
-                                        liveInboxCoordinator.copyUrlToClipboard(url)
-                                    },
-                                    onSendReply = { body ->
-                                        liveInboxCoordinator.sendReply(
-                                            recipient = header.rawSender,
-                                            body = body,
-                                        )
-                                        backgroundInboxSorter.refreshInboxIfAuthorized()
-                                    },
-                                )
+                            val (header, evaluatedMessages) = remember(threadKey, threadVersion) {
+                                liveInboxCoordinator.getThreadMessages(threadKey)
                             }
+
+                            var selectedMessageId by remember(threadKey) {
+                                mutableStateOf(evaluatedMessages.lastOrNull()?.sms?.messageId)
+                            }
+                            var activeSheetMode by remember(threadKey) {
+                                mutableStateOf(ActiveSheetMode.NONE)
+                            }
+                            var selectedDestination by remember(threadKey) {
+                                mutableStateOf(SmsCategory.PROMOTIONS)
+                            }
+                            var selectedScope by remember(threadKey) {
+                                mutableStateOf(RuleScope.SIMILAR_MESSAGES)
+                            }
+
+                            val uiState = ConversationMoveUiState(
+                                threadHeader = header,
+                                messages = evaluatedMessages,
+                                selectedMessageId = selectedMessageId
+                                    ?: evaluatedMessages.lastOrNull()?.sms?.messageId,
+                                activeSheetMode = activeSheetMode,
+                                selectedDestination = selectedDestination,
+                                selectedScope = selectedScope,
+                            )
+
+                            ConversationMoveRuleScreen(
+                                state = uiState,
+                                onBackClick = { navController.popBackStack() },
+                                onSelectMessage = { id ->
+                                    selectedMessageId = id
+                                    activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE
+                                },
+                                onSelectDestination = { dest ->
+                                    selectedDestination = dest
+                                },
+                                onSelectScope = { scope ->
+                                    selectedScope = scope
+                                },
+                                onApplyScopedMove = {
+                                    val anchor = uiState.selectedItem?.sms ?: return@ConversationMoveRuleScreen
+                                    coroutineScope.launch {
+                                        liveInboxCoordinator.applyScopedMove(
+                                            threadKey = threadKey,
+                                            anchorSms = anchor,
+                                            targetCategory = selectedDestination,
+                                            scope = selectedScope,
+                                        )
+                                        activeSheetMode = ActiveSheetMode.NONE
+                                        backgroundInboxSorter.refreshInboxIfAuthorized()
+                                    }
+                                },
+                                onJustThisMessageClick = {
+                                    val anchor = uiState.selectedItem?.sms ?: return@ConversationMoveRuleScreen
+                                    coroutineScope.launch {
+                                        liveInboxCoordinator.applyScopedMove(
+                                            threadKey = threadKey,
+                                            anchorSms = anchor,
+                                            targetCategory = selectedDestination,
+                                            scope = RuleScope.JUST_THIS_MESSAGE,
+                                        )
+                                        activeSheetMode = ActiveSheetMode.NONE
+                                        backgroundInboxSorter.refreshInboxIfAuthorized()
+                                    }
+                                },
+                                onOpenWhyIsThisHere = {
+                                    activeSheetMode = ActiveSheetMode.WHY_IS_THIS_HERE
+                                },
+                                onOpenPhishingWhy = {
+                                    activeSheetMode = ActiveSheetMode.PHISHING_WHY
+                                },
+                                onEditRuleFromWhySheet = {
+                                    activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE
+                                },
+                                onDeleteActiveRule = { ruleId ->
+                                    coroutineScope.launch {
+                                        liveInboxCoordinator.deleteScopedRule(
+                                            threadKey = threadKey,
+                                            ruleId = ruleId,
+                                        )
+                                        activeSheetMode = ActiveSheetMode.NONE
+                                        backgroundInboxSorter.refreshInboxIfAuthorized()
+                                    }
+                                },
+                                onDismissSheet = {
+                                    activeSheetMode = ActiveSheetMode.NONE
+                                },
+                                onCopySafeUrl = { url ->
+                                    liveInboxCoordinator.copyUrlToClipboard(url)
+                                },
+                                onSendReply = { body ->
+                                    liveInboxCoordinator.sendReply(
+                                        recipient = header.rawSender,
+                                        body = body,
+                                    )
+                                    backgroundInboxSorter.refreshInboxIfAuthorized()
+                                },
+                            )
                         }
 
                         composable(AppRoutes.SETTINGS) {
@@ -619,78 +620,70 @@ class MainActivity : ComponentActivity() {
                                     vaultDeps.authSessionManager.lockSession()
                                 }
                             }
-                            PrivateSmsTheme {
-                                VaultAndRecycleBinStatefulRoute(
-                                    stateMachine = vaultDeps.stateMachine,
-                                    dao = vaultDeps.db.vaultTrashDao(),
-                                    authSessionManager = vaultDeps.authSessionManager,
-                                    roleController = vaultDeps.roleController,
-                                    onNavigateUpFromHub = { navController.popBackStack() },
-                                    onLaunchSystemDefaultSmsPicker = {
-                                        runCatching {
-                                            startActivity(vaultDeps.roleController.createSwitchDefaultSmsAppSettingsIntent())
-                                        }
-                                    },
-                                    onRequestEncryptedSafBackup = {
-                                        navController.navigate(AppRoutes.BACKUP)
-                                    },
-                                )
-                            }
+                            VaultAndRecycleBinStatefulRoute(
+                                stateMachine = vaultDeps.stateMachine,
+                                dao = vaultDeps.db.vaultTrashDao(),
+                                authSessionManager = vaultDeps.authSessionManager,
+                                roleController = vaultDeps.roleController,
+                                onNavigateUpFromHub = { navController.popBackStack() },
+                                onLaunchSystemDefaultSmsPicker = {
+                                    runCatching {
+                                        startActivity(vaultDeps.roleController.createSwitchDefaultSmsAppSettingsIntent())
+                                    }
+                                },
+                                onRequestEncryptedSafBackup = {
+                                    navController.navigate(AppRoutes.BACKUP)
+                                },
+                            )
                         }
 
                         composable(AppRoutes.REMINDERS) {
-                            PrivateSmsTheme(useSchedulerPalette = true) {
-                                val vm: RemindersViewModel = hiltViewModel()
-                                RemindersRoute(
-                                    viewModel = vm,
-                                    onBackClick = { navController.popBackStack() },
-                                    onOpenSchedulerClick = { navController.navigate(AppRoutes.SCHEDULER) },
-                                    onNavigateBottomTab = { tab ->
-                                        when (tab) {
-                                            PrimaryBottomNavTab.MESSAGES -> navController.navigate(AppRoutes.INBOX) {
-                                                launchSingleTop = true
-                                            }
-                                            PrimaryBottomNavTab.REMINDERS -> Unit
-                                            PrimaryBottomNavTab.FINANCE,
-                                            PrimaryBottomNavTab.SEARCH,
-                                            -> Unit
+                            val vm: RemindersViewModel = hiltViewModel()
+                            RemindersRoute(
+                                viewModel = vm,
+                                onBackClick = { navController.popBackStack() },
+                                onOpenSchedulerClick = { navController.navigate(AppRoutes.SCHEDULER) },
+                                onNavigateBottomTab = { tab ->
+                                    when (tab) {
+                                        PrimaryBottomNavTab.MESSAGES -> navController.navigate(AppRoutes.INBOX) {
+                                            launchSingleTop = true
                                         }
-                                    },
-                                )
-                            }
+                                        PrimaryBottomNavTab.REMINDERS -> Unit
+                                        PrimaryBottomNavTab.FINANCE,
+                                        PrimaryBottomNavTab.SEARCH,
+                                        -> Unit
+                                    }
+                                },
+                            )
                         }
 
                         composable(AppRoutes.SCHEDULER) {
-                            PrivateSmsTheme(useSchedulerPalette = true) {
-                                val vm: SchedulerViewModel = hiltViewModel()
-                                SchedulerRoute(
-                                    viewModel = vm,
-                                    onBackClick = { navController.popBackStack() },
-                                    onNavigateBottomTab = { tab ->
-                                        when (tab) {
-                                            PrimaryBottomNavTab.MESSAGES -> navController.navigate(AppRoutes.INBOX) {
-                                                launchSingleTop = true
-                                            }
-                                            PrimaryBottomNavTab.REMINDERS -> navController.navigate(AppRoutes.REMINDERS) {
-                                                launchSingleTop = true
-                                            }
-                                            PrimaryBottomNavTab.FINANCE,
-                                            PrimaryBottomNavTab.SEARCH,
-                                            -> Unit
+                            val vm: SchedulerViewModel = hiltViewModel()
+                            SchedulerRoute(
+                                viewModel = vm,
+                                onBackClick = { navController.popBackStack() },
+                                onNavigateBottomTab = { tab ->
+                                    when (tab) {
+                                        PrimaryBottomNavTab.MESSAGES -> navController.navigate(AppRoutes.INBOX) {
+                                            launchSingleTop = true
                                         }
-                                    },
-                                )
-                            }
+                                        PrimaryBottomNavTab.REMINDERS -> navController.navigate(AppRoutes.REMINDERS) {
+                                            launchSingleTop = true
+                                        }
+                                        PrimaryBottomNavTab.FINANCE,
+                                        PrimaryBottomNavTab.SEARCH,
+                                        -> Unit
+                                    }
+                                },
+                            )
                         }
 
                         composable(AppRoutes.BACKUP) {
                             val vm: BackupSettingsViewModel = hiltViewModel()
-                            PrivateSmsTheme(useBackupPalette = true) {
-                                BackupSettingsRoute(
-                                    viewModel = vm,
-                                    onNavigateBack = { navController.popBackStack() },
-                                )
-                            }
+                            BackupSettingsRoute(
+                                viewModel = vm,
+                                onNavigateBack = { navController.popBackStack() },
+                            )
                         }
                     }
                 }
@@ -739,7 +732,7 @@ private fun MainWorkspaceShell(
     onToggleHideBalances: () -> Unit,
     onToggleFinanceLock: () -> Unit,
     onSelectTransaction: (String?) -> Unit,
-    onApplyOverride: (String, com.rupeevault.privatesms.core.model.FinancialTransactionState, String?) -> Unit,
+    onApplyOverride: (String, FinancialTransactionState, String?) -> Unit,
     onConfirmReminder: (String) -> Unit = {},
     onDismissReminder: (String) -> Unit = {},
     onHighlightSms: (String?) -> Unit,
@@ -748,7 +741,7 @@ private fun MainWorkspaceShell(
     threads: List<InboxThreadSummary> = emptyList(),
     recentOtps: List<ExtractedOtp> = emptyList(),
     onCopyOtp: (ExtractedOtp, Boolean) -> Unit = { _, _ -> },
-    onSearchFts: suspend (String) -> List<SmsMessageRecord> = { emptyList() },
+    onSearchFts: suspend (String) -> List<PassbookSmsRecord> = { emptyList() },
     capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
     onOpenComposeClick: () -> Unit = {},
     onOpenRemindersClick: () -> Unit = {},
@@ -1312,10 +1305,10 @@ private fun OfflineSearchTab(
     state: PassbookUiState,
     query: String,
     onQueryChange: (String) -> Unit,
-    onSearchFts: suspend (String) -> List<SmsMessageRecord> = { emptyList() },
+    onSearchFts: suspend (String) -> List<PassbookSmsRecord> = { emptyList() },
     onOpenSourceSms: (String) -> Unit,
 ) {
-    var ftsResults by remember { mutableStateOf<List<SmsMessageRecord>?>(null) }
+    var ftsResults by remember { mutableStateOf<List<PassbookSmsRecord>?>(null) }
 
     LaunchedEffect(query, state.messages) {
         if (query.isBlank()) {
@@ -1365,7 +1358,7 @@ private fun PrimaryBottomNavigation(
     onSelectTab: (PrimarySectionTab) -> Unit,
 ) {
     Surface(
-        color = PassbookColors.SurfaceContainerLowest,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
         shadowElevation = 2.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -1415,8 +1408,8 @@ private fun BottomNavPill(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val bgColor = if (selected) PassbookColors.PrimaryContainer else Color.Transparent
-    val fgColor = if (selected) PassbookColors.OnPrimaryContainer else PassbookColors.OnSurfaceVariant
+    val bgColor = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
+    val fgColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
 
     Column(
         modifier = Modifier

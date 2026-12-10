@@ -8,11 +8,14 @@ import android.os.Build
 import android.os.PersistableBundle
 import android.telephony.SubscriptionManager
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.model.ExtractedOtp
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MessageLabel
+import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
+import com.mysmsapp.privatesms.core.model.ReminderCategory
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.ThreadSmartTag
@@ -25,9 +28,6 @@ import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
 import com.mysmsapp.privatesms.intelligence.extractors.DeterministicOtpExtractor
 import com.mysmsapp.privatesms.intelligence.extractors.SmartReminderExtractor
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
-import com.rupeevault.privatesms.core.database.OfflinePassbookRepository
-import com.rupeevault.privatesms.core.model.ReminderCategory
-import com.rupeevault.privatesms.core.model.SmsMessageRecord
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.time.Instant
 import java.time.ZoneId
@@ -69,8 +69,8 @@ class LiveInboxIntelligenceCoordinator @Inject constructor(
     private val _recentOtps = MutableStateFlow<List<ExtractedOtp>>(emptyList())
     val recentOtps: StateFlow<List<ExtractedOtp>> = _recentOtps.asStateFlow()
 
-    private val _liveMessages = MutableStateFlow<List<SmsMessageRecord>>(emptyList())
-    val liveMessages: StateFlow<List<SmsMessageRecord>> = _liveMessages.asStateFlow()
+    private val _liveMessages = MutableStateFlow<List<PassbookSmsRecord>>(emptyList())
+    val liveMessages: StateFlow<List<PassbookSmsRecord>> = _liveMessages.asStateFlow()
 
     private val _threadVersion = MutableStateFlow(0L)
     val threadVersion: StateFlow<Long> = _threadVersion.asStateFlow()
@@ -111,7 +111,7 @@ class LiveInboxIntelligenceCoordinator @Inject constructor(
 
         val smsRecords = allMessages.map { raw ->
             val evaluated = evaluatedByMessageId[raw.stableMessageId]
-            SmsMessageRecord(
+            PassbookSmsRecord(
                 smsId = raw.stableMessageId,
                 senderAddress = raw.sender,
                 body = raw.body,
@@ -138,7 +138,7 @@ class LiveInboxIntelligenceCoordinator @Inject constructor(
             val threadEvaluated = threadRawMessages.mapNotNull { evaluatedByMessageId[it.stableMessageId] }
             val latestEvaluated = threadEvaluated.maxByOrNull { it.sms.timestampEpochMs }
 
-            val hasPassbook = threadEvaluated.any { it.passbookEntry != null }
+            val hasPassbook = threadEvaluated.any { it.financialTransaction != null }
             val threadReminders = threadRawMessages.mapNotNull { remindersBySmsId[it.stableMessageId] }
             val hasBill = threadReminders.any {
                 it.category == ReminderCategory.BILL || it.category == ReminderCategory.AUTOPAY
@@ -220,7 +220,7 @@ class LiveInboxIntelligenceCoordinator @Inject constructor(
     /**
      * Executes an offline SQLCipher FTS4 search. Never logs the query.
      */
-    suspend fun searchOfflineFts(query: String): List<SmsMessageRecord> {
+    suspend fun searchOfflineFts(query: String): List<PassbookSmsRecord> {
         return offlinePassbookRepository.searchMessagesFts(query)
     }
 
