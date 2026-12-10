@@ -152,7 +152,9 @@ object AppRoutes {
     const val INBOX = "inbox"
     const val CONVERSATION = "conversation"
     const val CONVERSATION_ARG_SENDER = "senderAddress"
-    const val CONVERSATION_PATTERN = "$CONVERSATION/{$CONVERSATION_ARG_SENDER}"
+    const val CONVERSATION_ARG_THREAD_ID = "threadId"
+    const val CONVERSATION_PATTERN =
+        "$CONVERSATION/{$CONVERSATION_ARG_SENDER}?$CONVERSATION_ARG_THREAD_ID={$CONVERSATION_ARG_THREAD_ID}"
     const val COMPOSE = ComposeDestination.ROUTE
     const val REMINDERS = RemindersDestination.ROUTE
     const val SCHEDULER = SchedulerDestination.ROUTE
@@ -160,8 +162,8 @@ object AppRoutes {
     const val VAULT_AND_RECYCLE_BIN = "vault_and_recycle_bin"
     const val BACKUP = "backup"
 
-    fun conversationRoute(senderAddress: String): String =
-        "$CONVERSATION/${Uri.encode(senderAddress)}"
+    fun conversationRoute(senderAddress: String, threadId: Long = -1L): String =
+        "$CONVERSATION/${Uri.encode(senderAddress)}?$CONVERSATION_ARG_THREAD_ID=$threadId"
 }
 
 object InboxTestTags {
@@ -376,7 +378,10 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onOpenThreadClick = { thread ->
                                     navController.navigate(
-                                        AppRoutes.conversationRoute(thread.senderAddress),
+                                        AppRoutes.conversationRoute(
+                                            senderAddress = thread.senderAddress,
+                                            threadId = thread.threadId,
+                                        ),
                                     )
                                 },
                             )
@@ -417,17 +422,33 @@ class MainActivity : ComponentActivity() {
                                     type = NavType.StringType
                                     defaultValue = ""
                                 },
+                                navArgument(AppRoutes.CONVERSATION_ARG_THREAD_ID) {
+                                    type = NavType.LongType
+                                    defaultValue = -1L
+                                },
                             ),
                         ) { backStackEntry ->
                             val encodedSender = backStackEntry.arguments
                                 ?.getString(AppRoutes.CONVERSATION_ARG_SENDER)
                                 .orEmpty()
                             val senderAddress = Uri.decode(encodedSender)
+                            val threadId = backStackEntry.arguments
+                                ?.getLong(AppRoutes.CONVERSATION_ARG_THREAD_ID)
+                                ?: -1L
                             val conversationViewModel: LiveConversationViewModel = hiltViewModel()
                             val conversationState by conversationViewModel.uiState.collectAsStateWithLifecycle()
 
-                            LaunchedEffect(senderAddress) {
-                                conversationViewModel.bindConversation(senderAddress)
+                            val phoneStatePermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                                contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+                            ) { granted ->
+                                conversationViewModel.onSimPermissionResult(granted)
+                            }
+
+                            LaunchedEffect(senderAddress, threadId) {
+                                conversationViewModel.bindConversation(
+                                    senderAddress = senderAddress,
+                                    threadId = threadId,
+                                )
                             }
 
                             PrivateSmsTheme {
@@ -455,6 +476,18 @@ class MainActivity : ComponentActivity() {
                                         }
                                     },
                                     onDismissSheet = conversationViewModel::dismissSheet,
+                                    onReplyDraftChanged = conversationViewModel::onReplyDraftChanged,
+                                    onSendReply = conversationViewModel::onSendReply,
+                                    onRetryFailedMessage = conversationViewModel::onRetryFailedMessage,
+                                    onSelectSim = conversationViewModel::onSelectSim,
+                                    onRequestSimPermissionRationale = conversationViewModel::onRequestSimPermissionRationale,
+                                    onConfirmSimPermissionRequest = {
+                                        conversationViewModel.dismissSimPermissionRationale()
+                                        phoneStatePermissionLauncher.launch(
+                                            android.Manifest.permission.READ_PHONE_STATE,
+                                        )
+                                    },
+                                    onDismissSimPermissionRationale = conversationViewModel::dismissSimPermissionRationale,
                                 )
                             }
                         }
