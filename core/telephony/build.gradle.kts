@@ -10,12 +10,14 @@ android {
 dependencies {
     api(project(":core:model"))
     implementation(project(":core:common"))
+    implementation(project(":core:security"))
+    implementation(project(":core:database"))
     implementation(project(":core:notifications"))
     implementation(project(":core:logging"))
     implementation(project(":intelligence:rules"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.datastore.preferences)
-    implementation(libs.androidx.work.runtime.ktx)
+    api(libs.androidx.work.runtime.ktx)
     implementation(libs.kotlinx.coroutines.core)
 
     testImplementation(libs.androidx.test.core)

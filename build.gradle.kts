@@ -3,6 +3,7 @@ import groovy.json.JsonSlurper
 import io.gitlab.arturbosch.detekt.extensions.DetektExtension
 import java.io.File
 import java.io.RandomAccessFile
+import org.gradle.api.tasks.testing.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
@@ -67,6 +68,15 @@ dependencies.attributesSchema {
     attribute(TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE) {
         compatibilityRules.add(AndroidJvmEnvironmentCompatibilityRule::class.java)
         disambiguationRules.add(AndroidJvmEnvironmentDisambiguationRule::class.java)
+    }
+}
+
+subprojects {
+    tasks.withType<Test>().configureEach {
+        systemProperty(
+            "robolectric.dependency.repo.url",
+            "https://maven-central.storage-download.googleapis.com/maven2",
+        )
     }
 }
 

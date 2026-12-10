@@ -1,5 +1,6 @@
 plugins {
     alias(libs.plugins.privatesms.android.library)
+    alias(libs.plugins.privatesms.android.compose)
     alias(libs.plugins.privatesms.android.hilt)
     alias(libs.plugins.kotlin.serialization)
 }
@@ -12,6 +13,11 @@ android {
             test.maxHeapSize = "256m"
         }
     }
+
+    lint {
+        warningsAsErrors = false
+        abortOnError = true
+    }
 }
 
 dependencies {
@@ -21,5 +27,11 @@ dependencies {
     api(libs.google.tink.android)
     implementation(libs.argon2kt)
     implementation(libs.bouncycastle.bcprov)
+    implementation(libs.androidx.biometric)
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.ui)
     implementation(libs.kotlinx.serialization.json)
+
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
 }

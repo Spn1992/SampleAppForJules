@@ -1,0 +1,437 @@
+package com.mysmsapp.privatesms.core.telephony
+
+import android.content.ContentResolver
+import android.content.ContentUris
+import android.content.ContentValues
+import android.content.Context
+import android.database.Cursor
+import android.net.Uri
+import android.provider.Telephony
+import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.model.MmsAddressEntry
+import com.mysmsapp.privatesms.core.model.MmsEnvelope
+import com.mysmsapp.privatesms.core.model.MmsPartEntry
+import com.mysmsapp.privatesms.core.model.MmsPduHeader
+import com.mysmsapp.privatesms.core.model.SmsEnvelope
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+
+data class ProviderMmsPartDescriptor(
+    val partId: Long,
+    val seqOrder: Int,
+    val seq: Int,
+    val contentType: String,
+    val name: String? = null,
+    val charset: Int? = null,
+    val contentDisposition: String? = null,
+    val fileName: String? = null,
+    val contentId: String? = null,
+    val contentLocation: String? = null,
+    val contentTransferEncoding: String? = null,
+    val textContent: String? = null,
+    val dataPath: String? = null,
+) {
+    val hasBinaryDataStream: Boolean
+        get() = !dataPath.isNullOrBlank() || (
+            textContent == null &&
+                !contentType.equals("application/smil", ignoreCase = true) &&
+                !contentType.startsWith("text/plain", ignoreCase = true)
+            )
+}
+
+data class ProviderMmsRecord(
+    val pdu: MmsPduHeader,
+    val addresses: List<MmsAddressEntry>,
+    val parts: List<ProviderMmsPartDescriptor>,
+)
+
+data class InsertedProviderMessage(
+    val providerId: Long,
+    val threadId: Long,
+    val providerUri: String,
+)
+
+/**
+ * Abstraction over Android's `TelephonyProvider` (`content://sms`, `content://mms`,
+ * `content://mms/<id>/addr`, `content://mms/<id>/part`).
+ */
+interface TelephonyProviderGateway {
+    fun readSmsEnvelope(providerSmsId: Long): SmsEnvelope?
+    fun readMmsRecord(providerPduId: Long): ProviderMmsRecord?
+    fun openMmsPartInputStream(partId: Long): InputStream
+    fun listAllSmsEnvelopes(): List<SmsEnvelope>
+    fun listAllMmsRecords(): List<ProviderMmsRecord>
+    fun deleteSms(providerSmsId: Long): Boolean
+    fun deleteMms(providerPduId: Long): Boolean
+    fun insertSms(envelope: SmsEnvelope): InsertedProviderMessage
+    fun insertMms(
+        envelope: MmsEnvelope,
+        writeBinaryPart: (MmsPartEntry, OutputStream) -> Unit,
+    ): InsertedProviderMessage
+    fun canonicalUri(protocol: MessageProtocol, providerId: Long): String
+}
+
+/**
+ * Production Android `ContentResolver` implementation reading and writing `Telephony.Sms`
+ * and `Telephony.Mms` (`pdu`, `addr`, `part`, and `_data` attachment streams).
+ */
+class AndroidTelephonyProviderGateway(
+    private val context: Context,
+) : TelephonyProviderGateway {
+    private val resolver: ContentResolver
+        get() = context.contentResolver
+
+    override fun canonicalUri(protocol: MessageProtocol, providerId: Long): String = when (protocol) {
+        MessageProtocol.SMS -> ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, providerId).toString()
+        MessageProtocol.MMS -> ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, providerId).toString()
+    }
+
+    override fun readSmsEnvelope(providerSmsId: Long): SmsEnvelope? {
+        val uri = ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, providerSmsId)
+        return resolver.query(uri, null, null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.toSmsEnvelope() else null
+        }
+    }
+
+    override fun listAllSmsEnvelopes(): List<SmsEnvelope> {
+        val results = mutableListOf<SmsEnvelope>()
+        resolver.query(
+            Telephony.Sms.CONTENT_URI,
+            null,
+            null,
+            null,
+            "${Telephony.Sms.DATE} DESC",
+        )?.use { cursor ->
+            while (cursor.moveToNext()) {
+                results += cursor.toSmsEnvelope()
+            }
+        }
+        return results
+    }
+
+    override fun readMmsRecord(providerPduId: Long): ProviderMmsRecord? {
+        val pduUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, providerPduId)
+        val header = resolver.query(pduUri, null, null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.toMmsPduHeader() else null
+        } ?: return null
+
+        val addrs = readMmsAddresses(providerPduId)
+        val parts = readMmsParts(providerPduId)
+        return ProviderMmsRecord(pdu = header, addresses = addrs, parts = parts)
+    }
+
+    override fun listAllMmsRecords(): List<ProviderMmsRecord> {
+        val ids = mutableListOf<Long>()
+        resolver.query(
+            Telephony.Mms.CONTENT_URI,
+            arrayOf(Telephony.Mms._ID),
+            null,
+            null,
+            "${Telephony.Mms.DATE} DESC",
+        )?.use { cursor ->
+            val idIdx = cursor.getColumnIndexOrThrow(Telephony.Mms._ID)
+            while (cursor.moveToNext()) {
+                ids += cursor.getLong(idIdx)
+            }
+        }
+        return ids.mapNotNull { readMmsRecord(it) }
+    }
+
+    override fun openMmsPartInputStream(partId: Long): InputStream {
+        val partUri = Uri.parse("content://mms/part/$partId")
+        return resolver.openInputStream(partUri)
+            ?: throw IOException("TelephonyProvider returned null InputStream for $partUri")
+    }
+
+    override fun deleteSms(providerSmsId: Long): Boolean {
+        val uri = ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, providerSmsId)
+        return resolver.delete(uri, null, null) > 0
+    }
+
+    override fun deleteMms(providerPduId: Long): Boolean {
+        val uri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, providerPduId)
+        return resolver.delete(uri, null, null) > 0
+    }
+
+    override fun insertSms(envelope: SmsEnvelope): InsertedProviderMessage {
+        val resolvedThreadId = resolveThreadIdOrFallback(
+            recipients = setOf(envelope.address),
+            fallbackThreadId = envelope.originalThreadId,
+        )
+        val values = ContentValues().apply {
+            put(Telephony.Sms.THREAD_ID, resolvedThreadId)
+            put(Telephony.Sms.ADDRESS, envelope.address)
+            put(Telephony.Sms.BODY, envelope.body)
+            put(Telephony.Sms.DATE, envelope.dateMillis)
+            put(Telephony.Sms.DATE_SENT, envelope.dateSentMillis)
+            put(Telephony.Sms.TYPE, envelope.smsType)
+            put(Telephony.Sms.READ, if (envelope.read) 1 else 0)
+            put(Telephony.Sms.SEEN, if (envelope.seen) 1 else 0)
+            put(Telephony.Sms.STATUS, envelope.status)
+            envelope.subject?.let { put(Telephony.Sms.SUBJECT, it) }
+            envelope.serviceCenter?.let { put(Telephony.Sms.SERVICE_CENTER, it) }
+            envelope.protocolId?.let { put(Telephony.Sms.PROTOCOL, it) }
+            put(Telephony.Sms.REPLY_PATH_PRESENT, if (envelope.replyPathPresent) 1 else 0)
+            put(Telephony.Sms.LOCKED, if (envelope.locked) 1 else 0)
+            put(Telephony.Sms.SUBSCRIPTION_ID, envelope.subId)
+            put(Telephony.Sms.ERROR_CODE, envelope.errorCode)
+            envelope.creator?.let { put(Telephony.Sms.CREATOR, it) }
+        }
+        val insertedUri = resolver.insert(Telephony.Sms.CONTENT_URI, values)
+            ?: throw IOException("Failed to insert archived SMS into TelephonyProvider.")
+        val newId = ContentUris.parseId(insertedUri)
+        return InsertedProviderMessage(
+            providerId = newId,
+            threadId = resolvedThreadId,
+            providerUri = insertedUri.toString(),
+        )
+    }
+
+    override fun insertMms(
+        envelope: MmsEnvelope,
+        writeBinaryPart: (MmsPartEntry, OutputStream) -> Unit,
+    ): InsertedProviderMessage {
+        val participantAddresses = envelope.addresses
+            .map { it.address }
+            .filter { it.isNotBlank() && !it.equals("insert-address-token", ignoreCase = true) }
+            .toSet()
+        val resolvedThreadId = resolveThreadIdOrFallback(
+            recipients = participantAddresses,
+            fallbackThreadId = envelope.pdu.originalThreadId,
+        )
+
+        val pdu = envelope.pdu
+        val pduValues = ContentValues().apply {
+            put(Telephony.Mms.THREAD_ID, resolvedThreadId)
+            put(Telephony.Mms.MESSAGE_BOX, pdu.msgBox)
+            put(Telephony.Mms.DATE, pdu.dateSeconds)
+            put(Telephony.Mms.DATE_SENT, pdu.dateSentSeconds)
+            put(Telephony.Mms.READ, if (pdu.read) 1 else 0)
+            put(Telephony.Mms.SEEN, if (pdu.seen) 1 else 0)
+            pdu.messageIdHeader?.let { put(Telephony.Mms.MESSAGE_ID, it) }
+            pdu.subject?.let { put(Telephony.Mms.SUBJECT, it) }
+            pdu.subjectCharset?.let { put(Telephony.Mms.SUBJECT_CHARSET, it) }
+            put(Telephony.Mms.CONTENT_TYPE, pdu.contentType)
+            pdu.contentLocation?.let { put(Telephony.Mms.CONTENT_LOCATION, it) }
+            pdu.expiry?.let { put(Telephony.Mms.EXPIRY, it) }
+            pdu.messageClass?.let { put(Telephony.Mms.MESSAGE_CLASS, it) }
+            put(Telephony.Mms.MESSAGE_TYPE, pdu.pduMessageType)
+            put(Telephony.Mms.MMS_VERSION, pdu.mmsVersion)
+            pdu.messageSize?.let { put(Telephony.Mms.MESSAGE_SIZE, it) }
+            put(Telephony.Mms.PRIORITY, pdu.priority)
+            pdu.readReport?.let { put(Telephony.Mms.READ_REPORT, it) }
+            pdu.reportAllowed?.let { put(Telephony.Mms.REPORT_ALLOWED, it) }
+            pdu.responseStatus?.let { put(Telephony.Mms.RESPONSE_STATUS, it) }
+            pdu.status?.let { put(Telephony.Mms.STATUS, it) }
+            pdu.transactionId?.let { put(Telephony.Mms.TRANSACTION_ID, it) }
+            pdu.retrieveStatus?.let { put(Telephony.Mms.RETRIEVE_STATUS, it) }
+            pdu.retrieveText?.let { put(Telephony.Mms.RETRIEVE_TEXT, it) }
+            pdu.retrieveTextCharset?.let { put(Telephony.Mms.RETRIEVE_TEXT_CHARSET, it) }
+            pdu.readStatus?.let { put(Telephony.Mms.READ_STATUS, it) }
+            pdu.contentClass?.let { put(Telephony.Mms.CONTENT_CLASS, it) }
+            pdu.responseText?.let { put(Telephony.Mms.RESPONSE_TEXT, it) }
+            pdu.deliveryTime?.let { put(Telephony.Mms.DELIVERY_TIME, it) }
+            pdu.deliveryReport?.let { put(Telephony.Mms.DELIVERY_REPORT, it) }
+            put(Telephony.Mms.LOCKED, if (pdu.locked) 1 else 0)
+            put(Telephony.Mms.SUBSCRIPTION_ID, pdu.subId)
+            put(Telephony.Mms.TEXT_ONLY, if (pdu.textOnly) 1 else 0)
+            pdu.creator?.let { put(Telephony.Mms.CREATOR, it) }
+        }
+
+        val insertedPduUri = resolver.insert(Telephony.Mms.CONTENT_URI, pduValues)
+            ?: throw IOException("Failed to insert archived MMS PDU into TelephonyProvider.")
+        val newPduId = ContentUris.parseId(insertedPduUri)
+
+        try {
+            val addrUri = Uri.parse("content://mms/$newPduId/addr")
+            envelope.addresses.sortedBy { it.seqOrder }.forEach { addr ->
+                val addrValues = ContentValues().apply {
+                    put(Telephony.Mms.Addr.MSG_ID, newPduId)
+                    put(Telephony.Mms.Addr.ADDRESS, addr.address)
+                    put(Telephony.Mms.Addr.TYPE, addr.addrType)
+                    put(Telephony.Mms.Addr.CHARSET, addr.charset)
+                }
+                resolver.insert(addrUri, addrValues)
+                    ?: throw IOException("Failed to insert MMS addr row for PDU $newPduId")
+            }
+
+            val partContainerUri = Uri.parse("content://mms/$newPduId/part")
+            envelope.parts.sortedBy { it.seqOrder }.forEach { part ->
+                val partValues = ContentValues().apply {
+                    put(Telephony.Mms.Part.MSG_ID, newPduId)
+                    put(Telephony.Mms.Part.SEQ, part.seq)
+                    put(Telephony.Mms.Part.CONTENT_TYPE, part.contentType)
+                    part.name?.let { put(Telephony.Mms.Part.NAME, it) }
+                    part.charset?.let { put(Telephony.Mms.Part.CHARSET, it) }
+                    part.contentDisposition?.let { put(Telephony.Mms.Part.CONTENT_DISPOSITION, it) }
+                    part.fileName?.let { put(Telephony.Mms.Part.FILENAME, it) }
+                    part.contentId?.let { put(Telephony.Mms.Part.CONTENT_ID, it) }
+                    part.contentLocation?.let { put(Telephony.Mms.Part.CONTENT_LOCATION, it) }
+                    part.contentTransferEncoding?.let { put(Telephony.Mms.Part.CT_TYPE, it) }
+                    if (!part.isBinaryMediaPart && part.textContent != null) {
+                        put(Telephony.Mms.Part.TEXT, part.textContent)
+                    }
+                }
+                val insertedPartUri = resolver.insert(partContainerUri, partValues)
+                    ?: throw IOException("Failed to insert MMS part row for PDU $newPduId")
+                if (part.isBinaryMediaPart) {
+                    val out = resolver.openOutputStream(insertedPartUri)
+                        ?: throw IOException("Failed to open OutputStream for MMS part $insertedPartUri")
+                    out.use { stream ->
+                        writeBinaryPart(part, stream)
+                    }
+                }
+            }
+        } catch (e: IOException) {
+            // Roll back incomplete PDU row so no broken/partial message remains in TelephonyProvider
+            runCatching { deleteMms(newPduId) }
+            throw e
+        } catch (t: Throwable) {
+            // Roll back incomplete PDU row so no broken/partial message remains in TelephonyProvider
+            runCatching { deleteMms(newPduId) }
+            throw IOException("Failed to restore MMS parts/addresses.", t)
+        }
+
+        return InsertedProviderMessage(
+            providerId = newPduId,
+            threadId = resolvedThreadId,
+            providerUri = insertedPduUri.toString(),
+        )
+    }
+
+    private fun resolveThreadIdOrFallback(recipients: Set<String>, fallbackThreadId: Long): Long {
+        if (recipients.isEmpty()) return fallbackThreadId
+        return try {
+            Telephony.Threads.getOrCreateThreadId(context, recipients)
+        } catch (_: Throwable) {
+            fallbackThreadId
+        }
+    }
+
+    private fun readMmsAddresses(pduId: Long): List<MmsAddressEntry> {
+        val addrUri = Uri.parse("content://mms/$pduId/addr")
+        val results = mutableListOf<MmsAddressEntry>()
+        resolver.query(addrUri, null, null, null, "${Telephony.Mms.Addr._ID} ASC")?.use { cursor ->
+            var order = 0
+            while (cursor.moveToNext()) {
+                results += MmsAddressEntry(
+                    seqOrder = order++,
+                    address = cursor.getStringOrEmpty(Telephony.Mms.Addr.ADDRESS),
+                    addrType = cursor.getIntOrDefault(Telephony.Mms.Addr.TYPE, MmsAddressEntry.PDU_HEADER_FROM),
+                    charset = cursor.getIntOrDefault(Telephony.Mms.Addr.CHARSET, 106),
+                )
+            }
+        }
+        return results
+    }
+
+    private fun readMmsParts(pduId: Long): List<ProviderMmsPartDescriptor> {
+        val partUri = Uri.parse("content://mms/$pduId/part")
+        val results = mutableListOf<ProviderMmsPartDescriptor>()
+        resolver.query(partUri, null, null, null, "${Telephony.Mms.Part.SEQ} ASC, ${Telephony.Mms.Part._ID} ASC")
+            ?.use { cursor ->
+                var order = 0
+                while (cursor.moveToNext()) {
+                    results += ProviderMmsPartDescriptor(
+                        partId = cursor.getLongOrDefault(Telephony.Mms.Part._ID, 0L),
+                        seqOrder = order++,
+                        seq = cursor.getIntOrDefault(Telephony.Mms.Part.SEQ, 0),
+                        contentType = cursor.getStringOrEmpty(Telephony.Mms.Part.CONTENT_TYPE),
+                        name = cursor.getNullableString(Telephony.Mms.Part.NAME),
+                        charset = cursor.getNullableInt(Telephony.Mms.Part.CHARSET),
+                        contentDisposition = cursor.getNullableString(Telephony.Mms.Part.CONTENT_DISPOSITION),
+                        fileName = cursor.getNullableString(Telephony.Mms.Part.FILENAME),
+                        contentId = cursor.getNullableString(Telephony.Mms.Part.CONTENT_ID),
+                        contentLocation = cursor.getNullableString(Telephony.Mms.Part.CONTENT_LOCATION),
+                        contentTransferEncoding = cursor.getNullableString(Telephony.Mms.Part.CT_TYPE),
+                        textContent = cursor.getNullableString(Telephony.Mms.Part.TEXT),
+                        dataPath = cursor.getNullableString(Telephony.Mms.Part._DATA),
+                    )
+                }
+            }
+        return results
+    }
+}
+
+private fun Cursor.toSmsEnvelope(): SmsEnvelope = SmsEnvelope(
+    originalProviderId = getLongOrDefault(Telephony.Sms._ID, 0L),
+    originalThreadId = getLongOrDefault(Telephony.Sms.THREAD_ID, 0L),
+    address = getStringOrEmpty(Telephony.Sms.ADDRESS),
+    body = getStringOrEmpty(Telephony.Sms.BODY),
+    dateMillis = getLongOrDefault(Telephony.Sms.DATE, 0L),
+    dateSentMillis = getLongOrDefault(Telephony.Sms.DATE_SENT, 0L),
+    smsType = getIntOrDefault(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_INBOX),
+    read = getIntOrDefault(Telephony.Sms.READ, 0) != 0,
+    seen = getIntOrDefault(Telephony.Sms.SEEN, 0) != 0,
+    status = getIntOrDefault(Telephony.Sms.STATUS, Telephony.Sms.STATUS_NONE),
+    subject = getNullableString(Telephony.Sms.SUBJECT),
+    serviceCenter = getNullableString(Telephony.Sms.SERVICE_CENTER),
+    protocolId = getNullableInt(Telephony.Sms.PROTOCOL),
+    replyPathPresent = getIntOrDefault(Telephony.Sms.REPLY_PATH_PRESENT, 0) != 0,
+    locked = getIntOrDefault(Telephony.Sms.LOCKED, 0) != 0,
+    subId = getIntOrDefault(Telephony.Sms.SUBSCRIPTION_ID, -1),
+    errorCode = getIntOrDefault(Telephony.Sms.ERROR_CODE, 0),
+    creator = getNullableString(Telephony.Sms.CREATOR),
+    person = getNullableInt(Telephony.Sms.PERSON),
+)
+
+private fun Cursor.toMmsPduHeader(): MmsPduHeader = MmsPduHeader(
+    originalPduId = getLongOrDefault(Telephony.Mms._ID, 0L),
+    originalThreadId = getLongOrDefault(Telephony.Mms.THREAD_ID, 0L),
+    msgBox = getIntOrDefault(Telephony.Mms.MESSAGE_BOX, Telephony.Mms.MESSAGE_BOX_INBOX),
+    dateSeconds = getLongOrDefault(Telephony.Mms.DATE, 0L),
+    dateSentSeconds = getLongOrDefault(Telephony.Mms.DATE_SENT, 0L),
+    read = getIntOrDefault(Telephony.Mms.READ, 0) != 0,
+    seen = getIntOrDefault(Telephony.Mms.SEEN, 0) != 0,
+    messageIdHeader = getNullableString(Telephony.Mms.MESSAGE_ID),
+    subject = getNullableString(Telephony.Mms.SUBJECT),
+    subjectCharset = getNullableInt(Telephony.Mms.SUBJECT_CHARSET),
+    contentType = getNullableString(Telephony.Mms.CONTENT_TYPE)
+        ?: "application/vnd.wap.multipart.related",
+    contentLocation = getNullableString(Telephony.Mms.CONTENT_LOCATION),
+    expiry = getNullableLong(Telephony.Mms.EXPIRY),
+    messageClass = getNullableString(Telephony.Mms.MESSAGE_CLASS),
+    pduMessageType = getIntOrDefault(Telephony.Mms.MESSAGE_TYPE, 132),
+    mmsVersion = getIntOrDefault(Telephony.Mms.MMS_VERSION, 18),
+    messageSize = getNullableLong(Telephony.Mms.MESSAGE_SIZE),
+    priority = getIntOrDefault(Telephony.Mms.PRIORITY, 129),
+    readReport = getNullableInt(Telephony.Mms.READ_REPORT),
+    reportAllowed = getNullableInt(Telephony.Mms.REPORT_ALLOWED),
+    responseStatus = getNullableInt(Telephony.Mms.RESPONSE_STATUS),
+    status = getNullableInt(Telephony.Mms.STATUS),
+    transactionId = getNullableString(Telephony.Mms.TRANSACTION_ID),
+    retrieveStatus = getNullableInt(Telephony.Mms.RETRIEVE_STATUS),
+    retrieveText = getNullableString(Telephony.Mms.RETRIEVE_TEXT),
+    retrieveTextCharset = getNullableInt(Telephony.Mms.RETRIEVE_TEXT_CHARSET),
+    readStatus = getNullableInt(Telephony.Mms.READ_STATUS),
+    contentClass = getNullableInt(Telephony.Mms.CONTENT_CLASS),
+    responseText = getNullableString(Telephony.Mms.RESPONSE_TEXT),
+    deliveryTime = getNullableLong(Telephony.Mms.DELIVERY_TIME),
+    deliveryReport = getNullableInt(Telephony.Mms.DELIVERY_REPORT),
+    locked = getIntOrDefault(Telephony.Mms.LOCKED, 0) != 0,
+    subId = getIntOrDefault(Telephony.Mms.SUBSCRIPTION_ID, -1),
+    textOnly = getIntOrDefault(Telephony.Mms.TEXT_ONLY, 0) != 0,
+    creator = getNullableString(Telephony.Mms.CREATOR),
+)
+
+private fun Cursor.getNullableString(col: String): String? {
+    val idx = getColumnIndex(col)
+    return if (idx < 0 || isNull(idx)) null else getString(idx)
+}
+
+private fun Cursor.getStringOrEmpty(col: String): String = getNullableString(col).orEmpty()
+
+private fun Cursor.getNullableInt(col: String): Int? {
+    val idx = getColumnIndex(col)
+    return if (idx < 0 || isNull(idx)) null else getInt(idx)
+}
+
+private fun Cursor.getIntOrDefault(col: String, default: Int): Int = getNullableInt(col) ?: default
+
+private fun Cursor.getNullableLong(col: String): Long? {
+    val idx = getColumnIndex(col)
+    return if (idx < 0 || isNull(idx)) null else getLong(idx)
+}
+
+private fun Cursor.getLongOrDefault(col: String, default: Long): Long = getNullableLong(col) ?: default
