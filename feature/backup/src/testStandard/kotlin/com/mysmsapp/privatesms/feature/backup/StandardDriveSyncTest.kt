@@ -3,10 +3,10 @@ package com.mysmsapp.privatesms.feature.backup
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential as CoreUnlockCredential
 import com.mysmsapp.privatesms.core.security.RecoveryKey
-import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
@@ -130,7 +130,7 @@ class StandardDriveSyncTest {
         // 5. Delete stale file response
         server.enqueue(MockResponse().setResponseCode(204))
 
-        val logger = RedactingPrivacySafeLogger()
+        val logger = PrivacySafeLogger()
         val client = OkHttpGoogleDriveSyncClient(
             logger = logger,
             baseApiUrl = server.url("").toString().trimEnd('/'),
@@ -191,7 +191,7 @@ class StandardDriveSyncTest {
         val encryptedBlobBytes = encryptedOut.toByteArray()
 
         val client = OkHttpGoogleDriveSyncClient(
-            logger = RedactingPrivacySafeLogger(),
+            logger = PrivacySafeLogger(),
             baseApiUrl = server.url("").toString().trimEnd('/'),
         )
 
@@ -263,7 +263,7 @@ class StandardDriveSyncTest {
         )
 
         val client = OkHttpGoogleDriveSyncClient(
-            logger = RedactingPrivacySafeLogger(),
+            logger = PrivacySafeLogger(),
             baseApiUrl = server.url("").toString().trimEnd('/'),
         )
 

@@ -23,8 +23,8 @@ import com.mysmsapp.privatesms.core.security.KdfAlgorithm
 import com.mysmsapp.privatesms.core.security.KdfSpec
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
 import com.mysmsapp.privatesms.core.security.PsmsbakHeader
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.RecoveryKey
-import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.Slot1KdfAlgorithm
 import com.mysmsapp.privatesms.core.security.Slot1KdfSpec
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
@@ -84,7 +84,7 @@ class SidecarBlobStreamingAcceptanceTest {
         val safRoot = tempFolder.newFolder("saf_100k_260mib")
         val treeUri = "content://com.android.externalstorage.documents/tree/primary%3ABackups"
         val gateway = DirectoryBackedSafTreeGateway(safRoot).apply { grantPersistablePermission(treeUri) }
-        val logger = RedactingPrivacySafeLogger()
+        val logger = PrivacySafeLogger()
         val safStorage = SafBackupStorage(gateway, logger)
 
         val passphrase = "bounded-heap-passphrase!".toCharArray()
@@ -212,7 +212,7 @@ class SidecarBlobStreamingAcceptanceTest {
         val safRoot = tempFolder.newFolder("saf_gc_rotation")
         val treeUri = "content://com.nutomic.syncthingandroid.documents/tree/Backups"
         val gateway = DirectoryBackedSafTreeGateway(safRoot).apply { grantPersistablePermission(treeUri) }
-        val logger = RedactingPrivacySafeLogger()
+        val logger = PrivacySafeLogger()
         val safStorage = SafBackupStorage(gateway, logger)
 
         val passphrase = "gc-rotation-passphrase".toCharArray()
@@ -327,7 +327,7 @@ class SidecarBlobStreamingAcceptanceTest {
         val safRoot = tempFolder.newFolder("saf_restore_modes")
         val treeUri = "content://com.android.externalstorage.documents/tree/primary%3ARestore"
         val gateway = DirectoryBackedSafTreeGateway(safRoot).apply { grantPersistablePermission(treeUri) }
-        val logger = RedactingPrivacySafeLogger()
+        val logger = PrivacySafeLogger()
         val safStorage = SafBackupStorage(gateway, logger)
 
         val passphrase = "restore-modes-passphrase".toCharArray()
