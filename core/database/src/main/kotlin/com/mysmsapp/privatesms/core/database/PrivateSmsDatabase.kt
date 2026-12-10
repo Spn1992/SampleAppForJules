@@ -12,10 +12,13 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.TypeConverters
 import androidx.room.Upsert
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.mysmsapp.privatesms.core.security.DatabaseKeyProvider
+import com.mysmsapp.privatesms.core.security.MasterKeyWrapper
+import com.mysmsapp.privatesms.core.security.SqlCipherPassphraseManager
 import com.rupeevault.privatesms.core.database.OfflinePassbookRepository
 import com.rupeevault.privatesms.core.database.PassbookDao as RupeeVaultPassbookDao
 import com.rupeevault.privatesms.core.database.PrivateSmsDatabase as RupeeVaultPassbookDatabase
@@ -24,6 +27,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import java.io.File
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
@@ -189,6 +193,7 @@ object DatabaseMigrations {
     version = 2,
     exportSchema = true,
 )
+@TypeConverters(DatabaseTypeConverters::class)
 abstract class PrivateSmsDatabase : RoomDatabase() {
     abstract fun appMetadataDao(): AppMetadataDao
     abstract fun reminderScheduleDao(): ReminderScheduleDao
@@ -248,6 +253,9 @@ object DatabaseModule {
         database.scheduledMessageLedgerDao()
 
     @Provides
+    fun provideVaultTrashDao(database: PrivateSmsDatabase): VaultTrashDao = database.vaultTrashDao()
+
+    @Provides
     @Singleton
     fun providePassbookDatabase(
         @ApplicationContext context: Context,
@@ -305,4 +313,33 @@ object DatabaseModule {
     fun provideScopedInboxRepository(
         database: SmsAppDatabase,
     ): ScopedInboxRepository = ScopedInboxRepository(database = database)
+}
+
+/**
+ * Standalone builder for Room backed by SQLCipher (`net.zetetic:sqlcipher-android`)
+ * using a random 256-bit key wrapped by an Android Keystore AES-256-GCM key that is NOT bound
+ * to biometric enrollment (`SPEC.md` Section 5.1 & 6).
+ */
+object SqlCipherDatabaseFactory {
+    fun createEncryptedDatabase(
+        context: Context,
+        keyWrapper: MasterKeyWrapper = AndroidKeystoreMasterKeyWrapper(),
+        customOpenHelperFactory: SupportSQLiteOpenHelper.Factory? = null,
+    ): PrivateSmsDatabase {
+        val keyDir = File(context.noBackupFilesDir, "keystore_wrapped")
+        val passphraseBytes = SqlCipherPassphraseManager(keyDir, keyWrapper).getOrCreateDatabaseKey()
+        val factory = customOpenHelperFactory ?: run {
+            System.loadLibrary("sqlcipher")
+            SupportOpenHelperFactory(passphraseBytes)
+        }
+        return Room.databaseBuilder(
+            context.applicationContext,
+            PrivateSmsDatabase::class.java,
+            PrivateSmsDatabase.DATABASE_NAME,
+        )
+            .openHelperFactory(factory)
+            .addMigrations(*DatabaseMigrations.allMigrations)
+            // Never call fallbackToDestructiveMigration() — user data safety is top priority.
+            .build()
+    }
 }

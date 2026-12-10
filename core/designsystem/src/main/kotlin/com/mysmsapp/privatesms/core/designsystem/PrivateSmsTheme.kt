@@ -9,6 +9,9 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -92,7 +95,7 @@ val BackupLightColorScheme = lightColorScheme(
 
 /**
  * Approved Stitch Teal & Soft-Slate Material 3 design tokens
- * (Reference Node ID: 4ad8edad544e48678085d389db61edc0).
+ * (`4ad8edad544e48678085d389db61edc0` & `0e20fc6b46954d77b442ac4857ad4ac1`).
  */
 object SmsDesignTokens {
     val Primary = Color(0xFF005C55)
@@ -126,42 +129,115 @@ object SmsDesignTokens {
     val OnErrorContainer = Color(0xFF93000A)
 }
 
-private val LightSmsColorScheme = lightColorScheme(
-    primary = SmsDesignTokens.Primary,
-    onPrimary = SmsDesignTokens.OnPrimary,
+/**
+ * Extended palette tokens derived from the approved Stitch design (`0e20fc6b46954d77b442ac4857ad4ac1`).
+ */
+@Immutable
+data class PrivateSmsExtendedColors(
+    val primaryFixed: Color,
+    val onPrimaryFixed: Color,
+    val primaryContainerSolid: Color,
+    val secondaryFixed: Color,
+    val onSecondaryFixed: Color,
+    val onSecondaryFixedVariant: Color,
+    val surfaceLowest: Color,
+    val surfaceContainerLow: Color,
+    val cardBorder: Color,
+)
+
+val LightExtendedColors = PrivateSmsExtendedColors(
+    primaryFixed = Color(0xFF9CF2E8),
+    onPrimaryFixed = Color(0xFF00201D),
+    primaryContainerSolid = Color(0xFF0F766E),
+    secondaryFixed = Color(0xFFFFDBCA),
+    onSecondaryFixed = Color(0xFF331200),
+    onSecondaryFixedVariant = Color(0xFF763300),
+    surfaceLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF5F4F0),
+    cardBorder = Color(0xFFE3E2DF),
+)
+
+val DarkExtendedColors = PrivateSmsExtendedColors(
+    primaryFixed = Color(0xFF0B4F49),
+    onPrimaryFixed = Color(0xFF9CF2E8),
+    primaryContainerSolid = Color(0xFF0F766E),
+    secondaryFixed = Color(0xFF562500),
+    onSecondaryFixed = Color(0xFFFFDBCA),
+    onSecondaryFixedVariant = Color(0xFFFFB68E),
+    surfaceLowest = Color(0xFF1F211F),
+    surfaceContainerLow = Color(0xFF191B19),
+    cardBorder = Color(0xFF353A38),
+)
+
+val LocalPrivateSmsExtendedColors = staticCompositionLocalOf { LightExtendedColors }
+
+private val LightColorScheme = lightColorScheme(
+    primary = Color(0xFF005C55),
+    onPrimary = Color(0xFFFFFFFF),
     primaryContainer = SmsDesignTokens.PrimaryContainer,
     onPrimaryContainer = SmsDesignTokens.OnPrimaryContainer,
-    secondary = SmsDesignTokens.Secondary,
-    onSecondary = SmsDesignTokens.OnSecondary,
+    secondary = Color(0xFF9B4500),
+    onSecondary = Color(0xFFFFFFFF),
     secondaryContainer = SmsDesignTokens.SecondaryContainer,
     onSecondaryContainer = SmsDesignTokens.OnSecondaryContainer,
-    tertiary = SmsDesignTokens.Tertiary,
+    tertiary = Color(0xFF7F4025),
+    onTertiary = Color(0xFFFFFFFF),
     tertiaryContainer = SmsDesignTokens.TertiaryContainer,
-    background = SmsDesignTokens.Surface,
-    onBackground = SmsDesignTokens.OnSurface,
-    surface = SmsDesignTokens.Surface,
-    onSurface = SmsDesignTokens.OnSurface,
-    surfaceVariant = SmsDesignTokens.SurfaceVariant,
-    onSurfaceVariant = SmsDesignTokens.OnSurfaceVariant,
+    background = Color(0xFFFAF9F5),
+    onBackground = Color(0xFF1B1C1A),
+    surface = Color(0xFFFAF9F5),
+    onSurface = Color(0xFF1B1C1A),
+    surfaceVariant = Color(0xFFE3E2DF),
+    onSurfaceVariant = Color(0xFF3E4947),
     surfaceContainerLowest = SmsDesignTokens.SurfaceContainerLowest,
-    surfaceContainerLow = SmsDesignTokens.SurfaceContainerLow,
+    surfaceContainerLow = Color(0xFFF5F4F0),
     surfaceContainer = SmsDesignTokens.SurfaceContainer,
     surfaceContainerHigh = SmsDesignTokens.SurfaceContainerHigh,
-    outline = SmsDesignTokens.Outline,
-    outlineVariant = SmsDesignTokens.OutlineVariant,
-    error = SmsDesignTokens.Error,
-    onError = SmsDesignTokens.OnError,
+    outline = Color(0xFF6E7977),
+    outlineVariant = Color(0xFFBDC9C6),
+    error = Color(0xFFBA1A1A),
+    onError = Color(0xFFFFFFFF),
     errorContainer = SmsDesignTokens.ErrorContainer,
     onErrorContainer = SmsDesignTokens.OnErrorContainer,
 )
 
-private val DarkColors = darkColorScheme()
-private val AmoledColors = darkColorScheme(
+private val DarkColorScheme = darkColorScheme(
+    primary = Color(0xFF80D5CB),
+    onPrimary = Color(0xFF003733),
+    primaryContainer = Color(0xFF00504A),
+    onPrimaryContainer = Color(0xFF9CF2E8),
+    secondary = Color(0xFFFFB68E),
+    onSecondary = Color(0xFF532200),
+    secondaryContainer = Color(0xFF763300),
+    onSecondaryContainer = Color(0xFFFFDBCA),
+    background = Color(0xFF131413),
+    onBackground = Color(0xFFE3E2DF),
+    surface = Color(0xFF131413),
+    onSurface = Color(0xFFE3E2DF),
+    surfaceVariant = Color(0xFF3E4947),
+    onSurfaceVariant = Color(0xFFBDC9C6),
+    outline = Color(0xFF889390),
+)
+
+private val AmoledColorScheme = DarkColorScheme.copy(
     background = Color.Black,
     surface = Color.Black,
 )
 
 val PrivateSmsTypography = Typography(
+    headlineMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontSize = 20.sp,
+        lineHeight = 28.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = (-0.2).sp,
+    ),
+    headlineSmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontSize = 18.sp,
+        lineHeight = 24.sp,
+        fontWeight = FontWeight.SemiBold,
+    ),
     titleLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
@@ -196,19 +272,22 @@ val PrivateSmsTypography = Typography(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
-        lineHeight = 16.5.sp,
+        lineHeight = 16.sp,
+        letterSpacing = 0.1.sp,
     ),
     labelLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp,
         lineHeight = 20.sp,
+        letterSpacing = 0.1.sp,
     ),
     labelMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 12.sp,
         lineHeight = 16.sp,
+        letterSpacing = 0.2.sp,
     ),
     labelSmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
@@ -290,6 +369,7 @@ val SchedulerLightColorScheme = lightColorScheme(
 
 @Composable
 fun PrivateSmsTheme(
+    darkTheme: Boolean? = null,
     themePreference: ThemePreference = ThemePreference.SYSTEM,
     dynamicColor: Boolean = false,
     useBackupPalette: Boolean = false,
@@ -297,27 +377,30 @@ fun PrivateSmsTheme(
     content: @Composable () -> Unit,
 ) {
     val systemDark = isSystemInDarkTheme()
-    val useDark = when (themePreference) {
+    val useDark = darkTheme ?: when (themePreference) {
         ThemePreference.SYSTEM -> systemDark
         ThemePreference.LIGHT -> false
         ThemePreference.DARK, ThemePreference.AMOLED -> true
     }
 
     val context = LocalContext.current
-    val baseScheme = when {
-        themePreference == ThemePreference.AMOLED -> AmoledColors
+    val colorScheme = when {
+        themePreference == ThemePreference.AMOLED && darkTheme != false -> AmoledColorScheme
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             if (useDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-        useDark -> DarkColors
+        useDark -> DarkColorScheme
         useBackupPalette -> BackupLightColorScheme
         useSchedulerPalette -> SchedulerLightColorScheme
         else -> LightSmsColorScheme
     }
+    val extended = if (useDark) DarkExtendedColors else LightExtendedColors
 
-    MaterialTheme(
-        colorScheme = baseScheme,
-        typography = PrivateSmsTypography,
-        content = content,
-    )
+    CompositionLocalProvider(LocalPrivateSmsExtendedColors provides extended) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = PrivateSmsTypography,
+            content = content,
+        )
+    }
 }
