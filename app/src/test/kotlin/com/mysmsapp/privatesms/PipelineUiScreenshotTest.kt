@@ -14,7 +14,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
-import com.mysmsapp.privatesms.core.designsystem.PrivateSmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.GeneralSmartReminder
 import com.mysmsapp.privatesms.core.model.GeneralSmartReminderCategory
@@ -22,18 +21,17 @@ import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.OtpCardModel
+import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
 import com.mysmsapp.privatesms.core.model.ScamSeverity
 import com.mysmsapp.privatesms.core.model.ScamSignalResult
+import com.mysmsapp.privatesms.core.model.SmartReminderItem
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.feature.inbox.ActiveSheetMode
 import com.mysmsapp.privatesms.feature.inbox.ConversationMoveRuleScreen
 import com.mysmsapp.privatesms.feature.inbox.ConversationMoveUiState
+import com.mysmsapp.privatesms.feature.reminders.RemindersScreen
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
-import com.rupeevault.privatesms.core.designsystem.RupeeVaultTheme
-import com.rupeevault.privatesms.core.model.ReminderLifecycleState
-import com.rupeevault.privatesms.core.model.SmartReminderItem
-import com.rupeevault.privatesms.feature.reminders.RemindersScreen
 import java.io.File
 import java.io.FileOutputStream
 import org.junit.Rule
@@ -167,7 +165,7 @@ class PipelineUiScreenshotTest {
         var hostView: View? = null
         composeRule.setContent {
             hostView = LocalView.current
-            PrivateSmsTheme {
+            MySmsTheme {
                 Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                     ConversationMoveRuleScreen(
                         state = ConversationMoveUiState(
@@ -233,7 +231,7 @@ class PipelineUiScreenshotTest {
         var hostView: View? = null
         composeRule.setContent {
             hostView = LocalView.current
-            RupeeVaultTheme {
+            MySmsTheme {
                 Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                     RemindersScreen(
                         reminders = listOf(autoPay),

@@ -1,13 +1,13 @@
 package com.mysmsapp.privatesms
 
+import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.IncomingSms
+import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.telephony.IngestedTelephonyMessage
 import com.mysmsapp.privatesms.core.telephony.TelephonySmsBatchIngestor
-import com.rupeevault.privatesms.core.database.OfflinePassbookRepository
-import com.rupeevault.privatesms.core.model.SmsMessageRecord
-import com.rupeevault.privatesms.intelligence.extractors.PassbookLedgerEngine
+import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -49,7 +49,7 @@ class SqlCipherTelephonySmsBatchIngestor @Inject constructor(
 
         val records = messages.map { msg ->
             val categoryName = decisionById[msg.smsId]?.category?.name ?: "GENERAL"
-            SmsMessageRecord(
+            PassbookSmsRecord(
                 smsId = msg.smsId,
                 senderAddress = msg.senderAddress,
                 body = msg.body,

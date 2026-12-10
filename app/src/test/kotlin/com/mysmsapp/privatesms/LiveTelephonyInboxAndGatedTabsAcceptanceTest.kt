@@ -25,8 +25,8 @@ import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.telephony.DataStoreOnboardingStateStore
-import com.rupeevault.privatesms.feature.finance.PassbookViewModel
-import com.rupeevault.privatesms.feature.reminders.RemindersTestTags
+import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
+import com.mysmsapp.privatesms.feature.reminders.RemindersTestTags
 import java.io.File
 import java.io.FileOutputStream
 import kotlinx.coroutines.runBlocking

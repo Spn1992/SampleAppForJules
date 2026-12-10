@@ -492,6 +492,18 @@ class MmsTransportAndProviderRobolectricTest {
             lines += "E/$tag: event=${event.code} $attrs (${throwable?.javaClass?.simpleName.orEmpty()})"
         }
 
+        override fun info(tag: String, event: String) {
+            lines += "I/$tag: $event"
+        }
+
+        override fun warn(tag: String, event: String) {
+            lines += "W/$tag: $event"
+        }
+
+        override fun error(tag: String, event: String, throwableClass: String?) {
+            lines += "E/$tag: $event (${throwableClass.orEmpty()})"
+        }
+
         fun assertZeroPii(forbiddenSubstrings: List<String>) {
             for (line in lines) {
                 for (secret in forbiddenSubstrings) {

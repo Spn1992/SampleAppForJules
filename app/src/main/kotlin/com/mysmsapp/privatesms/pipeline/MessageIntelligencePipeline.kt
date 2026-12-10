@@ -33,7 +33,7 @@ import com.mysmsapp.privatesms.intelligence.extractors.SmartCardExtractorPlugin
 import com.mysmsapp.privatesms.intelligence.rules.SmsTemplateNormalizer
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import com.mysmsapp.privatesms.intelligence.scam.ScamSignalPlugin
-import com.rupeevault.privatesms.core.model.UserTransactionOverride
+import com.mysmsapp.privatesms.core.model.UserTransactionOverride
 import javax.inject.Inject
 import javax.inject.Singleton
 

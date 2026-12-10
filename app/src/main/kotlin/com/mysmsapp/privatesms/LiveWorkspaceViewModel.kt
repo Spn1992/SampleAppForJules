@@ -22,6 +22,7 @@ import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.OtpCardModel
+import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.PhishingBanner
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.ScamSeverity
@@ -30,15 +31,14 @@ import com.mysmsapp.privatesms.core.model.ScopedMoveRule
 import com.mysmsapp.privatesms.core.model.SingleMessageOverride
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.TraiSuffix
+import com.mysmsapp.privatesms.core.model.UserTransactionOverride
 import com.mysmsapp.privatesms.core.model.WhyIsThisHereInfo
 import com.mysmsapp.privatesms.core.telephony.InboxIndexingScheduler
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
-import com.mysmsapp.privatesms.intelligence.extractors.PassbookExtractor
+import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import com.mysmsapp.privatesms.intelligence.rules.SmsTemplateNormalizer
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import com.mysmsapp.privatesms.pipeline.MessageIntelligencePipeline
-import com.rupeevault.privatesms.core.model.SmsMessageRecord
-import com.rupeevault.privatesms.core.model.UserTransactionOverride
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.UUID
 import javax.inject.Inject
@@ -100,7 +100,7 @@ class LiveWorkspaceViewModel @Inject constructor(
         }
         .cachedIn(viewModelScope)
 
-    val pagedSearchResults: Flow<PagingData<SmsMessageRecord>> = searchQueryFlow
+    val pagedSearchResults: Flow<PagingData<PassbookSmsRecord>> = searchQueryFlow
         .flatMapLatest { rawQuery ->
             val ftsQuery = buildSafeFtsQuery(rawQuery)
             Pager(
@@ -116,7 +116,7 @@ class LiveWorkspaceViewModel @Inject constructor(
                         indexedMessageDao.pagingSearchFts(ftsQuery)
                     }
                 },
-            ).flow.map { pagingData -> pagingData.map { it.toSmsMessageRecord() } }
+            ).flow.map { pagingData -> pagingData.map { it.toPassbookSmsRecord() } }
         }
         .cachedIn(viewModelScope)
 
@@ -138,9 +138,9 @@ class LiveWorkspaceViewModel @Inject constructor(
             initialValue = emptyList(),
         )
 
-    val liveMessages: StateFlow<List<SmsMessageRecord>> = indexedMessageDao
+    val liveMessages: StateFlow<List<PassbookSmsRecord>> = indexedMessageDao
         .observeAllMessages()
-        .map { rows -> rows.map { it.toSmsMessageRecord() } }
+        .map { rows -> rows.map { it.toPassbookSmsRecord() } }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000L),
@@ -374,11 +374,11 @@ private fun IndexedMessageEntity.toEvaluatedSmsMessage(): EvaluatedSmsMessage {
             passbookNote = if (hasPassbook) "Included in offline Passbook" else "Not a Passbook debit/credit",
         ),
     )
-    val passbookEntry = if (hasPassbook) PassbookExtractor().extract(sms, decision) else null
+    val financialTransaction = if (hasPassbook) PassbookLedgerEngine().extractGated(sms, decision) else null
     return EvaluatedSmsMessage(
         sms = sms,
         decision = decision,
-        passbookEntry = passbookEntry,
+        financialTransaction = financialTransaction,
     )
 }
 

@@ -2,12 +2,12 @@ package com.mysmsapp.privatesms.intelligence.extractors
 
 import android.content.Context
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.GeneralSmartReminder
 import com.mysmsapp.privatesms.core.model.GeneralSmartReminderCategory
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.IntelligencePluginKind
 import com.mysmsapp.privatesms.core.model.OtpCardModel
-import com.mysmsapp.privatesms.core.model.PassbookEntry
 import com.mysmsapp.privatesms.core.model.VersionedIntelligencePlugin
 import com.mysmsapp.privatesms.intelligence.rules.OfflineRulePackAssetReader
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
@@ -32,7 +32,7 @@ import kotlinx.serialization.json.Json
 data class SmartCardExtractionOutput(
     val otpCard: OtpCardModel? = null,
     val reminders: List<GeneralSmartReminder> = emptyList(),
-    val passbookEntry: PassbookEntry? = null,
+    val passbookEntry: FinancialTransaction? = null,
 )
 
 /**
@@ -318,8 +318,8 @@ class SmartReminderRulePackExtractorPlugin(
 }
 
 @Singleton
-class PassbookExtractorPlugin @Inject constructor() : SmartCardExtractorPlugin {
-    private val passbookExtractor = PassbookExtractor()
+class PassbookLedgerExtractorPlugin @Inject constructor() : SmartCardExtractorPlugin {
+    private val ledgerEngine = PassbookLedgerEngine()
 
     override val pluginId: String = PLUGIN_ID
     override val rulePackVersion: String = RULE_PACK_VERSION
@@ -329,7 +329,7 @@ class PassbookExtractorPlugin @Inject constructor() : SmartCardExtractorPlugin {
         sms: IncomingSms,
         decision: ClassificationDecision,
     ): SmartCardExtractionOutput {
-        val entry: PassbookEntry? = passbookExtractor.extract(sms, decision)
+        val entry: FinancialTransaction? = ledgerEngine.extractGated(sms, decision)
         return SmartCardExtractionOutput(passbookEntry = entry)
     }
 
@@ -352,7 +352,7 @@ abstract class ExtractorPluginModule {
 
     @Binds
     @IntoSet
-    abstract fun bindPassbookExtractor(impl: PassbookExtractorPlugin): SmartCardExtractorPlugin
+    abstract fun bindPassbookLedgerExtractor(impl: PassbookLedgerExtractorPlugin): SmartCardExtractorPlugin
 
     @Binds
     @IntoSet
@@ -364,5 +364,5 @@ abstract class ExtractorPluginModule {
 
     @Binds
     @IntoSet
-    abstract fun bindPassbookAsVersioned(impl: PassbookExtractorPlugin): VersionedIntelligencePlugin
+    abstract fun bindPassbookAsVersioned(impl: PassbookLedgerExtractorPlugin): VersionedIntelligencePlugin
 }

@@ -26,7 +26,7 @@ import com.mysmsapp.privatesms.core.telephony.TelephonyPageReader
 import com.mysmsapp.privatesms.intelligence.classifier.JointRuleMessageClassifierPlugin
 import com.mysmsapp.privatesms.intelligence.classifier.MessageClassifierPlugin
 import com.mysmsapp.privatesms.intelligence.extractors.OtpRulePackExtractorPlugin
-import com.mysmsapp.privatesms.intelligence.extractors.PassbookExtractorPlugin
+import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerExtractorPlugin
 import com.mysmsapp.privatesms.intelligence.extractors.SmartCardExtractionOutput
 import com.mysmsapp.privatesms.intelligence.extractors.SmartCardExtractorPlugin
 import com.mysmsapp.privatesms.intelligence.extractors.SmartReminderRulePackExtractorPlugin
@@ -38,8 +38,8 @@ import com.mysmsapp.privatesms.intelligence.scam.RulePackScamShieldPlugin
 import com.mysmsapp.privatesms.intelligence.scam.ScamSignalPlugin
 import com.mysmsapp.privatesms.pipeline.InboxIndexingWorker
 import com.mysmsapp.privatesms.pipeline.MessageIntelligencePipeline
-import com.rupeevault.privatesms.core.model.FinancialTransactionState
-import com.rupeevault.privatesms.core.model.UserTransactionOverride
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.UserTransactionOverride
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -347,7 +347,7 @@ class MessageIntelligencePipelineTest {
         classifier = JointRuleMessageClassifierPlugin(JointSmsScorer(RulePackLoader.loadDefault(context))),
         otp = OtpRulePackExtractorPlugin(context),
         reminder = SmartReminderRulePackExtractorPlugin(context),
-        passbook = PassbookExtractorPlugin(),
+        passbook = PassbookLedgerExtractorPlugin(),
         scam = RulePackScamShieldPlugin(context),
     )
 
@@ -465,6 +465,18 @@ class MessageIntelligencePipelineTest {
 
     private class RecordingAppLogger : AppLogger {
         val events = mutableListOf<String>()
+        override fun info(tag: String, event: String) {
+            events += "$tag:$event"
+        }
+
+        override fun warn(tag: String, event: String) {
+            events += "$tag:$event"
+        }
+
+        override fun error(tag: String, event: String, throwableClass: String?) {
+            events += "$tag:$event:$throwableClass"
+        }
+
         override fun info(tag: String, event: LogEvent, attributes: Map<String, LogAttributeValue>) {
             events += "$tag:${event.code}:$attributes"
         }

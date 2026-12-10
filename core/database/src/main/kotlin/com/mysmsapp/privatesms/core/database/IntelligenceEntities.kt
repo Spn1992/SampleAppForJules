@@ -5,13 +5,13 @@ import androidx.room.Entity
 import androidx.room.Fts4
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.GeneralSmartReminder
 import com.mysmsapp.privatesms.core.model.GeneralSmartReminderCategory
 import com.mysmsapp.privatesms.core.model.OtpCardModel
+import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.ScamSeverity
-import com.rupeevault.privatesms.core.model.FinancialTransactionState
-import com.rupeevault.privatesms.core.model.SmsMessageRecord
-import com.rupeevault.privatesms.core.model.UserTransactionOverride
+import com.mysmsapp.privatesms.core.model.UserTransactionOverride
 
 /**
  * Encrypted SQLCipher index of every Telephony SMS/MMS message.
@@ -61,7 +61,7 @@ data class IndexedMessageEntity(
     val mmsDownloadState: String = "NOT_APPLICABLE",
     val visibleInAllMessages: Boolean = true,
 ) {
-    fun toSmsMessageRecord(): SmsMessageRecord = SmsMessageRecord(
+    fun toPassbookSmsRecord(): PassbookSmsRecord = PassbookSmsRecord(
         smsId = messageId,
         senderAddress = senderAddress,
         body = body,

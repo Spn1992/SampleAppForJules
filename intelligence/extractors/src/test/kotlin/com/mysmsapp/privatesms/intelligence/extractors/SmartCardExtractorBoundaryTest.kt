@@ -14,7 +14,7 @@ class SmartCardExtractorBoundaryTest {
     private val scorer = JointSmsScorer()
     private val otpPlugin = OtpRulePackExtractorPlugin(OtpRulePackExtractorPlugin.loadConfig())
     private val reminderPlugin = SmartReminderRulePackExtractorPlugin(SmartReminderRulePackExtractorPlugin.loadConfig())
-    private val passbookPlugin = PassbookExtractorPlugin()
+    private val passbookPlugin = PassbookLedgerExtractorPlugin()
 
     @Test
     fun `otp plugin extracts numeric and alphanumeric OTPs with zero false positives on amounts dates phones accounts and PNRs`() {
@@ -117,6 +117,6 @@ class SmartCardExtractorBoundaryTest {
         )
         val out = passbookPlugin.extract(sms, scorer.classify(sms))
         assertNotNull(out.passbookEntry)
-        assertEquals("4821", out.passbookEntry?.accountOrCardLast4)
+        assertEquals("4821", out.passbookEntry?.last4)
     }
 }
