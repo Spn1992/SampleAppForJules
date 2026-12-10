@@ -85,10 +85,11 @@ jobs:
             echo "ORG_GRADLE_PROJECT_RELEASE_KEY_PASSWORD=$KEY_PASS"
           } >> "$GITHUB_ENV"
 
-      - name: Verify checksums, dependency graphs, bytecode, manifests, 16 KB APK alignment, and assemble signed flavors
+      - name: Verify checksums, architecture boundaries, dependency graphs, bytecode, manifests, 16 KB APK alignment, and assemble signed flavors
         run: |
           ./gradlew \
             --dependency-verification=strict \
+            verifyArchitectureBoundaries \
             verifyResolvedDependencies \
             verifyBytecodeIsolation \
             :app:processOfflineDebugManifest \
