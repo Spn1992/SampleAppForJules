@@ -41,6 +41,7 @@ jobs:
         run: |
           ./gradlew \
             checkArchitectureGates \
+            verifyArchitectureBoundaries \
             verifyResolvedDependencies \
             verifyBytecodeIsolation \
             :app:processOfflineDebugManifest \

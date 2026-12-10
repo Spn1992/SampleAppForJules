@@ -52,6 +52,6 @@ dependencies {
     implementation(libs.androidx.compose.ui)
     implementation(libs.kotlinx.serialization.json)
 
-    testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
+    testImplementation(libs.robolectric)
 }

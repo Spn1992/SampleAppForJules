@@ -102,6 +102,43 @@ object SensitiveDataRedactor {
         "(?i)\\b($SENSITIVE_FIELD_NAMES)\\b([ \\t]*[:=][ \\t]*)(?:\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|[^\\r\\n]*)"
     )
 
+    private val forbiddenKeyFragments = listOf(
+        "body",
+        "message",
+        "sms",
+        "text",
+        "phone",
+        "address",
+        "sender",
+        "recipient",
+        "otp",
+        "code",
+        "balance",
+        "amount",
+        "limit",
+        "merchant",
+        "payee",
+        "account",
+        "card",
+        "pan",
+        "passphrase",
+        "password",
+        "secret",
+        "recovery",
+        "token",
+    )
+
+    private val allowedNumericKeys = setOf(
+        "archiveCount",
+        "rotatedCount",
+        "sizeBytes",
+        "daysRemaining",
+        "statusCode",
+        "schemaVersion",
+        "insertedCount",
+        "duplicatesSkipped",
+    )
+
     fun redact(raw: String): String =
         raw
             .replace(recoveryKeyRegex, "[REDACTED_RECOVERY_KEY]")
@@ -114,6 +151,17 @@ object SensitiveDataRedactor {
             .replace(otpPrefixedRegex, "[REDACTED_CODE]")
             .replace(otpNumericRegex, "[REDACTED_CODE]")
             .replace(otpAlphanumericRegex, "[REDACTED_CODE]")
+
+    fun redactAttribute(key: String, rawValue: String): String {
+        val lowerKey = key.lowercase(Locale.ROOT)
+        if (forbiddenKeyFragments.any { lowerKey.contains(it) }) {
+            return "[REDACTED]"
+        }
+        if (key in allowedNumericKeys && rawValue.all { it.isDigit() }) {
+            return rawValue
+        }
+        return redact(rawValue)
+    }
 
     /**
      * Scrubs a single diagnostic export line per docs/TROUBLESHOOTING.md: strips free-text message body,
@@ -135,6 +183,14 @@ object SensitiveDataRedactor {
         rawExport.lineSequence().joinToString("\n", transform = ::scrubDiagnosticLine)
 }
 
+data class SafeLogEntry(
+    val level: LogLevel,
+    val event: String,
+    val attributes: Map<String, String>,
+) {
+    enum class LogLevel { INFO, WARN, ERROR }
+}
+
 /**
  * Allowlisted structured log events. Prevents free-text SMS content, phone numbers, search queries,
  * or recovery keys from being passed as log event strings.
@@ -149,6 +205,11 @@ enum class LogEvent(val code: String) {
     MMS_SEND_DISPATCHED("mms_send_dispatched"),
     MMS_SEND_DISPATCH_EXCEPTION("mms_send_dispatch_exception"),
     MMS_WAP_PUSH_REJECTED("mms_wap_push_rejected"),
+    INBOUND_MMS_DOWNLOAD_DISPATCHED("inbound_mms_download_dispatched"),
+    INBOUND_MMS_DOWNLOAD_FAILED("inbound_mms_download_failed"),
+    OUTBOUND_MMS_DISPATCHED("outbound_mms_dispatched"),
+    OUTBOUND_MMS_COMPLETED("outbound_mms_completed"),
+    OUTBOUND_MMS_FAILED("outbound_mms_failed"),
     MMS_DELIVERY_IND_APPLIED("mms_delivery_ind_applied"),
     MMS_WAP_PUSH_UNEXPECTED_TYPE("mms_wap_push_unexpected_type"),
     MMS_ACK_COMPLETED("mms_ack_completed"),
@@ -264,20 +325,52 @@ interface AppLogger {
         tag: String,
         event: LogEvent,
         attributes: Map<String, LogAttributeValue> = emptyMap(),
-    )
+    ) {
+        val attrs = attributes.entries.joinToString(" ") { (k, v) -> "$k=${v.render()}" }
+        info(tag, if (attrs.isEmpty()) "event=${event.code}" else "event=${event.code} $attrs")
+    }
 
     fun warn(
         tag: String,
         event: LogEvent,
         attributes: Map<String, LogAttributeValue> = emptyMap(),
-    )
+    ) {
+        val attrs = attributes.entries.joinToString(" ") { (k, v) -> "$k=${v.render()}" }
+        warn(tag, if (attrs.isEmpty()) "event=${event.code}" else "event=${event.code} $attrs")
+    }
 
     fun error(
         tag: String,
         event: LogEvent,
         throwable: Throwable? = null,
         attributes: Map<String, LogAttributeValue> = emptyMap(),
-    )
+    ) {
+        val attrs = attributes.entries.joinToString(" ") { (k, v) -> "$k=${v.render()}" }
+        error(
+            tag,
+            if (attrs.isEmpty()) "event=${event.code}" else "event=${event.code} $attrs",
+            throwable?.let { it::class.simpleName ?: "Throwable" },
+        )
+    }
+
+    fun info(tag: String, event: String)
+    fun warn(tag: String, event: String)
+    fun error(tag: String, event: String, throwableClass: String? = null)
+
+    fun info(event: String, attributes: Map<String, String> = emptyMap()) {
+        val safeAttrs = attributes.mapValues { (k, v) -> SensitiveDataRedactor.redactAttribute(k, v) }
+        info("MySMSApp", if (safeAttrs.isEmpty()) event else "$event attrs=$safeAttrs")
+    }
+
+    fun warn(event: String, attributes: Map<String, String> = emptyMap()) {
+        val safeAttrs = attributes.mapValues { (k, v) -> SensitiveDataRedactor.redactAttribute(k, v) }
+        warn("MySMSApp", if (safeAttrs.isEmpty()) event else "$event attrs=$safeAttrs")
+    }
+
+    fun error(event: String, attributes: Map<String, String> = emptyMap()) {
+        val safeAttrs = attributes.mapValues { (k, v) -> SensitiveDataRedactor.redactAttribute(k, v) }
+        error("MySMSApp", if (safeAttrs.isEmpty()) event else "$event attrs=$safeAttrs", null)
+    }
 }
 
 interface DiagnosticLogger {
@@ -325,13 +418,14 @@ class PrivacySafeLogger(
 
     private val recordedEntries = CopyOnWriteArrayList<LogEntry>()
     private val buffer = CopyOnWriteArrayList<ClassificationAuditLogEntry>()
+    private val structuredEntries = CopyOnWriteArrayList<SafeLogEntry>()
 
     override fun info(
         tag: String,
         event: LogEvent,
         attributes: Map<String, LogAttributeValue>,
     ) {
-        Log.i(sanitizeTag(tag), formatLogMessage(event = event, attributes = attributes))
+        runCatching { Log.i(sanitizeTag(tag), formatLogMessage(event = event, attributes = attributes)) }
     }
 
     override fun warn(
@@ -339,7 +433,7 @@ class PrivacySafeLogger(
         event: LogEvent,
         attributes: Map<String, LogAttributeValue>,
     ) {
-        Log.w(sanitizeTag(tag), formatLogMessage(event = event, attributes = attributes))
+        runCatching { Log.w(sanitizeTag(tag), formatLogMessage(event = event, attributes = attributes)) }
     }
 
     override fun error(
@@ -348,10 +442,56 @@ class PrivacySafeLogger(
         throwable: Throwable?,
         attributes: Map<String, LogAttributeValue>,
     ) {
-        Log.e(
-            sanitizeTag(tag),
-            formatLogMessage(event = event, attributes = attributes, throwable = throwable),
-        )
+        runCatching {
+            Log.e(
+                sanitizeTag(tag),
+                formatLogMessage(event = event, attributes = attributes, throwable = throwable),
+            )
+        }
+    }
+
+    override fun info(tag: String, event: String) {
+        runCatching { Log.i(sanitizeTag(tag), SensitiveDataRedactor.redact(event)) }
+    }
+
+    override fun warn(tag: String, event: String) {
+        runCatching { Log.w(sanitizeTag(tag), SensitiveDataRedactor.redact(event)) }
+    }
+
+    override fun error(tag: String, event: String, throwableClass: String?) {
+        val suffix = throwableClass?.let { " (exception=$it)" }.orEmpty()
+        runCatching { Log.e(sanitizeTag(tag), SensitiveDataRedactor.redact(event) + suffix) }
+    }
+
+    override fun info(event: String, attributes: Map<String, String>) {
+        val entry = recordStructured(SafeLogEntry.LogLevel.INFO, event, attributes)
+        runCatching { Log.i(STRUCTURED_TAG, "${entry.event} attrs=${entry.attributes}") }
+    }
+
+    override fun warn(event: String, attributes: Map<String, String>) {
+        val entry = recordStructured(SafeLogEntry.LogLevel.WARN, event, attributes)
+        runCatching { Log.w(STRUCTURED_TAG, "${entry.event} attrs=${entry.attributes}") }
+    }
+
+    override fun error(event: String, attributes: Map<String, String>) {
+        val entry = recordStructured(SafeLogEntry.LogLevel.ERROR, event, attributes)
+        runCatching { Log.e(STRUCTURED_TAG, "${entry.event} attrs=${entry.attributes}") }
+    }
+
+    fun recordedEntries(): List<SafeLogEntry> = structuredEntries.toList()
+
+    private fun recordStructured(
+        level: SafeLogEntry.LogLevel,
+        event: String,
+        attributes: Map<String, String>,
+    ): SafeLogEntry {
+        val safeEvent = SensitiveDataRedactor.redact(event)
+        val safeAttributes = attributes.mapValues { (key, value) ->
+            SensitiveDataRedactor.redactAttribute(key, value)
+        }
+        val entry = SafeLogEntry(level = level, event = safeEvent, attributes = safeAttributes)
+        structuredEntries.add(entry)
+        return entry
     }
 
     internal fun formatLogMessage(
@@ -433,6 +573,7 @@ class PrivacySafeLogger(
 
     override fun clear() {
         buffer.clear()
+        structuredEntries.clear()
     }
 
     internal fun sanitizeTag(tag: String): String = tag.take(MAX_LOGCAT_TAG_LENGTH)
@@ -486,6 +627,7 @@ class PrivacySafeLogger(
     companion object {
         const val REDACTED_TOKEN = "[REDACTED]"
         private const val MAX_RING_BUFFER = 512
+        private const val STRUCTURED_TAG = "MySMSApp"
         private const val MAX_LOGCAT_TAG_LENGTH = 23
         private val UNSAFE_KEY_CHARS_REGEX = Regex("[^A-Za-z0-9_.-]")
 
