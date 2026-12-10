@@ -9,13 +9,18 @@ import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
 import android.provider.Telephony
-import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import com.mysmsapp.privatesms.core.database.PassbookEntryEntity
+import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
-import com.mysmsapp.privatesms.core.database.SmsAppDatabase
+import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
+import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
+import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SafProviderType
@@ -29,7 +34,6 @@ import com.mysmsapp.privatesms.core.security.KdfSpec
 import com.mysmsapp.privatesms.core.security.NoBackupDirHybridKeyStore
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
 import com.mysmsapp.privatesms.core.security.RecoveryKeyGenerator
-import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
 import com.mysmsapp.privatesms.core.telephony.OnboardingCompletionState
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
@@ -145,7 +149,7 @@ class HybridUnattendedBackupTest {
         val safDir = tempFolder.newFolder("forensic_saf")
         val safUri = "content://com.android.externalstorage.documents/tree/primary%3ABackups"
         val safGateway = DirectoryBackedSafTreeGateway(safDir).apply { grantPersistablePermission(safUri) }
-        val logger = RedactingPrivacySafeLogger()
+        val logger = PrivacySafeLogger()
         val safStorage = SafBackupStorage(safGateway, logger)
         repo.updateSafFolderConfig(
             SafFolderConfig(
@@ -219,15 +223,11 @@ class HybridUnattendedBackupTest {
             },
         )
 
-        val sourceDb = Room.inMemoryDatabaseBuilder(context, SmsAppDatabase::class.java)
-            .allowMainThreadQueries()
-            .build()
-        val targetDb = Room.inMemoryDatabaseBuilder(context, SmsAppDatabase::class.java)
-            .allowMainThreadQueries()
-            .build()
+        val sourceDb = PrivateSmsDatabase.buildInMemoryForTest(context)
+        val targetDb = PrivateSmsDatabase.buildInMemoryForTest(context)
 
         try {
-            // Seed source Telephony.Sms + SmsAppDatabase
+            // Seed source Telephony.Sms + PrivateSmsDatabase
             fakeSmsProvider.seedRow(
                 id = 10L,
                 address = "VM-HDFCBK-T",
@@ -257,22 +257,54 @@ class HybridUnattendedBackupTest {
                     updatedAtEpochMs = 1_765_000_000_000L,
                 ),
             )
-            sourceDb.passbookDao().insertIgnoreDuplicate(
-                PassbookEntryEntity(
-                    entryId = "pb-1",
-                    sourceMessageId = "fp-pb-1",
-                    deduplicationKey = "HDFC Bank|1765000000000|125000|DEBIT",
-                    senderHeader = "HDFC Bank",
-                    direction = TransactionDirection.DEBIT.name,
-                    amountPaise = 125_000L,
-                    amountFormatted = "INR 1250.00",
-                    currency = "INR",
-                    accountOrCardLast4 = "1234",
-                    merchantOrPayee = "CoffeeHouse",
-                    availableBalancePaise = 950_000L,
-                    referenceId = null,
-                    ruleId = "rule-1",
-                    timestampEpochMs = 1_765_000_000_000L,
+            sourceDb.passbookDao().upsertSmsMessages(
+                listOf(
+                    SmsMessageMetaEntity(
+                        smsId = "fp-pb-1",
+                        senderAddress = "HDFC Bank",
+                        previewBody = "INR 1,250.00 debited at CoffeeHouse",
+                        timestampEpochMillis = 1_765_000_000_000L,
+                        simSlot = 1,
+                        category = SmsCategory.TRANSACTIONS.name,
+                        createdAt = 1_765_000_000_000L,
+                        updatedAt = 1_765_000_000_000L,
+                    ),
+                ),
+            )
+            sourceDb.passbookDao().upsertTransactions(
+                listOf(
+                    FinancialTransactionEntity(
+                        id = "pb-1",
+                        sourceSmsId = "fp-pb-1",
+                        pairedSourceSmsId = null,
+                        accountId = "hdfc_1234",
+                        counterpartyAccountId = null,
+                        institution = "HDFC Bank",
+                        accountKind = AccountKind.BANK_ACCOUNT,
+                        last4 = "1234",
+                        counterpartyLast4 = null,
+                        state = FinancialTransactionState.POSTED_EXPENSE,
+                        mandateStatus = MandateLifecycleStatus.NONE,
+                        supersededByTransactionId = null,
+                        matchedMandateId = null,
+                        umnOrMandateRef = null,
+                        rrn = null,
+                        merchantRaw = "CoffeeHouse",
+                        merchantNormalized = "coffeehouse",
+                        merchantDisplayName = "CoffeeHouse",
+                        amountPaise = 125_000L,
+                        maxMandateCapPaise = null,
+                        scheduledDebitEpochMillis = null,
+                        occurredAtEpochMillis = 1_765_000_000_000L,
+                        paymentRail = PaymentRail.UPI,
+                        direction = TransactionDirection.DEBIT,
+                        reportedBalanceAfterPaise = 950_000L,
+                        availableLimitAfterPaise = null,
+                        confidence = 0.99f,
+                        userOverridden = false,
+                        createdAt = 1_765_000_000_000L,
+                        updatedAt = 1_765_000_000_000L,
+                    ),
                 ),
             )
 
@@ -280,7 +312,7 @@ class HybridUnattendedBackupTest {
             val payloadProvider = TelephonyAndDatabaseBackupPayloadProvider(
                 context = context,
                 telephonyAccessGuard = guard,
-                smsAppDatabaseProvider = Provider { sourceDb },
+                databaseProvider = Provider { sourceDb },
             )
             val payload = payloadProvider.invoke(1_765_000_120_000L)
             assertEquals(2, payload.messages.size)
@@ -312,9 +344,9 @@ class HybridUnattendedBackupTest {
             val persistentStore = PersistentSmsRestoreStore(
                 context = context,
                 telephonyAccessGuard = guard,
-                smsAppDatabaseProvider = Provider { targetDb },
+                databaseProvider = Provider { targetDb },
             )
-            val restoreManager = BackupRestoreManager(persistentStore, RedactingPrivacySafeLogger())
+            val restoreManager = BackupRestoreManager(persistentStore, PrivacySafeLogger())
 
             // Must require confirmation on conflict
             val needsConfirm = restoreManager.restoreFromArchiveBytes(
@@ -336,7 +368,7 @@ class HybridUnattendedBackupTest {
             assertEquals(2, persistentStore.currentMessages().size)
             assertTrue(persistentStore.currentMessages().any { it.body == "See you at 7pm" })
             assertEquals(1, targetDb.scopedMoveRuleDao().getAllRules().size)
-            assertEquals(1, targetDb.passbookDao().getAllEntries().size)
+            assertEquals(1, targetDb.passbookDao().getTransactionsSnapshot().size)
         } finally {
             sourceDb.close()
             targetDb.close()
@@ -348,7 +380,7 @@ class HybridUnattendedBackupTest {
         val safDir = tempFolder.newFolder("vm_interactive")
         val safUri = "content://com.android.externalstorage.documents/tree/primary%3ABackups"
         val safGateway = DirectoryBackedSafTreeGateway(safDir).apply { grantPersistablePermission(safUri) }
-        val logger = RedactingPrivacySafeLogger()
+        val logger = PrivacySafeLogger()
         val safStorage = SafBackupStorage(safGateway, logger)
 
         val repo = FakeBackupConfigRepository(

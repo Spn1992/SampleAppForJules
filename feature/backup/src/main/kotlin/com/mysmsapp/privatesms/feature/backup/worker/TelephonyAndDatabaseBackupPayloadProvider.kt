@@ -2,7 +2,7 @@ package com.mysmsapp.privatesms.feature.backup.worker
 
 import android.content.Context
 import android.provider.Telephony
-import com.mysmsapp.privatesms.core.database.SmsAppDatabase
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
 import com.mysmsapp.privatesms.core.model.ReminderRecord
@@ -17,20 +17,20 @@ import javax.inject.Provider
 
 /**
  * Collects real backup payloads from Android's `Telephony.Sms` provider (strictly guarded by
- * [TelephonyAccessGuard]) and the encrypted SQLCipher [SmsAppDatabase] (`ScopedMoveRuleDao`,
+ * [TelephonyAccessGuard]) and the encrypted SQLCipher [PrivateSmsDatabase] (`ScopedMoveRuleDao`,
  * `PassbookDao`, `ClassificationAuditDao`).
  */
 class TelephonyAndDatabaseBackupPayloadProvider(
     private val context: Context,
     private val telephonyAccessGuard: TelephonyAccessGuard,
-    private val smsAppDatabaseProvider: Provider<SmsAppDatabase>,
+    private val databaseProvider: Provider<PrivateSmsDatabase>,
     private val remindersLoader: () -> List<ReminderRecord> = {
         PersistentSmsRestoreStore.loadStoredReminders(context)
     },
 ) : (Long) -> BackupPayload {
 
     override fun invoke(nowEpochMs: Long): BackupPayload {
-        val db = smsAppDatabaseProvider.get()
+        val db = databaseProvider.get()
         val (rules, finance, auditsById) = runBlocking(Dispatchers.IO) {
             val ruleRecords = db.scopedMoveRuleDao().getAllRules().map { entity ->
                 SenderRuleRecord(
@@ -39,16 +39,16 @@ class TelephonyAndDatabaseBackupPayloadProvider(
                     updatedAtEpochMs = entity.updatedAtEpochMs,
                 )
             }
-            val financeRecords = db.passbookDao().getAllEntries().map { entity ->
+            val financeRecords = db.passbookDao().getTransactionsSnapshot().map { entity ->
                 FinanceTransactionRecord(
-                    id = entity.entryId,
-                    institution = entity.senderHeader,
-                    isCredit = entity.direction == TransactionDirection.CREDIT.name,
+                    id = entity.id,
+                    institution = entity.institution,
+                    isCredit = entity.direction == TransactionDirection.CREDIT,
                     amountMinorUnits = entity.amountPaise,
-                    currency = entity.currency,
-                    maskedAccountLast4 = entity.accountOrCardLast4.orEmpty(),
-                    timestampEpochMs = entity.timestampEpochMs,
-                    sourceMessageFingerprint = entity.sourceMessageId,
+                    currency = "INR",
+                    maskedAccountLast4 = entity.last4,
+                    timestampEpochMs = entity.occurredAtEpochMillis,
+                    sourceMessageFingerprint = entity.sourceSmsId,
                 )
             }
             val auditMap = db.classificationAuditDao()

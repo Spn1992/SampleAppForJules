@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.core.security
 
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
 import com.mysmsapp.privatesms.core.model.MmsAddressRoleRecord
@@ -429,7 +430,7 @@ class PsmsbakArchiveSecurityTest {
         assertTrue(chars.all { it == '\u0000' })
         assertTrue(utf8.all { it.toInt() == 0 })
 
-        val logger = RedactingPrivacySafeLogger()
+        val logger = PrivacySafeLogger()
         val recoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
 
         logger.info(

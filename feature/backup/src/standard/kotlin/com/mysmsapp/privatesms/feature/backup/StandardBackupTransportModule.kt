@@ -1,6 +1,6 @@
 package com.mysmsapp.privatesms.feature.backup
 
-import com.mysmsapp.privatesms.core.security.PrivacySafeLogger
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthTokenStore
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.KeystoreTinkDriveOAuthTokenStore

@@ -2,11 +2,10 @@ package com.mysmsapp.privatesms.feature.backup.di
 
 import android.content.Context
 import androidx.work.WorkManager
-import com.mysmsapp.privatesms.core.database.SmsAppDatabase
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.security.HybridBackupPublicKeyStore
-import com.mysmsapp.privatesms.core.security.PrivacySafeLogger
-import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthTokenStore
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
@@ -18,10 +17,11 @@ import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.saf.SafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
+import com.mysmsapp.privatesms.feature.backup.worker.BackupPayloadProvider
 import com.mysmsapp.privatesms.feature.backup.worker.BackupScheduler
 import com.mysmsapp.privatesms.feature.backup.worker.BackupWorkerFactory
+import com.mysmsapp.privatesms.feature.backup.worker.DeviceBackupPayloadProvider
 import com.mysmsapp.privatesms.feature.backup.worker.SharedPrefsBackupConfigRepository
-import com.mysmsapp.privatesms.feature.backup.worker.TelephonyAndDatabaseBackupPayloadProvider
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -44,7 +44,13 @@ object BackupModule {
 
     @Provides
     @Singleton
-    fun providePrivacySafeLogger(): PrivacySafeLogger = RedactingPrivacySafeLogger()
+    fun provideBackupPayloadProvider(
+        @ApplicationContext context: Context,
+        databaseProvider: Provider<PrivateSmsDatabase>,
+    ): BackupPayloadProvider = DeviceBackupPayloadProvider(
+        context = context,
+        databaseProvider = databaseProvider,
+    )
 
     @Provides
     @Singleton
@@ -65,21 +71,13 @@ object BackupModule {
         @ApplicationContext context: Context,
         hybridKeyStore: HybridBackupPublicKeyStore,
         driveOAuthTokenStore: DriveOAuthTokenStore,
-        telephonyAccessGuard: TelephonyAccessGuard,
-        smsAppDatabaseProvider: Provider<SmsAppDatabase>,
-    ): BackupConfigRepository {
-        val payloadProvider = TelephonyAndDatabaseBackupPayloadProvider(
-            context = context,
-            telephonyAccessGuard = telephonyAccessGuard,
-            smsAppDatabaseProvider = smsAppDatabaseProvider,
-        )
-        return SharedPrefsBackupConfigRepository(
-            context = context,
-            hybridKeyStore = hybridKeyStore,
-            driveOAuthTokenStore = driveOAuthTokenStore,
-            payloadProvider = payloadProvider,
-        )
-    }
+        payloadProvider: BackupPayloadProvider,
+    ): BackupConfigRepository = SharedPrefsBackupConfigRepository(
+        context = context,
+        hybridKeyStore = hybridKeyStore,
+        driveOAuthTokenStore = driveOAuthTokenStore,
+        payloadProvider = payloadProvider::collectPayload,
+    )
 
     @Provides
     @Singleton
@@ -106,11 +104,13 @@ object BackupModule {
     fun provideSmsRestoreStore(
         @ApplicationContext context: Context,
         telephonyAccessGuard: TelephonyAccessGuard,
-        smsAppDatabaseProvider: Provider<SmsAppDatabase>,
+        databaseProvider: Provider<PrivateSmsDatabase>,
+        logger: PrivacySafeLogger,
     ): SmsRestoreStore = PersistentSmsRestoreStore(
         context = context,
         telephonyAccessGuard = telephonyAccessGuard,
-        smsAppDatabaseProvider = smsAppDatabaseProvider,
+        databaseProvider = databaseProvider,
+        logger = logger,
     )
 
     @Provides

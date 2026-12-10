@@ -13,7 +13,7 @@ import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.KdfAlgorithm
 import com.mysmsapp.privatesms.core.security.KdfSpec
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
-import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.TinkInitializer
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthKeystorePolicy
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
@@ -118,7 +118,7 @@ class StandardDriveSyncTest {
         server.enqueue(MockResponse().setResponseCode(204))
 
         val client = OkHttpGoogleDriveSyncClient(
-            logger = RedactingPrivacySafeLogger(),
+            logger = PrivacySafeLogger(),
             baseApiUrl = server.url("").toString().trimEnd('/'),
         )
 
@@ -165,7 +165,7 @@ class StandardDriveSyncTest {
     @Test
     fun invalidStreamHeader_isRejectedBeforeAnyNetworkUpload_andOauthErrorsAreClassifiedCleanly() = runTest {
         val client = OkHttpGoogleDriveSyncClient(
-            logger = RedactingPrivacySafeLogger(),
+            logger = PrivacySafeLogger(),
             baseApiUrl = server.url("").toString().trimEnd('/'),
         )
 

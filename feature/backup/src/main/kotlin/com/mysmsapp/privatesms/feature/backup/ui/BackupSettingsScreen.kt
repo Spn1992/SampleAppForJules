@@ -77,7 +77,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.mysmsapp.privatesms.core.designsystem.BackupDesignTokens
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.ScheduleFrequency
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupFolderManager
@@ -179,7 +178,7 @@ fun BackupSettingsScreen(
     onCancelRestoreConflict: () -> Unit = {},
 ) {
     Scaffold(
-        containerColor = BackupDesignTokens.Background,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             BackupTopBar(onNavigateBack = onNavigateBack)
         },
@@ -219,7 +218,7 @@ fun BackupSettingsScreen(
                 Text(
                     text = state.statusMessage,
                     style = MaterialTheme.typography.bodySmall,
-                    color = BackupDesignTokens.OnSurfaceVariant,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
                         .padding(horizontal = 4.dp)
                         .testTag("status_feedback_text"),
@@ -235,7 +234,7 @@ fun BackupSettingsScreen(
                 Icon(
                     imageVector = Icons.Filled.Warning,
                     contentDescription = null,
-                    tint = BackupDesignTokens.OnTertiaryFixedVariant,
+                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
                 )
             },
             title = {
@@ -262,8 +261,8 @@ fun BackupSettingsScreen(
                 Button(
                     onClick = onDismissAppDataKeystoreWarning,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = BackupDesignTokens.PrimaryContainer,
-                        contentColor = BackupDesignTokens.OnPrimary,
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
                     ),
                     modifier = Modifier.testTag("keep_visible_drive_file_btn"),
                 ) {
@@ -286,7 +285,7 @@ fun BackupSettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                         )
                         Surface(
-                            color = BackupDesignTokens.SurfaceContainer,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
                             shape = RoundedCornerShape(8.dp),
                         ) {
                             Text(
@@ -524,8 +523,8 @@ fun BackupSettingsScreen(
                 Button(
                     onClick = { onConfirmRestoreConflict(false) },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = BackupDesignTokens.PrimaryContainer,
-                        contentColor = BackupDesignTokens.OnPrimary,
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
                     ),
                     modifier = Modifier.testTag("merge_keep_existing_btn"),
                 ) {
@@ -541,7 +540,7 @@ private fun BackupTopBar(
     onNavigateBack: () -> Unit,
 ) {
     Surface(
-        color = BackupDesignTokens.Surface,
+        color = MaterialTheme.colorScheme.surface,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -558,7 +557,7 @@ private fun BackupTopBar(
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = "Back",
-                    tint = BackupDesignTokens.OnSurface,
+                    tint = MaterialTheme.colorScheme.onSurface,
                 )
             }
             Spacer(modifier = Modifier.width(4.dp))
@@ -566,7 +565,7 @@ private fun BackupTopBar(
                 Text(
                     text = "Backup & restore",
                     style = MaterialTheme.typography.titleLarge,
-                    color = BackupDesignTokens.OnSurface,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -575,13 +574,13 @@ private fun BackupTopBar(
                     Icon(
                         imageVector = Icons.Filled.Lock,
                         contentDescription = null,
-                        tint = BackupDesignTokens.Secondary,
+                        tint = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.size(13.dp),
                     )
                     Text(
                         text = "AES-256-GCM Encrypted",
                         style = MaterialTheme.typography.labelSmall,
-                        color = BackupDesignTokens.Secondary,
+                        color = MaterialTheme.colorScheme.secondary,
                     )
                 }
             }
@@ -599,7 +598,7 @@ private fun PrimarySafBackupCard(
     val isSafActive = saf != null && saf.hasPersistedReadWritePermission
 
     Surface(
-        color = BackupDesignTokens.SurfaceContainerLow,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier
             .fillMaxWidth()
@@ -612,13 +611,13 @@ private fun PrimarySafBackupCard(
             Text(
                 text = "Primary Backup Folder · SAF",
                 style = MaterialTheme.typography.titleMedium,
-                color = BackupDesignTokens.OnSurface,
+                color = MaterialTheme.colorScheme.onSurface,
             )
 
             // Status Pill Badge
             if (isSafActive) {
                 Surface(
-                    color = BackupDesignTokens.SecondaryContainer,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
                     shape = CircleShape,
                     modifier = Modifier.testTag("saf_active_badge"),
                 ) {
@@ -630,22 +629,22 @@ private fun PrimarySafBackupCard(
                         Icon(
                             imageVector = Icons.Filled.CheckCircle,
                             contentDescription = null,
-                            tint = BackupDesignTokens.OnSecondaryContainer,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.size(18.dp),
                         )
                         Text(
                             text = "Active · No Google Auth Needed",
                             style = MaterialTheme.typography.labelMedium,
-                            color = BackupDesignTokens.OnSecondaryContainer,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
                     }
                 }
             } else {
                 Surface(
                     color = if (saf == null) {
-                        BackupDesignTokens.SurfaceContainerHigh
+                        MaterialTheme.colorScheme.surfaceContainerHigh
                     } else {
-                        BackupDesignTokens.ErrorContainer
+                        MaterialTheme.colorScheme.errorContainer
                     },
                     shape = CircleShape,
                     modifier = Modifier.testTag("saf_inactive_badge"),
@@ -659,9 +658,9 @@ private fun PrimarySafBackupCard(
                             imageVector = Icons.Filled.Warning,
                             contentDescription = null,
                             tint = if (saf == null) {
-                                BackupDesignTokens.OnSurfaceVariant
+                                MaterialTheme.colorScheme.onSurfaceVariant
                             } else {
-                                BackupDesignTokens.OnErrorContainer
+                                MaterialTheme.colorScheme.onErrorContainer
                             },
                             modifier = Modifier.size(16.dp),
                         )
@@ -673,9 +672,9 @@ private fun PrimarySafBackupCard(
                             },
                             style = MaterialTheme.typography.labelMedium,
                             color = if (saf == null) {
-                                BackupDesignTokens.OnSurfaceVariant
+                                MaterialTheme.colorScheme.onSurfaceVariant
                             } else {
-                                BackupDesignTokens.OnErrorContainer
+                                MaterialTheme.colorScheme.onErrorContainer
                             },
                         )
                     }
@@ -684,7 +683,7 @@ private fun PrimarySafBackupCard(
 
             // Folder Path Box
             Surface(
-                color = BackupDesignTokens.SurfaceContainer,
+                color = MaterialTheme.colorScheme.surfaceContainer,
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -696,7 +695,7 @@ private fun PrimarySafBackupCard(
                     Icon(
                         imageVector = Icons.Outlined.Folder,
                         contentDescription = null,
-                        tint = BackupDesignTokens.OnSurfaceVariant,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp),
                     )
                     Text(
@@ -704,7 +703,7 @@ private fun PrimarySafBackupCard(
                         fontFamily = FontFamily.Monospace,
                         fontSize = 12.sp,
                         lineHeight = 18.sp,
-                        color = BackupDesignTokens.OnSurface,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag("saf_folder_path_text"),
@@ -715,7 +714,7 @@ private fun PrimarySafBackupCard(
             Text(
                 text = state.lastVerifiedLabel,
                 style = MaterialTheme.typography.bodySmall,
-                color = BackupDesignTokens.OnSurfaceVariant,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("saf_metadata_text"),
             )
 
@@ -729,8 +728,8 @@ private fun PrimarySafBackupCard(
                     enabled = isSafActive && !state.isBackingUp,
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = BackupDesignTokens.PrimaryContainer,
-                        contentColor = BackupDesignTokens.OnPrimary,
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
                     ),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     modifier = Modifier
@@ -753,9 +752,9 @@ private fun PrimarySafBackupCard(
                 OutlinedButton(
                     onClick = onChangeSafFolder,
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, BackupDesignTokens.OutlineVariant.copy(alpha = 0.6f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
                     colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = BackupDesignTokens.Primary,
+                        contentColor = MaterialTheme.colorScheme.primary,
                     ),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     modifier = Modifier
@@ -782,7 +781,7 @@ private fun OptionalDriveSyncCard(
     val driveEnabled = state.driveStatus.enabled && state.isDriveSupportedInFlavor
 
     Surface(
-        color = BackupDesignTokens.SurfaceContainerLow,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier
             .fillMaxWidth()
@@ -803,7 +802,7 @@ private fun OptionalDriveSyncCard(
                     Text(
                         text = "Optional Google Drive Sync",
                         style = MaterialTheme.typography.titleMedium,
-                        color = BackupDesignTokens.OnSurface,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
                         text = if (state.isDriveSupportedInFlavor) {
@@ -812,7 +811,7 @@ private fun OptionalDriveSyncCard(
                             "Disabled in offline flavor (no INTERNET permission)"
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = BackupDesignTokens.OnSurfaceVariant,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
 
@@ -825,7 +824,7 @@ private fun OptionalDriveSyncCard(
                             Icon(
                                 imageVector = Icons.Filled.Check,
                                 contentDescription = null,
-                                tint = BackupDesignTokens.Primary,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(14.dp),
                             )
                         }
@@ -833,10 +832,10 @@ private fun OptionalDriveSyncCard(
                         null
                     },
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = BackupDesignTokens.OnPrimary,
-                        checkedTrackColor = BackupDesignTokens.PrimaryContainer,
-                        uncheckedThumbColor = BackupDesignTokens.Outline,
-                        uncheckedTrackColor = BackupDesignTokens.SurfaceContainerHighest,
+                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                        checkedTrackColor = MaterialTheme.colorScheme.primaryContainer,
+                        uncheckedThumbColor = MaterialTheme.colorScheme.outline,
+                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                     ),
                     modifier = Modifier.testTag("drive_sync_switch"),
                 )
@@ -862,7 +861,7 @@ private fun OptionalDriveSyncCard(
             val alert = state.driveBannerAlert
             if (alert != null) {
                 Surface(
-                    color = BackupDesignTokens.TertiaryFixed,
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -881,7 +880,7 @@ private fun OptionalDriveSyncCard(
                             Icon(
                                 imageVector = Icons.Filled.Warning,
                                 contentDescription = null,
-                                tint = BackupDesignTokens.OnTertiaryFixedVariant,
+                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
                                 modifier = Modifier
                                     .padding(top = 2.dp)
                                     .size(20.dp),
@@ -889,7 +888,7 @@ private fun OptionalDriveSyncCard(
                             Text(
                                 text = alert.message,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = BackupDesignTokens.OnTertiaryFixed,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
                             )
                         }
 
@@ -902,7 +901,7 @@ private fun OptionalDriveSyncCard(
                             Text(
                                 text = alert.actionLabel,
                                 style = MaterialTheme.typography.labelLarge,
-                                color = BackupDesignTokens.OnTertiaryFixedVariant,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
                             )
                         }
                     }
@@ -929,9 +928,9 @@ private fun DriveScopeRadioRow(
             .clip(RoundedCornerShape(12.dp))
             .background(
                 if (selected) {
-                    BackupDesignTokens.SurfaceContainer
+                    MaterialTheme.colorScheme.surfaceContainer
                 } else {
-                    BackupDesignTokens.SurfaceContainerLow
+                    MaterialTheme.colorScheme.surfaceContainerLow
                 },
             )
             .clickable(
@@ -954,9 +953,9 @@ private fun DriveScopeRadioRow(
                 },
                 contentDescription = null,
                 tint = if (selected) {
-                    BackupDesignTokens.Primary
+                    MaterialTheme.colorScheme.primary
                 } else {
-                    BackupDesignTokens.OnSurfaceVariant
+                    MaterialTheme.colorScheme.onSurfaceVariant
                 },
                 modifier = Modifier
                     .padding(top = 2.dp)
@@ -966,12 +965,12 @@ private fun DriveScopeRadioRow(
                 Text(
                     text = mode.title,
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                    color = BackupDesignTokens.OnSurface,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
                     text = mode.subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = BackupDesignTokens.OnSurfaceVariant,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -992,12 +991,12 @@ private fun ScheduleAndEncryptionSection(
         Text(
             text = "Schedule & Encryption",
             style = MaterialTheme.typography.labelLarge,
-            color = BackupDesignTokens.OnSurfaceVariant,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 4.dp),
         )
 
         Surface(
-            color = BackupDesignTokens.SurfaceContainerLow,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -1008,14 +1007,14 @@ private fun ScheduleAndEncryptionSection(
                     onClick = onClickSchedule,
                     testTag = "schedule_row",
                 )
-                HorizontalDivider(color = BackupDesignTokens.SurfaceContainerHigh)
+                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
                 SettingsActionRow(
                     icon = Icons.Outlined.Inventory2,
                     label = "Keep last ${state.scheduleConfig.keepLastN} encrypted archives",
                     onClick = onClickRetention,
                     testTag = "retention_row",
                 )
-                HorizontalDivider(color = BackupDesignTokens.SurfaceContainerHigh)
+                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
                 SettingsActionRow(
                     icon = Icons.Outlined.Key,
                     label = "View printable recovery key",
@@ -1029,8 +1028,8 @@ private fun ScheduleAndEncryptionSection(
             onClick = onClickRestoreFile,
             shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = BackupDesignTokens.SurfaceContainer,
-                contentColor = BackupDesignTokens.Primary,
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                contentColor = MaterialTheme.colorScheme.primary,
             ),
             elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
             modifier = Modifier
@@ -1058,9 +1057,9 @@ private fun ScheduleAndEncryptionSection(
             OutlinedButton(
                 onClick = onClickPassphraseSetup,
                 shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, BackupDesignTokens.OutlineVariant.copy(alpha = 0.6f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
                 colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = BackupDesignTokens.Primary,
+                    contentColor = MaterialTheme.colorScheme.primary,
                 ),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                 modifier = Modifier
@@ -1084,9 +1083,9 @@ private fun ScheduleAndEncryptionSection(
             OutlinedButton(
                 onClick = onClickVerifyLatestBackup,
                 shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, BackupDesignTokens.OutlineVariant.copy(alpha = 0.6f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
                 colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = BackupDesignTokens.Primary,
+                    contentColor = MaterialTheme.colorScheme.primary,
                 ),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                 modifier = Modifier
@@ -1136,19 +1135,19 @@ private fun SettingsActionRow(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = BackupDesignTokens.OnSurfaceVariant,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(22.dp),
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.bodyMedium,
-                color = BackupDesignTokens.OnSurface,
+                color = MaterialTheme.colorScheme.onSurface,
             )
         }
         Icon(
             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
             contentDescription = null,
-            tint = BackupDesignTokens.OnSurfaceVariant,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(20.dp),
         )
     }
