@@ -11,17 +11,25 @@ import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
+import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
+import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.PendingIntentRequestCodes
 import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.ReminderType
+import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
+import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.security.DatabaseKeyProvider
 import com.mysmsapp.privatesms.core.security.DatabaseMasterKeyPolicy
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -46,12 +54,20 @@ class PrivateSmsDatabaseMigrationTest {
         FrameworkSQLiteOpenHelperFactory(),
     )
 
+    private val dbName = "migration_v1_to_v4_consolidated_test.db"
+
+    @After
+    fun tearDown() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.deleteDatabase(dbName)
+    }
+
     @Test
     fun `migrate 1 to 4 preserves v1 app_metadata and creates encrypted PDU journal, outbound queue, thread summaries, and compose drafts`() = runTest {
-        val dbName = "migration_v1_to_v4_sqlcipher_test.db"
+        val journalDbName = "migration_v1_to_v4_sqlcipher_test.db"
 
         // 1. Create v1 database and insert pre-upgrade user metadata
-        migrationHelper.createDatabase(dbName, 1).apply {
+        migrationHelper.createDatabase(journalDbName, 1).apply {
             val values = ContentValues().apply {
                 put("metadata_key", "sync_watermark")
                 put("metadata_value", "epoch:1765000000000")
@@ -64,7 +80,7 @@ class PrivateSmsDatabaseMigrationTest {
 
         // 2. Run MIGRATION_1_2 + MIGRATION_2_3 + MIGRATION_3_4 and validate against exported v4 schema JSON
         val migratedSqliteDb: SupportSQLiteDatabase = migrationHelper.runMigrationsAndValidate(
-            dbName,
+            journalDbName,
             4,
             true,
             DatabaseMigrations.MIGRATION_1_2,
@@ -94,7 +110,7 @@ class PrivateSmsDatabaseMigrationTest {
         val roomDb = DatabaseModule.buildDatabase(
             context = context,
             keyProvider = fakeKeyProvider,
-            databaseName = dbName,
+            databaseName = journalDbName,
             openHelperFactoryOverride = sqlCipherVerifyingFactory,
         )
 
@@ -192,20 +208,148 @@ class PrivateSmsDatabaseMigrationTest {
             assertEquals("1909", roomDb.composeDraftDao().getById(draftId)?.recipientsRaw)
         } finally {
             roomDb.close()
-            context.deleteDatabase(dbName)
+            context.deleteDatabase(journalDbName)
         }
     }
 
     @Test
-    fun `MIGRATION_1_2 preserves existing v1 app_metadata and creates reminders and scheduled_message_parts without destructive fallback`() = runBlocking {
+    fun `migrates v1 app_metadata database to consolidated v3 schema without data loss`() = runTest {
+        assertFalse(DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.deleteDatabase(dbName)
+        val dbFile = context.getDatabasePath(dbName)
+        dbFile.parentFile?.mkdirs()
+
+        // Create a version-1 database matching exported schemas/.../1.json
+        SQLiteDatabase.openOrCreateDatabase(dbFile, null).use { sqliteDb ->
+            sqliteDb.version = 1
+            sqliteDb.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `app_metadata` (
+                    `metadata_key` TEXT NOT NULL,
+                    `metadata_value` TEXT NOT NULL,
+                    `created_at_epoch_millis` INTEGER NOT NULL,
+                    `updated_at_epoch_millis` INTEGER NOT NULL,
+                    PRIMARY KEY(`metadata_key`)
+                )
+                """.trimIndent(),
+            )
+            sqliteDb.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_app_metadata_updated_at_epoch_millis` ON `app_metadata` (`updated_at_epoch_millis`)",
+            )
+            sqliteDb.execSQL(
+                "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY, identity_hash TEXT)",
+            )
+            sqliteDb.execSQL(
+                "INSERT OR REPLACE INTO room_master_table (id, identity_hash) VALUES(42, '3fab0d6bf1afad28469d04cc8596228a')",
+            )
+            sqliteDb.execSQL(
+                """
+                INSERT INTO `app_metadata` (`metadata_key`, `metadata_value`, `created_at_epoch_millis`, `updated_at_epoch_millis`)
+                VALUES ('install_id', 'v1-preserved-install-id', 1700000000000, 1700000005000)
+                """.trimIndent(),
+            )
+        }
+
+        val migratedDb = Room.databaseBuilder(context, PrivateSmsDatabase::class.java, dbName)
+            .addMigrations(*DatabaseMigrations.allMigrations)
+            .allowMainThreadQueries()
+            .setQueryExecutor(Runnable::run)
+            .setTransactionExecutor(Runnable::run)
+            .build()
+
+        try {
+            // Verify v1 app_metadata row survived migration intact
+            val preserved = migratedDb.appMetadataDao().getByKey("install_id")
+            assertNotNull(preserved)
+            assertEquals("v1-preserved-install-id", preserved?.metadataValue)
+            assertEquals(1700000000000L, preserved?.createdAtEpochMillis)
+
+            // Verify newly added v2 tables work with Room schema validation
+            migratedDb.scopedMoveRuleDao().upsertRule(
+                ScopedMoveRuleEntity(
+                    ruleId = "rule-1",
+                    normalizedSender = "HDFCBK",
+                    displaySender = "AX-HDFCBK-S",
+                    scope = RuleScope.SIMILAR_MESSAGES.name,
+                    targetCategory = SmsCategory.PROMOTIONS.name,
+                    customFolderName = null,
+                    normalizedTemplateHash = "a".repeat(64),
+                    scopedCompositeKey = "HDFCBK:${RuleScope.SIMILAR_MESSAGES.name}:${"a".repeat(64)}",
+                    intentLabelsCsv = "LOAN_OFFER",
+                    createdAtEpochMs = 1700000010000L,
+                    updatedAtEpochMs = 1700000010000L,
+                ),
+            )
+            assertEquals(1, migratedDb.scopedMoveRuleDao().getAllRules().size)
+
+            migratedDb.passbookDao().upsertSmsMessages(
+                listOf(
+                    SmsMessageMetaEntity(
+                        smsId = "sms-v2-1",
+                        senderAddress = "AD-HDFCBK-T",
+                        previewBody = "INR 450.00 debited from A/c XX1234 to SWIGGY",
+                        timestampEpochMillis = 1700000020000L,
+                        simSlot = 1,
+                        category = "Transactions",
+                        createdAt = 1700000020000L,
+                        updatedAt = 1700000020000L,
+                    ),
+                ),
+            )
+            migratedDb.passbookDao().upsertTransactions(
+                listOf(
+                    FinancialTransactionEntity(
+                        id = "txn-v2-1",
+                        sourceSmsId = "sms-v2-1",
+                        pairedSourceSmsId = null,
+                        accountId = "bank_hdfc_1234",
+                        counterpartyAccountId = null,
+                        institution = "HDFC Bank",
+                        accountKind = AccountKind.BANK_ACCOUNT,
+                        last4 = "1234",
+                        counterpartyLast4 = null,
+                        state = FinancialTransactionState.POSTED_EXPENSE,
+                        mandateStatus = MandateLifecycleStatus.NONE,
+                        supersededByTransactionId = null,
+                        matchedMandateId = null,
+                        umnOrMandateRef = null,
+                        rrn = null,
+                        merchantRaw = "SWIGGY",
+                        merchantNormalized = "swiggy",
+                        merchantDisplayName = "Swiggy",
+                        amountPaise = 45000L,
+                        maxMandateCapPaise = null,
+                        scheduledDebitEpochMillis = null,
+                        occurredAtEpochMillis = 1700000020000L,
+                        paymentRail = PaymentRail.UPI,
+                        direction = TransactionDirection.DEBIT,
+                        reportedBalanceAfterPaise = null,
+                        availableLimitAfterPaise = null,
+                        confidence = 0.95f,
+                        userOverridden = false,
+                        createdAt = 1700000020000L,
+                        updatedAt = 1700000020000L,
+                    ),
+                ),
+            )
+            assertEquals(1, migratedDb.passbookDao().getTransactionsSnapshot().size)
+        } finally {
+            migratedDb.close()
+        }
+    }
+
+    @Test
+    fun `migrations preserve existing v1 app_metadata and create reminders and scheduled_message_parts without destructive fallback`() = runBlocking {
         assertFalse(DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION)
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val dbName = "migration_1_4_reminders_verification.db"
-        context.deleteDatabase(dbName)
+        val verificationDbName = "migration_1_4_reminders_verification.db"
+        context.deleteDatabase(verificationDbName)
 
         // 1. Create a genuine v1 SQLite database matching schemas/.../1.json and seed app_metadata
         val v1Config = SupportSQLiteOpenHelper.Configuration.builder(context)
-            .name(dbName)
+            .name(verificationDbName)
             .callback(
                 object : SupportSQLiteOpenHelper.Callback(1) {
                     override fun onCreate(db: SupportSQLiteDatabase) {
@@ -237,7 +381,7 @@ class PrivateSmsDatabaseMigrationTest {
         }
 
         // 2. Open with Room PrivateSmsDatabase v4 using ONLY explicit migrations (no destructive migration)
-        val migratedDb = Room.databaseBuilder(context, PrivateSmsDatabase::class.java, dbName)
+        val migratedDb = Room.databaseBuilder(context, PrivateSmsDatabase::class.java, verificationDbName)
             .addMigrations(*DatabaseMigrations.allMigrations)
             .allowMainThreadQueries()
             .build()
@@ -331,7 +475,7 @@ class PrivateSmsDatabaseMigrationTest {
             assertEquals(req1, loaded.orderedParts[1].requestCode)
         } finally {
             migratedDb.close()
-            context.deleteDatabase(dbName)
+            context.deleteDatabase(verificationDbName)
         }
     }
 }
