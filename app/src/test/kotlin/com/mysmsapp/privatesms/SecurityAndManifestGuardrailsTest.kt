@@ -57,15 +57,16 @@ class SecurityAndManifestGuardrailsTest {
         // 2. Enforce closed flavor allowlist from docs/PERMISSIONS.md Section 2 + core-ktx dynamic receiver + WorkManager WAKE_LOCK.
         if (BuildConfig.OFFLINE_ONLY) {
             assertFalse(
-                "INTERNET permission is strictly forbidden in offline flavor",
+                "INTERNET permission is strictly forbidden in offline flavor (SPEC.md Section 5.2)",
                 Manifest.permission.INTERNET in requestedPermissions,
             )
             assertFalse(
-                "ACCESS_NETWORK_STATE permission is strictly forbidden in offline flavor",
+                "ACCESS_NETWORK_STATE permission is strictly forbidden in offline flavor (SPEC.md Section 5.2)",
                 Manifest.permission.ACCESS_NETWORK_STATE in requestedPermissions,
             )
         } else {
             // In standard flavor, network permissions are contributed solely by :feature:backup (Drive E2E sync)
+            assertEquals("standard", BuildConfig.FLAVOR)
             assertTrue(
                 "Standard flavor expects INTERNET permission solely from :feature:backup",
                 Manifest.permission.INTERNET in requestedPermissions,

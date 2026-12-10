@@ -1,3 +1,4 @@
+import org.gradle.api.tasks.testing.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.ArrayDeque
@@ -24,6 +25,15 @@ plugins {
     alias(libs.plugins.ksp) apply false
     alias(libs.plugins.hilt) apply false
     alias(libs.plugins.roborazzi) apply false
+}
+
+subprojects {
+    tasks.withType<Test>().configureEach {
+        systemProperty(
+            "robolectric.dependency.repo.url",
+            "https://maven-central.storage-download.googleapis.com/maven2",
+        )
+    }
 }
 
 val nativeAlignmentAudit: Configuration by configurations.creating {
