@@ -14,7 +14,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
-import com.mysmsapp.privatesms.core.designsystem.PrivateSmsTheme
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.TrashedItemSummary
 import com.mysmsapp.privatesms.core.model.VaultCandidateSummary
@@ -76,7 +76,7 @@ class RecycleBinAndVaultComposeScreenshotTest {
         var restoredId: Long? = null
 
         composeRule.setContent {
-            PrivateSmsTheme {
+            MySmsTheme {
                 RecycleBinScreen(
                     state = RecycleBinUiState(
                         items = sampleTrashedItems(),
@@ -125,7 +125,7 @@ class RecycleBinAndVaultComposeScreenshotTest {
         var confirmed = false
 
         composeRule.setContent {
-            PrivateSmsTheme {
+            MySmsTheme {
                 RecycleBinScreen(
                     state = RecycleBinUiState(
                         items = sampleTrashedItems(),
@@ -189,7 +189,7 @@ class RecycleBinAndVaultComposeScreenshotTest {
         var unvaultedKey: String? = null
 
         composeRule.setContent {
-            PrivateSmsTheme {
+            MySmsTheme {
                 PrivateVaultScreen(
                     state = uiState,
                     onBackClick = {},

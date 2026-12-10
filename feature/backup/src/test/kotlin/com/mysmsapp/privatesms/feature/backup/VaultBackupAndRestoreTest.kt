@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.backup
 
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
@@ -16,7 +17,6 @@ import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.KdfAlgorithm
 import com.mysmsapp.privatesms.core.security.KdfSpec
 import com.mysmsapp.privatesms.core.security.RecoveryKeyGenerator
-import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
@@ -50,7 +50,7 @@ class VaultBackupAndRestoreTest {
         val safGateway = DirectoryBackedSafTreeGateway(safDir).apply {
             grantPersistablePermission(treeUri)
         }
-        val logger = RedactingPrivacySafeLogger()
+        val logger = PrivacySafeLogger()
 
         val binaryAttachment = ByteArray(4096) { idx -> ((idx * 13 + 5) and 0xFF).toByte() }
         val attachmentSha256 = MessageDigest.getInstance("SHA-256")

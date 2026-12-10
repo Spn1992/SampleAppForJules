@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.core.database
 
 import android.content.Context
-import androidx.room.Room
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
@@ -26,21 +25,16 @@ class DualModeDatabaseMigrationAndDaoTest {
 
     private lateinit var context: Context
     private lateinit var db: PrivateSmsDatabase
-    private lateinit var smsAppDb: SmsAppDatabase
 
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         db = PrivateSmsDatabase.buildInMemoryForTest(context)
-        smsAppDb = Room.inMemoryDatabaseBuilder(context, SmsAppDatabase::class.java)
-            .allowMainThreadQueries()
-            .build()
     }
 
     @After
     fun tearDown() {
         db.close()
-        smsAppDb.close()
     }
 
     @Test
@@ -213,7 +207,7 @@ class DualModeDatabaseMigrationAndDaoTest {
             assertEquals(2, metaDao.getActiveInboxMessages().size)
 
             // ScopedInboxRepository also excludes trashed/vaulted IDs across category tabs, All Messages, and Search
-            val scopedRepo = ScopedInboxRepository(smsAppDb)
+            val scopedRepo = ScopedInboxRepository(db)
             val evaluated = scopedRepo.evaluateAndPersistBatch(
                 listOf(
                     IncomingSms("m1", "AX-HDFCBK-S", "Rs. 500 debited from A/c XX4821", now, "10:00 AM"),

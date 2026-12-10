@@ -29,8 +29,7 @@ import com.mysmsapp.privatesms.core.model.VaultedMmsAddrBackupRecord
 import com.mysmsapp.privatesms.core.model.VaultedMmsBackupRecord
 import com.mysmsapp.privatesms.core.model.VaultedMmsPartBackupRecord
 import com.mysmsapp.privatesms.core.model.VaultedSmsBackupRecord
-import com.mysmsapp.privatesms.core.security.PrivacySafeLogger
-import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.VaultMediaCryptoEngine
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.core.telephony.MmsUris
@@ -140,7 +139,7 @@ class DualModeCustodyRepository(
     private val vaultEnvelopeDao: VaultEnvelopeDao,
     private val vaultMediaCryptoEngine: VaultMediaCryptoEngine,
     private val canAccessTelephonyProvider: () -> Boolean,
-    private val logger: PrivacySafeLogger = RedactingPrivacySafeLogger(),
+    private val logger: PrivacySafeLogger = PrivacySafeLogger(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val beforeVaultDatabaseCommitHook: (() -> Unit)? = null,
 ) {
@@ -158,7 +157,7 @@ class DualModeCustodyRepository(
         vaultEnvelopeDao = vaultEnvelopeDao,
         vaultMediaCryptoEngine = vaultMediaCryptoEngine,
         canAccessTelephonyProvider = accessGuard::canAccessTelephonyProvider,
-        logger = RedactingPrivacySafeLogger(),
+        logger = PrivacySafeLogger(),
         ioDispatcher = Dispatchers.IO,
         beforeVaultDatabaseCommitHook = null,
     )
