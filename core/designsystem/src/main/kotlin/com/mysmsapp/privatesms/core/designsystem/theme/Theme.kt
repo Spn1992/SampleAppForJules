@@ -6,10 +6,14 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.mysmsapp.privatesms.core.designsystem.DarkExtendedColors
+import com.mysmsapp.privatesms.core.designsystem.LightExtendedColors
+import com.mysmsapp.privatesms.core.designsystem.LocalPrivateSmsExtendedColors
 
 val StitchTealPrimary = Color(0xFF005050)
 val StitchTealPrimaryContainer = Color(0xFF006A6A)
@@ -143,9 +147,12 @@ fun MySmsTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
-    MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
-        typography = MySmsTypography,
-        content = content,
-    )
+    val extended = if (darkTheme) DarkExtendedColors else LightExtendedColors
+    CompositionLocalProvider(LocalPrivateSmsExtendedColors provides extended) {
+        MaterialTheme(
+            colorScheme = if (darkTheme) DarkColors else LightColors,
+            typography = MySmsTypography,
+            content = content,
+        )
+    }
 }
