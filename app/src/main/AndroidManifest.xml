@@ -18,7 +18,6 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission
         android:name="android.permission.CHANGE_NETWORK_STATE"
@@ -107,6 +106,40 @@
                 <data android:scheme="mmsto" />
             </intent-filter>
         </service>
+        <!-- Direct Boot-aware non-exported schedule & exact-alarm reconciliation receiver -->
+        <receiver
+            android:name="com.mysmsapp.privatesms.core.telephony.schedule.ScheduleLifecycleReceiver"
+            android:directBootAware="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Direct Boot-aware non-exported alarm trigger receiver -->
+        <receiver
+            android:name="com.mysmsapp.privatesms.core.telephony.schedule.ScheduleTriggerReceiver"
+            android:directBootAware="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.mysmsapp.privatesms.action.SCHEDULE_ALARM_TRIGGER" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Non-exported per-segment SMS radio callback receiver -->
+        <receiver
+            android:name="com.mysmsapp.privatesms.core.telephony.schedule.SmsSegmentSentReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.mysmsapp.privatesms.action.SMS_SEGMENT_SENT" />
+            </intent-filter>
+        </receiver>
+
         <!-- Disable default WorkManagerInitializer so PrivateSmsApplication provides BackupWorkerFactory -->
         <provider
             android:name="androidx.startup.InitializationProvider"
