@@ -473,11 +473,11 @@ class MmsTransportAndProviderRobolectricTest {
         private val lines = mutableListOf<String>()
 
         override fun info(tag: String, event: LogEvent, attributes: Map<String, LogAttributeValue>) {
-            lines += "I/$tag: event=${event.code} ${attributes.entries.joinToString(" ") { "${it.key}=${it.value.render()}" }}"
+            lines += "I/$tag: ${event.code} ${attributes.entries.joinToString(" ") { "${it.key}=${it.value.render()}" }}"
         }
 
         override fun warn(tag: String, event: LogEvent, attributes: Map<String, LogAttributeValue>) {
-            lines += "W/$tag: event=${event.code} ${attributes.entries.joinToString(" ") { "${it.key}=${it.value.render()}" }}"
+            lines += "W/$tag: ${event.code} ${attributes.entries.joinToString(" ") { "${it.key}=${it.value.render()}" }}"
         }
 
         override fun error(
@@ -486,7 +486,7 @@ class MmsTransportAndProviderRobolectricTest {
             throwable: Throwable?,
             attributes: Map<String, LogAttributeValue>,
         ) {
-            lines += "E/$tag: event=${event.code} ${attributes.entries.joinToString(" ") { "${it.key}=${it.value.render()}" }} (${throwable?.javaClass?.simpleName.orEmpty()})"
+            lines += "E/$tag: ${event.code} ${attributes.entries.joinToString(" ") { "${it.key}=${it.value.render()}" }} (${throwable?.javaClass?.simpleName.orEmpty()})"
         }
 
         fun assertZeroPii(forbiddenSubstrings: List<String>) {
