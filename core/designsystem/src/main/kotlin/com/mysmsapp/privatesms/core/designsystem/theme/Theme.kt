@@ -9,6 +9,9 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -39,6 +42,45 @@ val StitchOnSurface = Color(0xFF1A1C1A)
 val StitchOnSurfaceVariant = Color(0xFF3E4948)
 val StitchOutline = Color(0xFF6E7979)
 val StitchOutlineVariant = Color(0xFFBEC9C8)
+
+@Immutable
+data class PrivateSmsExtendedColors(
+    val primaryFixed: Color,
+    val onPrimaryFixed: Color,
+    val primaryContainerSolid: Color,
+    val secondaryFixed: Color,
+    val onSecondaryFixed: Color,
+    val onSecondaryFixedVariant: Color,
+    val surfaceLowest: Color,
+    val surfaceContainerLow: Color,
+    val cardBorder: Color,
+)
+
+val LightExtendedColors = PrivateSmsExtendedColors(
+    primaryFixed = Color(0xFF9CF2E8),
+    onPrimaryFixed = Color(0xFF00201D),
+    primaryContainerSolid = Color(0xFF0F766E),
+    secondaryFixed = Color(0xFFFFDBCA),
+    onSecondaryFixed = Color(0xFF331200),
+    onSecondaryFixedVariant = Color(0xFF763300),
+    surfaceLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF5F4F0),
+    cardBorder = Color(0xFFE3E2DF),
+)
+
+val DarkExtendedColors = PrivateSmsExtendedColors(
+    primaryFixed = Color(0xFF0B4F49),
+    onPrimaryFixed = Color(0xFF9CF2E8),
+    primaryContainerSolid = Color(0xFF0F766E),
+    secondaryFixed = Color(0xFF562500),
+    onSecondaryFixed = Color(0xFFFFDBCA),
+    onSecondaryFixedVariant = Color(0xFFFFB68E),
+    surfaceLowest = Color(0xFF1F211F),
+    surfaceContainerLow = Color(0xFF191B19),
+    cardBorder = Color(0xFF353A38),
+)
+
+val LocalPrivateSmsExtendedColors = staticCompositionLocalOf { LightExtendedColors }
 
 val TabularDisplayStyle = TextStyle(
     fontFamily = FontFamily.SansSerif,
@@ -218,9 +260,13 @@ fun MySmsTheme(
         else -> LightColors
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = MySmsTypography,
-        content = content,
-    )
+    val extended = if (useDark) DarkExtendedColors else LightExtendedColors
+
+    CompositionLocalProvider(LocalPrivateSmsExtendedColors provides extended) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = MySmsTypography,
+            content = content,
+        )
+    }
 }
