@@ -23,7 +23,7 @@
 ## 2. Implemented & Target Schema Overview
 - **Implemented in `:core:database`**:
   - `PrivateSmsDatabase` (`version = 2`, migrated explicitly via `DatabaseMigrations.MIGRATION_1_2` without `fallbackToDestructiveMigration`): `app_metadata` (`AppMetadataEntity`), `reminders` (`ReminderEntity`), `reminder_schedules` (`ReminderScheduleEntity`), `scheduled_messages` (`ScheduledMessageEntity`), and `scheduled_message_parts` (`ScheduledMessagePartEntity`) backing Direct Boot hydration, exact-alarm fallback reconciliation, and per-segment SMS radio tracking.
-  - `SmsAppDatabase` (`version = 1`): `scoped_move_rules`, `single_message_overrides`, `classification_audit_records`, and `passbook_entries` backing deterministic TRAI + intent classification, scoped `Move to` rules, and Passbook ledger gating.
+  - `SmsAppDatabase` (`version = 2`, migrated explicitly via `SmsAppDatabase.MIGRATION_1_2` without `fallbackToDestructiveMigration`): `scoped_move_rules`, `single_message_overrides`, `classification_audit_records`, `passbook_entries`, and `reminders` (`ReminderEntity`) backing deterministic TRAI + intent classification, scoped `Move to` rules, Passbook ledger gating, and backup/restore reminder persistence.
 - **Designed Schema for All 25 Domain Entities (`SPEC.md` Section 6)**: Defined below with primary keys, foreign keys, indexes, normalized `EpochMillis` timestamps, validation constraints, and retention policies.
 
 ### 2.1 Vault, Recycle Bin, Telephony Sync & FTS Tables (`PrivateSmsDatabase` `version = 2`)

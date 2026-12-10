@@ -65,3 +65,18 @@ interface PassbookDao {
     @Query("SELECT * FROM passbook_entries WHERE sourceMessageId = :sourceMessageId LIMIT 1")
     suspend fun getBySourceMessageId(sourceMessageId: String): PassbookEntryEntity?
 }
+
+@Dao
+interface ReminderDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(reminders: List<ReminderEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(reminder: ReminderEntity)
+
+    @Query("SELECT * FROM reminders ORDER BY event_epoch_millis ASC")
+    suspend fun getAllReminders(): List<ReminderEntity>
+
+    @Query("DELETE FROM reminders WHERE reminder_id = :reminderId")
+    suspend fun deleteById(reminderId: String)
+}

@@ -13,9 +13,10 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
         ScopedMoveRuleEntity::class,
         SingleMessageOverrideEntity::class,
         ClassificationAuditEntity::class,
-        PassbookEntryEntity::class
+        PassbookEntryEntity::class,
+        ReminderEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class SmsAppDatabase : RoomDatabase() {
@@ -23,16 +24,40 @@ abstract class SmsAppDatabase : RoomDatabase() {
     abstract fun singleMessageOverrideDao(): SingleMessageOverrideDao
     abstract fun classificationAuditDao(): ClassificationAuditDao
     abstract fun passbookDao(): PassbookDao
+    abstract fun reminderDao(): ReminderDao
 
     companion object {
         /**
-         * Explicit Room migration example migrating any legacy sender-wide override table
-         * into scoped ALL_NON_OTP rules protected by the non-overridable transactional safety guard,
-         * preserving user data without destructive migration.
+         * Explicit, non-destructive Room migration adding the `reminders` table and indices
+         * so reminders survive process restarts and backup/restore round-trips without data loss.
          */
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                // Reserved for non-destructive schema evolution
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `reminders` (
+                        `reminder_id` TEXT NOT NULL,
+                        `source_message_id` INTEGER,
+                        `reminder_type` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `provider_name` TEXT,
+                        `event_epoch_millis` INTEGER NOT NULL,
+                        `amount_paise` INTEGER,
+                        `reference_code` TEXT,
+                        `status` TEXT NOT NULL,
+                        `recurrence_rule` TEXT,
+                        `created_at_epoch_millis` INTEGER NOT NULL,
+                        `updated_at_epoch_millis` INTEGER NOT NULL,
+                        PRIMARY KEY(`reminder_id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `idx_rem_status_time` ON `reminders` (`status`, `event_epoch_millis`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `idx_rem_source_msg` ON `reminders` (`source_message_id`)",
+                )
             }
         }
 

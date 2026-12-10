@@ -9,6 +9,7 @@ import androidx.core.content.ContextCompat
 import com.mysmsapp.privatesms.core.database.SmsAppDatabase
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
+import com.mysmsapp.privatesms.core.model.ReminderRecord
 import com.mysmsapp.privatesms.core.model.SenderRuleRecord
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.model.TransactionDirection
@@ -43,12 +44,21 @@ class DeviceBackupPayloadProvider @Inject constructor(
         }
 
         val db = databaseProvider.get()
-        val (senderRules, financeTransactions, auditByMessageId) = runBlocking(Dispatchers.IO) {
+        val dbData = runBlocking(Dispatchers.IO) {
             val rules = db.scopedMoveRuleDao().getAllRules().map { entity ->
                 SenderRuleRecord(
                     senderPattern = entity.normalizedSender,
                     targetCategory = entity.targetCategory,
                     updatedAtEpochMs = entity.updatedAtEpochMs,
+                )
+            }
+            val reminders = db.reminderDao().getAllReminders().map { entity ->
+                ReminderRecord(
+                    id = entity.reminderId,
+                    title = entity.title,
+                    dueEpochMs = entity.eventEpochMillis,
+                    amountMinorUnits = entity.amountPaise,
+                    sourceMessageFingerprint = entity.referenceCode,
                 )
             }
             val finance = db.passbookDao().getAllEntries().map { entity ->
@@ -61,16 +71,19 @@ class DeviceBackupPayloadProvider @Inject constructor(
                     maskedAccountLast4 = entity.accountOrCardLast4.orEmpty(),
                     timestampEpochMs = entity.timestampEpochMs,
                     sourceMessageFingerprint = entity.sourceMessageId,
+                    merchantOrPayee = entity.merchantOrPayee,
+                    availableBalancePaise = entity.availableBalancePaise,
+                    referenceId = entity.referenceId,
                 )
             }
             val audits = db.classificationAuditDao()
                 .getAllReachableInAllMessages()
                 .associateBy { it.messageId }
-            Triple(rules, finance, audits)
+            DbBackupSnapshot(rules, reminders, finance, audits)
         }
 
         val messages = readTelephonySmsMessages().map { record ->
-            val audit = record.providerMessageId?.let { auditByMessageId[it.toString()] }
+            val audit = record.providerMessageId?.let { dbData.auditByMessageId[it.toString()] }
             if (audit != null) {
                 val parsedLabels = audit.labelsCsv
                     .split(",")
@@ -88,8 +101,9 @@ class DeviceBackupPayloadProvider @Inject constructor(
         return BackupPayload(
             createdAtEpochMs = nowEpochMs,
             messages = messages,
-            senderRules = senderRules,
-            financeTransactions = financeTransactions,
+            senderRules = dbData.senderRules,
+            reminders = dbData.reminders,
+            financeTransactions = dbData.financeTransactions,
         )
     }
 
@@ -132,9 +146,12 @@ class DeviceBackupPayloadProvider @Inject constructor(
                 val isIncoming = messageType != Telephony.Sms.MESSAGE_TYPE_SENT &&
                     messageType != Telephony.Sms.MESSAGE_TYPE_OUTBOX &&
                     messageType != Telephony.Sms.MESSAGE_TYPE_QUEUED &&
-                    messageType != Telephony.Sms.MESSAGE_TYPE_FAILED
+                    messageType != Telephony.Sms.MESSAGE_TYPE_FAILED &&
+                    messageType != Telephony.Sms.MESSAGE_TYPE_DRAFT
                 val subId = c.getIntOrDefault(Telephony.Sms.SUBSCRIPTION_ID, 1)
                 val locked = c.getIntOrDefault(Telephony.Sms.LOCKED, 0) != 0
+                val isRead = c.getIntOrDefault(Telephony.Sms.READ, 1) != 0
+                val isSeen = c.getIntOrDefault(Telephony.Sms.SEEN, 1) != 0
 
                 results += SmsMessageRecord(
                     address = address,
@@ -144,11 +161,21 @@ class DeviceBackupPayloadProvider @Inject constructor(
                     simSlot = if (subId >= 0) subId else 1,
                     isStarred = locked,
                     providerMessageId = id,
+                    smsType = messageType,
+                    isRead = isRead,
+                    isSeen = isSeen,
                 )
             }
         }
         return results
     }
+
+    private data class DbBackupSnapshot(
+        val senderRules: List<SenderRuleRecord>,
+        val reminders: List<ReminderRecord>,
+        val financeTransactions: List<FinanceTransactionRecord>,
+        val auditByMessageId: Map<String, com.mysmsapp.privatesms.core.database.ClassificationAuditEntity>,
+    )
 
     companion object {
         private val SMS_PROJECTION = arrayOf(
@@ -158,6 +185,8 @@ class DeviceBackupPayloadProvider @Inject constructor(
             Telephony.Sms.DATE,
             Telephony.Sms.DATE_SENT,
             Telephony.Sms.TYPE,
+            Telephony.Sms.READ,
+            Telephony.Sms.SEEN,
             Telephony.Sms.SUBSCRIPTION_ID,
             Telephony.Sms.LOCKED,
         )
