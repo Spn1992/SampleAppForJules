@@ -34,6 +34,7 @@ Per `SPEC.md` Section 3 and Section 15:
 | `androidx.biometric:biometric` | `1.1.0` | Runtime (`:core:security`) | Apache-2.0 | Official AndroidX BiometricPrompt integration | Biometric prompt authentication for Private Vault session gate (never bound to DB/Tink encryption keys). |
 | `com.google.ai.edge.litert:litert` | `2.4.1` | Pinned in catalog & `:verifyNative16KbAlignment` (for `:intelligence:classifier`) | Apache-2.0 | Official Google on-device offline LiteRT (formerly TensorFlow Lite) runtime | Replaces older unaligned `tensorflow-lite` artifacts with `0x4000` (16 KB) aligned `libLiteRt.so`. |
 | `com.squareup.okhttp3:okhttp` | `4.12.0` | **`standardImplementation` in `:feature:backup` ONLY** | Apache-2.0 | Actively maintained Square TLS HTTP client | **Strictly isolated**: `verifyNetworkIsolation` fails build if referenced outside `:feature:backup` or in `offline` flavor; configured with `ConnectionSpec.MODERN_TLS` only. |
+| `com.google.android.gms:play-services-auth` | `21.3.0` | **`standardImplementation` in `:feature:backup` ONLY** | Android Software Development Kit License | Official Google Identity `AuthorizationClient` OAuth 2.0 client | **Strictly isolated**: `standard` flavor only for optional Google Drive (`drive.file` / `drive.appdata`) OAuth consent; excluded from `offline` flavor. |
 | `javax.inject:javax.inject` | `1` | Runtime (`:domain`, `:core:model`) | Apache-2.0 | Standard JSR-330 `@Inject` annotations | Zero transitive dependencies for pure-JVM modules. |
 
 ---

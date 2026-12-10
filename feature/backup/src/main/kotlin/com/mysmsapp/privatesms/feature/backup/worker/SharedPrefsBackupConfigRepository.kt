@@ -83,9 +83,13 @@ class SharedPrefsBackupConfigRepository(
         credentialStore.getDriveAccessToken()
     }
 
-    fun updateDriveAccessToken(token: String?) = synchronized(secretLock) {
+    override fun updateDriveAccessToken(token: String?) = synchronized(secretLock) {
         migrateLegacySecretsIfNeeded()
         credentialStore.setDriveAccessToken(token)
+    }
+
+    override fun consumeCredentialRecoveryNotice(): Boolean = synchronized(secretLock) {
+        credentialStore.consumeCredentialRecoverySignal()
     }
 
     private fun migrateLegacySecretsIfNeeded() {

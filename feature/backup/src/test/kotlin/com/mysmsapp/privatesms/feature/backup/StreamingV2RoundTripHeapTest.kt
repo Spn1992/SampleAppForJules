@@ -117,6 +117,7 @@ class StreamingV2RoundTripHeapTest {
             override fun getPassphraseChars(): CharArray = passphrase.copyOf()
             override fun getPrintableRecoveryKey(): String = recoveryKey
             override fun getDriveAccessToken(): String? = null
+            override fun updateDriveAccessToken(token: String?) = Unit
             override fun isUnmeteredWifiConnected(): Boolean = false
             override fun isNetworkAvailable(): Boolean = false
             override fun collectCurrentPayload(nowEpochMs: Long): BackupPayload =

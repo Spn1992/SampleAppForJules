@@ -10,15 +10,22 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import com.mysmsapp.privatesms.core.designsystem.PrivateSmsTheme
+import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.DriveSyncStatus
 import com.mysmsapp.privatesms.core.model.OAuthPublishingMode
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SafProviderType
+import com.mysmsapp.privatesms.core.model.SmsMessageRecord
+import com.mysmsapp.privatesms.core.security.BackupStreamSource
 import com.mysmsapp.privatesms.core.security.KdfAlgorithm
 import com.mysmsapp.privatesms.core.security.KdfSpec
+import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
+import com.mysmsapp.privatesms.core.security.RecoveryKeyGenerator
 import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthTokenTracker
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClientFactory
@@ -26,10 +33,17 @@ import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
+import com.mysmsapp.privatesms.feature.backup.ui.BackupArchiveReader
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsScreen
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsUiState
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
+import com.mysmsapp.privatesms.feature.backup.ui.PendingRestoreUnlock
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -39,8 +53,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.io.File
-import java.io.FileOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -182,6 +194,142 @@ class BackupSettingsComposeAndScreenshotTest {
         val errorBannerScreenshot = File("/tmp/backup_settings_oauth_error.png")
         saveAllRootViewsScreenshot(errorBannerScreenshot)
         assertTrue("Error banner screenshot must be non-empty", errorBannerScreenshot.length() > 1024)
+    }
+
+    @Test
+    fun restoreFromPsmsbak_opensUnlockDialog_acceptsPassphraseAndRecoveryKeyFromAnotherDevice_withoutCallingLocalPassphrase() {
+        val otherDevicePassphrase = "other-device-passphrase-99"
+        val otherDeviceRecoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
+        val kdfSpec = KdfSpec(
+            algorithm = KdfAlgorithm.ARGON2ID,
+            argon2MemoryKiB = KdfSpec.MIN_ARGON2_MEMORY_KIB,
+            argon2Iterations = KdfSpec.MIN_ARGON2_ITERATIONS,
+            argon2Parallelism = 1,
+        )
+        val archiveBytes = ByteArrayOutputStream().use { baos ->
+            PsmsbakArchiveCodec.encryptArchiveStream(
+                source = BackupStreamSource.fromPayload(
+                    BackupPayload(
+                        createdAtEpochMs = 1_764_928_800_000L,
+                        messages = listOf(
+                            SmsMessageRecord(
+                                address = "+919800001122",
+                                timestampEpochMs = 1_764_920_000_000L,
+                                body = "Restored from old phone",
+                                isIncoming = true,
+                            ),
+                        ),
+                    ),
+                ),
+                outputStream = baos,
+                passphrase = otherDevicePassphrase.toCharArray(),
+                printableRecoveryKey = otherDeviceRecoveryKey,
+                kdfSpec = kdfSpec,
+            )
+            baos.toByteArray()
+        }
+
+        val safDir = tempFolder.newFolder("restore_ui_saf")
+        val logger = RedactingPrivacySafeLogger()
+        val restoreStore = InMemorySmsRestoreStore()
+        val getPassphraseCalls = AtomicInteger(0)
+        val repo = object : FakeBackupConfigRepository(
+            passphrase = "completely-different-local-pass".toCharArray(),
+        ) {
+            override fun getPassphraseChars(): CharArray {
+                getPassphraseCalls.incrementAndGet()
+                return super.getPassphraseChars()
+            }
+        }
+
+        val viewModel = BackupSettingsViewModel(
+            configRepository = repo,
+            orchestrator = BackupOrchestrator(
+                configRepository = repo,
+                safStorage = SafBackupStorage(DirectoryBackedSafTreeGateway(safDir), logger),
+                driveSyncClient = DriveSyncClientFactory.create(logger),
+                logger = logger,
+                kdfSpec = kdfSpec,
+            ),
+            restoreManager = BackupRestoreManager(restoreStore, logger),
+            archiveReader = BackupArchiveReader { archiveBytes },
+            ioDispatcher = Dispatchers.Unconfined,
+        )
+
+        composeRule.setContent {
+            val state by viewModel.uiState.collectAsState()
+            PrivateSmsTheme {
+                BackupSettingsScreen(
+                    state = state,
+                    onClickRestoreFile = {
+                        viewModel.onRestoreArchiveUriSelected(
+                            uriString = "content://com.android.externalstorage.documents/document/sms-backup-20261205.psmsbak",
+                            displayName = "sms-backup-20261205.psmsbak",
+                        )
+                    },
+                    onUnlockAndRestore = viewModel::onUnlockAndRestore,
+                    onDismissRestoreUnlock = viewModel::onDismissRestoreUnlockDialog,
+                    onConfirmRestoreConflict = viewModel::onResolveRestoreConflict,
+                    onCancelRestoreConflict = viewModel::onCancelPendingRestore,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Tap "Restore from .psmsbak file" -> opens Unlock modal dialog
+        composeRule.onNodeWithTag("restore_psmsbak_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Unlock .psmsbak archive").assertIsDisplayed()
+        composeRule.onNodeWithText("sms-backup-20261205.psmsbak").assertIsDisplayed()
+        composeRule.onNodeWithTag("unlock_mode_passphrase").assertIsDisplayed()
+        composeRule.onNodeWithTag("unlock_mode_recovery_key").assertIsDisplayed()
+
+        // Capture screenshot of the Unlock modal matching the approved Stitch design
+        val unlockModalScreenshot = File("/tmp/backup_settings_unlock_dialog.png")
+        saveAllRootViewsScreenshot(unlockModalScreenshot)
+        assertTrue("Unlock modal screenshot must be non-empty", unlockModalScreenshot.length() > 1024)
+
+        // 2. Unlock using the printable recovery key from the other device
+        composeRule.onNodeWithTag("unlock_credential_input").performTextInput(otherDeviceRecoveryKey)
+        composeRule.onNodeWithTag("unlock_confirm_btn").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(0, getPassphraseCalls.get())
+        assertEquals(1, restoreStore.currentMessages().size)
+        assertEquals("Restored from old phone", restoreStore.currentMessages().single().body)
+
+        // 3. Re-open and unlock using the passphrase from the other device (duplicate skipped, still zero local passphrase calls)
+        composeRule.onNodeWithTag("restore_psmsbak_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("unlock_mode_passphrase").performClick()
+        composeRule.onNodeWithTag("unlock_credential_input").performTextInput(otherDevicePassphrase)
+        composeRule.onNodeWithTag("unlock_confirm_btn").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(0, getPassphraseCalls.get())
+        assertEquals(1, restoreStore.currentMessages().size)
+    }
+
+    @Test
+    fun credentialRecoveryNotice_displaysRecoveryBanner_andCapturesScreenshot() {
+        composeRule.setContent {
+            PrivateSmsTheme {
+                BackupSettingsScreen(
+                    state = BackupSettingsUiState.previewMockupState(
+                        credentialRecoveryNotice = BackupSettingsViewModel.CREDENTIAL_RECOVERY_NOTICE_TEXT,
+                    ),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("credential_recovery_notice_banner").assertIsDisplayed()
+        composeRule.onNodeWithText(BackupSettingsViewModel.CREDENTIAL_RECOVERY_NOTICE_TEXT).assertIsDisplayed()
+
+        val recoveryBannerScreenshot = File("/tmp/backup_settings_recovery_notice.png")
+        saveAllRootViewsScreenshot(recoveryBannerScreenshot)
+        assertTrue("Recovery banner screenshot must be non-empty", recoveryBannerScreenshot.length() > 1024)
     }
 
     private fun saveAllRootViewsScreenshot(outputFile: File) {

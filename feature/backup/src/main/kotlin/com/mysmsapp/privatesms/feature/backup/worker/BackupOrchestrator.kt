@@ -27,6 +27,8 @@ interface BackupConfigRepository {
     fun getPassphraseChars(): CharArray
     fun getPrintableRecoveryKey(): String
     fun getDriveAccessToken(): String?
+    fun updateDriveAccessToken(token: String?)
+    fun consumeCredentialRecoveryNotice(): Boolean = false
     fun isUnmeteredWifiConnected(): Boolean
     fun isNetworkAvailable(): Boolean
     fun collectCurrentPayload(nowEpochMs: Long): BackupPayload
