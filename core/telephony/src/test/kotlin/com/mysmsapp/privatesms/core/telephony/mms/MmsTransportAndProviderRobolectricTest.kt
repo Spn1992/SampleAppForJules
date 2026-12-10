@@ -473,13 +473,11 @@ class MmsTransportAndProviderRobolectricTest {
         private val lines = mutableListOf<String>()
 
         override fun info(tag: String, event: LogEvent, attributes: Map<String, LogAttributeValue>) {
-            val attrs = attributes.entries.joinToString(" ") { "${it.key}=${it.value.render()}" }
-            lines += "I/$tag: event=${event.code} $attrs".trim()
+            lines += "I/$tag: event=${event.code} ${attributes.entries.joinToString(" ") { "${it.key}=${it.value.render()}" }}"
         }
 
         override fun warn(tag: String, event: LogEvent, attributes: Map<String, LogAttributeValue>) {
-            val attrs = attributes.entries.joinToString(" ") { "${it.key}=${it.value.render()}" }
-            lines += "W/$tag: event=${event.code} $attrs".trim()
+            lines += "W/$tag: event=${event.code} ${attributes.entries.joinToString(" ") { "${it.key}=${it.value.render()}" }}"
         }
 
         override fun error(
@@ -488,9 +486,7 @@ class MmsTransportAndProviderRobolectricTest {
             throwable: Throwable?,
             attributes: Map<String, LogAttributeValue>,
         ) {
-            val attrs = attributes.entries.joinToString(" ") { "${it.key}=${it.value.render()}" }
-            val err = throwable?.let { it::class.java.simpleName }.orEmpty()
-            lines += "E/$tag: event=${event.code} $attrs ($err)".trim()
+            lines += "E/$tag: event=${event.code} ${attributes.entries.joinToString(" ") { "${it.key}=${it.value.render()}" }} (${throwable?.javaClass?.simpleName.orEmpty()})"
         }
 
         fun assertZeroPii(forbiddenSubstrings: List<String>) {
