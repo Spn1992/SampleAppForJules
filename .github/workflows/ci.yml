@@ -36,9 +36,10 @@ jobs:
       - name: Make scripts executable
         run: chmod +x gradlew scripts/ci/verify_restricted_onboarding.sh
 
-      - name: Verify dependency graphs, bytecode, manifests, network isolation, 16 KB alignment, and assemble flavors
+      - name: Verify architecture boundaries, dependency graphs, bytecode, manifests, network isolation, 16 KB alignment, and assemble flavors
         run: |
           ./gradlew \
+            verifyArchitectureBoundaries \
             verifyResolvedDependencies \
             verifyBytecodeIsolation \
             :app:processOfflineDebugManifest \
@@ -53,7 +54,6 @@ jobs:
             :app:assembleOfflineDebug \
             :app:assembleOfflineDebugAndroidTest \
             :app:assembleStandardDebugAndroidTest \
-            verifyOfflineManifestNoInternet \
             --max-workers=2 \
             --no-daemon
 

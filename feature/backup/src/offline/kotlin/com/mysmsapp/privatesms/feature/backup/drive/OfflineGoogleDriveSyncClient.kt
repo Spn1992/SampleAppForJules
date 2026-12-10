@@ -2,7 +2,7 @@ package com.mysmsapp.privatesms.feature.backup.drive
 
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
-import com.mysmsapp.privatesms.core.security.PrivacySafeLogger
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import java.io.InputStream
 
 class OfflineGoogleDriveSyncClient : DriveSyncClient {

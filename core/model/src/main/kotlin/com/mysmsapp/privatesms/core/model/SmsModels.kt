@@ -208,28 +208,3 @@ data class IncomingSms(
     val formattedTime: String = "",
     val isSavedContact: Boolean = false
 )
-
-@Serializable
-enum class TransactionDirection {
-    DEBIT,
-    CREDIT,
-    REFUND
-}
-
-@Serializable
-data class PassbookEntry(
-    val entryId: String,
-    val sourceMessageId: String,
-    val senderHeader: String,
-    val direction: TransactionDirection,
-    val amountPaise: Long,
-    val amountFormatted: String,
-    val currency: String = "INR",
-    val accountOrCardLast4: String? = null,
-    val merchantOrPayee: String? = null,
-    val availableBalancePaise: Long? = null,
-    val referenceId: String? = null,
-    val deduplicationKey: String,
-    val ruleId: String,
-    val timestampEpochMs: Long
-)
