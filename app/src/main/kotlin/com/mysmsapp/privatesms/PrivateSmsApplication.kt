@@ -2,12 +2,19 @@ package com.mysmsapp.privatesms
 
 import android.app.Activity
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
 import android.os.Bundle
+import android.os.UserManager
 import androidx.work.Configuration
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.security.BackupPassphraseSession
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
-import com.mysmsapp.privatesms.core.telephony.TrashPurgeWorker
+import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
+import com.mysmsapp.privatesms.core.telephony.schedule.ReconcileReason
 import com.mysmsapp.privatesms.feature.backup.worker.BackupWorkerFactory
 import dagger.Lazy
 import dagger.hilt.android.HiltAndroidApp
@@ -16,12 +23,20 @@ import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
+import javax.inject.Provider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 @HiltAndroidApp
 class PrivateSmsApplication : Application(), Configuration.Provider {
 
     @Inject
-    lateinit var onboardingStateStore: OnboardingStateStore
+    lateinit var scheduleCoordinator: DirectBootScheduleCoordinator
+
+    @Inject
+    lateinit var onboardingStateStoreProvider: Provider<OnboardingStateStore>
 
     @Inject
     lateinit var notificationDispatcher: SmsNotificationDispatcher
@@ -43,10 +58,33 @@ class PrivateSmsApplication : Application(), Configuration.Provider {
         Thread(runnable, "privatesms-legacy-temp-sweeper").apply { isDaemon = true }
     }
 
+    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val userUnlockedReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_USER_UNLOCKED) {
+                if (::onboardingStateStoreProvider.isInitialized) {
+                    runCatching { onboardingStateStoreProvider.get() }
+                }
+                applicationScope.launch {
+                    runCatching {
+                        scheduleCoordinator.reconcileAll(ReconcileReason.USER_UNLOCKED)
+                    }
+                }
+                val dirsToSweep = runCatching { listOfNotNull(cacheDir, filesDir) }.getOrDefault(emptyList())
+                if (dirsToSweep.isNotEmpty()) {
+                    startupCleanupExecutor.execute {
+                        sweepLegacyBackupTempFiles(dirsToSweep)
+                    }
+                }
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         if (::notificationDispatcher.isInitialized) {
-            notificationDispatcher.ensureChannelsRegistered()
+            runCatching { notificationDispatcher.ensureChannelsRegistered() }
         }
         registerActivityLifecycleCallbacks(
             object : ActivityLifecycleCallbacks {
@@ -68,12 +106,39 @@ class PrivateSmsApplication : Application(), Configuration.Provider {
                 override fun onActivityDestroyed(activity: Activity) = Unit
             },
         )
-        runCatching {
-            TrashPurgeWorker.scheduleDailyPurge(this)
+        val userUnlocked = runCatching {
+            getSystemService(UserManager::class.java)?.isUserUnlocked ?: true
+        }.getOrDefault(true)
+        if (userUnlocked) {
+            if (::onboardingStateStoreProvider.isInitialized) {
+                runCatching { onboardingStateStoreProvider.get() }
+            }
+            val dirsToSweep = runCatching { listOfNotNull(cacheDir, filesDir) }.getOrDefault(emptyList())
+            if (dirsToSweep.isNotEmpty()) {
+                startupCleanupExecutor.execute {
+                    sweepLegacyBackupTempFiles(dirsToSweep)
+                }
+            }
         }
-        val dirsToSweep = listOfNotNull(cacheDir, filesDir)
-        startupCleanupExecutor.execute {
-            sweepLegacyBackupTempFiles(dirsToSweep)
+        registerUserUnlockedHydrationReceiver()
+        if (::scheduleCoordinator.isInitialized) {
+            applicationScope.launch {
+                runCatching {
+                    scheduleCoordinator.reconcileAll(ReconcileReason.APP_STARTUP)
+                }
+            }
+        }
+    }
+
+    private fun registerUserUnlockedHydrationReceiver() {
+        runCatching {
+            val filter = IntentFilter(Intent.ACTION_USER_UNLOCKED)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(userUnlockedReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                registerReceiver(userUnlockedReceiver, filter)
+            }
         }
     }
 
