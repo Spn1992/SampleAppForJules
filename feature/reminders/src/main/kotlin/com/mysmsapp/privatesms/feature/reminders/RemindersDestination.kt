@@ -86,10 +86,9 @@ import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 import com.mysmsapp.privatesms.core.model.ScheduledReminderItem
 import com.mysmsapp.privatesms.core.model.ScheduledSmsWithParts
-import com.rupeevault.privatesms.core.common.InrCurrencyFormatter
-import com.rupeevault.privatesms.core.common.SmsDateFormatter
-import com.rupeevault.privatesms.core.model.SmartReminderItem
-import com.rupeevault.privatesms.feature.reminders.RemindersTestTags
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
+import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.model.SmartReminderItem
 
 /**
  * Typed navigation destination descriptor, timing-control UI tags, and screen entrypoints for `:feature:reminders`.
