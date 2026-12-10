@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.backup.drive
 
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
+import java.io.InputStream
 
 sealed interface DriveUploadOutcome {
     data class Success(
@@ -33,7 +34,8 @@ interface DriveSyncClient {
         accessToken: String,
         scopeMode: DriveSyncScopeMode,
         fileName: String,
-        encryptedPsmsbakBytes: ByteArray,
+        archiveSizeBytes: Long,
+        openArchiveStream: () -> InputStream,
         keepLastN: Int,
     ): DriveUploadOutcome
 

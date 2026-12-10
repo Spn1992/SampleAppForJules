@@ -5,8 +5,15 @@ Privacy-first, offline-first Smart SMS/MMS Android application designed as a lon
 ## Highlights
 - **27-Module Clean Architecture & Flavor Isolation (`standard` vs `offline`):** Built with Kotlin `2.1.20`, Jetpack Compose (Material 3), Hilt, Room + SQLCipher (`net.zetetic:sqlcipher-android` `4.17.0`, 16 KB ELF aligned), and Tink `StreamingAead` + Argon2id E2E backup cryptography.
 - **Guided Android 13–15 Sideload Onboarding (`:feature:onboarding`):** Automatically detects `PACKAGE_SOURCE_LOCAL_FILE` and `PACKAGE_SOURCE_DOWNLOADED_FILE` via `PackageManager.getInstallSourceInfo()`, triggers an initial `RoleManager.ROLE_SMS` prompt to unlock Android's hidden `Allow restricted settings` option (`ECM_STATE_GUARDED_AND_ACKNOWLEDGED`), deep-links to `Settings.ACTION_APPLICATION_DETAILS_SETTINGS` with visual instructions for Pixel, Samsung, Xiaomi, OnePlus, and Vivo, and auto-resumes via `LifecycleResumeEffect`.
-- **Fast Single-Step Flow When Not Guarded:** Devices on Android 8–12L (API 26–32) and non-guarded store/developer installs skip App Info and advance directly when `RoleManager.ROLE_SMS` is granted.
-- **Lost Default SMS Recovery (`:feature:settings`):** Immediately pauses SMS reading/sorting if `RoleManager.ROLE_SMS` is lost (`TelephonyAccessGuard`), surfaces `LostDefaultSmsBanner` on the Inbox home screen, and reuses the guided restricted-settings unlock checklist in Settings.
+- **Explicit Storage Ownership State Machine (`:core:model`, `:core:database`, `:core:telephony`):**
+  - `PROVIDER_BACKED`: Active inbox messages whose source of truth remains Android's `TelephonyProvider` (`content://sms` and `content://mms`).
+  - `VAULT_OWNED`: Private Conversations removed from `TelephonyProvider`, stored exclusively inside SQLCipher + Tink `StreamingAead` (`AES256_GCM_HKDF_1MB`) encrypted attachment files in `filesDir/vault_attachments/`.
+  - `TRASH_OWNED`: 30-day Recycle Bin items removed from `TelephonyProvider`, stored exclusively inside SQLCipher + Tink `StreamingAead`, and automatically purged after 30 days via `WorkManager` (`TrashPurgeWorker`).
+- **Write-Ahead Crash Safety & Biometric-Independent Key Management (`:core:security`):**
+  - Snapshots complete SMS columns and MMS `pdu`, group `addr` (`FROM`/`TO`/`CC`/`BCC`), and SMIL/text/media `part` rows, streams each `_data` attachment through Tink `StreamingAead` with `FileDescriptor.sync()` and SHA-256 decrypt read-back, and commits `SuppressionTombstoneEntity` before deleting cleartext provider rows.
+  - SQLCipher 256-bit passphrase and Tink `StreamingAead` master keysets use Android Keystore AES-256-GCM keys with `setUserAuthenticationRequired(false)` so fingerprint changes never trigger `KeyPermanentlyInvalidatedException`; biometric/PIN acts as a UI session gate (`VaultAuthSessionManager`) paired with `FLAG_SECURE`.
+- **Vault & Recycle Bin Hub, Lost-Role Recovery & E2E Streaming Backups (`:feature:settings`, `:feature:backup`):**
+  - Material 3 `Vault & Recycle Bin` hub, biometric-gated `Private Vault`, `Recycle Bin`, `LostDefaultSmsBanner`, `DefaultSmsRoleBanner`, guided *"Restore hidden messages before switching default SMS app"* offboarding flow, and Argon2id + Tink `StreamingAead` E2E backups including `VAULT_OWNED` and `TRASH_OWNED` envelopes.
 
 ## Legacy `.NET 8` Baseline Archive
 Following repository owner sign-off recorded per [`SPEC.md`](SPEC.md) Section 12, the original `.NET 8` Minimal API calculator (`CalculatorApp.slnx`, `Calculator.Api`, `Calculator.Tests` — all 12 files with passing `dotnet test` history at commit `0f87f2869deb1eb6961e539f46e6e9107a020acd`) is preserved on branch `legacy/dotnet-calculator` (tag `legacy/dotnet-calculator-v1`). See [`scripts/archive-legacy-dotnet.sh`](scripts/archive-legacy-dotnet.sh) to publish or verify the remote archive ref.
@@ -32,7 +39,7 @@ All branding and SDK coordinates are centralized in [`gradle.properties`](gradle
 
 ## Build & Verification Commands
 ```bash
-# Assemble both flavors and run unit, Robolectric Compose UI, streaming backup, and architecture verification tests
+# Assemble both flavors and run unit, Robolectric Compose UI, Vault/Trash state machine, streaming backup, and architecture verification tests
 ./gradlew verifyNetworkIsolation verifyNative16KbAlignment assembleStandardDebug assembleOfflineDebug assembleOfflineDebugAndroidTest verifyOfflineManifestNoInternet test lintStandardDebug lintOfflineDebug
 
 # Verify CI restricted-settings script (plain adb install + adb install --package-source 4 + API 33-34 appops fallback)
@@ -41,9 +48,9 @@ All branding and SDK coordinates are centralized in [`gradle.properties`](gradle
 
 ## Documentation Index (Section 13)
 - [`SPEC.md`](SPEC.md) — Finalized Product & Engineering Specification
-- [`SECURITY.md`](SECURITY.md) — Security Architecture & 14-Threat Model
+- [`SECURITY.md`](SECURITY.md) — Security Architecture & Threat Model
 - [`CHANGELOG.md`](CHANGELOG.md) — Release & Bootstrap History
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — Multi-Module Clean Architecture, ADRs & Feature Dependency Map
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — Multi-Module Clean Architecture, ADRs & Vault/Trash State Machine
 - [`docs/DATABASE_SCHEMA.md`](docs/DATABASE_SCHEMA.md) — SQLCipher Room Schema & Mermaid ER Diagram
 - [`docs/PRIVACY.md`](docs/PRIVACY.md) — Technical Privacy Guarantees & System SMS Provider Disclosure
 - [`docs/PRIVACY_POLICY.md`](docs/PRIVACY_POLICY.md) — User-Facing & Play-Compliant Privacy Policy

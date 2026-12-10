@@ -472,20 +472,12 @@ class MmsTransportAndProviderRobolectricTest {
     private class CapturingAuditLogger : AppLogger {
         private val lines = mutableListOf<String>()
 
-        override fun info(
-            tag: String,
-            event: LogEvent,
-            attributes: Map<String, LogAttributeValue>,
-        ) {
-            lines += formatLine("I", tag, event, attributes, null)
+        override fun info(tag: String, event: LogEvent, attributes: Map<String, LogAttributeValue>) {
+            lines += "I/$tag: ${event.code} ${attributes.entries.joinToString(" ") { "${it.key}=${it.value.render()}" }}"
         }
 
-        override fun warn(
-            tag: String,
-            event: LogEvent,
-            attributes: Map<String, LogAttributeValue>,
-        ) {
-            lines += formatLine("W", tag, event, attributes, null)
+        override fun warn(tag: String, event: LogEvent, attributes: Map<String, LogAttributeValue>) {
+            lines += "W/$tag: ${event.code} ${attributes.entries.joinToString(" ") { "${it.key}=${it.value.render()}" }}"
         }
 
         override fun error(
@@ -494,19 +486,7 @@ class MmsTransportAndProviderRobolectricTest {
             throwable: Throwable?,
             attributes: Map<String, LogAttributeValue>,
         ) {
-            lines += formatLine("E", tag, event, attributes, throwable)
-        }
-
-        private fun formatLine(
-            level: String,
-            tag: String,
-            event: LogEvent,
-            attributes: Map<String, LogAttributeValue>,
-            throwable: Throwable?,
-        ): String {
-            val attrs = attributes.entries.joinToString(" ") { (k, v) -> "$k=${v.render()}" }
-            val err = throwable?.let { " (${it::class.java.simpleName})" }.orEmpty()
-            return "$level/$tag: event=${event.code}${if (attrs.isNotEmpty()) " $attrs" else ""}$err"
+            lines += "E/$tag: ${event.code} ${attributes.entries.joinToString(" ") { "${it.key}=${it.value.render()}" }} (${throwable?.javaClass?.simpleName.orEmpty()})"
         }
 
         fun assertZeroPii(forbiddenSubstrings: List<String>) {
