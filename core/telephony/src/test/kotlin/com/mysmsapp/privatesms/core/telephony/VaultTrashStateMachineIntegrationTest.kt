@@ -18,6 +18,7 @@ import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -65,6 +66,8 @@ class VaultTrashStateMachineIntegrationTest {
         context = ApplicationProvider.getApplicationContext()
         database = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
             .allowMainThreadQueries()
+            .setQueryExecutor(Runnable::run)
+            .setTransactionExecutor(Runnable::run)
             .build()
         dao = database.vaultTrashDao()
         provider = AospSimulatingTelephonyProvider(tempFolder.newFolder("provider_mms_parts"))
@@ -368,54 +371,59 @@ class VaultTrashStateMachineIntegrationTest {
 
     @Test
     fun contentObserverAndPeriodicReconciliation_preserveAllVaultAndTrashRecords() = runTest {
-        val observerScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val observerJob = SupervisorJob()
+        val observerScope = CoroutineScope(observerJob + Dispatchers.Unconfined)
         val observer = TelephonyContentObserver(reconciler, observerScope)
         provider.addChangeListener { uri ->
             observer.onChange(false, uri)
             Shadows.shadowOf(Looper.getMainLooper()).idle()
         }
 
-        val vaultSmsId = provider.seedSms("+919800000001", "Private legal discussion")
-        val trashSmsId = provider.seedSms("+919800000002", "Old promo code")
-        val activeSmsId = provider.seedSms("+919800000003", "Dinner at 8pm")
-        val externallyDeletedSmsId = provider.seedSms("+919800000004", "Deleted in another app")
+        try {
+            val vaultSmsId = provider.seedSms("+919800000001", "Private legal discussion")
+            val trashSmsId = provider.seedSms("+919800000002", "Old promo code")
+            val activeSmsId = provider.seedSms("+919800000003", "Dinner at 8pm")
+            val externallyDeletedSmsId = provider.seedSms("+919800000004", "Deleted in another app")
 
-        reconciler.reconcileWithProvider()
+            reconciler.reconcileWithProvider()
 
-        val vaultMetaId = dao.findByProviderMessage(MessageProtocol.SMS, vaultSmsId)!!.messageMetaId
-        val trashMetaId = dao.findByProviderMessage(MessageProtocol.SMS, trashSmsId)!!.messageMetaId
-        val activeMetaId = dao.findByProviderMessage(MessageProtocol.SMS, activeSmsId)!!.messageMetaId
-        val externalMetaId = dao.findByProviderMessage(MessageProtocol.SMS, externallyDeletedSmsId)!!.messageMetaId
+            val vaultMetaId = dao.findByProviderMessage(MessageProtocol.SMS, vaultSmsId)!!.messageMetaId
+            val trashMetaId = dao.findByProviderMessage(MessageProtocol.SMS, trashSmsId)!!.messageMetaId
+            val activeMetaId = dao.findByProviderMessage(MessageProtocol.SMS, activeSmsId)!!.messageMetaId
+            val externalMetaId = dao.findByProviderMessage(MessageProtocol.SMS, externallyDeletedSmsId)!!.messageMetaId
 
-        // Lock one to VAULT_OWNED and trash one to TRASH_OWNED (both fire ContentObserver synchronously!)
-        stateMachine.lockToVault(listOf(vaultMetaId))
-        stateMachine.moveToTrash(listOf(trashMetaId))
+            // Lock one to VAULT_OWNED and trash one to TRASH_OWNED (both fire ContentObserver synchronously!)
+            stateMachine.lockToVault(listOf(vaultMetaId))
+            stateMachine.moveToTrash(listOf(trashMetaId))
 
-        // Simulate external deletion of the 4th PROVIDER_BACKED message while another app had access
-        provider.deleteSms(externallyDeletedSmsId)
+            // Simulate external deletion of the 4th PROVIDER_BACKED message while another app had access
+            provider.deleteSms(externallyDeletedSmsId)
 
-        // Run multiple periodic sync reconciliation passes
-        val syncReport1 = reconciler.reconcileWithProvider()
-        val syncReport2 = reconciler.reconcileWithProvider()
+            // Run multiple periodic sync reconciliation passes
+            val syncReport1 = reconciler.reconcileWithProvider()
+            val syncReport2 = reconciler.reconcileWithProvider()
 
-        assertTrue(observer.observedEventsCount.get() >= 3)
-        assertEquals(1, syncReport1.preservedVaultMessages)
-        assertEquals(1, syncReport1.preservedTrashMessages)
-        assertEquals(1, syncReport2.preservedVaultMessages)
-        assertEquals(1, syncReport2.preservedTrashMessages)
+            assertTrue(observer.observedEventsCount.get() >= 3)
+            assertEquals(1, syncReport1.preservedVaultMessages)
+            assertEquals(1, syncReport1.preservedTrashMessages)
+            assertEquals(1, syncReport2.preservedVaultMessages)
+            assertEquals(1, syncReport2.preservedTrashMessages)
 
-        // VAULT_OWNED, TRASH_OWNED, and remaining PROVIDER_BACKED survive; externally deleted PROVIDER_BACKED is pruned
-        assertEquals(MessageStorageState.VAULT_OWNED, dao.getMessageMetaById(vaultMetaId)?.storageState)
-        assertEquals(MessageStorageState.TRASH_OWNED, dao.getMessageMetaById(trashMetaId)?.storageState)
-        assertEquals(MessageStorageState.PROVIDER_BACKED, dao.getMessageMetaById(activeMetaId)?.storageState)
-        assertNull(dao.getMessageMetaById(externalMetaId))
+            // VAULT_OWNED, TRASH_OWNED, and remaining PROVIDER_BACKED survive; externally deleted PROVIDER_BACKED is pruned
+            assertEquals(MessageStorageState.VAULT_OWNED, dao.getMessageMetaById(vaultMetaId)?.storageState)
+            assertEquals(MessageStorageState.TRASH_OWNED, dao.getMessageMetaById(trashMetaId)?.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, dao.getMessageMetaById(activeMetaId)?.storageState)
+            assertNull(dao.getMessageMetaById(externalMetaId))
 
-        // Incoming SMS to the vaulted sender automatically locks into VAULT_OWNED and leaves 0 cleartext in provider!
-        val newIncomingToVaultThreadId = provider.seedSms("+919800000001", "Follow-up confidential note")
-        val incomingReport = reconciler.reconcileWithProvider()
-        assertEquals(1, incomingReport.autoVaultedIncomingMessages)
-        assertNull(provider.readSmsEnvelope(newIncomingToVaultThreadId))
-        assertEquals(2, dao.getMessagesByState(MessageStorageState.VAULT_OWNED).size)
+            // Incoming SMS to the vaulted sender automatically locks into VAULT_OWNED and leaves 0 cleartext in provider!
+            val newIncomingToVaultThreadId = provider.seedSms("+919800000001", "Follow-up confidential note")
+            val incomingReport = reconciler.reconcileWithProvider()
+            assertEquals(1, incomingReport.autoVaultedIncomingMessages)
+            assertNull(provider.readSmsEnvelope(newIncomingToVaultThreadId))
+            assertEquals(2, dao.getMessagesByState(MessageStorageState.VAULT_OWNED).size)
+        } finally {
+            observerJob.cancelAndJoin()
+        }
     }
 
     @Test
