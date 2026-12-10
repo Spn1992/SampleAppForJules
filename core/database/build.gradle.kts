@@ -31,8 +31,11 @@ android {
 dependencies {
     api(project(":core:model"))
     api(libs.androidx.room.runtime)
+    api(libs.androidx.room.ktx)
     api(libs.androidx.paging.runtime.ktx)
     implementation(libs.androidx.room.paging)
+    api(libs.androidx.sqlite.ktx)
+    implementation(libs.androidx.sqlite.framework)
     implementation(project(":core:common"))
     implementation(project(":core:security"))
     implementation(project(":core:logging"))
@@ -40,6 +43,7 @@ dependencies {
     implementation(project(":intelligence:extractors"))
     implementation(libs.kotlinx.coroutines.core)
 
+    testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.core.ktx)
     testImplementation(libs.androidx.test.ext.junit.ktx)
     testImplementation(libs.robolectric)

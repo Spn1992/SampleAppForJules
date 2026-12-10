@@ -5,3 +5,7 @@ plugins {
 android {
     namespace = "com.mysmsapp.privatesms.feature.search"
 }
+
+dependencies {
+    implementation(project(":core:database"))
+}
