@@ -13,7 +13,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.designsystem.PrivateSmsTheme
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.security.KdfAlgorithm
 import com.mysmsapp.privatesms.core.security.KdfSpec
 import com.mysmsapp.privatesms.feature.backup.ui.BackupAndRestoreScreen
@@ -46,7 +46,7 @@ class BackupAndRestoreScreenTest {
         )
 
         composeRule.setContent {
-            PrivateSmsTheme {
+            MySmsTheme {
                 BackupAndRestoreScreen(
                     state = uiState,
                     onRetryLowMemoryArgon2id = {
@@ -128,7 +128,7 @@ class BackupAndRestoreScreenTest {
         )
 
         composeRule.setContent {
-            PrivateSmsTheme {
+            MySmsTheme {
                 BackupAndRestoreScreen(
                     state = uiState,
                     onConsentPbkdf2Once = {

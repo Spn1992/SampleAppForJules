@@ -16,7 +16,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
-import com.mysmsapp.privatesms.core.designsystem.PrivateSmsTheme
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
@@ -138,7 +138,7 @@ class ComposeScreenDualSimAndSegmentsTest {
         assertTrue(dispatchedSubIds.isEmpty())
 
         composeRule.setContent {
-            PrivateSmsTheme {
+            MySmsTheme {
                 ComposeRoute(
                     viewModel = viewModel,
                     onBackClick = {},
