@@ -392,7 +392,7 @@ fun PrivateSmsTheme(
         useDark -> DarkColorScheme
         useBackupPalette -> BackupLightColorScheme
         useSchedulerPalette -> SchedulerLightColorScheme
-        else -> LightSmsColorScheme
+        else -> LightColorScheme
     }
     val extended = if (useDark) DarkExtendedColors else LightExtendedColors
 
