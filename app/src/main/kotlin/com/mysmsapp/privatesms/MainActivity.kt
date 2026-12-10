@@ -187,6 +187,8 @@ enum class PrimarySectionTab(val label: String) {
     SEARCH("Search"),
 }
 
+private const val CONTENT_OBSERVER_DEBOUNCE_MS = 250L
+
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
 
@@ -310,13 +312,21 @@ class MainActivity : ComponentActivity() {
                             }
 
                             DisposableEffect(onboardingState, isRoleHeld) {
+                                val observerHandler = Handler(Looper.getMainLooper())
+                                val debouncedRefresh = Runnable {
+                                    backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
+                                }
                                 val observer = if (
                                     onboardingState == OnboardingCompletionState.Completed &&
                                     isRoleHeld
                                 ) {
-                                    object : ContentObserver(Handler(Looper.getMainLooper())) {
+                                    object : ContentObserver(observerHandler) {
                                         override fun onChange(selfChange: Boolean) {
-                                            backgroundInboxSorter.refreshInboxIfAuthorized()
+                                            observerHandler.removeCallbacks(debouncedRefresh)
+                                            observerHandler.postDelayed(
+                                                debouncedRefresh,
+                                                CONTENT_OBSERVER_DEBOUNCE_MS,
+                                            )
                                         }
                                     }.also { obs ->
                                         runCatching {
@@ -336,6 +346,7 @@ class MainActivity : ComponentActivity() {
                                     null
                                 }
                                 onDispose {
+                                    observerHandler.removeCallbacks(debouncedRefresh)
                                     if (observer != null) {
                                         runCatching {
                                             context.contentResolver.unregisterContentObserver(observer)

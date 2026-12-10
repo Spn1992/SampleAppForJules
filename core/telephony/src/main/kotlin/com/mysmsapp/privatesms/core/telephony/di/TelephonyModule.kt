@@ -9,9 +9,11 @@ import com.mysmsapp.privatesms.core.telephony.DataStoreOnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.DefaultBackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.InstallSourceDetector
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
+import com.mysmsapp.privatesms.core.telephony.SharedPreferencesTelephonySyncWatermarkStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyInboxCounter
 import com.mysmsapp.privatesms.core.telephony.TelephonyInboxThreadLoader
+import com.mysmsapp.privatesms.core.telephony.TelephonySyncWatermarkStore
 import com.mysmsapp.privatesms.core.telephony.custody.AndroidSmsTransportGateway
 import com.mysmsapp.privatesms.core.telephony.custody.MobileDataAvailabilityChecker
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
@@ -59,6 +61,12 @@ abstract class TelephonyModule {
     abstract fun bindTelephonyInboxCounter(
         impl: ContentResolverTelephonyInboxCounter,
     ): TelephonyInboxCounter
+
+    @Binds
+    @Singleton
+    abstract fun bindTelephonySyncWatermarkStore(
+        impl: SharedPreferencesTelephonySyncWatermarkStore,
+    ): TelephonySyncWatermarkStore
 
     @Binds
     @Singleton

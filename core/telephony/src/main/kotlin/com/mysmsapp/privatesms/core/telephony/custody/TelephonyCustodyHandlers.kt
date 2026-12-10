@@ -239,7 +239,7 @@ class InboundSmsPersistenceHandler @Inject constructor(
             body = fullBody,
             subId = subId,
         )
-        backgroundInboxSorter.refreshInboxIfAuthorized()
+        backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
         return insertedUri
     }
 
@@ -383,7 +383,7 @@ class InboundMmsPersistenceHandler @Inject constructor(
             retryableDownloadPending = retryablePending,
             subId = subId,
         )
-        backgroundInboxSorter.refreshInboxIfAuthorized()
+        backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
 
         return PersistedInboundMmsResult(
             mmsUri = mmsUri,
@@ -413,7 +413,7 @@ class InboundMmsPersistenceHandler @Inject constructor(
         if (stagingUri != null) {
             runCatching { context.contentResolver.delete(stagingUri, null, null) }
         }
-        backgroundInboxSorter.refreshInboxIfAuthorized()
+        backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
     }
 
     private fun buildMmsDownloadResultPendingIntent(mmsId: Long, stagingUri: Uri): PendingIntent {
@@ -511,7 +511,7 @@ class OutboundSmsCustodyHandler @Inject constructor(
             }
         }
 
-        backgroundInboxSorter.refreshInboxIfAuthorized()
+        backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
 
         return if (failedUris.isEmpty() && sentUris.isNotEmpty()) {
             OutboundSmsResult.Sent(sentUris)
@@ -528,7 +528,7 @@ class OutboundSmsCustodyHandler @Inject constructor(
             runCatching { context.contentResolver.update(smsUri, values, null, null) }
         }
         notificationDispatcher.notifyFailedMessage(messageUri = smsUri, recipient = "")
-        backgroundInboxSorter.refreshInboxIfAuthorized()
+        backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
     }
 
     private fun insertProviderSmsRow(

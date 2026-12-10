@@ -3,11 +3,14 @@ package com.mysmsapp.privatesms
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.IncomingSms
+import com.mysmsapp.privatesms.core.model.MessageLabel
+import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.IngestedTelephonyMessage
 import com.mysmsapp.privatesms.core.telephony.TelephonySmsBatchIngestor
 import com.rupeevault.privatesms.core.database.OfflinePassbookRepository
 import com.rupeevault.privatesms.core.model.SmsMessageRecord
 import com.rupeevault.privatesms.intelligence.extractors.PassbookLedgerEngine
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -16,16 +19,29 @@ import javax.inject.Singleton
  * 1. Scores each batch with [ScopedInboxRepository] (running `JointSmsScorer` with persisted
  *    `ScopedMoveRule` and `SingleMessageOverride` rows).
  * 2. Persists message metadata rows into [OfflinePassbookRepository] (`sms_message_meta`).
- * 3. On sync completion, recomputes the live multi-state Passbook ledger and AutoPay reminders
- *    using [PassbookLedgerEngine] and persists the snapshot to SQLCipher.
+ * 3. Reconciles externally deleted Telephony IDs in chunks.
+ * 4. On sync completion, recomputes the live multi-state Passbook ledger and AutoPay reminders
+ *    using [PassbookLedgerEngine] ONLY when financial messages changed, querying only financial
+ *    messages instead of loading the entire corpus into memory.
  */
 @Singleton
-class SqlCipherTelephonySmsBatchIngestor @Inject constructor(
+class SqlCipherTelephonySmsBatchIngestor(
     private val scopedInboxRepository: ScopedInboxRepository,
     private val offlinePassbookRepository: OfflinePassbookRepository,
+    private val ledgerEngine: PassbookLedgerEngine = PassbookLedgerEngine(),
 ) : TelephonySmsBatchIngestor {
 
-    private val ledgerEngine = PassbookLedgerEngine()
+    @Inject
+    constructor(
+        scopedInboxRepository: ScopedInboxRepository,
+        offlinePassbookRepository: OfflinePassbookRepository,
+    ) : this(
+        scopedInboxRepository = scopedInboxRepository,
+        offlinePassbookRepository = offlinePassbookRepository,
+        ledgerEngine = PassbookLedgerEngine(),
+    )
+
+    private val passbookDirty = AtomicBoolean(false)
 
     override suspend fun ingestBatch(
         messages: List<IngestedTelephonyMessage>,
@@ -47,8 +63,18 @@ class SqlCipherTelephonySmsBatchIngestor @Inject constructor(
         )
         val decisionById = evaluated.associate { it.sms.messageId to it.decision }
 
+        var batchHasFinancial = false
         val records = messages.map { msg ->
-            val categoryName = decisionById[msg.smsId]?.category?.name ?: "GENERAL"
+            val decision = decisionById[msg.smsId]
+            val isFinancial = decision != null && isFinancialDecision(decision)
+            if (isFinancial) {
+                batchHasFinancial = true
+            }
+            val categoryName = if (isFinancial) {
+                SmsCategory.TRANSACTIONS.name
+            } else {
+                decision?.category?.name ?: SmsCategory.GENERAL.name
+            }
             SmsMessageRecord(
                 smsId = msg.smsId,
                 senderAddress = msg.senderAddress,
@@ -59,23 +85,65 @@ class SqlCipherTelephonySmsBatchIngestor @Inject constructor(
             )
         }
         offlinePassbookRepository.upsertSmsMessages(records, nowMillis = nowMs)
+        if (batchHasFinancial) {
+            passbookDirty.set(true)
+        }
         return decisionById
     }
 
+    override suspend fun reconcileDeletedTelephonyIds(
+        pageSize: Int,
+        findPresentIds: suspend (chunk: List<String>) -> Set<String>?,
+    ): Int {
+        val result = offlinePassbookRepository.pruneMissingTelephonyIds(
+            pageSize = pageSize,
+            financialCategory = SmsCategory.TRANSACTIONS.name,
+            findPresentIds = findPresentIds,
+        )
+        if (result.prunedFinancialCount > 0) {
+            passbookDirty.set(true)
+        }
+        return result.prunedMessageCount
+    }
+
     override suspend fun finalizePassbookSnapshot() {
-        val allMessages = offlinePassbookRepository.getAllMessagesSnapshot()
+        if (!passbookDirty.compareAndSet(true, false)) {
+            return
+        }
+        val financialMessages = offlinePassbookRepository.getFinancialMessagesSnapshot(
+            financialCategory = SmsCategory.TRANSACTIONS.name,
+        )
         val overrides = offlinePassbookRepository.getUserOverridesSnapshot()
         val nowMs = System.currentTimeMillis()
-        val referenceTime = allMessages.maxOfOrNull { it.timestampEpochMillis } ?: nowMs
+        val referenceTime = financialMessages.maxOfOrNull { it.timestampEpochMillis } ?: nowMs
         val summary = ledgerEngine.processCorpus(
-            messages = allMessages,
+            messages = financialMessages,
             userOverrides = overrides,
             referenceTimeEpochMillis = referenceTime,
         )
         offlinePassbookRepository.persistComputedLedger(
-            messages = allMessages,
+            messages = emptyList(),
             summary = summary,
             nowMillis = nowMs,
+        )
+    }
+
+    private fun isFinancialDecision(decision: ClassificationDecision): Boolean {
+        if (decision.category == SmsCategory.TRANSACTIONS) return true
+        return decision.labels.any { it in FINANCIAL_LABELS }
+    }
+
+    companion object {
+        private val FINANCIAL_LABELS = setOf(
+            MessageLabel.BANKING,
+            MessageLabel.FINANCIAL_TRANSACTION,
+            MessageLabel.DEBIT,
+            MessageLabel.CREDIT,
+            MessageLabel.REFUND,
+            MessageLabel.BALANCE_UPDATE,
+            MessageLabel.BILL,
+            MessageLabel.MANDATE,
+            MessageLabel.LOAN,
         )
     }
 }
