@@ -51,12 +51,13 @@ class PrivateSmsDatabaseMigrationTest {
             close()
         }
 
-        // 2. Run MIGRATION_1_2 and validate against exported v2 schema JSON
+        // 2. Run MIGRATION_1_2 + MIGRATION_2_3 and validate against exported v3 schema JSON
         val migratedSqliteDb: SupportSQLiteDatabase = migrationHelper.runMigrationsAndValidate(
             dbName,
-            2,
+            3,
             true,
             DatabaseMigrations.MIGRATION_1_2,
+            DatabaseMigrations.MIGRATION_2_3,
         )
         migratedSqliteDb.close()
 

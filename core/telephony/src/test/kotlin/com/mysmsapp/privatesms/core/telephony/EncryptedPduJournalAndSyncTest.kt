@@ -684,8 +684,8 @@ class EncryptedPduJournalAndSyncTest {
     }
 
     private class FaultInjectingTelephonyProviderGateway(
-        private val delegate: TelephonyProviderGateway,
-    ) : TelephonyProviderGateway by delegate {
+        private val delegate: InboundTelephonyProviderGateway,
+    ) : InboundTelephonyProviderGateway by delegate {
         var failSmsInboxMode: FaultMode = FaultMode.NONE
 
         override fun insertSmsInbox(

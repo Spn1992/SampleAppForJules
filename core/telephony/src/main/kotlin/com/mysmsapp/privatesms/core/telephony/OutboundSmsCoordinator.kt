@@ -60,7 +60,7 @@ class AndroidOutboundSmsSenderGateway @Inject constructor(
 class OutboundSmsCoordinator(
     private val outboundQueueDao: OutboundQueueDao,
     private val threadSummaryDao: ThreadSummaryDao,
-    private val providerGateway: TelephonyProviderGateway,
+    private val providerGateway: InboundTelephonyProviderGateway,
     private val senderGateway: OutboundSmsSenderGateway,
     private val notificationPoster: SmsNotificationPoster,
     private val workScheduler: WorkSchedulerGateway,
@@ -70,7 +70,7 @@ class OutboundSmsCoordinator(
     constructor(
         outboundQueueDao: OutboundQueueDao,
         threadSummaryDao: ThreadSummaryDao,
-        providerGateway: TelephonyProviderGateway,
+        providerGateway: InboundTelephonyProviderGateway,
         senderGateway: OutboundSmsSenderGateway,
         notificationPoster: SmsNotificationPoster,
         workScheduler: WorkSchedulerGateway,

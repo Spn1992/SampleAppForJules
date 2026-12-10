@@ -486,7 +486,7 @@ class MmsTransportAndProviderRobolectricTest {
             throwable: Throwable?,
             attributes: Map<String, LogAttributeValue>,
         ) {
-            lines += "E/$tag: ${event.code} (${throwable?.javaClass?.simpleName.orEmpty()}) ${attributes.entries.joinToString(" ") { "${it.key}=${it.value.render()}" }}"
+            lines += "E/$tag: ${event.code} ${attributes.entries.joinToString(" ") { "${it.key}=${it.value.render()}" }} (${throwable?.javaClass?.simpleName.orEmpty()})"
         }
 
         fun assertZeroPii(forbiddenSubstrings: List<String>) {

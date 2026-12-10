@@ -18,7 +18,7 @@ import com.mysmsapp.privatesms.core.telephony.OutboundSmsSenderGateway
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyInboxCounter
 import com.mysmsapp.privatesms.core.telephony.TelephonyInboxThreadLoader
-import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
+import com.mysmsapp.privatesms.core.telephony.InboundTelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadSyncManager
 import com.mysmsapp.privatesms.core.telephony.WorkManagerSchedulerGateway
 import com.mysmsapp.privatesms.core.telephony.WorkSchedulerGateway
@@ -84,9 +84,9 @@ abstract class TelephonyModule {
 
     @Binds
     @Singleton
-    abstract fun bindTelephonyProviderGateway(
+    abstract fun bindInboundTelephonyProviderGateway(
         impl: ContentResolverTelephonyProviderGateway,
-    ): TelephonyProviderGateway
+    ): InboundTelephonyProviderGateway
 
     @Binds
     @Singleton

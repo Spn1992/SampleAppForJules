@@ -15,7 +15,7 @@ import com.mysmsapp.privatesms.core.telephony.OutboundSmsSenderGateway
 import com.mysmsapp.privatesms.core.telephony.ParsedMmsNotificationInd
 import com.mysmsapp.privatesms.core.telephony.PendingMmsProviderMetadata
 import com.mysmsapp.privatesms.core.telephony.SmsIntentPayloadParser
-import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
+import com.mysmsapp.privatesms.core.telephony.InboundTelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.WorkSchedulerGateway
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -44,7 +44,7 @@ class ComposeDraftRepositoryTest {
             .allowMainThreadQueries()
             .build()
 
-        val fakeProvider = object : TelephonyProviderGateway {
+        val fakeProvider = object : InboundTelephonyProviderGateway {
             override fun insertSmsInbox(
                 senderAddress: String,
                 body: String,

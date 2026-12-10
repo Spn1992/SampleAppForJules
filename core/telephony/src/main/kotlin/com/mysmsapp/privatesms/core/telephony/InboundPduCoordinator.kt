@@ -52,7 +52,7 @@ sealed interface MmsDownloadOutcome {
     ) : MmsDownloadOutcome
 }
 
-interface TelephonyProviderGateway {
+interface InboundTelephonyProviderGateway {
     fun insertSmsInbox(
         senderAddress: String,
         body: String,
@@ -116,7 +116,7 @@ interface WorkSchedulerGateway {
 @Singleton
 class ContentResolverTelephonyProviderGateway @Inject constructor(
     @ApplicationContext private val context: Context,
-) : TelephonyProviderGateway {
+) : InboundTelephonyProviderGateway {
 
     override fun insertSmsInbox(
         senderAddress: String,
@@ -545,7 +545,7 @@ class WorkManagerSchedulerGateway @Inject constructor(
 class InboundPduCoordinator(
     private val journalDao: InboundPduJournalDao,
     private val threadSummaryDao: ThreadSummaryDao,
-    private val providerGateway: TelephonyProviderGateway,
+    private val providerGateway: InboundTelephonyProviderGateway,
     private val mmsDownloadGateway: MmsDownloadGateway,
     private val notificationPoster: SmsNotificationPoster,
     private val workScheduler: WorkSchedulerGateway,
@@ -555,7 +555,7 @@ class InboundPduCoordinator(
     constructor(
         journalDao: InboundPduJournalDao,
         threadSummaryDao: ThreadSummaryDao,
-        providerGateway: TelephonyProviderGateway,
+        providerGateway: InboundTelephonyProviderGateway,
         mmsDownloadGateway: MmsDownloadGateway,
         notificationPoster: SmsNotificationPoster,
         workScheduler: WorkSchedulerGateway,
