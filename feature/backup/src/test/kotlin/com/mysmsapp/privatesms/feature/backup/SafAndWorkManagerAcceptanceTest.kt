@@ -33,7 +33,7 @@ import com.mysmsapp.privatesms.core.security.KdfSpec
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
 import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.core.security.RecoveryKeyGenerator
-import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthTokenTracker
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
@@ -123,7 +123,7 @@ class SafAndWorkManagerAcceptanceTest {
         val syncthingUri = "content://com.nutomic.syncthingandroid.documents/tree/Documents%2FSMSBackups"
         safGateway.grantPersistablePermission(syncthingUri)
 
-        val logger = RedactingPrivacySafeLogger()
+        val logger = PrivacySafeLogger()
         val safStorage = SafBackupStorage(safGateway, logger)
 
         var simulatedEpochMs = 1_764_900_000_000L
@@ -241,7 +241,7 @@ class SafAndWorkManagerAcceptanceTest {
 
     @Test
     fun secondPhoneCrossKeystoreRestore_deduplicatesAndNeverOverwritesWithoutConfirmation() {
-        val logger = RedactingPrivacySafeLogger()
+        val logger = PrivacySafeLogger()
         val passphrase = "cross-keystore-passphrase".toCharArray()
         val recoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
 
@@ -361,7 +361,7 @@ class SafAndWorkManagerAcceptanceTest {
         val safDir = tempFolder.newFolder("saf_continues_when_drive_fails")
         val safUri = "content://com.android.externalstorage.documents/tree/primary%3ABackups"
         val gateway = DirectoryBackedSafTreeGateway(safDir).apply { grantPersistablePermission(safUri) }
-        val logger = RedactingPrivacySafeLogger()
+        val logger = PrivacySafeLogger()
         val safStorage = SafBackupStorage(gateway, logger)
 
         val repo = FakeBackupConfigRepository(

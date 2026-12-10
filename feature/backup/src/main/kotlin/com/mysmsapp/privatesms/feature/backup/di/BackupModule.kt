@@ -2,10 +2,9 @@ package com.mysmsapp.privatesms.feature.backup.di
 
 import android.content.Context
 import androidx.work.WorkManager
-import com.mysmsapp.privatesms.core.database.SmsAppDatabase
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.BackupCredentialStore
-import com.mysmsapp.privatesms.core.security.PrivacySafeLogger
-import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClientFactory
@@ -37,13 +36,9 @@ object BackupModule {
 
     @Provides
     @Singleton
-    fun providePrivacySafeLogger(): PrivacySafeLogger = RedactingPrivacySafeLogger()
-
-    @Provides
-    @Singleton
     fun provideBackupPayloadProvider(
         @ApplicationContext context: Context,
-        databaseProvider: Provider<SmsAppDatabase>,
+        databaseProvider: Provider<PrivateSmsDatabase>,
     ): BackupPayloadProvider = DeviceBackupPayloadProvider(
         context = context,
         databaseProvider = databaseProvider,
@@ -101,7 +96,7 @@ object BackupModule {
     @Singleton
     fun provideSmsRestoreStore(
         @ApplicationContext context: Context,
-        databaseProvider: Provider<SmsAppDatabase>,
+        databaseProvider: Provider<PrivateSmsDatabase>,
         smsRoleController: SmsRoleController,
         logger: PrivacySafeLogger,
     ): SmsRestoreStore = PersistentSmsRestoreStore(

@@ -3,7 +3,7 @@ package com.mysmsapp.privatesms.feature.backup.saf
 import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
-import com.mysmsapp.privatesms.core.security.PrivacySafeLogger
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.feature.backup.BackupArtifactStore
 import com.mysmsapp.privatesms.feature.backup.BackupStorageKind
 import com.mysmsapp.privatesms.feature.backup.CompletedBackupSummary

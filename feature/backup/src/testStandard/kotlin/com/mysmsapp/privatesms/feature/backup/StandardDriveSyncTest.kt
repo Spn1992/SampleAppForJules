@@ -6,8 +6,8 @@ import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.RecoveryKey
-import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
 import com.mysmsapp.privatesms.feature.backup.archive.BackupContentSource
 import com.mysmsapp.privatesms.feature.backup.archive.StreamingBackupArchiveWriter
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
@@ -124,7 +124,7 @@ class StandardDriveSyncTest {
         server.enqueue(MockResponse().setResponseCode(204))
 
         val client = OkHttpGoogleDriveSyncClient(
-            logger = RedactingPrivacySafeLogger(),
+            logger = PrivacySafeLogger(),
             baseApiUrl = server.url("").toString().trimEnd('/'),
         )
 
@@ -159,7 +159,7 @@ class StandardDriveSyncTest {
         val restoreStore = InMemorySmsRestoreStore()
         val restoreManager = BackupRestoreManager(
             store = restoreStore,
-            logger = RedactingPrivacySafeLogger(),
+            logger = PrivacySafeLogger(),
             stagingDirectory = tempFolder.newFolder("browser_restore_staging"),
         )
         val restored = restoreManager.restoreFromStore(
@@ -179,7 +179,7 @@ class StandardDriveSyncTest {
                 ByteArrayInputStream("""{"messages":[{"body":"unencrypted secret"}]}""".toByteArray())
         }
         val client = OkHttpGoogleDriveSyncClient(
-            logger = RedactingPrivacySafeLogger(),
+            logger = PrivacySafeLogger(),
             baseApiUrl = server.url("").toString().trimEnd('/'),
         )
 
@@ -306,7 +306,7 @@ class StandardDriveSyncTest {
             .addInterceptor(streamingInterceptor)
             .build()
         val client = OkHttpGoogleDriveSyncClient(
-            logger = RedactingPrivacySafeLogger(),
+            logger = PrivacySafeLogger(),
             baseApiUrl = "https://mock.googleapis.com",
             httpClient = streamingHttpClient,
         )
@@ -348,7 +348,7 @@ class StandardDriveSyncTest {
         }
 
         val client = OkHttpGoogleDriveSyncClient(
-            logger = RedactingPrivacySafeLogger(),
+            logger = PrivacySafeLogger(),
             baseApiUrl = server.url("").toString().trimEnd('/'),
         )
 

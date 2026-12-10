@@ -22,7 +22,7 @@ import com.mysmsapp.privatesms.core.security.KdfSpec
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
 import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.core.security.RecoveryKeyGenerator
-import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.feature.backup.archive.BackupContentSource
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
@@ -78,7 +78,7 @@ class UnifiedPsmsbk01PipelineTest {
         val safRoot = File(tempDir, "saf-260mb")
         val safUri = "content://com.android.externalstorage.documents/tree/primary%3ABackups"
         val safGateway = DirectoryBackedSafTreeGateway(safRoot).apply { grantPersistablePermission(safUri) }
-        val logger = RedactingPrivacySafeLogger()
+        val logger = PrivacySafeLogger()
         val safStorage = SafBackupStorage(safGateway, logger)
 
         val passphrase = "100k-sms-260mb-mms-passphrase".toCharArray()
@@ -202,7 +202,7 @@ class UnifiedPsmsbk01PipelineTest {
     fun `BackupRestoreManager restores PSMSBK01 with MMS attachments and address roles and legacy PSMSBAK1 with conflict confirmation`(
         @TempDir tempDir: File,
     ) {
-        val logger = RedactingPrivacySafeLogger()
+        val logger = PrivacySafeLogger()
         val passphrase = "mms-and-legacy-passphrase".toCharArray()
         val recoveryKey = RecoveryKey.generate().printableCode
         val nowEpochMs = 1_765_100_000_000L
