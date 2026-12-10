@@ -316,7 +316,9 @@ class PassbookMultiStateLedgerTest {
                 it.isFile &&
                     it.extension == "kt" &&
                     !path.contains("/test/") &&
+                    !path.contains("/src/test") &&
                     !path.contains("/androidTest/") &&
+                    !path.contains("/src/androidTest") &&
                     !gradleTestSourceSetRegex.containsMatchIn(path) &&
                     !path.contains("/build/") &&
                     !path.contains("feature/backup/src/standard/") &&

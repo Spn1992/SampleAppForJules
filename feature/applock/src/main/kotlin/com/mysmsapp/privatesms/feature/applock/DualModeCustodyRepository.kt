@@ -13,7 +13,7 @@ import android.provider.BaseColumns
 import android.provider.Telephony
 import android.util.Base64
 import com.mysmsapp.privatesms.core.database.MessageMetaDao
-import com.mysmsapp.privatesms.core.database.MessageMetaEntity
+import com.mysmsapp.privatesms.core.database.DualModeMessageMetaEntity
 import com.mysmsapp.privatesms.core.database.RestoredProviderMessageCommit
 import com.mysmsapp.privatesms.core.database.StagedVaultMessageCommit
 import com.mysmsapp.privatesms.core.database.VaultEnvelopeDao
@@ -115,7 +115,7 @@ sealed interface UnvaultOutcome {
  * encrypted `SQLCipher` + `Tink StreamingAead` storage (`SPEC.md` Sections 4.1, 4.11, 4.15, 5.1, 6):
  *
  * 1. **30-Day Recycle Bin (Soft-Hide Tombstone)**:
- *    - Marks `is_trashed = 1`, `trashed_at`, and `purge_after` (`+30 days`) on `MessageMetaEntity`
+ *    - Marks `is_trashed = 1`, `trashed_at`, and `purge_after` (`+30 days`) on `DualModeMessageMetaEntity`
  *      while keeping underlying `content://sms` and `content://mms` rows intact in `TelephonyProvider`
  *      so trashed items survive app uninstall or default-SMS role changes.
  *    - Restores within 30 days complete via a pure local SQLCipher update (`0` `TelephonyProvider` writes).
@@ -174,13 +174,13 @@ class DualModeCustodyRepository(
     val telephonyProviderWriteCount: Int
         get() = providerMutationCount.get()
 
-    fun observeActiveInboxMessages(): Flow<List<MessageMetaEntity>> =
+    fun observeActiveInboxMessages(): Flow<List<DualModeMessageMetaEntity>> =
         messageMetaDao.observeActiveInboxMessages()
 
-    suspend fun getActiveInboxMessages(): List<MessageMetaEntity> =
+    suspend fun getActiveInboxMessages(): List<DualModeMessageMetaEntity> =
         withContext(ioDispatcher) { messageMetaDao.getActiveInboxMessages() }
 
-    suspend fun searchActiveInboxMessages(query: String): List<MessageMetaEntity> =
+    suspend fun searchActiveInboxMessages(query: String): List<DualModeMessageMetaEntity> =
         withContext(ioDispatcher) {
             val trimmed = query.trim()
             if (trimmed.isEmpty()) {
@@ -1022,7 +1022,7 @@ class DualModeCustodyRepository(
                 if (messageMetaDao.getByRestoreFingerprint(fp) != null) {
                     continue
                 }
-                val meta = MessageMetaEntity(
+                val meta = DualModeMessageMetaEntity(
                     protocol = MessageProtocol.SMS.name,
                     providerMessageId = null,
                     systemThreadId = sms.originalThreadId,
@@ -1131,7 +1131,7 @@ class DualModeCustodyRepository(
                     val binaryAttachmentCount = preparedParts.count { (part, enc) ->
                         enc != null && !isPresentationOrPlainTextType(part.contentType)
                     }
-                    val meta = MessageMetaEntity(
+                    val meta = DualModeMessageMetaEntity(
                         protocol = MessageProtocol.MMS.name,
                         providerMessageId = null,
                         systemThreadId = mms.originalThreadId,
@@ -1273,7 +1273,7 @@ class DualModeCustodyRepository(
             }
         } else {
             messageMetaDao.insert(
-                MessageMetaEntity(
+                DualModeMessageMetaEntity(
                     protocol = protocol,
                     providerMessageId = providerMessageId,
                     systemThreadId = systemThreadId,
@@ -1301,7 +1301,7 @@ class DualModeCustodyRepository(
     }
 
     private suspend fun deleteProviderAndLocalEntities(
-        targets: List<MessageMetaEntity>,
+        targets: List<DualModeMessageMetaEntity>,
     ): PermanentDeleteOutcome {
         if (targets.isEmpty()) {
             return PermanentDeleteOutcome.Deleted(0, 0)
@@ -2015,7 +2015,7 @@ class TelephonySyncContentObserver(
     }
 }
 
-private fun MessageMetaEntity.toTrashedItemSummary(nowEpochMillis: Long): TrashedItemSummary {
+private fun DualModeMessageMetaEntity.toTrashedItemSummary(nowEpochMillis: Long): TrashedItemSummary {
     val trashedAt = trashedAtEpochMillis ?: updatedAtEpochMillis
     val purgeAfter = purgeAfterEpochMillis
         ?: (trashedAt + DualModeCustodyRepository.TRASH_RETENTION_WINDOW_MILLIS)
@@ -2035,7 +2035,7 @@ private fun MessageMetaEntity.toTrashedItemSummary(nowEpochMillis: Long): Trashe
     )
 }
 
-private fun List<MessageMetaEntity>.toVaultThreadSummaries(): List<VaultThreadSummary> =
+private fun List<DualModeMessageMetaEntity>.toVaultThreadSummaries(): List<VaultThreadSummary> =
     groupBy { it.conversationKey }
         .map { (conversationKey, items) ->
             val newest = items.maxBy { it.receivedAtEpochMillis }

@@ -44,12 +44,12 @@ class DualModeDatabaseMigrationAndDaoTest {
     }
 
     @Test
-    fun migration1To2_preservesExistingAppMetadata_andCreatesAllDualModeCustodyTables() {
+    fun migration2To3_preservesExistingAppMetadata_andCreatesAllDualModeCustodyTables() {
         val helper = FrameworkSQLiteOpenHelperFactory().create(
             SupportSQLiteOpenHelper.Configuration.builder(context)
                 .name(null) // in-memory SQLite
                 .callback(
-                    object : SupportSQLiteOpenHelper.Callback(1) {
+                    object : SupportSQLiteOpenHelper.Callback(2) {
                         override fun onCreate(db: SupportSQLiteDatabase) {
                             db.execSQL(
                                 """
@@ -77,9 +77,9 @@ class DualModeDatabaseMigrationAndDaoTest {
             sqlDb.execSQL(
                 "INSERT INTO `app_metadata_kv` (`key`, `value`, `updated_at_epoch_millis`) VALUES ('schema_seed', 'ok', 1700000000000)",
             )
-            DatabaseMigrations.MIGRATION_1_2.migrate(sqlDb)
+            DatabaseMigrations.MIGRATION_2_3.migrate(sqlDb)
 
-            // Verify v1 row survived intact
+            // Verify v2 row survived intact
             sqlDb.query("SELECT `value` FROM `app_metadata_kv` WHERE `key` = 'schema_seed'").use { cursor ->
                 assertTrue(cursor.moveToFirst())
                 assertEquals("ok", cursor.getString(0))
@@ -87,7 +87,7 @@ class DualModeDatabaseMigrationAndDaoTest {
 
             // Verify all 5 dual-mode tables exist and accept rows
             val expectedTables = listOf(
-                "message_meta",
+                "dual_mode_message_meta",
                 "vault_sms_envelopes",
                 "vault_mms_pdu",
                 "vault_mms_addr",
@@ -98,7 +98,7 @@ class DualModeDatabaseMigrationAndDaoTest {
                     "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
                     arrayOf(table),
                 ).use { cursor ->
-                    assertTrue("Expected table $table after MIGRATION_1_2", cursor.moveToFirst())
+                    assertTrue("Expected table $table after MIGRATION_2_3", cursor.moveToFirst())
                 }
             }
         }
@@ -238,7 +238,7 @@ class DualModeDatabaseMigrationAndDaoTest {
         snippet: String,
         fingerprint: String,
         now: Long,
-    ) = MessageMetaEntity(
+    ) = DualModeMessageMetaEntity(
         protocol = "SMS",
         providerMessageId = providerId,
         systemThreadId = 1L,

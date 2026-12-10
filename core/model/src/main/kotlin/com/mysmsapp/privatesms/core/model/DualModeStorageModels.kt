@@ -2,11 +2,6 @@ package com.mysmsapp.privatesms.core.model
 
 import kotlin.math.ceil
 
-enum class MessageProtocol {
-    SMS,
-    MMS,
-}
-
 enum class MessageCustodyMode {
     ACTIVE_INBOX,
     TRASHED_SOFT_HIDDEN,

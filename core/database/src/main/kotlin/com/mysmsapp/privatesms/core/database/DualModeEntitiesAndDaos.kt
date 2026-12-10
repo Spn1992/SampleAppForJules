@@ -28,32 +28,32 @@ import kotlinx.coroutines.flow.Flow
  *   `TelephonyProvider`. Exempt from `ContentObserver` provider-absence pruning.
  */
 @Entity(
-    tableName = "message_meta",
+    tableName = "dual_mode_message_meta",
     indices = [
         Index(
-            name = "index_message_meta_protocol_provider_id",
+            name = "index_dual_mode_message_meta_protocol_provider_id",
             value = ["protocol", "provider_message_id"],
             unique = true,
         ),
         Index(
-            name = "index_message_meta_trash_purge",
+            name = "index_dual_mode_message_meta_trash_purge",
             value = ["is_trashed", "purge_after"],
         ),
         Index(
-            name = "index_message_meta_vault_conversation",
+            name = "index_dual_mode_message_meta_vault_conversation",
             value = ["is_vaulted", "conversation_key"],
         ),
         Index(
-            name = "index_message_meta_received_at",
+            name = "index_dual_mode_message_meta_received_at",
             value = ["received_at"],
         ),
         Index(
-            name = "index_message_meta_restore_fingerprint",
+            name = "index_dual_mode_message_meta_restore_fingerprint",
             value = ["restore_fingerprint"],
         ),
     ],
 )
-data class MessageMetaEntity(
+data class DualModeMessageMetaEntity(
     @PrimaryKey(autoGenerate = true)
     @ColumnInfo(name = "message_id")
     val messageId: Long = 0L,
@@ -109,7 +109,7 @@ data class MessageMetaEntity(
     tableName = "vault_sms_envelopes",
     foreignKeys = [
         ForeignKey(
-            entity = MessageMetaEntity::class,
+            entity = DualModeMessageMetaEntity::class,
             parentColumns = ["message_id"],
             childColumns = ["message_id"],
             onDelete = ForeignKey.CASCADE,
@@ -169,7 +169,7 @@ data class VaultSmsEnvelopeEntity(
     tableName = "vault_mms_pdu",
     foreignKeys = [
         ForeignKey(
-            entity = MessageMetaEntity::class,
+            entity = DualModeMessageMetaEntity::class,
             parentColumns = ["message_id"],
             childColumns = ["message_id"],
             onDelete = ForeignKey.CASCADE,
@@ -245,7 +245,7 @@ data class VaultMmsPduEntity(
     tableName = "vault_mms_addr",
     foreignKeys = [
         ForeignKey(
-            entity = MessageMetaEntity::class,
+            entity = DualModeMessageMetaEntity::class,
             parentColumns = ["message_id"],
             childColumns = ["message_id"],
             onDelete = ForeignKey.CASCADE,
@@ -279,7 +279,7 @@ data class VaultMmsAddrEntity(
     tableName = "vault_mms_parts",
     foreignKeys = [
         ForeignKey(
-            entity = MessageMetaEntity::class,
+            entity = DualModeMessageMetaEntity::class,
             parentColumns = ["message_id"],
             childColumns = ["message_id"],
             onDelete = ForeignKey.CASCADE,
@@ -331,38 +331,38 @@ data class VaultMmsPartEntity(
 interface MessageMetaDao {
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
-    suspend fun insert(entity: MessageMetaEntity): Long
+    suspend fun insert(entity: DualModeMessageMetaEntity): Long
 
     @Update
-    suspend fun update(entity: MessageMetaEntity)
+    suspend fun update(entity: DualModeMessageMetaEntity)
 
-    @Query("SELECT * FROM message_meta WHERE message_id = :messageId LIMIT 1")
-    suspend fun getById(messageId: Long): MessageMetaEntity?
+    @Query("SELECT * FROM dual_mode_message_meta WHERE message_id = :messageId LIMIT 1")
+    suspend fun getById(messageId: Long): DualModeMessageMetaEntity?
 
     @Query(
-        "SELECT * FROM message_meta WHERE protocol = :protocol AND provider_message_id = :providerMessageId LIMIT 1",
+        "SELECT * FROM dual_mode_message_meta WHERE protocol = :protocol AND provider_message_id = :providerMessageId LIMIT 1",
     )
-    suspend fun getByProviderId(protocol: String, providerMessageId: Long): MessageMetaEntity?
+    suspend fun getByProviderId(protocol: String, providerMessageId: Long): DualModeMessageMetaEntity?
 
-    @Query("SELECT * FROM message_meta WHERE restore_fingerprint = :fingerprint LIMIT 1")
-    suspend fun getByRestoreFingerprint(fingerprint: String): MessageMetaEntity?
+    @Query("SELECT * FROM dual_mode_message_meta WHERE restore_fingerprint = :fingerprint LIMIT 1")
+    suspend fun getByRestoreFingerprint(fingerprint: String): DualModeMessageMetaEntity?
 
-    @Query("SELECT * FROM message_meta ORDER BY received_at DESC")
-    suspend fun getAll(): List<MessageMetaEntity>
+    @Query("SELECT * FROM dual_mode_message_meta ORDER BY received_at DESC")
+    suspend fun getAll(): List<DualModeMessageMetaEntity>
 
     /**
      * Active Inbox stream: strictly excludes both soft-deleted Recycle Bin rows (`is_trashed = 1`)
      * and migrated Private Vault rows (`is_vaulted = 1`) (`Requirement 2`, `SPEC.md` Section 4.15 & 6).
      */
     @Query(
-        "SELECT * FROM message_meta WHERE is_trashed = 0 AND is_vaulted = 0 ORDER BY received_at DESC",
+        "SELECT * FROM dual_mode_message_meta WHERE is_trashed = 0 AND is_vaulted = 0 ORDER BY received_at DESC",
     )
-    fun observeActiveInboxMessages(): Flow<List<MessageMetaEntity>>
+    fun observeActiveInboxMessages(): Flow<List<DualModeMessageMetaEntity>>
 
     @Query(
-        "SELECT * FROM message_meta WHERE is_trashed = 0 AND is_vaulted = 0 ORDER BY received_at DESC",
+        "SELECT * FROM dual_mode_message_meta WHERE is_trashed = 0 AND is_vaulted = 0 ORDER BY received_at DESC",
     )
-    suspend fun getActiveInboxMessages(): List<MessageMetaEntity>
+    suspend fun getActiveInboxMessages(): List<DualModeMessageMetaEntity>
 
     /**
      * Offline Search query: strictly filters out both soft-deleted Recycle Bin rows (`is_trashed = 1`)
@@ -370,7 +370,7 @@ interface MessageMetaDao {
      */
     @Query(
         """
-        SELECT * FROM message_meta
+        SELECT * FROM dual_mode_message_meta
         WHERE is_trashed = 0
           AND is_vaulted = 0
           AND (
@@ -381,21 +381,21 @@ interface MessageMetaDao {
         ORDER BY received_at DESC
         """,
     )
-    suspend fun searchActiveInboxMessages(query: String): List<MessageMetaEntity>
+    suspend fun searchActiveInboxMessages(query: String): List<DualModeMessageMetaEntity>
 
     @Query(
-        "SELECT * FROM message_meta WHERE is_trashed = 1 AND is_vaulted = 0 ORDER BY trashed_at DESC, received_at DESC",
+        "SELECT * FROM dual_mode_message_meta WHERE is_trashed = 1 AND is_vaulted = 0 ORDER BY trashed_at DESC, received_at DESC",
     )
-    fun observeRecycleBinMessages(): Flow<List<MessageMetaEntity>>
+    fun observeRecycleBinMessages(): Flow<List<DualModeMessageMetaEntity>>
 
     @Query(
-        "SELECT * FROM message_meta WHERE is_trashed = 1 AND is_vaulted = 0 ORDER BY trashed_at DESC, received_at DESC",
+        "SELECT * FROM dual_mode_message_meta WHERE is_trashed = 1 AND is_vaulted = 0 ORDER BY trashed_at DESC, received_at DESC",
     )
-    suspend fun getRecycleBinMessages(): List<MessageMetaEntity>
+    suspend fun getRecycleBinMessages(): List<DualModeMessageMetaEntity>
 
     @Query(
         """
-        SELECT * FROM message_meta
+        SELECT * FROM dual_mode_message_meta
         WHERE is_trashed = 1
           AND is_vaulted = 0
           AND purge_after IS NOT NULL
@@ -403,27 +403,27 @@ interface MessageMetaDao {
         ORDER BY purge_after ASC
         """,
     )
-    suspend fun getExpiredRecycleBinMessages(nowEpochMillis: Long): List<MessageMetaEntity>
+    suspend fun getExpiredRecycleBinMessages(nowEpochMillis: Long): List<DualModeMessageMetaEntity>
 
-    @Query("SELECT * FROM message_meta WHERE is_vaulted = 1 ORDER BY received_at DESC")
-    fun observeVaultedMessages(): Flow<List<MessageMetaEntity>>
+    @Query("SELECT * FROM dual_mode_message_meta WHERE is_vaulted = 1 ORDER BY received_at DESC")
+    fun observeVaultedMessages(): Flow<List<DualModeMessageMetaEntity>>
 
-    @Query("SELECT * FROM message_meta WHERE is_vaulted = 1 ORDER BY received_at DESC")
-    suspend fun getVaultedMessages(): List<MessageMetaEntity>
-
-    @Query(
-        "SELECT * FROM message_meta WHERE conversation_key = :conversationKey AND is_vaulted = 0 ORDER BY received_at ASC",
-    )
-    suspend fun getNonVaultedByConversation(conversationKey: String): List<MessageMetaEntity>
+    @Query("SELECT * FROM dual_mode_message_meta WHERE is_vaulted = 1 ORDER BY received_at DESC")
+    suspend fun getVaultedMessages(): List<DualModeMessageMetaEntity>
 
     @Query(
-        "SELECT * FROM message_meta WHERE conversation_key = :conversationKey AND is_vaulted = 1 ORDER BY received_at ASC",
+        "SELECT * FROM dual_mode_message_meta WHERE conversation_key = :conversationKey AND is_vaulted = 0 ORDER BY received_at ASC",
     )
-    suspend fun getVaultedByConversation(conversationKey: String): List<MessageMetaEntity>
+    suspend fun getNonVaultedByConversation(conversationKey: String): List<DualModeMessageMetaEntity>
+
+    @Query(
+        "SELECT * FROM dual_mode_message_meta WHERE conversation_key = :conversationKey AND is_vaulted = 1 ORDER BY received_at ASC",
+    )
+    suspend fun getVaultedByConversation(conversationKey: String): List<DualModeMessageMetaEntity>
 
     @Query(
         """
-        UPDATE message_meta
+        UPDATE dual_mode_message_meta
         SET is_trashed = 1,
             trashed_at = :trashedAtEpochMillis,
             purge_after = :purgeAfterEpochMillis,
@@ -439,7 +439,7 @@ interface MessageMetaDao {
 
     @Query(
         """
-        UPDATE message_meta
+        UPDATE dual_mode_message_meta
         SET is_trashed = 1,
             trashed_at = :trashedAtEpochMillis,
             purge_after = :purgeAfterEpochMillis,
@@ -455,7 +455,7 @@ interface MessageMetaDao {
 
     @Query(
         """
-        UPDATE message_meta
+        UPDATE dual_mode_message_meta
         SET is_trashed = 0,
             trashed_at = NULL,
             purge_after = NULL,
@@ -470,7 +470,7 @@ interface MessageMetaDao {
 
     @Query(
         """
-        UPDATE message_meta
+        UPDATE dual_mode_message_meta
         SET is_trashed = 0,
             trashed_at = NULL,
             purge_after = NULL,
@@ -483,12 +483,12 @@ interface MessageMetaDao {
         updatedAtEpochMillis: Long,
     ): Int
 
-    @Query("DELETE FROM message_meta WHERE message_id IN (:messageIds)")
+    @Query("DELETE FROM dual_mode_message_meta WHERE message_id IN (:messageIds)")
     suspend fun deleteByIds(messageIds: List<Long>): Int
 }
 
 data class StagedVaultMessageCommit(
-    val updatedMeta: MessageMetaEntity,
+    val updatedMeta: DualModeMessageMetaEntity,
     val smsEnvelope: VaultSmsEnvelopeEntity? = null,
     val mmsPdu: VaultMmsPduEntity? = null,
     val mmsAddresses: List<VaultMmsAddrEntity> = emptyList(),
@@ -518,10 +518,10 @@ interface VaultEnvelopeDao {
     suspend fun insertMmsParts(entities: List<VaultMmsPartEntity>)
 
     @Update
-    suspend fun updateMessageMeta(entity: MessageMetaEntity)
+    suspend fun updateMessageMeta(entity: DualModeMessageMetaEntity)
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
-    suspend fun insertMessageMeta(entity: MessageMetaEntity): Long
+    suspend fun insertMessageMeta(entity: DualModeMessageMetaEntity): Long
 
     @Query("SELECT * FROM vault_sms_envelopes WHERE message_id = :messageId LIMIT 1")
     suspend fun getSmsEnvelope(messageId: Long): VaultSmsEnvelopeEntity?
@@ -549,7 +549,7 @@ interface VaultEnvelopeDao {
 
     @Query(
         """
-        UPDATE message_meta
+        UPDATE dual_mode_message_meta
         SET is_vaulted = 0,
             vaulted_at = NULL,
             provider_message_id = :newProviderMessageId,
@@ -601,7 +601,7 @@ interface VaultEnvelopeDao {
      */
     @Transaction
     suspend fun insertRestoredVaultMessage(
-        meta: MessageMetaEntity,
+        meta: DualModeMessageMetaEntity,
         smsBuilder: ((Long) -> VaultSmsEnvelopeEntity)? = null,
         mmsPduBuilder: ((Long) -> VaultMmsPduEntity)? = null,
         mmsAddressesBuilder: ((Long) -> List<VaultMmsAddrEntity>)? = null,

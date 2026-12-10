@@ -2,7 +2,7 @@ package com.mysmsapp.privatesms.feature.applock.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.mysmsapp.privatesms.core.database.MessageMetaEntity
+import com.mysmsapp.privatesms.core.database.DualModeMessageMetaEntity
 import com.mysmsapp.privatesms.core.model.VaultCandidateSummary
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.feature.applock.DualModeCustodyRepository
@@ -30,7 +30,7 @@ class DualModeCustodyViewModel @Inject constructor(
     private val isVaultUnlockedFlow = MutableStateFlow(false)
     private val pinErrorFlow = MutableStateFlow<String?>(null)
 
-    val activeInboxMessages: StateFlow<List<MessageMetaEntity>> =
+    val activeInboxMessages: StateFlow<List<DualModeMessageMetaEntity>> =
         custodyRepository.observeActiveInboxMessages()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
