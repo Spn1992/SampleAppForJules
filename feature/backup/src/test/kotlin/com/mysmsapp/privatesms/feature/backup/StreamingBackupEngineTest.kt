@@ -611,10 +611,10 @@ class StreamingBackupEngineTest {
         val baselineBytes = targetFile.readBytes()
 
         val oomKdf = BackupKeyDerivation(
-            nativeArgon2Engine = Argon2idEngine { _, _, _, _ ->
+            nativeArgon2Engine = Argon2idEngine { _, _, _, _, _, _ ->
                 throw UnsatisfiedLinkError("Native JNI absent")
             },
-            jvmArgon2Engine = Argon2idEngine { _, _, _, _ ->
+            jvmArgon2Engine = Argon2idEngine { _, _, _, _, _, _ ->
                 throw OutOfMemoryError("Simulated Argon2id OOM")
             },
         )
@@ -857,13 +857,13 @@ class StreamingBackupEngineTest {
     fun `Simulated OutOfMemoryError pauses with LowMemoryKdfFallbackRequiredException until user chooses 16 MiB Argon2id or PBKDF2 once`(
         @TempDir tempDir: File,
     ) {
-        val oomOn64MiB = Argon2idEngine { passwordUtf8, salt, config, outputLength ->
-            if (config.memoryKiB >= Argon2idConfig.DEFAULT_MEMORY_KIB) {
+        val oomOn64MiB = Argon2idEngine { passwordUtf8, salt, memoryKiB, iterations, parallelism, outputLength ->
+            if (memoryKiB >= Argon2idConfig.DEFAULT_MEMORY_KIB) {
                 throw OutOfMemoryError("Simulated 64 MiB OOM in BouncyCastleArgon2Engine")
             }
-            BouncyCastleArgon2Engine.derive(passwordUtf8, salt, config, outputLength)
+            BouncyCastleArgon2Engine.derive(passwordUtf8, salt, memoryKiB, iterations, parallelism, outputLength)
         }
-        val alwaysOom = Argon2idEngine { _, _, _, _ ->
+        val alwaysOom = Argon2idEngine { _, _, _, _, _, _ ->
             throw OutOfMemoryError("Simulated total Argon2id OOM")
         }
 

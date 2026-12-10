@@ -59,7 +59,7 @@ class DualSlotEnvelopeAndKdfTest {
 
     @Test
     fun `Slot 1 KDF falls back cleanly to BouncyCastle Argon2id when native JNI fails`() {
-        val alwaysFailingNative = Argon2idEngine { _, _, _, _ ->
+        val alwaysFailingNative = Argon2idEngine { _, _, _, _, _, _ ->
             throw UnsatisfiedLinkError("Simulated missing libargon2jni.so")
         }
         val kdf = BackupKeyDerivation(
@@ -89,10 +89,10 @@ class DualSlotEnvelopeAndKdfTest {
 
     @Test
     fun `Simulated OutOfMemoryError in BouncyCastleArgon2Engine fails closed with Argon2DerivationFailedException and writes zero PBKDF2 bytes`() {
-        val missingJniEngine = Argon2idEngine { _, _, _, _ ->
+        val missingJniEngine = Argon2idEngine { _, _, _, _, _, _ ->
             throw UnsatisfiedLinkError("Simulated missing libargon2jni.so")
         }
-        val oomBouncyCastleEngine = Argon2idEngine { _, _, _, _ ->
+        val oomBouncyCastleEngine = Argon2idEngine { _, _, _, _, _, _ ->
             throw OutOfMemoryError("Simulated 64 MiB Argon2id heap exhaustion")
         }
         val kdf = BackupKeyDerivation(
@@ -123,10 +123,10 @@ class DualSlotEnvelopeAndKdfTest {
         // Non-LinkageError/non-OOM exception on nativeArgon2Engine must also fail closed without invoking JVM fallback.
         var jvmFallbackInvoked = false
         val runtimeFailureNativeKdf = BackupKeyDerivation(
-            nativeArgon2Engine = Argon2idEngine { _, _, _, _ ->
+            nativeArgon2Engine = Argon2idEngine { _, _, _, _, _, _ ->
                 throw IllegalStateException("Unexpected native runtime error")
             },
-            jvmArgon2Engine = Argon2idEngine { _, _, _, _ ->
+            jvmArgon2Engine = Argon2idEngine { _, _, _, _, _, _ ->
                 jvmFallbackInvoked = true
                 ByteArray(32) { 1 }
             },
@@ -144,13 +144,13 @@ class DualSlotEnvelopeAndKdfTest {
 
     @Test
     fun `Slot 1 KDF throws LowMemoryKdfFallbackRequiredException under STRICT_ARGON2ID and allows 16 MiB retry or consented PBKDF2 once`() {
-        val oomOn64MiB = Argon2idEngine { passwordUtf8, salt, config, outputLength ->
-            if (config.memoryKiB >= Argon2idConfig.DEFAULT_MEMORY_KIB) {
+        val oomOn64MiB = Argon2idEngine { passwordUtf8, salt, memoryKiB, iterations, parallelism, outputLength ->
+            if (memoryKiB >= Argon2idConfig.DEFAULT_MEMORY_KIB) {
                 throw OutOfMemoryError("Simulated 64 MiB Argon2id OOM on constrained device")
             }
-            BouncyCastleArgon2Engine.derive(passwordUtf8, salt, config, outputLength)
+            BouncyCastleArgon2Engine.derive(passwordUtf8, salt, memoryKiB, iterations, parallelism, outputLength)
         }
-        val alwaysFailingArgon2 = Argon2idEngine { _, _, _, _ ->
+        val alwaysFailingArgon2 = Argon2idEngine { _, _, _, _, _, _ ->
             throw OutOfMemoryError("Simulated Argon2id OOM across all memory tiers")
         }
 

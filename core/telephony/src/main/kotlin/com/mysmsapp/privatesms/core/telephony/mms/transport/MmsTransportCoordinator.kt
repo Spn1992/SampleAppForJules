@@ -337,7 +337,7 @@ class DefaultMmsTransportCoordinator(
             persistenceAdapter.markOutboundFailed(mmsId)
             val error = MmsErrorMapper.mapSmsManagerError(SmsManager.MMS_ERROR_UNSPECIFIED)
             recordFailureState(transferId, mmsId, request.subscriptionId, error)
-            logger.error(LOG_TAG, LogEvent.MMS_SEND_DISPATCH_EXCEPTION, throwable = t)
+            logger.error(LOG_TAG, LogEvent.MMS_SEND_FAILED, t)
             MmsSubmissionResult.Rejected(error)
         }
     }
@@ -416,7 +416,7 @@ class DefaultMmsTransportCoordinator(
                     else -> {
                         logger.warn(
                             LOG_TAG,
-                            LogEvent.MMS_WAP_PUSH_UNEXPECTED_TYPE,
+                            LogEvent.MMS_WAP_PUSH_REJECTED,
                             mapOf("type" to LogAttributeValue.of(pdu.messageType)),
                         )
                         val error = MmsErrorMapper.corruptPayload(
@@ -537,7 +537,7 @@ class DefaultMmsTransportCoordinator(
             stagingStore.deleteSlot(downloadSlot.slotId)
             val error = MmsErrorMapper.mapSmsManagerError(SmsManager.MMS_ERROR_UNSPECIFIED)
             recordFailureState(transferId, notificationMmsId, subscriptionId, error)
-            logger.error(LOG_TAG, LogEvent.MMS_DOWNLOAD_DISPATCH_EXCEPTION, throwable = t)
+            logger.error(LOG_TAG, LogEvent.MMS_DOWNLOAD_FAILED, t)
             MmsSubmissionResult.Rejected(error)
         }
     }
@@ -574,7 +574,7 @@ class DefaultMmsTransportCoordinator(
             recordFailureState(transfer.transferId, transfer.mmsId, transfer.subscriptionId, error)
             logger.warn(
                 LOG_TAG,
-                LogEvent.MMS_SEND_CONF_REJECTED,
+                LogEvent.MMS_SEND_FAILED,
                 mapOf("status" to LogAttributeValue.of(sendConf.responseStatus)),
             )
             return
@@ -615,7 +615,7 @@ class DefaultMmsTransportCoordinator(
         }.getOrElse { t ->
             val error = MmsErrorMapper.mapSmsManagerError(SmsManager.MMS_ERROR_IO_ERROR)
             recordFailureState(transfer.transferId, transfer.mmsId, transfer.subscriptionId, error)
-            logger.error(LOG_TAG, LogEvent.MMS_DOWNLOAD_READ_ERROR, throwable = t)
+            logger.error(LOG_TAG, LogEvent.MMS_DOWNLOAD_FAILED, t)
             return
         }
 
@@ -625,7 +625,7 @@ class DefaultMmsTransportCoordinator(
                 recordFailureState(transfer.transferId, transfer.mmsId, transfer.subscriptionId, error)
                 logger.warn(
                     LOG_TAG,
-                    LogEvent.MMS_RETRIEVE_DECODE_REJECTED,
+                    LogEvent.MMS_DOWNLOAD_FAILED,
                     mapOf("reason" to LogAttributeValue.of(decoded.reason)),
                 )
             }
@@ -644,7 +644,7 @@ class DefaultMmsTransportCoordinator(
                     recordFailureState(transfer.transferId, transfer.mmsId, transfer.subscriptionId, error)
                     logger.warn(
                         LOG_TAG,
-                        LogEvent.MMS_RETRIEVE_STATUS_FAILED,
+                        LogEvent.MMS_DOWNLOAD_FAILED,
                         mapOf("status" to LogAttributeValue.of(retrieveConf.retrieveStatus)),
                     )
                     return
