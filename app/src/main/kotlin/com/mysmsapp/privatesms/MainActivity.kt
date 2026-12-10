@@ -99,6 +99,7 @@ import androidx.navigation.navArgument
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.PrivateSmsTheme
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
+import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.ComposeDraftPayload
 import com.mysmsapp.privatesms.core.model.ExtractedOtp
@@ -120,6 +121,8 @@ import com.mysmsapp.privatesms.core.telephony.OnboardingCompletionState
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
+import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
+import com.mysmsapp.privatesms.core.telephony.schedule.ReconcileReason
 import com.mysmsapp.privatesms.domain.GetBootstrapMetadataUseCase
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsRoute
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
@@ -131,6 +134,12 @@ import com.mysmsapp.privatesms.feature.inbox.ConversationMoveRuleScreen
 import com.mysmsapp.privatesms.feature.inbox.ConversationMoveUiState
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingRoute
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingViewModel
+import com.mysmsapp.privatesms.feature.reminders.RemindersDestination
+import com.mysmsapp.privatesms.feature.reminders.RemindersRoute
+import com.mysmsapp.privatesms.feature.reminders.RemindersViewModel
+import com.mysmsapp.privatesms.feature.scheduler.SchedulerDestination
+import com.mysmsapp.privatesms.feature.scheduler.SchedulerRoute
+import com.mysmsapp.privatesms.feature.scheduler.SchedulerViewModel
 import com.mysmsapp.privatesms.feature.settings.LostDefaultSmsBanner
 import com.mysmsapp.privatesms.feature.settings.SettingsRoute
 import com.mysmsapp.privatesms.feature.settings.SettingsViewModel
@@ -145,6 +154,7 @@ import com.rupeevault.privatesms.feature.inbox.AllMessagesScreen
 import com.rupeevault.privatesms.feature.reminders.RemindersScreen
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
@@ -155,6 +165,8 @@ object AppRoutes {
     const val CONVERSATION_ARG_THREAD_KEY = "threadKey"
     const val CONVERSATION_PATTERN = "conversation/{$CONVERSATION_ARG_THREAD_KEY}"
     const val COMPOSE = ComposeDestination.ROUTE
+    const val REMINDERS = RemindersDestination.ROUTE
+    const val SCHEDULER = SchedulerDestination.ROUTE
     const val SETTINGS = "settings"
     const val VAULT_AND_RECYCLE_BIN = "vault_and_recycle_bin"
     const val BACKUP = "backup"
@@ -220,6 +232,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var encryptedDatabase: dagger.Lazy<PrivateSmsDatabase>
+
+    @Inject
+    lateinit var directBootScheduleCoordinator: DirectBootScheduleCoordinator
 
     private val pendingComposeDraft = MutableStateFlow<ComposeDraftPayload?>(null)
 
@@ -309,6 +324,7 @@ class MainActivity : ComponentActivity() {
                             val threads by backgroundInboxSorter.threads.collectAsStateWithLifecycle()
                             var isRoleHeld by remember { mutableStateOf(smsRoleController.isSmsRoleHeld()) }
                             var activeSection by remember { mutableStateOf(PrimarySectionTab.MESSAGES) }
+                            val resumeScope = rememberCoroutineScope()
 
                             DisposableEffect(activeSection) {
                                 if (activeSection == PrimarySectionTab.FINANCE) {
@@ -324,6 +340,13 @@ class MainActivity : ComponentActivity() {
                             LifecycleResumeEffect(onboardingState) {
                                 isRoleHeld = smsRoleController.isSmsRoleHeld()
                                 backgroundInboxSorter.syncAuthorizationState()
+                                resumeScope.launch(Dispatchers.IO) {
+                                    runCatching {
+                                        directBootScheduleCoordinator.reconcileAll(
+                                            ReconcileReason.FOREGROUND_RESUME,
+                                        )
+                                    }
+                                }
                                 onPauseOrDispose { }
                             }
 
@@ -401,6 +424,12 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onOpenComposeClick = {
                                     navController.navigate(ComposeDestination.ROUTE)
+                                },
+                                onOpenRemindersClick = {
+                                    navController.navigate(AppRoutes.REMINDERS)
+                                },
+                                onOpenSchedulerClick = {
+                                    navController.navigate(AppRoutes.SCHEDULER)
                                 },
                                 onOpenThreadClick = { thread ->
                                     navController.navigate(AppRoutes.conversationRoute(thread.threadKey))
@@ -609,6 +638,51 @@ class MainActivity : ComponentActivity() {
                             }
                         }
 
+                        composable(AppRoutes.REMINDERS) {
+                            PrivateSmsTheme(useSchedulerPalette = true) {
+                                val vm: RemindersViewModel = hiltViewModel()
+                                RemindersRoute(
+                                    viewModel = vm,
+                                    onBackClick = { navController.popBackStack() },
+                                    onOpenSchedulerClick = { navController.navigate(AppRoutes.SCHEDULER) },
+                                    onNavigateBottomTab = { tab ->
+                                        when (tab) {
+                                            PrimaryBottomNavTab.MESSAGES -> navController.navigate(AppRoutes.INBOX) {
+                                                launchSingleTop = true
+                                            }
+                                            PrimaryBottomNavTab.REMINDERS -> Unit
+                                            PrimaryBottomNavTab.FINANCE,
+                                            PrimaryBottomNavTab.SEARCH,
+                                            -> Unit
+                                        }
+                                    },
+                                )
+                            }
+                        }
+
+                        composable(AppRoutes.SCHEDULER) {
+                            PrivateSmsTheme(useSchedulerPalette = true) {
+                                val vm: SchedulerViewModel = hiltViewModel()
+                                SchedulerRoute(
+                                    viewModel = vm,
+                                    onBackClick = { navController.popBackStack() },
+                                    onNavigateBottomTab = { tab ->
+                                        when (tab) {
+                                            PrimaryBottomNavTab.MESSAGES -> navController.navigate(AppRoutes.INBOX) {
+                                                launchSingleTop = true
+                                            }
+                                            PrimaryBottomNavTab.REMINDERS -> navController.navigate(AppRoutes.REMINDERS) {
+                                                launchSingleTop = true
+                                            }
+                                            PrimaryBottomNavTab.FINANCE,
+                                            PrimaryBottomNavTab.SEARCH,
+                                            -> Unit
+                                        }
+                                    },
+                                )
+                            }
+                        }
+
                         composable(AppRoutes.BACKUP) {
                             val vm: BackupSettingsViewModel = hiltViewModel()
                             PrivateSmsTheme(useBackupPalette = true) {
@@ -677,6 +751,8 @@ private fun MainWorkspaceShell(
     onSearchFts: suspend (String) -> List<SmsMessageRecord> = { emptyList() },
     capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
     onOpenComposeClick: () -> Unit = {},
+    onOpenRemindersClick: () -> Unit = {},
+    onOpenSchedulerClick: () -> Unit = {},
     onOpenThreadClick: (InboxThreadSummary) -> Unit = {},
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -736,6 +812,8 @@ private fun MainWorkspaceShell(
                             onOpenSettingsClick = onOpenSettingsClick,
                             onOpenVaultAndRecycleBinClick = onOpenVaultAndRecycleBinClick,
                             onOpenComposeClick = onOpenComposeClick,
+                            onOpenRemindersClick = onOpenRemindersClick,
+                            onOpenSchedulerClick = onOpenSchedulerClick,
                             onOpenThreadClick = onOpenThreadClick,
                         )
                     }
@@ -787,6 +865,8 @@ fun InboxHomeScreen(
     onOpenSettingsClick: () -> Unit,
     onOpenVaultAndRecycleBinClick: (() -> Unit)? = null,
     onOpenSampleConversationClick: () -> Unit = {},
+    onOpenRemindersClick: () -> Unit = {},
+    onOpenSchedulerClick: () -> Unit = {},
     threads: List<InboxThreadSummary> = emptyList(),
     recentOtps: List<ExtractedOtp> = emptyList(),
     onCopyOtp: (ExtractedOtp, Boolean) -> Unit = { _, _ -> },
@@ -962,6 +1042,71 @@ fun InboxHomeScreen(
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                             )
                         }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 56.dp)
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = "Open Smart Reminders",
+                            onClick = onOpenRemindersClick,
+                        )
+                        .testTag("inbox_open_reminders_card"),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Reminders",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Direct Boot travel & bill alerts",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 56.dp)
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = "Open Scheduled Messages queue",
+                            onClick = onOpenSchedulerClick,
+                        )
+                        .testTag("inbox_open_scheduler_card"),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Scheduled SMS",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Per-segment radio ledger",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
