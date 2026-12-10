@@ -337,7 +337,7 @@ class DefaultMmsTransportCoordinator(
             persistenceAdapter.markOutboundFailed(mmsId)
             val error = MmsErrorMapper.mapSmsManagerError(SmsManager.MMS_ERROR_UNSPECIFIED)
             recordFailureState(transferId, mmsId, request.subscriptionId, error)
-            logger.error(LOG_TAG, LogEvent.MMS_SEND_FAILED, throwable = t)
+            logger.error(LOG_TAG, LogEvent.MMS_SEND_FAILED, t)
             MmsSubmissionResult.Rejected(error)
         }
     }
@@ -537,7 +537,7 @@ class DefaultMmsTransportCoordinator(
             stagingStore.deleteSlot(downloadSlot.slotId)
             val error = MmsErrorMapper.mapSmsManagerError(SmsManager.MMS_ERROR_UNSPECIFIED)
             recordFailureState(transferId, notificationMmsId, subscriptionId, error)
-            logger.error(LOG_TAG, LogEvent.MMS_DOWNLOAD_FAILED, throwable = t)
+            logger.error(LOG_TAG, LogEvent.MMS_DOWNLOAD_FAILED, t)
             MmsSubmissionResult.Rejected(error)
         }
     }
@@ -615,7 +615,7 @@ class DefaultMmsTransportCoordinator(
         }.getOrElse { t ->
             val error = MmsErrorMapper.mapSmsManagerError(SmsManager.MMS_ERROR_IO_ERROR)
             recordFailureState(transfer.transferId, transfer.mmsId, transfer.subscriptionId, error)
-            logger.error(LOG_TAG, LogEvent.MMS_DOWNLOAD_FAILED, throwable = t)
+            logger.error(LOG_TAG, LogEvent.MMS_DOWNLOAD_FAILED, t)
             return
         }
 

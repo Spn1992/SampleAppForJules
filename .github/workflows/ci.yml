@@ -7,6 +7,7 @@ on:
       - main
       - master
       - "feat/**"
+      - "stitch/**"
   workflow_dispatch:
 
 permissions:
@@ -50,24 +51,28 @@ jobs:
             :app:assembleStandardDebug \
             :app:assembleOfflineDebug \
             :app:assembleOfflineDebugAndroidTest \
-            --max-workers=2
+            :app:assembleStandardDebugAndroidTest \
+            verifyOfflineManifestNoInternet \
+            --max-workers=2 \
+            --no-daemon
 
-      - name: Run unit, Robolectric, and Compose UI tests
+      - name: Run unit, security/backup, state machine, Robolectric, and Compose UI tests
         run: |
           ./gradlew \
             :domain:test \
             :core:model:test \
             testStandardDebugUnitTest \
             testOfflineDebugUnitTest \
-            --max-workers=2
+            --max-workers=1 \
+            --no-daemon
 
       - name: Run Android Lint (standard & offline)
         run: |
           ./gradlew \
             lintStandardDebug \
             lintOfflineDebug \
-            --max-workers=2
-          ./gradlew --stop
+            --max-workers=2 \
+            --no-daemon
 
       - name: Self-test CI restricted-settings adb orchestration script
         run: ./scripts/ci/verify_restricted_onboarding.sh --self-test
