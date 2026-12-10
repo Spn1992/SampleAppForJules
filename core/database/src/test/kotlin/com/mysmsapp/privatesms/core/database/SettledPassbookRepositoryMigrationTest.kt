@@ -45,7 +45,7 @@ class SettledPassbookRepositoryMigrationTest {
     }
 
     @Test
-    fun `migrates v1 database to v2 cleanly while preserving app_metadata and persisting VPA and last4 rules`(): Unit = runBlocking {
+    fun `migrates v1 database to v3 cleanly while preserving app_metadata and persisting VPA and last4 rules`(): Unit = runBlocking {
         // 1. Seed a genuine Room v1 SQLite database file matching schemas/.../1.json
         SQLiteDatabase.openOrCreateDatabase(dbFile, null).use { rawV1 ->
             rawV1.execSQL(

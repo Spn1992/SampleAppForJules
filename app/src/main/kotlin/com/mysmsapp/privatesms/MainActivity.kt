@@ -36,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
@@ -86,6 +87,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.SettledPassbookRepository
 import com.mysmsapp.privatesms.core.designsystem.PrivateSmsTheme
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
@@ -98,10 +100,16 @@ import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.IntelligenceCapabilityFlags
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.security.AndroidKeystoreMasterKeyWrapper
+import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.core.telephony.AndroidTelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.OnboardingCompletionState
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import com.mysmsapp.privatesms.domain.GetBootstrapMetadataUseCase
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsRoute
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
@@ -119,6 +127,7 @@ import com.mysmsapp.privatesms.feature.onboarding.OnboardingViewModel
 import com.mysmsapp.privatesms.feature.settings.LostDefaultSmsBanner
 import com.mysmsapp.privatesms.feature.settings.SettingsRoute
 import com.mysmsapp.privatesms.feature.settings.SettingsViewModel
+import com.mysmsapp.privatesms.feature.settings.VaultAndRecycleBinStatefulRoute
 import com.rupeevault.privatesms.core.designsystem.PassbookColors
 import com.rupeevault.privatesms.core.model.SmartReminderItem
 import com.rupeevault.privatesms.core.model.SmsMessageRecord
@@ -140,6 +149,7 @@ object AppRoutes {
     const val CONVERSATION_PATTERN = "$CONVERSATION/{$CONVERSATION_ARG_SENDER}"
     const val COMPOSE = ComposeDestination.ROUTE
     const val SETTINGS = "settings"
+    const val VAULT_AND_RECYCLE_BIN = "vault_and_recycle_bin"
     const val BACKUP = "backup"
 
     fun conversationRoute(senderAddress: String): String =
@@ -186,6 +196,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var settledPassbookRepositoryLazy: Lazy<SettledPassbookRepository>
+
+    @Inject
+    lateinit var encryptedDatabase: Lazy<PrivateSmsDatabase>
 
     private val pendingComposeDraft = MutableStateFlow<ComposeDraftPayload?>(null)
 
@@ -360,6 +373,9 @@ class MainActivity : ComponentActivity() {
                                 onOpenSettingsClick = {
                                     navController.navigate(AppRoutes.SETTINGS)
                                 },
+                                onOpenVaultAndRecycleBinClick = {
+                                    navController.navigate(AppRoutes.VAULT_AND_RECYCLE_BIN)
+                                },
                                 onOpenComposeClick = {
                                     navController.navigate(ComposeDestination.ROUTE)
                                 },
@@ -453,8 +469,55 @@ class MainActivity : ComponentActivity() {
                             SettingsRoute(
                                 viewModel = vm,
                                 onBackClick = { navController.popBackStack() },
+                                onOpenVaultAndRecycleBinClick = {
+                                    navController.navigate(AppRoutes.VAULT_AND_RECYCLE_BIN)
+                                },
                                 onOpenBackupClick = { navController.navigate(AppRoutes.BACKUP) },
                             )
+                        }
+
+                        composable(AppRoutes.VAULT_AND_RECYCLE_BIN) {
+                            val vaultDeps = remember {
+                                val db = encryptedDatabase.get()
+                                val keyWrapper = AndroidKeystoreMasterKeyWrapper()
+                                val attachmentCrypto = TinkStreamingAttachmentCrypto(applicationContext.filesDir, keyWrapper)
+                                val providerGateway = AndroidTelephonyProviderGateway(applicationContext)
+                                val stateMachine = VaultTrashStateMachine(
+                                    dao = db.vaultTrashDao(),
+                                    providerGateway = providerGateway,
+                                    attachmentCrypto = attachmentCrypto,
+                                )
+                                val authSessionManager = VaultAuthSessionManager()
+                                val roleController = DefaultSmsRoleController(applicationContext)
+                                VaultRouteDependencies(
+                                    db = db,
+                                    stateMachine = stateMachine,
+                                    authSessionManager = authSessionManager,
+                                    roleController = roleController,
+                                )
+                            }
+                            DisposableEffect(vaultDeps) {
+                                onDispose {
+                                    vaultDeps.authSessionManager.lockSession()
+                                }
+                            }
+                            PrivateSmsTheme {
+                                VaultAndRecycleBinStatefulRoute(
+                                    stateMachine = vaultDeps.stateMachine,
+                                    dao = vaultDeps.db.vaultTrashDao(),
+                                    authSessionManager = vaultDeps.authSessionManager,
+                                    roleController = vaultDeps.roleController,
+                                    onNavigateUpFromHub = { navController.popBackStack() },
+                                    onLaunchSystemDefaultSmsPicker = {
+                                        runCatching {
+                                            startActivity(vaultDeps.roleController.createSwitchDefaultSmsAppSettingsIntent())
+                                        }
+                                    },
+                                    onRequestEncryptedSafBackup = {
+                                        navController.navigate(AppRoutes.BACKUP)
+                                    },
+                                )
+                            }
                         }
 
                         composable(AppRoutes.BACKUP) {
@@ -495,6 +558,13 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private class VaultRouteDependencies(
+    val db: PrivateSmsDatabase,
+    val stateMachine: VaultTrashStateMachine,
+    val authSessionManager: VaultAuthSessionManager,
+    val roleController: DefaultSmsRoleController,
+)
+
 @Composable
 private fun MainWorkspaceShell(
     appName: String,
@@ -512,6 +582,7 @@ private fun MainWorkspaceShell(
     onKeepAsExpense: (String) -> Unit,
     onHighlightSms: (String?) -> Unit,
     onOpenSettingsClick: () -> Unit,
+    onOpenVaultAndRecycleBinClick: (() -> Unit)? = null,
     threads: List<InboxThreadSummary> = emptyList(),
     capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
     searchMessages: (String) -> Flow<List<SmsMessageRecord>> = { flowOf(passbookState.viewerMessages) },
@@ -576,6 +647,7 @@ private fun MainWorkspaceShell(
                             allMessages = passbookState.viewerMessages,
                             capabilities = capabilities,
                             onOpenSettingsClick = onOpenSettingsClick,
+                            onOpenVaultAndRecycleBinClick = onOpenVaultAndRecycleBinClick,
                             onOpenComposeClick = onOpenComposeClick,
                             onOpenThreadClick = onOpenThreadClick,
                         )
@@ -626,6 +698,7 @@ fun InboxHomeScreen(
     isSmsRoleHeld: Boolean,
     sortingState: InboxSortingState,
     onOpenSettingsClick: () -> Unit,
+    onOpenVaultAndRecycleBinClick: (() -> Unit)? = null,
     onOpenSampleConversationClick: () -> Unit = {},
     threads: List<InboxThreadSummary> = emptyList(),
     allMessages: List<SmsMessageRecord> = emptyList(),
@@ -658,9 +731,23 @@ fun InboxHomeScreen(
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     OfflinePrivateBadge()
+                    if (onOpenVaultAndRecycleBinClick != null) {
+                        IconButton(
+                            onClick = onOpenVaultAndRecycleBinClick,
+                            modifier = Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("inbox_open_vault_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = "Vault & Recycle Bin",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = onOpenSettingsClick,
                         modifier = Modifier
