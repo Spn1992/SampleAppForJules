@@ -1,6 +1,6 @@
 # Android Version, Restricted Settings, OEM & Carrier Compatibility (`docs/COMPATIBILITY.md`)
 
-This document details how **MySMSApp** (`com.mysmsapp.privatesms`) handles Android OS versions (API 26–35), Android 13+ Enhanced Confirmation Mode (`Allow restricted settings`), OEM skins, and Indian telecom carriers.
+This document details how **MySMSApp** (`com.mysmsapp.privatesms`) handles Android OS versions (API 26–35), Android 13+ Enhanced Confirmation Mode (`Allow restricted settings`), Vault/Trash default-SMS write semantics, OEM skins, and Indian telecom carriers.
 
 ---
 
@@ -8,9 +8,9 @@ This document details how **MySMSApp** (`com.mysmsapp.privatesms`) handles Andro
 
 | Android Version | API | Default SMS & Restricted Settings (`ECM`) | Platform Differences & Compliant Handling in `MySMSApp` |
 |---|---|---|---|
-| **Android 8.0 / 8.1 (Oreo)** | 26–27 | `Telephony.Sms.Intents.ACTION_CHANGE_DEFAULT`; no ECM | Single-step default SMS prompt; notification channels (`NotificationChannelsContract`); Keystore uses hardware TEE. |
-| **Android 9 (Pie)** | 28 | `ACTION_CHANGE_DEFAULT`; no ECM | StrongBox Keystore (`FEATURE_STRONGBOX_KEYSTORE`) probed when wrapping SQLCipher master key, falling back cleanly to TEE. |
-| **Android 10 (Q)** | 29 | `RoleManager.ROLE_SMS`; no ECM | Mandatory transition to `RoleManager.ROLE_SMS` **before** any runtime SMS permission prompt; Scoped Storage enforced (SAF for local backups). |
+| **Android 8.0 / 8.1 (Oreo)** | 26–27 | `Telephony.Sms.Intents.ACTION_CHANGE_DEFAULT`; no ECM | Single-step default SMS prompt; notification channels (`NotificationChannelSpec`); Keystore uses hardware TEE. |
+| **Android 9 (Pie)** | 28 | `ACTION_CHANGE_DEFAULT`; no ECM | StrongBox Keystore (`FEATURE_STRONGBOX_KEYSTORE`) probed when wrapping SQLCipher/Tink master keys, falling back cleanly to TEE. |
+| **Android 10 (Q)** | 29 | `RoleManager.ROLE_SMS`; no ECM | Mandatory transition to `RoleManager.ROLE_SMS` **before** any runtime SMS permission prompt; Scoped Storage enforced (`Context.filesDir/vault_attachments/` & SAF backups). |
 | **Android 11 (R)** | 30 | `RoleManager.ROLE_SMS`; no ECM | Package visibility restrictions (`<queries>`); Smart Assist uses standard `ACTION_VIEW` HTTPS intents without broad package enumeration. |
 | **Android 12 / 12L (S)** | 31–32 | `RoleManager.ROLE_SMS`; no ECM | Material You Dynamic Colour; `SCHEDULE_EXACT_ALARM` introduced; explicit `PendingIntent.FLAG_IMMUTABLE` (`FLAG_MUTABLE` strictly for inline `RemoteInput`). |
 | **Android 13 (Tiramisu)** | 33 | `RoleManager.ROLE_SMS` + ECM active for `PACKAGE_SOURCE_LOCAL_FILE` (`3`) & `PACKAGE_SOURCE_DOWNLOADED_FILE` (`4`) | Guided 3-step unlock flow (`RoleTrigger` → `AppInfoUnlock` → `LifecycleResumeEffect` → `FinalGrant`) + runtime `POST_NOTIFICATIONS` + `ClipDescription.EXTRA_IS_SENSITIVE`. |
@@ -25,44 +25,45 @@ On Android 13+, AOSP `EnhancedConfirmationService` keeps the **Allow restricted 
 
 ---
 
-## 2. OEM Skin Instructions for `Allow restricted settings` (Android 13 – 15)
+## 2. Default SMS Write Access & Vault/Trash Offboarding
+
+- On all Android versions (API 26+), **only the current Default SMS app has write/delete permission on `TelephonyProvider` (`content://sms` and `content://mms`)**.
+- Moving `PROVIDER_BACKED` messages into `Private Vault` (`VAULT_OWNED`) or `Recycle Bin` (`TRASH_OWNED`) deletes cleartext rows from `TelephonyProvider` after committing encrypted SQLCipher + Tink `StreamingAead` copies, and therefore requires holding `RoleManager.ROLE_SMS`.
+- Re-materializing `VAULT_OWNED` or `TRASH_OWNED` messages back into `TelephonyProvider` (`UNVAULT_TO_INBOX`, `RESTORE_TRASH_TO_INBOX`, or guided offboarding) must be performed **before** switching the Default SMS role to another app.
+- If the user switches Default SMS apps externally while hidden items remain in Vault/Trash, `LostDefaultSmsBanner` and `DefaultSmsRoleBanner` alert the user and offer guided role recovery or encrypted SAF backup export.
+
+---
+
+## 3. OEM Skin Instructions for `Allow restricted settings` & Background Operation
 
 When MySMSApp opens **App Info** via `Settings.ACTION_APPLICATION_DETAILS_SETTINGS`, the exact placement of **Allow restricted settings** varies by OEM skin. Both `:feature:onboarding` and `:feature:settings` detect `Build.MANUFACTURER` automatically and allow switching skins inline:
 
 ### Google Pixel (Stock Android 13, 14, 15)
 1. Tap **Open App Info** in MySMSApp.
 2. Tap the **3-dot overflow menu (`⋮`)** in the top-right corner of the **App info** screen.
-3. Tap **Allow restricted settings**.
-4. Authenticate with your fingerprint, face unlock, or screen PIN, then press **Back** to return to MySMSApp.
+3. Tap **Allow restricted settings**, authenticate with fingerprint/face/PIN, and press **Back** to return to MySMSApp.
 
 ### Samsung (One UI 5, 6, 7 — Android 13–15)
-1. Tap **Open App Info** in MySMSApp.
-2. In One UI **App info**, tap the **3-dot menu (`⋮`)** in the top-right corner.
-3. Tap **Allow restricted settings** and verify your PIN, pattern, or biometrics.
-4. **One UI 6+ Auto Blocker note:** If **Allow restricted settings** remains greyed out or APK sideloading is blocked, open **Settings → Security and privacy → Auto Blocker** and ensure **Maximum restrictions** is turned off while granting default SMS access.
+1. Tap **Open App Info** in MySMSApp, then tap the **3-dot menu (`⋮`)** in the top-right corner.
+2. Tap **Allow restricted settings** and verify your PIN, pattern, or biometrics.
+3. **One UI 6+ Auto Blocker note:** Ensure **Settings → Security and privacy → Auto Blocker → Maximum restrictions** is turned off while granting default SMS access.
+4. **Group MMS note:** Group MMS (`pdu` + multiple `addr` rows + SMIL `application/smil` `part`) uses `ContentResolver` streams exclusively without touching private `/data/user_de/0/com.android.providers.telephony/` paths.
 
 ### Xiaomi / Redmi / POCO (MIUI 14 & HyperOS — Android 13–15)
-1. Tap **Open App Info** in MySMSApp.
-2. Scroll near the bottom of the **App info** page (or tap **More (`⋯`)** in the bottom action bar).
-3. Tap **Allow restricted settings**.
-4. Complete Xiaomi's **10-second security warning countdown** and confirm your lock-screen PIN/biometric.
-5. **Service SMS note (India / OTP & Bank SMS):** Under **App info → Other permissions**, also verify **Service SMS** (`Notify for service SMS`) is allowed so MIUI/HyperOS delivers transactional and OTP messages to third-party default SMS apps.
+1. Tap **Open App Info** in MySMSApp, scroll near the bottom of **App info** (or tap **More (`⋯`)**), and tap **Allow restricted settings**.
+2. Complete Xiaomi's **10-second security warning countdown** and confirm your lock-screen PIN/biometric.
+3. **Service SMS & Battery note:** Under **App info → Other permissions**, verify **Service SMS** (`Notify for service SMS`) is allowed for OTP/bank SMS delivery. Aggressive battery management may delay `TrashPurgeWorker`, which catches up idempotently via `purge_eligible_at_millis <= nowMillis`.
 
-### OnePlus / OPPO / Realme (OxygenOS 13–15 & ColorOS 13–15)
-1. Tap **Open App Info** in MySMSApp.
-2. Tap the **3-dot overflow icon (`⋮`)** in the top-right corner of **App info**.
-3. Tap **Allow restricted settings** and confirm your lock-screen passcode or fingerprint.
-4. Return to MySMSApp; `LifecycleResumeEffect` automatically prompts to finalize `RoleManager.ROLE_SMS`.
+### OnePlus / OPPO / Realme (OxygenOS 13–15 & ColorOS 13–15) & Vivo / iQOO (Funtouch OS / OriginOS)
+1. Tap **Open App Info**, tap the **3-dot overflow icon (`⋮`)** in the top-right corner, select **Allow restricted settings**, and authenticate.
+2. Return to MySMSApp; `LifecycleResumeEffect` automatically prompts to finalize `RoleManager.ROLE_SMS`.
 
-### Vivo / iQOO (Funtouch OS 13–15 & OriginOS)
-1. Tap **Open App Info** in MySMSApp.
-2. Tap the **3-dot menu (`⋮`)** in the top-right corner of **App info**.
-3. Select **Allow restricted settings** and authenticate with your screen lock or fingerprint.
-4. Press **Back** to return to MySMSApp and confirm the default SMS prompt.
+### Indian Carriers (Jio, Airtel, Vi, BSNL)
+- Dual-SIM `sub_id` values on both SMS and MMS `pdu` rows are preserved verbatim inside `ArchivedSmsEnvelopeEntity.subId` and `ArchivedMmsPduEntity.subId` across Vault/Trash round-trips.
 
 ---
 
-## 3. OEM Background & Power Management Matrix (India Market)
+## 4. OEM Background & Power Management Matrix (India Market)
 
 Many Android OEMs ship non-standard background killers that can delay reminders or scheduled SMS even when an app holds `ROLE_SMS`. Per `SPEC.md` Section 4.5, `MySMSApp` detects restricted battery states, shows a **one-time setup guide**, and never promises exact-second delivery where OEM firmware blocks alarms.
 
@@ -77,7 +78,7 @@ Many Android OEMs ship non-standard background killers that can delay reminders 
 
 ---
 
-## 4. Indian Telecom Carrier Compatibility (`Jio`, `Airtel`, `Vi`, `BSNL`)
+## 5. Indian Telecom Carrier Compatibility (`Jio`, `Airtel`, `Vi`, `BSNL`)
 
 | Carrier | TRAI DLT Headers (`-P/-S/-T/-G`) | Multipart / Unicode SMS | Delivery Reports | MMS Behaviour & Caveats |
 |---|---|---|---|---|
@@ -104,7 +105,7 @@ Many Android OEMs ship non-standard background killers that can delay reminders 
 
 ---
 
-## 5. Developer & CI Sideload Reproduction (`adb install --package-source 4`) & Platform Limits
+## 6. Developer & CI Sideload Reproduction (`adb install --package-source 4`) & Platform Limits
 
 Plain `adb install app-offline-debug.apk` whitelists restricted permissions in AOSP `PackageManagerShellCommand`, bypassing Enhanced Confirmation Mode. On Android 15+ (API 35+), `adb install --package-source 4` natively sets `PACKAGE_SOURCE_DOWNLOADED_FILE` (`4`); on Android 13–14 (API 33–34) where AOSP `pm install` predates `--package-source`, the verification script automatically falls back to guarding `ACCESS_RESTRICTED_SETTINGS` via `appops`:
 
