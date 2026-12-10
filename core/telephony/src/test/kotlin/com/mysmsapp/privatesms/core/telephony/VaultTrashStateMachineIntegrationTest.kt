@@ -417,4 +417,49 @@ class VaultTrashStateMachineIntegrationTest {
         assertNull(provider.readSmsEnvelope(newIncomingToVaultThreadId))
         assertEquals(2, dao.getMessagesByState(MessageStorageState.VAULT_OWNED).size)
     }
+
+    @Test
+    fun trashPurgeWorkerFactory_createsWorkerUsingInjectedDatabaseAndPurgesOnlyExpiredTrash() = runTest {
+        val expiredSmsId = provider.seedSms("+919800000099", "Expired trash item")
+        val activeSmsId = provider.seedSms("+919800000098", "Active inbox item")
+        reconciler.reconcileWithProvider()
+
+        val expiredMetaId = dao.findByProviderMessage(MessageProtocol.SMS, expiredSmsId)!!.messageMetaId
+        val activeMetaId = dao.findByProviderMessage(MessageProtocol.SMS, activeSmsId)!!.messageMetaId
+
+        // Move one item to Trash, then advance the purge deadline past "now"
+        stateMachine.moveToTrash(listOf(expiredMetaId))
+        val trashedRow = dao.getMessageMetaById(expiredMetaId)!!
+        dao.updateMessageMeta(
+            trashedRow.copy(purgeEligibleAtMillis = System.currentTimeMillis() - 60_000L),
+        )
+
+        val workerFactory = TrashPurgeWorkerFactory(
+            database = dagger.Lazy { database },
+            attachmentCrypto = dagger.Lazy { crypto },
+        )
+        val worker = TestListenableWorkerBuilder<TrashPurgeWorker>(context)
+            .setWorkerFactory(workerFactory)
+            .build()
+
+        val result = worker.doWork()
+        assertEquals(ListenableWorker.Result.success(), result)
+        assertNull(
+            "Expired TRASH_OWNED row must be purged by TrashPurgeWorker",
+            dao.getMessageMetaById(expiredMetaId),
+        )
+        assertEquals(
+            "Active PROVIDER_BACKED row must remain intact",
+            MessageStorageState.PROVIDER_BACKED,
+            dao.getMessageMetaById(activeMetaId)?.storageState,
+        )
+        assertNotNull(
+            "TrashPurgeWorker must use NoOpReadOnlyProviderGuardGateway and never touch TelephonyProvider",
+            provider.readSmsEnvelope(activeSmsId),
+        )
+        assertTrue(
+            "Singleton PrivateSmsDatabase must remain open after TrashPurgeWorker finishes",
+            database.isOpen,
+        )
+    }
 }

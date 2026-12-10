@@ -17,6 +17,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import javax.crypto.KeyGenerator
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -60,6 +61,45 @@ class SecurityKeyPolicyAndCryptoTest {
         val manager2 = SqlCipherPassphraseManager(dir, wrapper)
         val key2 = manager2.getOrCreateDatabaseKey()
         assertArrayEquals(key1, key2)
+    }
+
+    @Test
+    fun keystoreDatabaseKeyManager_migratesLegacySqlCipherKeyWithoutDataLoss() {
+        val noBackupDir = tempFolder.newFolder("no_backup")
+        val legacyDir = File(noBackupDir, "keystore_wrapped").apply { mkdirs() }
+        val wrapper = EphemeralAesGcmKeyWrapper()
+
+        // Seed a legacy SqlCipherPassphraseManager key before sqlcipher_master_key.enc exists
+        val legacyManager = SqlCipherPassphraseManager(legacyDir, wrapper)
+        val legacyKey = legacyManager.getOrCreateDatabaseKey()
+        assertEquals(32, legacyKey.size)
+        assertTrue(File(legacyDir, "sqlcipher_db_key_v1.bin").exists())
+
+        val canonicalKeyFile = File(noBackupDir, "sqlcipher_master_key.enc")
+        assertFalse(canonicalKeyFile.exists())
+
+        // KeystoreDatabaseKeyManager falls back to the legacy wrapped key and migrates it once
+        val wrappingSecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        val unifiedManager = KeystoreDatabaseKeyManager(
+            noBackupDir = noBackupDir,
+            wrappingKeySupplier = { wrappingSecretKey },
+            legacyKeyWrapper = wrapper,
+        )
+        val migratedKey = unifiedManager.getOrCreateDatabaseKey()
+        assertArrayEquals(
+            "Migrated key must match legacy sqlcipher_db_key_v1.bin bytes exactly",
+            legacyKey,
+            migratedKey,
+        )
+        assertTrue(
+            "One-time migration must persist sqlcipher_master_key.enc",
+            canonicalKeyFile.exists(),
+        )
+
+        // Subsequent calls read directly from sqlcipher_master_key.enc even if legacy file is absent
+        File(legacyDir, "sqlcipher_db_key_v1.bin").delete()
+        val reloadedKey = unifiedManager.getOrCreateDatabaseKey()
+        assertArrayEquals(legacyKey, reloadedKey)
     }
 
     @Test
