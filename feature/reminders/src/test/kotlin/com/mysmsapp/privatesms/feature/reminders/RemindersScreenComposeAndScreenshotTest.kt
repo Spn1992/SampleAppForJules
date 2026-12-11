@@ -3,6 +3,9 @@ package com.mysmsapp.privatesms.feature.reminders
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -140,6 +143,26 @@ class RemindersScreenComposeAndScreenshotTest {
 
         assertEquals("Pay broadband bill", createdTitle)
         assertEquals(ReminderType.BILL, createdType)
+    }
+
+    @Test
+    fun smartRemindersScreen_exposesHeadingSemanticsOnTitleOnly() {
+        composeRule.setContent {
+            MySmsTheme {
+                RemindersScreen(
+                    reminders = emptyList(),
+                    onOpenSourceSms = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Smart Reminders")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule.onNodeWithText("Synced offline from 24h RBI AutoPay pre-debit notices")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
     }
 
     private fun saveAllRootViewsScreenshot(outputFile: File) {
