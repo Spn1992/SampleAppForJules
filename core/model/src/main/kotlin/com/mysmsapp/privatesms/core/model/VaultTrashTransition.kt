@@ -81,7 +81,8 @@ enum class VaultTrashTransition(
         requiresProviderSnapshotAndDelete = false,
         requiresProviderRematerialization = false,
         isPermanentPurge = true,
-    );
+    ),
+    ;
 
     companion object {
         const val RECYCLE_BIN_RETENTION_DAYS: Long = 30L
@@ -90,12 +91,11 @@ enum class VaultTrashTransition(
         fun resolve(
             currentState: MessageStorageState,
             targetState: MessageStorageState?,
-        ): VaultTrashTransition {
-            return entries.firstOrNull {
+        ): VaultTrashTransition =
+            entries.firstOrNull {
                 it.sourceState == currentState && it.targetState == targetState
             } ?: throw IllegalStateException(
-                "Invalid vault/trash state transition from $currentState to ${targetState ?: "PURGED"}"
+                "Invalid vault/trash state transition from $currentState to ${targetState ?: "PURGED"}",
             )
-        }
     }
 }

@@ -14,7 +14,6 @@ import android.provider.Telephony
  * and `content://mms/part/<partId>` since API 19.
  */
 object MmsUris {
-
     private const val PATH_ADDR = "addr"
     private const val PATH_PART = "part"
 

@@ -125,21 +125,24 @@ fun SharedVaultPinSheet(
 
     val isThrottled = remainingThrottleSeconds > 0L
     val dotSlotCount = maxOf(6, currentLength).coerceAtMost(SHARED_MAX_PIN_LENGTH)
-    val titleText = when (mode) {
-        SharedVaultPinSheetMode.ENTER -> strings.titleEnter
-        SharedVaultPinSheetMode.CREATE -> strings.titleCreate
-        SharedVaultPinSheetMode.CONFIRM -> strings.titleConfirm
-    }
-    val subtitleText = when (mode) {
-        SharedVaultPinSheetMode.ENTER -> strings.subtitleEnter
-        SharedVaultPinSheetMode.CREATE -> strings.subtitleCreate
-        SharedVaultPinSheetMode.CONFIRM -> strings.subtitleConfirm
-    }
-    val submitLabel = when (mode) {
-        SharedVaultPinSheetMode.ENTER -> strings.submitUnlock
-        SharedVaultPinSheetMode.CREATE -> strings.submitContinue
-        SharedVaultPinSheetMode.CONFIRM -> strings.submitSave
-    }
+    val titleText =
+        when (mode) {
+            SharedVaultPinSheetMode.ENTER -> strings.titleEnter
+            SharedVaultPinSheetMode.CREATE -> strings.titleCreate
+            SharedVaultPinSheetMode.CONFIRM -> strings.titleConfirm
+        }
+    val subtitleText =
+        when (mode) {
+            SharedVaultPinSheetMode.ENTER -> strings.subtitleEnter
+            SharedVaultPinSheetMode.CREATE -> strings.subtitleCreate
+            SharedVaultPinSheetMode.CONFIRM -> strings.subtitleConfirm
+        }
+    val submitLabel =
+        when (mode) {
+            SharedVaultPinSheetMode.ENTER -> strings.submitUnlock
+            SharedVaultPinSheetMode.CREATE -> strings.submitContinue
+            SharedVaultPinSheetMode.CONFIRM -> strings.submitSave
+        }
 
     val throttledText = if (isThrottled) strings.throttledFormat(remainingThrottleSeconds) else null
     val activeStatusMessage = throttledText ?: localError ?: errorMessage
@@ -195,8 +198,9 @@ fun SharedVaultPinSheet(
             }
 
             SharedVaultPinSheetMode.CONFIRM -> {
-                val matches = currentLength == pendingCreateLength &&
-                    (0 until currentLength).all { idx -> currentBuffer[idx] == pendingCreateBuffer[idx] }
+                val matches =
+                    currentLength == pendingCreateLength &&
+                        (0 until currentLength).all { idx -> currentBuffer[idx] == pendingCreateBuffer[idx] }
                 if (!matches) {
                     clearCurrentBuffer()
                     clearPendingCreateBuffer()
@@ -217,14 +221,16 @@ fun SharedVaultPinSheet(
         shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
         color = extended.surfaceLowest,
         border = BorderStroke(1.dp, extended.cardBorder),
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("vault_pin_sheet"),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag("vault_pin_sheet"),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 16.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(
@@ -238,9 +244,10 @@ fun SharedVaultPinSheet(
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .weight(1f)
-                        .semantics { heading() },
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .semantics { heading() },
                 )
                 IconButton(
                     onClick = {
@@ -248,9 +255,10 @@ fun SharedVaultPinSheet(
                         clearPendingCreateBuffer()
                         onClose()
                     },
-                    modifier = Modifier
-                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                        .testTag("close_vault_pin_sheet_btn"),
+                    modifier =
+                        Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("close_vault_pin_sheet_btn"),
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Close,
@@ -266,9 +274,10 @@ fun SharedVaultPinSheet(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .padding(horizontal = 12.dp)
-                        .padding(bottom = 12.dp),
+                    modifier =
+                        Modifier
+                            .padding(horizontal = 12.dp)
+                            .padding(bottom = 12.dp),
                 )
             } else {
                 Spacer(modifier = Modifier.height(8.dp))
@@ -278,28 +287,28 @@ fun SharedVaultPinSheet(
             Row(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .padding(vertical = 10.dp)
-                    .semantics(mergeDescendants = true) {
-                        contentDescription = dotsDescription
-                        liveRegion = LiveRegionMode.Polite
-                    }
-                    .testTag("vault_pin_dots"),
+                modifier =
+                    Modifier
+                        .padding(vertical = 10.dp)
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = dotsDescription
+                            liveRegion = LiveRegionMode.Polite
+                        }.testTag("vault_pin_dots"),
             ) {
                 for (index in 0 until dotSlotCount) {
                     val filled = index < currentLength
                     Box(
-                        modifier = Modifier
-                            .size(14.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (filled) extended.primaryContainerSolid else Color.Transparent,
-                            )
-                            .border(
-                                width = if (filled) 0.dp else 2.dp,
-                                color = if (filled) Color.Transparent else MaterialTheme.colorScheme.outlineVariant,
-                                shape = CircleShape,
-                            ),
+                        modifier =
+                            Modifier
+                                .size(14.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (filled) extended.primaryContainerSolid else Color.Transparent,
+                                ).border(
+                                    width = if (filled) 0.dp else 2.dp,
+                                    color = if (filled) Color.Transparent else MaterialTheme.colorScheme.outlineVariant,
+                                    shape = CircleShape,
+                                ),
                     )
                 }
             }
@@ -308,11 +317,12 @@ fun SharedVaultPinSheet(
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.errorContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp)
-                        .semantics { liveRegion = LiveRegionMode.Polite }
-                        .testTag("vault_pin_status_message"),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .testTag("vault_pin_status_message"),
                 ) {
                     Text(
                         text = activeStatusMessage,
@@ -329,15 +339,17 @@ fun SharedVaultPinSheet(
             Column(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier
-                    .widthIn(max = 280.dp)
-                    .fillMaxWidth(),
+                modifier =
+                    Modifier
+                        .widthIn(max = 280.dp)
+                        .fillMaxWidth(),
             ) {
-                val digitRows = listOf(
-                    listOf('1', '2', '3'),
-                    listOf('4', '5', '6'),
-                    listOf('7', '8', '9'),
-                )
+                val digitRows =
+                    listOf(
+                        listOf('1', '2', '3'),
+                        listOf('4', '5', '6'),
+                        listOf('7', '8', '9'),
+                    )
                 digitRows.forEach { rowDigits ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -361,9 +373,10 @@ fun SharedVaultPinSheet(
                     IconButton(
                         onClick = onRequestBiometricUnlock,
                         enabled = !isBusy,
-                        modifier = Modifier
-                            .size(56.dp)
-                            .testTag("vault_pin_key_biometric"),
+                        modifier =
+                            Modifier
+                                .size(56.dp)
+                                .testTag("vault_pin_key_biometric"),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Fingerprint,
@@ -379,9 +392,10 @@ fun SharedVaultPinSheet(
                     IconButton(
                         onClick = { backspace() },
                         enabled = !isBusy && currentLength > 0,
-                        modifier = Modifier
-                            .size(56.dp)
-                            .testTag("vault_pin_key_backspace"),
+                        modifier =
+                            Modifier
+                                .size(56.dp)
+                                .testTag("vault_pin_key_backspace"),
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.Backspace,
@@ -398,14 +412,16 @@ fun SharedVaultPinSheet(
                 onClick = { submit() },
                 enabled = !isBusy && !isThrottled && currentLength >= SHARED_MIN_PIN_LENGTH,
                 shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = extended.primaryContainerSolid,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("vault_pin_submit_btn"),
+                colors =
+                    ButtonDefaults.buttonColors(
+                        containerColor = extended.primaryContainerSolid,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("vault_pin_submit_btn"),
             ) {
                 Text(
                     text = submitLabel,
@@ -418,9 +434,10 @@ fun SharedVaultPinSheet(
                 TextButton(
                     onClick = onRequestDeviceLockRecovery,
                     enabled = !isBusy,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("vault_pin_forgot_btn"),
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("vault_pin_forgot_btn"),
                 ) {
                     Text(
                         text = strings.forgotPinCta,
@@ -445,13 +462,15 @@ private fun SharedPinKeypadDigitButton(
         enabled = enabled,
         shape = CircleShape,
         contentPadding = PaddingValues(0.dp),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = extended.surfaceContainerLow,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-        ),
-        modifier = Modifier
-            .size(56.dp)
-            .testTag("vault_pin_key_$digit"),
+        colors =
+            ButtonDefaults.buttonColors(
+                containerColor = extended.surfaceContainerLow,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            ),
+        modifier =
+            Modifier
+                .size(56.dp)
+                .testTag("vault_pin_key_$digit"),
     ) {
         Text(
             text = digit.toString(),

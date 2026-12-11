@@ -40,54 +40,67 @@ data class ActiveSimSlot(
  */
 interface ActiveSimProvider {
     fun hasReadPhoneStatePermission(): Boolean
+
     fun getActiveSims(): List<ActiveSimSlot>
+
     fun getDefaultSmsSubscriptionId(): Int
 }
 
 object EmptyActiveSimProvider : ActiveSimProvider {
     override fun hasReadPhoneStatePermission(): Boolean = false
+
     override fun getActiveSims(): List<ActiveSimSlot> = emptyList()
+
     override fun getDefaultSmsSubscriptionId(): Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID
 }
 
 @Singleton
-class AndroidActiveSimProvider @Inject constructor(
-    @ApplicationContext private val context: Context,
-) : ActiveSimProvider {
+class AndroidActiveSimProvider
+    @Inject
+    constructor(
+        @ApplicationContext private val context: Context,
+    ) : ActiveSimProvider {
+        override fun hasReadPhoneStatePermission(): Boolean =
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_PHONE_STATE,
+            ) == PackageManager.PERMISSION_GRANTED
 
-    override fun hasReadPhoneStatePermission(): Boolean {
-        return ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.READ_PHONE_STATE,
-        ) == PackageManager.PERMISSION_GRANTED
-    }
-
-    @SuppressLint("MissingPermission")
-    override fun getActiveSims(): List<ActiveSimSlot> {
-        if (!hasReadPhoneStatePermission()) {
-            return emptyList()
+        @SuppressLint("MissingPermission")
+        override fun getActiveSims(): List<ActiveSimSlot> {
+            if (!hasReadPhoneStatePermission()) {
+                return emptyList()
+            }
+            val subscriptionManager =
+                context.getSystemService(SubscriptionManager::class.java)
+                    ?: return emptyList()
+            val defaultSubId = getDefaultSmsSubscriptionId()
+            return runCatching {
+                subscriptionManager.activeSubscriptionInfoList
+                    .orEmpty()
+                    .sortedBy { it.simSlotIndex }
+                    .map { info ->
+                        ActiveSimSlot(
+                            subscriptionId = info.subscriptionId,
+                            simSlotIndex = info.simSlotIndex,
+                            carrierName =
+                                info.carrierName
+                                    ?.toString()
+                                    .orEmpty()
+                                    .trim(),
+                            displayName =
+                                info.displayName
+                                    ?.toString()
+                                    .orEmpty()
+                                    .trim(),
+                            isDefaultSms = info.subscriptionId == defaultSubId,
+                        )
+                    }
+            }.getOrDefault(emptyList())
         }
-        val subscriptionManager = context.getSystemService(SubscriptionManager::class.java)
-            ?: return emptyList()
-        val defaultSubId = getDefaultSmsSubscriptionId()
-        return runCatching {
-            subscriptionManager.activeSubscriptionInfoList.orEmpty()
-                .sortedBy { it.simSlotIndex }
-                .map { info ->
-                    ActiveSimSlot(
-                        subscriptionId = info.subscriptionId,
-                        simSlotIndex = info.simSlotIndex,
-                        carrierName = info.carrierName?.toString().orEmpty().trim(),
-                        displayName = info.displayName?.toString().orEmpty().trim(),
-                        isDefaultSms = info.subscriptionId == defaultSubId,
-                    )
-                }
-        }.getOrDefault(emptyList())
-    }
 
-    override fun getDefaultSmsSubscriptionId(): Int {
-        return runCatching {
-            SubscriptionManager.getDefaultSmsSubscriptionId()
-        }.getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+        override fun getDefaultSmsSubscriptionId(): Int =
+            runCatching {
+                SubscriptionManager.getDefaultSmsSubscriptionId()
+            }.getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
     }
-}

@@ -35,19 +35,20 @@ class RecoveryKey private constructor(
         private const val GROUP_SIZE = 4
         private const val ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
-        private val DECODE_TABLE = IntArray(128) { -1 }.apply {
-            ALPHABET.forEachIndexed { index, ch ->
-                this[ch.code] = index
-                this[ch.lowercaseChar().code] = index
+        private val DECODE_TABLE =
+            IntArray(128) { -1 }.apply {
+                ALPHABET.forEachIndexed { index, ch ->
+                    this[ch.code] = index
+                    this[ch.lowercaseChar().code] = index
+                }
+                // Crockford human-transcription aliases
+                this['O'.code] = 0
+                this['o'.code] = 0
+                this['I'.code] = 1
+                this['i'.code] = 1
+                this['L'.code] = 1
+                this['l'.code] = 1
             }
-            // Crockford human-transcription aliases
-            this['O'.code] = 0
-            this['o'.code] = 0
-            this['I'.code] = 1
-            this['i'.code] = 1
-            this['L'.code] = 1
-            this['l'.code] = 1
-        }
 
         fun generate(secureRandom: SecureRandom = SecureRandom()): RecoveryKey {
             val raw = ByteArray(KEY_BYTES)
@@ -84,12 +85,13 @@ class RecoveryKey private constructor(
                 }
                 check(charIndex == CROCKFORD_LENGTH)
 
-                val formatted = buildString(CROCKFORD_LENGTH + (CROCKFORD_LENGTH / GROUP_SIZE) - 1) {
-                    for (i in encodedChars.indices) {
-                        if (i > 0 && i % GROUP_SIZE == 0) append('-')
-                        append(encodedChars[i])
+                val formatted =
+                    buildString(CROCKFORD_LENGTH + (CROCKFORD_LENGTH / GROUP_SIZE) - 1) {
+                        for (i in encodedChars.indices) {
+                            if (i > 0 && i % GROUP_SIZE == 0) append('-')
+                            append(encodedChars[i])
+                        }
                     }
-                }
                 return RecoveryKey(formatted)
             } finally {
                 SecretMemory.zeroize(encodedChars)
@@ -120,7 +122,7 @@ class RecoveryKey private constructor(
                 }
                 if (count != CROCKFORD_LENGTH) {
                     throw GeneralSecurityException(
-                        "Invalid recovery key length: expected $CROCKFORD_LENGTH Base32 symbols, got $count"
+                        "Invalid recovery key length: expected $CROCKFORD_LENGTH Base32 symbols, got $count",
                     )
                 }
 

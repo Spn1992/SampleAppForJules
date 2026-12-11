@@ -5,7 +5,6 @@ import android.app.Application
 import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Build
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -33,7 +32,6 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h844dp-xxhdpi")
 class NotificationDeepLinkNavigationTest {
-
     @get:Rule
     val composeRule = createEmptyComposeRule()
 
@@ -59,19 +57,22 @@ class NotificationDeepLinkNavigationTest {
     @Test
     fun `merged manifest registers NotificationActionReceiver as non-exported for Reply, Mark as read, and Copy OTP`() {
         val pm = context.packageManager
-        val actions = listOf(
-            NotificationActionContract.ACTION_REPLY,
-            NotificationActionContract.ACTION_MARK_AS_READ,
-            NotificationActionContract.ACTION_COPY_OTP,
-        )
-        for (action in actions) {
-            val receivers = pm.queryBroadcastReceivers(
-                Intent(action).setPackage(context.packageName),
-                0,
+        val actions =
+            listOf(
+                NotificationActionContract.ACTION_REPLY,
+                NotificationActionContract.ACTION_MARK_AS_READ,
+                NotificationActionContract.ACTION_COPY_OTP,
             )
-            val match = receivers.firstOrNull {
-                it.activityInfo.name == NotificationActionContract.ACTION_RECEIVER_CLASS_NAME
-            }
+        for (action in actions) {
+            val receivers =
+                pm.queryBroadcastReceivers(
+                    Intent(action).setPackage(context.packageName),
+                    0,
+                )
+            val match =
+                receivers.firstOrNull {
+                    it.activityInfo.name == NotificationActionContract.ACTION_RECEIVER_CLASS_NAME
+                }
             assertTrue("Expected NotificationActionReceiver to handle $action", match != null)
             assertFalse(
                 "NotificationActionReceiver must be android:exported=\"false\"",
@@ -86,11 +87,12 @@ class NotificationDeepLinkNavigationTest {
             DataStoreOnboardingStateStore(context).markOnboardingCompleted()
         }
 
-        val coldIntent = Intent(context, MainActivity::class.java).apply {
-            putExtra(NotificationActionContract.EXTRA_OPEN_CONVERSATION, true)
-            putExtra(NotificationActionContract.EXTRA_CONVERSATION_SENDER, "+919876543210")
-            putExtra(NotificationActionContract.EXTRA_CONVERSATION_THREAD_ID, 42L)
-        }
+        val coldIntent =
+            Intent(context, MainActivity::class.java).apply {
+                putExtra(NotificationActionContract.EXTRA_OPEN_CONVERSATION, true)
+                putExtra(NotificationActionContract.EXTRA_CONVERSATION_SENDER, "+919876543210")
+                putExtra(NotificationActionContract.EXTRA_CONVERSATION_THREAD_ID, 42L)
+            }
 
         ActivityScenario.launch<MainActivity>(coldIntent).use { scenario ->
             composeRule.waitUntil(timeoutMillis = 15_000L) {
@@ -135,11 +137,12 @@ class NotificationDeepLinkNavigationTest {
                 composeRule.onAllNodesWithText("Messages").fetchSemanticsNodes().isNotEmpty()
             }
 
-            val warmIntent = Intent(context, MainActivity::class.java).apply {
-                putExtra(NotificationActionContract.EXTRA_OPEN_CONVERSATION, true)
-                putExtra(NotificationActionContract.EXTRA_CONVERSATION_SENDER, "+919988776655")
-                putExtra(NotificationActionContract.EXTRA_CONVERSATION_THREAD_ID, 99L)
-            }
+            val warmIntent =
+                Intent(context, MainActivity::class.java).apply {
+                    putExtra(NotificationActionContract.EXTRA_OPEN_CONVERSATION, true)
+                    putExtra(NotificationActionContract.EXTRA_CONVERSATION_SENDER, "+919988776655")
+                    putExtra(NotificationActionContract.EXTRA_CONVERSATION_THREAD_ID, 99L)
+                }
 
             controller.newIntent(warmIntent)
 

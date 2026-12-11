@@ -20,7 +20,6 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
 class SqlCipherTelephonySmsBatchIngestorTest {
-
     private lateinit var passbookDb: PrivateSmsDatabase
     private lateinit var offlinePassbookRepository: OfflinePassbookRepository
     private lateinit var ingestor: SqlCipherTelephonySmsBatchIngestor
@@ -30,13 +29,15 @@ class SqlCipherTelephonySmsBatchIngestorTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         passbookDb = PrivateSmsDatabase.buildInMemoryForTest(context)
         offlinePassbookRepository = OfflinePassbookRepository(passbookDb.passbookDao())
-        ingestor = SqlCipherTelephonySmsBatchIngestor(
-            scopedInboxRepository = ScopedInboxRepository(
-                database = passbookDb,
-                passbookRepository = offlinePassbookRepository,
-            ),
-            offlinePassbookRepository = offlinePassbookRepository,
-        )
+        ingestor =
+            SqlCipherTelephonySmsBatchIngestor(
+                scopedInboxRepository =
+                    ScopedInboxRepository(
+                        database = passbookDb,
+                        passbookRepository = offlinePassbookRepository,
+                    ),
+                offlinePassbookRepository = offlinePassbookRepository,
+            )
     }
 
     @After
@@ -76,7 +77,9 @@ class SqlCipherTelephonySmsBatchIngestorTest {
                         smsId = "sms:2",
                         threadId = 20L,
                         senderAddress = "AX-HDFCBK-S",
-                        body = "INR 1,450.00 debited from HDFC Bank A/c XX4821 to Swiggy via UPI. UPI Ref 634011223344. Avl Bal: INR 42,810.50.",
+                        body =
+                            "INR 1,450.00 debited from HDFC Bank A/c XX4821 to Swiggy via UPI. " +
+                                "UPI Ref 634011223344. Avl Bal: INR 42,810.50.",
                         timestampEpochMs = nowMs - 10_000L,
                         formattedTime = "Now",
                         simSlot = 0,
@@ -89,9 +92,10 @@ class SqlCipherTelephonySmsBatchIngestorTest {
             assertEquals(1, passbookDb.passbookDao().getAccountsSnapshot().size)
 
             // 3. Reconcile external deletion of sms:2 -> clears transactions & orphaned accounts
-            val pruned = ingestor.reconcileDeletedTelephonyIds(pageSize = 250) { chunk ->
-                chunk.filter { it == "sms:1" }.toSet()
-            }
+            val pruned =
+                ingestor.reconcileDeletedTelephonyIds(pageSize = 250) { chunk ->
+                    chunk.filter { it == "sms:1" }.toSet()
+                }
             assertEquals(1, pruned)
             ingestor.finalizePassbookSnapshot()
 

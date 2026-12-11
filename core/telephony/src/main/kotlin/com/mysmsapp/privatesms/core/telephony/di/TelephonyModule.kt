@@ -54,108 +54,73 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 abstract class TelephonyModule {
+    @Binds
+    @Singleton
+    abstract fun bindInstallSourceDetector(impl: AndroidInstallSourceDetector): InstallSourceDetector
 
     @Binds
     @Singleton
-    abstract fun bindInstallSourceDetector(
-        impl: AndroidInstallSourceDetector,
-    ): InstallSourceDetector
+    abstract fun bindSmsRoleController(impl: AndroidSmsRoleController): SmsRoleController
 
     @Binds
     @Singleton
-    abstract fun bindSmsRoleController(
-        impl: AndroidSmsRoleController,
-    ): SmsRoleController
+    abstract fun bindOnboardingStateStore(impl: DataStoreOnboardingStateStore): OnboardingStateStore
 
     @Binds
     @Singleton
-    abstract fun bindOnboardingStateStore(
-        impl: DataStoreOnboardingStateStore,
-    ): OnboardingStateStore
+    abstract fun bindTelephonyInboxCounter(impl: ContentResolverTelephonyInboxCounter): TelephonyInboxCounter
 
     @Binds
     @Singleton
-    abstract fun bindTelephonyInboxCounter(
-        impl: ContentResolverTelephonyInboxCounter,
-    ): TelephonyInboxCounter
+    abstract fun bindTelephonySyncWatermarkStore(impl: SharedPreferencesTelephonySyncWatermarkStore): TelephonySyncWatermarkStore
 
     @Binds
     @Singleton
-    abstract fun bindTelephonySyncWatermarkStore(
-        impl: SharedPreferencesTelephonySyncWatermarkStore,
-    ): TelephonySyncWatermarkStore
+    abstract fun bindTelephonyInboxThreadLoader(impl: ContentResolverTelephonyInboxThreadLoader): TelephonyInboxThreadLoader
 
     @Binds
     @Singleton
-    abstract fun bindTelephonyInboxThreadLoader(
-        impl: ContentResolverTelephonyInboxThreadLoader,
-    ): TelephonyInboxThreadLoader
+    abstract fun bindBackgroundInboxSorter(impl: DefaultBackgroundInboxSorter): BackgroundInboxSorter
 
     @Binds
     @Singleton
-    abstract fun bindBackgroundInboxSorter(
-        impl: DefaultBackgroundInboxSorter,
-    ): BackgroundInboxSorter
+    abstract fun bindMmsSmsManagerGateway(impl: AndroidMmsSmsManagerGateway): MmsSmsManagerGateway
 
     @Binds
     @Singleton
-    abstract fun bindMmsSmsManagerGateway(
-        impl: AndroidMmsSmsManagerGateway,
-    ): MmsSmsManagerGateway
+    abstract fun bindMmsCarrierConfigResolver(impl: AndroidMmsCarrierConfigResolver): MmsCarrierConfigResolver
 
     @Binds
     @Singleton
-    abstract fun bindMmsCarrierConfigResolver(
-        impl: AndroidMmsCarrierConfigResolver,
-    ): MmsCarrierConfigResolver
+    abstract fun bindMmsStagedFilePruneScheduler(impl: WorkManagerMmsStagedFilePruneScheduler): MmsStagedFilePruneScheduler
 
     @Binds
     @Singleton
-    abstract fun bindMmsStagedFilePruneScheduler(
-        impl: WorkManagerMmsStagedFilePruneScheduler,
-    ): MmsStagedFilePruneScheduler
+    abstract fun bindMmsProviderPersistenceAdapter(impl: AndroidMmsProviderPersistenceAdapter): MmsProviderPersistenceAdapter
 
     @Binds
     @Singleton
-    abstract fun bindMmsProviderPersistenceAdapter(
-        impl: AndroidMmsProviderPersistenceAdapter,
-    ): MmsProviderPersistenceAdapter
+    abstract fun bindMmsTransportCoordinator(impl: DefaultMmsTransportCoordinator): MmsTransportCoordinator
 
     @Binds
     @Singleton
-    abstract fun bindMmsTransportCoordinator(
-        impl: DefaultMmsTransportCoordinator,
-    ): MmsTransportCoordinator
+    abstract fun bindMmsAttachmentUriLoader(impl: AndroidMmsAttachmentUriLoader): MmsAttachmentUriLoader
 
     @Binds
     @Singleton
-    abstract fun bindMmsAttachmentUriLoader(
-        impl: AndroidMmsAttachmentUriLoader,
-    ): MmsAttachmentUriLoader
+    abstract fun bindSmsTransportGateway(impl: AndroidSmsTransportGateway): SmsTransportGateway
 
     @Binds
     @Singleton
-    abstract fun bindSmsTransportGateway(
-        impl: AndroidSmsTransportGateway,
-    ): SmsTransportGateway
+    abstract fun bindMobileDataAvailabilityChecker(impl: SystemMobileDataAvailabilityChecker): MobileDataAvailabilityChecker
 
     @Binds
     @Singleton
-    abstract fun bindMobileDataAvailabilityChecker(
-        impl: SystemMobileDataAvailabilityChecker,
-    ): MobileDataAvailabilityChecker
+    abstract fun bindActiveSimProvider(impl: AndroidActiveSimProvider): ActiveSimProvider
 
     @Binds
     @Singleton
-    abstract fun bindActiveSimProvider(
-        impl: AndroidActiveSimProvider,
-    ): ActiveSimProvider
-
-    @Binds
-    @Singleton
-    abstract fun bindTelephonyThreadRepository(
-        impl: AndroidTelephonyThreadRepository,
-    ): TelephonyThreadRepository
+    abstract fun bindTelephonyThreadRepository(impl: AndroidTelephonyThreadRepository): TelephonyThreadRepository
 
     companion object {
         @Provides
@@ -170,11 +135,12 @@ abstract class TelephonyModule {
             dao: VaultTrashDao,
             providerGateway: TelephonyProviderGateway,
             attachmentCrypto: TinkStreamingAttachmentCrypto,
-        ): VaultTrashStateMachine = VaultTrashStateMachine(
-            dao = dao,
-            providerGateway = providerGateway,
-            attachmentCrypto = attachmentCrypto,
-        )
+        ): VaultTrashStateMachine =
+            VaultTrashStateMachine(
+                dao = dao,
+                providerGateway = providerGateway,
+                attachmentCrypto = attachmentCrypto,
+            )
 
         @Provides
         @Singleton
@@ -182,12 +148,13 @@ abstract class TelephonyModule {
             dao: VaultTrashDao,
             providerGateway: TelephonyProviderGateway,
             stateMachine: VaultTrashStateMachine,
-        ): TelephonySyncReconciler = TelephonySyncReconciler(
-            dao = dao,
-            providerGateway = providerGateway,
-            stateMachine = stateMachine,
-            ioDispatcher = Dispatchers.IO,
-        )
+        ): TelephonySyncReconciler =
+            TelephonySyncReconciler(
+                dao = dao,
+                providerGateway = providerGateway,
+                stateMachine = stateMachine,
+                ioDispatcher = Dispatchers.IO,
+            )
 
         @Provides
         @Singleton

@@ -9,12 +9,12 @@ package com.mysmsapp.privatesms.core.model
  */
 enum class FinancialTransactionState(
     val displayLabel: String,
-    val countsTowardNetSpend: Boolean
+    val countsTowardNetSpend: Boolean,
 ) {
     /** Settled bank or prepaid wallet expense counted toward net monthly spend. */
     POSTED_EXPENSE(
         displayLabel = "Posted Expense",
-        countsTowardNetSpend = true
+        countsTowardNetSpend = true,
     ),
 
     /**
@@ -25,7 +25,7 @@ enum class FinancialTransactionState(
      */
     UPCOMING_MANDATE(
         displayLabel = "Upcoming AutoPay",
-        countsTowardNetSpend = false
+        countsTowardNetSpend = false,
     ),
 
     /**
@@ -34,7 +34,7 @@ enum class FinancialTransactionState(
      */
     MANDATE_REGISTRATION(
         displayLabel = "Mandate Cap",
-        countsTowardNetSpend = false
+        countsTowardNetSpend = false,
     ),
 
     /**
@@ -44,7 +44,7 @@ enum class FinancialTransactionState(
      */
     CREDIT_CARD_UPI_SPEND(
         displayLabel = "RuPay Credit UPI",
-        countsTowardNetSpend = true
+        countsTowardNetSpend = true,
     ),
 
     /**
@@ -54,8 +54,8 @@ enum class FinancialTransactionState(
      */
     INTERNAL_TRANSFER(
         displayLabel = "Internal Transfer",
-        countsTowardNetSpend = false
-    )
+        countsTowardNetSpend = false,
+    ),
 }
 
 /**
@@ -72,13 +72,13 @@ enum class MandateLifecycleStatus {
     SUPERSEDED,
 
     /** Unmatched 48 hours after the scheduled debit date (customer paused/cancelled mandate). */
-    EXPIRED
+    EXPIRED,
 }
 
 enum class AccountKind {
     BANK_ACCOUNT,
     RUPAY_CREDIT_CARD,
-    WALLET
+    WALLET,
 }
 
 enum class PaymentRail {
@@ -89,12 +89,12 @@ enum class PaymentRail {
     WALLET,
     IMPS,
     NEFT,
-    CARD
+    CARD,
 }
 
 enum class TransactionDirection {
     DEBIT,
     CREDIT,
     NEUTRAL,
-    NOTICE
+    NOTICE,
 }

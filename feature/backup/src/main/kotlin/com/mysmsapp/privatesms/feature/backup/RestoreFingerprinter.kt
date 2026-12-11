@@ -34,30 +34,31 @@ import java.util.Locale
 class RestoreFingerprinter(
     private val addressNormalizer: SenderAddressNormalizer = SenderAddressNormalizer(),
 ) {
-
     fun fingerprintSms(
         address: String,
         timestamp: EpochMillis,
         body: String,
         messageType: Int = Telephony.Sms.MESSAGE_TYPE_INBOX,
-    ): RestoreFingerprint = fingerprintSms(
-        SmsFingerprintInput(
-            address = address,
-            timestamp = timestamp,
-            body = body,
-            messageType = messageType,
-        ),
-    )
+    ): RestoreFingerprint =
+        fingerprintSms(
+            SmsFingerprintInput(
+                address = address,
+                timestamp = timestamp,
+                body = body,
+                messageType = messageType,
+            ),
+        )
 
     fun fingerprintSms(input: SmsFingerprintInput): RestoreFingerprint {
         val normalizedAddress = addressNormalizer.normalize(input.address)
         val normalizedBody = Normalizer.normalize(input.body, Normalizer.Form.NFC)
 
-        val frame = CanonicalFrameDigester(DOMAIN_SMS_V2)
-            .appendField(normalizedAddress)
-            .appendField(input.timestamp.value.toString())
-            .appendField(input.messageType.toString())
-            .appendField(normalizedBody)
+        val frame =
+            CanonicalFrameDigester(DOMAIN_SMS_V2)
+                .appendField(normalizedAddress)
+                .appendField(input.timestamp.value.toString())
+                .appendField(input.messageType.toString())
+                .appendField(normalizedBody)
 
         return RestoreFingerprint(frame.finishHex())
     }
@@ -67,62 +68,69 @@ class RestoreFingerprinter(
         val timestampSeconds = input.timestamp.toMmsProviderSeconds()
         val canonicalSubject = normalizeMmsSubject(input.subject)
 
-        val normalizedAddresses = input.addresses
-            .mapNotNull { role ->
-                val normalizedAddr = addressNormalizer.normalize(role.address)
-                if (normalizedAddr.isEmpty()) {
-                    null
-                } else {
-                    role.type to normalizedAddr
-                }
-            }
-            .distinct()
+        val normalizedAddresses =
+            input.addresses
+                .mapNotNull { role ->
+                    val normalizedAddr = addressNormalizer.normalize(role.address)
+                    if (normalizedAddr.isEmpty()) {
+                        null
+                    } else {
+                        role.type to normalizedAddr
+                    }
+                }.distinct()
 
-        val hasRecipientRoles = normalizedAddresses.any { (type, _) ->
-            type != MmsAddressRole.TYPE_FROM
-        }
-        val effectiveAddresses = if (
-            input.messageBox != Telephony.Mms.MESSAGE_BOX_INBOX && hasRecipientRoles
-        ) {
-            normalizedAddresses.filter { (type, _) -> type != MmsAddressRole.TYPE_FROM }
-        } else {
-            normalizedAddresses
-        }
-        val sortedAddresses = effectiveAddresses
-            .sortedWith(compareBy({ it.first }, { it.second }))
-
-        val orderedParts = input.parts.map { part ->
-            val normalizedContentType = part.contentType
-                .trim()
-                .lowercase(Locale.ROOT)
-                .ifEmpty { DEFAULT_CONTENT_TYPE }
-            val normalizedFileName = normalizePartFileName(part.fileName)
-            require(part.byteSize >= 0L) {
-                "Part byteSize must be non-negative (got ${part.byteSize})"
+        val hasRecipientRoles =
+            normalizedAddresses.any { (type, _) ->
+                type != MmsAddressRole.TYPE_FROM
             }
-            val normalizedDigest = part.payloadSha256Hex
-                .trim()
-                .lowercase(Locale.ROOT)
-            require(
-                normalizedDigest.length == RestoreFingerprint.SHA256_HEX_LENGTH &&
-                    normalizedDigest.all { it in '0'..'9' || it in 'a'..'f' },
+        val effectiveAddresses =
+            if (
+                input.messageBox != Telephony.Mms.MESSAGE_BOX_INBOX && hasRecipientRoles
             ) {
-                "Part payload digest must be a 64-character hex SHA-256 string"
+                normalizedAddresses.filter { (type, _) -> type != MmsAddressRole.TYPE_FROM }
+            } else {
+                normalizedAddresses
             }
-            CanonicalPartEntry(
-                contentType = normalizedContentType,
-                fileName = normalizedFileName,
-                byteSize = part.byteSize,
-                payloadDigest = normalizedDigest,
-            )
-        }
+        val sortedAddresses =
+            effectiveAddresses
+                .sortedWith(compareBy({ it.first }, { it.second }))
 
-        val frame = CanonicalFrameDigester(DOMAIN_MMS_V2)
-            .appendField(timestampSeconds.toString())
-            .appendField(input.messageBox.toString())
-            .appendField(canonicalMessageId)
-            .appendField(canonicalSubject)
-            .appendField(sortedAddresses.size.toString())
+        val orderedParts =
+            input.parts.map { part ->
+                val normalizedContentType =
+                    part.contentType
+                        .trim()
+                        .lowercase(Locale.ROOT)
+                        .ifEmpty { DEFAULT_CONTENT_TYPE }
+                val normalizedFileName = normalizePartFileName(part.fileName)
+                require(part.byteSize >= 0L) {
+                    "Part byteSize must be non-negative (got ${part.byteSize})"
+                }
+                val normalizedDigest =
+                    part.payloadSha256Hex
+                        .trim()
+                        .lowercase(Locale.ROOT)
+                require(
+                    normalizedDigest.length == RestoreFingerprint.SHA256_HEX_LENGTH &&
+                        normalizedDigest.all { it in '0'..'9' || it in 'a'..'f' },
+                ) {
+                    "Part payload digest must be a 64-character hex SHA-256 string"
+                }
+                CanonicalPartEntry(
+                    contentType = normalizedContentType,
+                    fileName = normalizedFileName,
+                    byteSize = part.byteSize,
+                    payloadDigest = normalizedDigest,
+                )
+            }
+
+        val frame =
+            CanonicalFrameDigester(DOMAIN_MMS_V2)
+                .appendField(timestampSeconds.toString())
+                .appendField(input.messageBox.toString())
+                .appendField(canonicalMessageId)
+                .appendField(canonicalSubject)
+                .appendField(sortedAddresses.size.toString())
 
         for ((type, normalizedAddress) in sortedAddresses) {
             frame.appendField(type.toString())
@@ -147,10 +155,11 @@ class RestoreFingerprinter(
         val address = cursor.readStringOrEmpty(Telephony.Sms.ADDRESS)
         val timestamp = cursor.readSmsDate()
         val body = cursor.readStringOrEmpty(Telephony.Sms.BODY)
-        val messageType = cursor.readPositiveIntOrDefault(
-            Telephony.Sms.TYPE,
-            Telephony.Sms.MESSAGE_TYPE_INBOX,
-        )
+        val messageType =
+            cursor.readPositiveIntOrDefault(
+                Telephony.Sms.TYPE,
+                Telephony.Sms.MESSAGE_TYPE_INBOX,
+            )
         return fingerprintSms(
             address = address,
             timestamp = timestamp,
@@ -170,10 +179,11 @@ class RestoreFingerprinter(
     ): RestoreFingerprint {
         val mmsId = mmsCursor.getLong(mmsCursor.getColumnIndexOrThrow(BaseColumns._ID))
         val timestamp = mmsCursor.readMmsDate()
-        val messageBox = mmsCursor.readPositiveIntOrDefault(
-            Telephony.Mms.MESSAGE_BOX,
-            Telephony.Mms.MESSAGE_BOX_INBOX,
-        )
+        val messageBox =
+            mmsCursor.readPositiveIntOrDefault(
+                Telephony.Mms.MESSAGE_BOX,
+                Telephony.Mms.MESSAGE_BOX_INBOX,
+            )
         val messageId = mmsCursor.readNullableString(Telephony.Mms.MESSAGE_ID)
         val transactionId = mmsCursor.readNullableString(Telephony.Mms.TRANSACTION_ID)
         val rawSubject = mmsCursor.readNullableString(Telephony.Mms.SUBJECT)
@@ -219,56 +229,60 @@ class RestoreFingerprinter(
         mmsId: Long,
     ): List<MmsPartDigest> {
         val partUriForMessage = MmsUris.partUriForMessage(mmsId)
-        return contentResolver.query(
-            partUriForMessage,
-            PART_PROJECTION,
-            null,
-            null,
-            PART_ORDER_BY,
-        )?.use { cursor ->
-            val rawRows = ArrayList<RawPartRow>(cursor.count.coerceAtLeast(0))
-            while (cursor.moveToNext()) {
-                val partId = cursor.getLong(cursor.getColumnIndexOrThrow(BaseColumns._ID))
-                val seq = cursor.readIntOrZero(Telephony.Mms.Part.SEQ)
-                val contentType = cursor.readNullableString(Telephony.Mms.Part.CONTENT_TYPE)
-                    ?: DEFAULT_CONTENT_TYPE
-                val inlineText = cursor.readNullableString(Telephony.Mms.Part.TEXT)
-                val fileName = coalescePartFileName(
-                    fileName = cursor.readNullableString(Telephony.Mms.Part.FILENAME),
-                    name = cursor.readNullableString(Telephony.Mms.Part.NAME),
-                    contentLocation = cursor.readNullableString(Telephony.Mms.Part.CONTENT_LOCATION),
-                )
-                rawRows.add(
-                    RawPartRow(
-                        id = partId,
-                        seq = seq,
-                        contentType = contentType,
-                        inlineText = inlineText,
-                        fileName = fileName,
-                    ),
-                )
-            }
-
-            // Enforce deterministic (SEQ ASC, _ID ASC) ordering even if a mocked/custom provider
-            // ignores the SQL ORDER BY clause.
-            rawRows
-                .sortedWith(compareBy<RawPartRow>({ it.seq }, { it.id }))
-                .map { row ->
-                    val singlePartUri = MmsUris.singlePartUri(row.id)
-                    val hashed = PartPayloadHasher.hashMmsPartPayload(
-                        contentResolver = contentResolver,
-                        partUri = singlePartUri,
-                        inlineText = row.inlineText,
-                        contentType = row.contentType,
-                    )
-                    MmsPartDigest(
-                        contentType = row.contentType,
-                        payloadSha256Hex = hashed.sha256Hex,
-                        fileName = row.fileName,
-                        byteSize = hashed.byteSize,
+        return contentResolver
+            .query(
+                partUriForMessage,
+                PART_PROJECTION,
+                null,
+                null,
+                PART_ORDER_BY,
+            )?.use { cursor ->
+                val rawRows = ArrayList<RawPartRow>(cursor.count.coerceAtLeast(0))
+                while (cursor.moveToNext()) {
+                    val partId = cursor.getLong(cursor.getColumnIndexOrThrow(BaseColumns._ID))
+                    val seq = cursor.readIntOrZero(Telephony.Mms.Part.SEQ)
+                    val contentType =
+                        cursor.readNullableString(Telephony.Mms.Part.CONTENT_TYPE)
+                            ?: DEFAULT_CONTENT_TYPE
+                    val inlineText = cursor.readNullableString(Telephony.Mms.Part.TEXT)
+                    val fileName =
+                        coalescePartFileName(
+                            fileName = cursor.readNullableString(Telephony.Mms.Part.FILENAME),
+                            name = cursor.readNullableString(Telephony.Mms.Part.NAME),
+                            contentLocation = cursor.readNullableString(Telephony.Mms.Part.CONTENT_LOCATION),
+                        )
+                    rawRows.add(
+                        RawPartRow(
+                            id = partId,
+                            seq = seq,
+                            contentType = contentType,
+                            inlineText = inlineText,
+                            fileName = fileName,
+                        ),
                     )
                 }
-        } ?: emptyList()
+
+                // Enforce deterministic (SEQ ASC, _ID ASC) ordering even if a mocked/custom provider
+                // ignores the SQL ORDER BY clause.
+                rawRows
+                    .sortedWith(compareBy<RawPartRow>({ it.seq }, { it.id }))
+                    .map { row ->
+                        val singlePartUri = MmsUris.singlePartUri(row.id)
+                        val hashed =
+                            PartPayloadHasher.hashMmsPartPayload(
+                                contentResolver = contentResolver,
+                                partUri = singlePartUri,
+                                inlineText = row.inlineText,
+                                contentType = row.contentType,
+                            )
+                        MmsPartDigest(
+                            contentType = row.contentType,
+                            payloadSha256Hex = hashed.sha256Hex,
+                            fileName = row.fileName,
+                            byteSize = hashed.byteSize,
+                        )
+                    }
+            } ?: emptyList()
     }
 
     companion object {
@@ -278,42 +292,44 @@ class RestoreFingerprinter(
         private const val PART_ORDER_BY: String =
             "${Telephony.Mms.Part.SEQ} ASC, ${BaseColumns._ID} ASC"
 
-        private val ADDR_PROJECTION = arrayOf(
-            Telephony.Mms.Addr.TYPE,
-            Telephony.Mms.Addr.ADDRESS,
-        )
+        private val ADDR_PROJECTION =
+            arrayOf(
+                Telephony.Mms.Addr.TYPE,
+                Telephony.Mms.Addr.ADDRESS,
+            )
 
-        private val PART_PROJECTION = arrayOf(
-            BaseColumns._ID,
-            Telephony.Mms.Part.SEQ,
-            Telephony.Mms.Part.CONTENT_TYPE,
-            Telephony.Mms.Part.TEXT,
-            Telephony.Mms.Part.FILENAME,
-            Telephony.Mms.Part.NAME,
-            Telephony.Mms.Part.CONTENT_LOCATION,
-        )
+        private val PART_PROJECTION =
+            arrayOf(
+                BaseColumns._ID,
+                Telephony.Mms.Part.SEQ,
+                Telephony.Mms.Part.CONTENT_TYPE,
+                Telephony.Mms.Part.TEXT,
+                Telephony.Mms.Part.FILENAME,
+                Telephony.Mms.Part.NAME,
+                Telephony.Mms.Part.CONTENT_LOCATION,
+            )
 
         /**
          * Normalizes `Mms.MESSAGE_ID` to NFC when present and non-blank, treating literal `"null"`
          * as `""` and ignoring ephemeral `Mms.TRANSACTION_ID` values from outgoing `SendReq` PDUs.
          */
-        internal fun resolveCanonicalMessageId(
-            messageId: String?,
-        ): String {
-            val trimmed = messageId
-                ?.trimEnd('\u0000')
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
-                ?: return ""
+        internal fun resolveCanonicalMessageId(messageId: String?): String {
+            val trimmed =
+                messageId
+                    ?.trimEnd('\u0000')
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+                    ?: return ""
             return Normalizer.normalize(trimmed, Normalizer.Form.NFC)
         }
 
         internal fun normalizePartFileName(rawName: String?): String {
-            val trimmed = rawName
-                ?.trimEnd('\u0000')
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
-                ?: return ""
+            val trimmed =
+                rawName
+                    ?.trimEnd('\u0000')
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+                    ?: return ""
             return Normalizer.normalize(trimmed, Normalizer.Form.NFC)
         }
 
@@ -330,11 +346,12 @@ class RestoreFingerprinter(
         }
 
         internal fun normalizeMmsSubject(subject: String?): String {
-            val trimmed = subject
-                ?.trimEnd('\u0000')
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
-                ?: return ""
+            val trimmed =
+                subject
+                    ?.trimEnd('\u0000')
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: return ""
             return Normalizer.normalize(trimmed, Normalizer.Form.NFC)
         }
 
@@ -343,51 +360,57 @@ class RestoreFingerprinter(
          * when AOSP `PduPersister` stored raw PDU bytes wrapped as an `ISO-8859-1` string, while
          * preserving already-decoded Java Unicode strings, and normalizes to Unicode NFC.
          */
-        internal fun decodeMmsSubject(rawSubject: String?, subjectCharset: Int?): String {
+        internal fun decodeMmsSubject(
+            rawSubject: String?,
+            subjectCharset: Int?,
+        ): String {
             if (rawSubject.isNullOrEmpty()) {
                 return ""
             }
-            val decoded = if (
-                subjectCharset != null &&
-                subjectCharset != 0 &&
-                rawSubject.all { it.code <= 0xFF }
-            ) {
-                val charset = mibEnumToCharset(subjectCharset)
-                if (charset != null && charset != StandardCharsets.ISO_8859_1) {
-                    val rawBytes = rawSubject.toByteArray(StandardCharsets.ISO_8859_1)
-                    runCatching {
-                        charset.newDecoder()
-                            .onMalformedInput(CodingErrorAction.REPORT)
-                            .onUnmappableCharacter(CodingErrorAction.REPORT)
-                            .decode(ByteBuffer.wrap(rawBytes))
-                            .toString()
-                    }.getOrDefault(rawSubject)
+            val decoded =
+                if (
+                    subjectCharset != null &&
+                    subjectCharset != 0 &&
+                    rawSubject.all { it.code <= 0xFF }
+                ) {
+                    val charset = mibEnumToCharset(subjectCharset)
+                    if (charset != null && charset != StandardCharsets.ISO_8859_1) {
+                        val rawBytes = rawSubject.toByteArray(StandardCharsets.ISO_8859_1)
+                        runCatching {
+                            charset
+                                .newDecoder()
+                                .onMalformedInput(CodingErrorAction.REPORT)
+                                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                                .decode(ByteBuffer.wrap(rawBytes))
+                                .toString()
+                        }.getOrDefault(rawSubject)
+                    } else {
+                        rawSubject
+                    }
                 } else {
                     rawSubject
                 }
-            } else {
-                rawSubject
-            }
             return normalizeMmsSubject(decoded)
         }
 
-        private fun mibEnumToCharset(mibEnum: Int): Charset? = when (mibEnum) {
-            3 -> StandardCharsets.US_ASCII
-            4 -> StandardCharsets.ISO_8859_1
-            106 -> StandardCharsets.UTF_8
-            1000, 1013 -> StandardCharsets.UTF_16BE
-            1014 -> StandardCharsets.UTF_16LE
-            1015 -> StandardCharsets.UTF_16
-            in 5..12 -> runCatching { Charset.forName("ISO-8859-${mibEnum - 3}") }.getOrNull()
-            17 -> runCatching { Charset.forName("Shift_JIS") }.getOrNull()
-            18 -> runCatching { Charset.forName("EUC-JP") }.getOrNull()
-            38 -> runCatching { Charset.forName("EUC-KR") }.getOrNull()
-            113 -> runCatching { Charset.forName("GBK") }.getOrNull()
-            114 -> runCatching { Charset.forName("GB18030") }.getOrNull()
-            2025 -> runCatching { Charset.forName("GB2312") }.getOrNull()
-            2026 -> runCatching { Charset.forName("Big5") }.getOrNull()
-            else -> null
-        }
+        private fun mibEnumToCharset(mibEnum: Int): Charset? =
+            when (mibEnum) {
+                3 -> StandardCharsets.US_ASCII
+                4 -> StandardCharsets.ISO_8859_1
+                106 -> StandardCharsets.UTF_8
+                1000, 1013 -> StandardCharsets.UTF_16BE
+                1014 -> StandardCharsets.UTF_16LE
+                1015 -> StandardCharsets.UTF_16
+                in 5..12 -> runCatching { Charset.forName("ISO-8859-${mibEnum - 3}") }.getOrNull()
+                17 -> runCatching { Charset.forName("Shift_JIS") }.getOrNull()
+                18 -> runCatching { Charset.forName("EUC-JP") }.getOrNull()
+                38 -> runCatching { Charset.forName("EUC-KR") }.getOrNull()
+                113 -> runCatching { Charset.forName("GBK") }.getOrNull()
+                114 -> runCatching { Charset.forName("GB18030") }.getOrNull()
+                2025 -> runCatching { Charset.forName("GB2312") }.getOrNull()
+                2026 -> runCatching { Charset.forName("Big5") }.getOrNull()
+                else -> null
+            }
     }
 }
 
@@ -411,7 +434,9 @@ private data class RawPartRow(
  * `<byteLen>:<utf8Bytes>\n` for the domain tag and every subsequent field, preventing field-boundary
  * ambiguity regardless of punctuation, newlines, or arbitrary Unicode characters in message text.
  */
-private class CanonicalFrameDigester(domainTag: String) {
+private class CanonicalFrameDigester(
+    domainTag: String,
+) {
     private val digest: MessageDigest = MessageDigest.getInstance("SHA-256")
 
     init {
@@ -442,8 +467,7 @@ private fun Cursor.readNullableString(columnName: String): String? {
     return getString(index)
 }
 
-private fun Cursor.readStringOrEmpty(columnName: String): String =
-    readNullableString(columnName).orEmpty()
+private fun Cursor.readStringOrEmpty(columnName: String): String = readNullableString(columnName).orEmpty()
 
 private fun Cursor.readIntOrZero(columnName: String): Int {
     val index = getColumnIndex(columnName)
@@ -461,7 +485,10 @@ private fun Cursor.readNullableInt(columnName: String): Int? {
     return getInt(index)
 }
 
-private fun Cursor.readPositiveIntOrDefault(columnName: String, defaultValue: Int): Int {
+private fun Cursor.readPositiveIntOrDefault(
+    columnName: String,
+    defaultValue: Int,
+): Int {
     val raw = readNullableInt(columnName) ?: return defaultValue
     return if (raw > 0) raw else defaultValue
 }

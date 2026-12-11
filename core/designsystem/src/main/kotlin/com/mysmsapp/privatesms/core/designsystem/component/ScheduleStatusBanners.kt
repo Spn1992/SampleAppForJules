@@ -79,11 +79,12 @@ data class NeedsAttentionMessageCardUiModel(
         get() = segments.count { it.state == ScheduledMessagePartState.FAILED }
 
     val retryButtonLabel: String
-        get() = when {
-            failedPartCount == 1 -> "Retry 1 Failed Part"
-            failedPartCount > 1 -> "Retry $failedPartCount Failed Parts"
-            else -> "Retry Remaining Parts"
-        }
+        get() =
+            when {
+                failedPartCount == 1 -> "Retry 1 Failed Part"
+                failedPartCount > 1 -> "Retry $failedPartCount Failed Parts"
+                else -> "Retry Remaining Parts"
+            }
 }
 
 /**
@@ -98,10 +99,11 @@ fun ExactTimingPausedBanner(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag(ScheduleStatusTestTags.EXACT_TIMING_BANNER)
-            .semantics { liveRegion = LiveRegionMode.Polite },
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(ScheduleStatusTestTags.EXACT_TIMING_BANNER)
+                .semantics { liveRegion = LiveRegionMode.Polite },
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.errorContainer,
     ) {
@@ -117,9 +119,10 @@ fun ExactTimingPausedBanner(
                     imageVector = Icons.Outlined.WarningAmber,
                     contentDescription = "Exact timing warning",
                     tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier
-                        .padding(top = 2.dp)
-                        .size(22.dp),
+                    modifier =
+                        Modifier
+                            .padding(top = 2.dp)
+                            .size(22.dp),
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
@@ -129,7 +132,9 @@ fun ExactTimingPausedBanner(
                         modifier = Modifier.semantics { heading() },
                     )
                     Text(
-                        text = "Android turned off exact alarms. Reminders and scheduled texts use a 10-minute battery window until you restore exact timing.",
+                        text =
+                            "Android turned off exact alarms. Reminders and scheduled texts use " +
+                                "a 10-minute battery window until you restore exact timing.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.92f),
                     )
@@ -138,18 +143,20 @@ fun ExactTimingPausedBanner(
 
             Button(
                 onClick = onAllowExactTimingClick,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag(ScheduleStatusTestTags.ALLOW_EXACT_TIMING_BUTTON)
-                    .semantics {
-                        contentDescription = "Allow Exact Timing in Android Alarms and reminders settings"
-                    },
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag(ScheduleStatusTestTags.ALLOW_EXACT_TIMING_BUTTON)
+                        .semantics {
+                            contentDescription = "Allow Exact Timing in Android Alarms and reminders settings"
+                        },
                 shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                ),
+                colors =
+                    ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             ) {
                 Text(
@@ -171,18 +178,20 @@ fun LockedRebootReadyStrip(
     messageText: String = "Locked-reboot ready: encrypted wake times active before first unlock (zero message text exposed)",
 ) {
     Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag(ScheduleStatusTestTags.DIRECT_BOOT_STRIP)
-            .semantics(mergeDescendants = true) {
-                contentDescription = messageText
-            },
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(ScheduleStatusTestTags.DIRECT_BOOT_STRIP)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = messageText
+                },
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(
-            width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-        ),
+        border =
+            BorderStroke(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+            ),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -216,15 +225,17 @@ fun PerSegmentNeedsAttentionCard(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("${ScheduleStatusTestTags.NEEDS_ATTENTION_CARD_PREFIX}${item.scheduleUuid}"),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag("${ScheduleStatusTestTags.NEEDS_ATTENTION_CARD_PREFIX}${item.scheduleUuid}"),
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(
-            width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-        ),
+        border =
+            BorderStroke(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+            ),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -277,38 +288,43 @@ fun PerSegmentNeedsAttentionCard(
                         val isSent = segment.state == ScheduledMessagePartState.SENT
                         val lineText = "Part ${segment.partNumber} of ${segment.totalParts}: ${segment.statusDetail}"
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .semantics(mergeDescendants = true) {
-                                    contentDescription = lineText
-                                },
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .semantics(mergeDescendants = true) {
+                                        contentDescription = lineText
+                                    },
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
                                 text = lineText,
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontWeight = if (isFailed) FontWeight.Medium else FontWeight.Normal,
-                                ),
-                                color = if (isFailed) {
-                                    MaterialTheme.colorScheme.error
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                },
+                                style =
+                                    MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = if (isFailed) FontWeight.Medium else FontWeight.Normal,
+                                    ),
+                                color =
+                                    if (isFailed) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
                                 modifier = Modifier.weight(1f),
                             )
                             Icon(
-                                imageVector = when {
-                                    isSent -> Icons.Outlined.CheckCircle
-                                    isFailed -> Icons.Outlined.ErrorOutline
-                                    else -> Icons.Outlined.Schedule
-                                },
+                                imageVector =
+                                    when {
+                                        isSent -> Icons.Outlined.CheckCircle
+                                        isFailed -> Icons.Outlined.ErrorOutline
+                                        else -> Icons.Outlined.Schedule
+                                    },
                                 contentDescription = null,
-                                tint = when {
-                                    isSent -> MaterialTheme.colorScheme.primaryContainer
-                                    isFailed -> MaterialTheme.colorScheme.error
-                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                },
+                                tint =
+                                    when {
+                                        isSent -> MaterialTheme.colorScheme.primaryContainer
+                                        isFailed -> MaterialTheme.colorScheme.error
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                 modifier = Modifier.size(18.dp),
                             )
                         }
@@ -320,18 +336,20 @@ fun PerSegmentNeedsAttentionCard(
                 Button(
                     onClick = { onRetryFailedPartsClick(item.scheduleUuid) },
                     enabled = item.failedPartCount > 0,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("${ScheduleStatusTestTags.RETRY_FAILED_PARTS_BUTTON_PREFIX}${item.scheduleUuid}")
-                        .semantics {
-                            contentDescription = "${item.retryButtonLabel} for ${item.recipientTitle}"
-                        },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("${ScheduleStatusTestTags.RETRY_FAILED_PARTS_BUTTON_PREFIX}${item.scheduleUuid}")
+                            .semantics {
+                                contentDescription = "${item.retryButtonLabel} for ${item.recipientTitle}"
+                            },
                     shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 ) {
                     Text(
@@ -342,13 +360,14 @@ fun PerSegmentNeedsAttentionCard(
 
                 TextButton(
                     onClick = { onEditOrCancelClick(item.scheduleUuid) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("${ScheduleStatusTestTags.EDIT_OR_CANCEL_BUTTON_PREFIX}${item.scheduleUuid}")
-                        .semantics {
-                            contentDescription = "Edit or cancel scheduled message for ${item.recipientTitle}"
-                        },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("${ScheduleStatusTestTags.EDIT_OR_CANCEL_BUTTON_PREFIX}${item.scheduleUuid}")
+                            .semantics {
+                                contentDescription = "Edit or cancel scheduled message for ${item.recipientTitle}"
+                            },
                     shape = CircleShape,
                 ) {
                     Text(
@@ -362,7 +381,9 @@ fun PerSegmentNeedsAttentionCard(
     }
 }
 
-enum class PrimaryBottomNavTab(val label: String) {
+enum class PrimaryBottomNavTab(
+    val label: String,
+) {
     MESSAGES("Messages"),
     REMINDERS("Reminders"),
     FINANCE("Finance"),
@@ -380,70 +401,77 @@ fun MySmsBottomNavBar(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             PrimaryBottomNavTab.entries.forEach { tab ->
                 val isSelected = tab == selectedTab
                 Column(
-                    modifier = Modifier
-                        .sizeIn(minWidth = 64.dp, minHeight = 48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onSelectTab(tab) }
-                        .semantics(mergeDescendants = true) {
-                            role = Role.Tab
-                            selected = isSelected
-                            contentDescription = "${tab.label} tab"
-                        },
+                    modifier =
+                        Modifier
+                            .sizeIn(minWidth = 64.dp, minHeight = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelectTab(tab) }
+                            .semantics(mergeDescendants = true) {
+                                role = Role.Tab
+                                selected = isSelected
+                                contentDescription = "${tab.label} tab"
+                            },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
                 ) {
                     Box(
-                        modifier = Modifier
-                            .background(
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.secondaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerLow
-                                },
-                                shape = CircleShape,
-                            )
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        modifier =
+                            Modifier
+                                .background(
+                                    color =
+                                        if (isSelected) {
+                                            MaterialTheme.colorScheme.secondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerLow
+                                        },
+                                    shape = CircleShape,
+                                ).padding(horizontal = 16.dp, vertical = 4.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        val icon = when (tab) {
-                            PrimaryBottomNavTab.MESSAGES ->
-                                if (isSelected) Icons.Filled.ChatBubble else Icons.Outlined.ChatBubbleOutline
-                            PrimaryBottomNavTab.REMINDERS ->
-                                if (isSelected) Icons.Filled.Notifications else Icons.Outlined.NotificationsNone
-                            PrimaryBottomNavTab.FINANCE -> Icons.Outlined.AccountBalanceWallet
-                            PrimaryBottomNavTab.SEARCH -> Icons.Outlined.Search
-                        }
+                        val icon =
+                            when (tab) {
+                                PrimaryBottomNavTab.MESSAGES ->
+                                    if (isSelected) Icons.Filled.ChatBubble else Icons.Outlined.ChatBubbleOutline
+                                PrimaryBottomNavTab.REMINDERS ->
+                                    if (isSelected) Icons.Filled.Notifications else Icons.Outlined.NotificationsNone
+                                PrimaryBottomNavTab.FINANCE -> Icons.Outlined.AccountBalanceWallet
+                                PrimaryBottomNavTab.SEARCH -> Icons.Outlined.Search
+                            }
                         Icon(
                             imageVector = icon,
                             contentDescription = null,
                             modifier = Modifier.size(22.dp),
-                            tint = if (isSelected) {
-                                MaterialTheme.colorScheme.onSecondaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
+                            tint =
+                                if (isSelected) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                         )
                     }
                     Text(
                         text = tab.label,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        ),
-                        color = if (isSelected) {
-                            MaterialTheme.colorScheme.onSurface
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
+                        style =
+                            MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                        color =
+                            if (isSelected) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                     )
                 }
             }

@@ -53,30 +53,33 @@ data class BackupSettingsUiState(
 ) {
     companion object {
         fun previewMockupState(
-            driveBannerAlert: DriveBannerAlert? = DriveBannerAlert(
-                healthState = com.mysmsapp.privatesms.core.model.DriveTokenHealthState.EXPIRING_SOON,
-                message = "Drive OAuth token expires in 2 days (Testing mode)",
-            ),
+            driveBannerAlert: DriveBannerAlert? =
+                DriveBannerAlert(
+                    healthState = com.mysmsapp.privatesms.core.model.DriveTokenHealthState.EXPIRING_SOON,
+                    message = "Drive OAuth token expires in 2 days (Testing mode)",
+                ),
             showAppDataKeystoreWarningDialog: Boolean = false,
             pendingRestoreUnlock: PendingRestoreUnlock? = null,
             credentialRecoveryNotice: String? = null,
-        ): BackupSettingsUiState {
-            return BackupSettingsUiState(
-                safFolder = SafFolderConfig(
-                    treeUri = "content://com.nutomic.syncthingandroid.documents/tree/Documents%2FSMSBackups",
-                    displayPath = "Documents/SMSBackups",
-                    providerType = SafProviderType.SYNCTHING,
-                    hasPersistedReadWritePermission = true,
-                    lastVerifiedEpochMs = 1_764_928_800_000L,
-                    lastArchiveSizeBytes = 15_518_924L,
-                    lastArchiveFileName = "sms-backup-20261205-020000.psmsbak",
-                ),
+        ): BackupSettingsUiState =
+            BackupSettingsUiState(
+                safFolder =
+                    SafFolderConfig(
+                        treeUri = "content://com.nutomic.syncthingandroid.documents/tree/Documents%2FSMSBackups",
+                        displayPath = "Documents/SMSBackups",
+                        providerType = SafProviderType.SYNCTHING,
+                        hasPersistedReadWritePermission = true,
+                        lastVerifiedEpochMs = 1_764_928_800_000L,
+                        lastArchiveSizeBytes = 15_518_924L,
+                        lastArchiveFileName = "sms-backup-20261205-020000.psmsbak",
+                    ),
                 lastVerifiedLabel = "Last verified today, 02:00 AM · 14.8 MB (.psmsbak)",
                 isDriveSupportedInFlavor = true,
-                driveStatus = DriveSyncStatus(
-                    enabled = true,
-                    scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
-                ),
+                driveStatus =
+                    DriveSyncStatus(
+                        enabled = true,
+                        scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                    ),
                 driveBannerAlert = driveBannerAlert,
                 credentialRecoveryNotice = credentialRecoveryNotice,
                 showAppDataKeystoreWarningDialog = showAppDataKeystoreWarningDialog,
@@ -84,6 +87,5 @@ data class BackupSettingsUiState(
                 printableRecoveryKey = "K7M9-P4Q2-W8X3-R5T6-N2J8-H4V7-C9B3-L6D4",
                 pendingRestoreUnlock = pendingRestoreUnlock,
             )
-        }
     }
 }

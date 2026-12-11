@@ -39,16 +39,16 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 object BackupModule {
-
     @Provides
     @Singleton
     fun provideBackupPayloadProvider(
         @ApplicationContext context: Context,
         databaseProvider: Provider<PrivateSmsDatabase>,
-    ): BackupPayloadProvider = DeviceBackupPayloadProvider(
-        context = context,
-        databaseProvider = databaseProvider,
-    )
+    ): BackupPayloadProvider =
+        DeviceBackupPayloadProvider(
+            context = context,
+            databaseProvider = databaseProvider,
+        )
 
     @Provides
     @Singleton
@@ -56,11 +56,12 @@ object BackupModule {
         @ApplicationContext context: Context,
         credentialStore: BackupCredentialStore,
         payloadProvider: BackupPayloadProvider,
-    ): BackupConfigRepository = SharedPrefsBackupConfigRepository(
-        context = context,
-        credentialStore = credentialStore,
-        payloadProvider = payloadProvider,
-    )
+    ): BackupConfigRepository =
+        SharedPrefsBackupConfigRepository(
+            context = context,
+            credentialStore = credentialStore,
+            payloadProvider = payloadProvider,
+        )
 
     @Provides
     @Singleton
@@ -73,16 +74,15 @@ object BackupModule {
     fun provideSafBackupStorage(
         gateway: SafTreeGateway,
         logger: PrivacySafeLogger,
-    ): SafBackupStorage = SafBackupStorage(
-        gateway = gateway,
-        logger = logger,
-    )
+    ): SafBackupStorage =
+        SafBackupStorage(
+            gateway = gateway,
+            logger = logger,
+        )
 
     @Provides
     @Singleton
-    fun provideDriveSyncClient(
-        logger: PrivacySafeLogger,
-    ): DriveSyncClient = DriveSyncClientFactory.create(logger)
+    fun provideDriveSyncClient(logger: PrivacySafeLogger): DriveSyncClient = DriveSyncClientFactory.create(logger)
 
     @Provides
     @Singleton
@@ -94,11 +94,12 @@ object BackupModule {
     @Singleton
     fun provideBackupArchiveReader(
         @ApplicationContext context: Context,
-    ): BackupArchiveReader = BackupArchiveReader { uriString ->
-        val uri = Uri.parse(uriString)
-        context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: throw IOException("Unable to open selected backup archive")
-    }
+    ): BackupArchiveReader =
+        BackupArchiveReader { uriString ->
+            val uri = Uri.parse(uriString)
+            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: throw IOException("Unable to open selected backup archive")
+        }
 
     @Provides
     @Singleton
@@ -107,12 +108,13 @@ object BackupModule {
         safStorage: SafBackupStorage,
         driveSyncClient: DriveSyncClient,
         logger: PrivacySafeLogger,
-    ): BackupOrchestrator = BackupOrchestrator(
-        configRepository = configRepository,
-        safStorage = safStorage,
-        driveSyncClient = driveSyncClient,
-        logger = logger,
-    )
+    ): BackupOrchestrator =
+        BackupOrchestrator(
+            configRepository = configRepository,
+            safStorage = safStorage,
+            driveSyncClient = driveSyncClient,
+            logger = logger,
+        )
 
     @Provides
     @Singleton
@@ -122,35 +124,36 @@ object BackupModule {
         smsRoleController: SmsRoleController,
         logger: PrivacySafeLogger,
         scheduleCoordinatorProvider: Provider<DirectBootScheduleCoordinator>,
-    ): SmsRestoreStore = PersistentSmsRestoreStore(
-        context = context,
-        databaseProvider = databaseProvider,
-        smsRoleController = smsRoleController,
-        logger = logger,
-        scheduleCoordinatorProvider = scheduleCoordinatorProvider,
-    )
+    ): SmsRestoreStore =
+        PersistentSmsRestoreStore(
+            context = context,
+            databaseProvider = databaseProvider,
+            smsRoleController = smsRoleController,
+            logger = logger,
+            scheduleCoordinatorProvider = scheduleCoordinatorProvider,
+        )
 
     @Provides
     @Singleton
     fun provideBackupRestoreManager(
         store: SmsRestoreStore,
         logger: PrivacySafeLogger,
-    ): BackupRestoreManager = BackupRestoreManager(
-        store = store,
-        logger = logger,
-    )
+    ): BackupRestoreManager =
+        BackupRestoreManager(
+            store = store,
+            logger = logger,
+        )
 
     @Provides
     @Singleton
-    fun provideBackupWorkerFactory(
-        orchestrator: BackupOrchestrator,
-    ): BackupWorkerFactory = BackupWorkerFactory(orchestrator = orchestrator)
+    fun provideBackupWorkerFactory(orchestrator: BackupOrchestrator): BackupWorkerFactory = BackupWorkerFactory(orchestrator = orchestrator)
 
     @Provides
     @Singleton
     fun provideBackupScheduleApplier(
         @ApplicationContext context: Context,
-    ): BackupScheduleApplier = BackupScheduleApplier { schedule ->
-        BackupScheduler.applySchedule(WorkManager.getInstance(context), schedule)
-    }
+    ): BackupScheduleApplier =
+        BackupScheduleApplier { schedule ->
+            BackupScheduler.applySchedule(WorkManager.getInstance(context), schedule)
+        }
 }

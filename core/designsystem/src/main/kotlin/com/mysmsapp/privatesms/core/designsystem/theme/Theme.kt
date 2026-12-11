@@ -56,184 +56,202 @@ data class PrivateSmsExtendedColors(
     val cardBorder: Color,
 )
 
-val LightExtendedColors = PrivateSmsExtendedColors(
-    primaryFixed = Color(0xFF9CF2E8),
-    onPrimaryFixed = Color(0xFF00201D),
-    primaryContainerSolid = Color(0xFF0F766E),
-    secondaryFixed = Color(0xFFFFDBCA),
-    onSecondaryFixed = Color(0xFF331200),
-    onSecondaryFixedVariant = Color(0xFF763300),
-    surfaceLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF5F4F0),
-    cardBorder = Color(0xFFE3E2DF),
-)
+val LightExtendedColors =
+    PrivateSmsExtendedColors(
+        primaryFixed = Color(0xFF9CF2E8),
+        onPrimaryFixed = Color(0xFF00201D),
+        primaryContainerSolid = Color(0xFF0F766E),
+        secondaryFixed = Color(0xFFFFDBCA),
+        onSecondaryFixed = Color(0xFF331200),
+        onSecondaryFixedVariant = Color(0xFF763300),
+        surfaceLowest = Color(0xFFFFFFFF),
+        surfaceContainerLow = Color(0xFFF5F4F0),
+        cardBorder = Color(0xFFE3E2DF),
+    )
 
-val DarkExtendedColors = PrivateSmsExtendedColors(
-    primaryFixed = Color(0xFF0B4F49),
-    onPrimaryFixed = Color(0xFF9CF2E8),
-    primaryContainerSolid = Color(0xFF0F766E),
-    secondaryFixed = Color(0xFF562500),
-    onSecondaryFixed = Color(0xFFFFDBCA),
-    onSecondaryFixedVariant = Color(0xFFFFB68E),
-    surfaceLowest = Color(0xFF1F211F),
-    surfaceContainerLow = Color(0xFF191B19),
-    cardBorder = Color(0xFF353A38),
-)
+val DarkExtendedColors =
+    PrivateSmsExtendedColors(
+        primaryFixed = Color(0xFF0B4F49),
+        onPrimaryFixed = Color(0xFF9CF2E8),
+        primaryContainerSolid = Color(0xFF0F766E),
+        secondaryFixed = Color(0xFF562500),
+        onSecondaryFixed = Color(0xFFFFDBCA),
+        onSecondaryFixedVariant = Color(0xFFFFB68E),
+        surfaceLowest = Color(0xFF1F211F),
+        surfaceContainerLow = Color(0xFF191B19),
+        cardBorder = Color(0xFF353A38),
+    )
 
 val LocalPrivateSmsExtendedColors = staticCompositionLocalOf { LightExtendedColors }
 
-val TabularDisplayStyle = TextStyle(
-    fontFamily = FontFamily.SansSerif,
-    fontWeight = FontWeight.Bold,
-    fontSize = 28.sp,
-    lineHeight = 36.sp,
-    letterSpacing = (-0.5).sp,
-    fontFeatureSettings = "tnum",
-)
+val TabularDisplayStyle =
+    TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Bold,
+        fontSize = 28.sp,
+        lineHeight = 36.sp,
+        letterSpacing = (-0.5).sp,
+        fontFeatureSettings = "tnum",
+    )
 
-private val LightColors = lightColorScheme(
-    primary = StitchTealPrimary,
-    onPrimary = Color.White,
-    primaryContainer = StitchTealPrimaryContainer,
-    onPrimaryContainer = Color.White,
-    secondary = StitchSecondary,
-    onSecondary = Color.White,
-    secondaryContainer = StitchSecondaryContainer,
-    onSecondaryContainer = StitchOnSecondaryVariant,
-    tertiary = Color(0xFF6E5E0D),
-    onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFFBF1CA),
-    onTertiaryContainer = Color(0xFF534600),
-    background = StitchSurface,
-    onBackground = StitchOnSurface,
-    surface = StitchSurface,
-    onSurface = StitchOnSurface,
-    surfaceVariant = StitchSurfaceHighest,
-    onSurfaceVariant = StitchOnSurfaceVariant,
-    surfaceContainerLowest = StitchSurfaceLowest,
-    surfaceContainerLow = StitchSurfaceLow,
-    surfaceContainer = StitchSurfaceContainer,
-    surfaceContainerHigh = StitchSurfaceHigh,
-    surfaceContainerHighest = StitchSurfaceHighest,
-    outline = StitchOutline,
-    outlineVariant = StitchOutlineVariant,
-    error = Color(0xFFBA1A1A),
-    onError = Color.White,
-    errorContainer = Color(0xFFFFDAD6),
-    onErrorContainer = Color(0xFF93000A),
-)
+private val LightColors =
+    lightColorScheme(
+        primary = StitchTealPrimary,
+        onPrimary = Color.White,
+        primaryContainer = StitchTealPrimaryContainer,
+        onPrimaryContainer = Color.White,
+        secondary = StitchSecondary,
+        onSecondary = Color.White,
+        secondaryContainer = StitchSecondaryContainer,
+        onSecondaryContainer = StitchOnSecondaryVariant,
+        tertiary = Color(0xFF6E5E0D),
+        onTertiary = Color.White,
+        tertiaryContainer = Color(0xFFFBF1CA),
+        onTertiaryContainer = Color(0xFF534600),
+        background = StitchSurface,
+        onBackground = StitchOnSurface,
+        surface = StitchSurface,
+        onSurface = StitchOnSurface,
+        surfaceVariant = StitchSurfaceHighest,
+        onSurfaceVariant = StitchOnSurfaceVariant,
+        surfaceContainerLowest = StitchSurfaceLowest,
+        surfaceContainerLow = StitchSurfaceLow,
+        surfaceContainer = StitchSurfaceContainer,
+        surfaceContainerHigh = StitchSurfaceHigh,
+        surfaceContainerHighest = StitchSurfaceHighest,
+        outline = StitchOutline,
+        outlineVariant = StitchOutlineVariant,
+        error = Color(0xFFBA1A1A),
+        onError = Color.White,
+        errorContainer = Color(0xFFFFDAD6),
+        onErrorContainer = Color(0xFF93000A),
+    )
 
-private val DarkColors = darkColorScheme(
-    primary = Color(0xFF84D4D3),
-    onPrimary = Color(0xFF003737),
-    primaryContainer = Color(0xFF005050),
-    onPrimaryContainer = StitchOnPrimaryContainer,
-    secondary = Color(0xFFB1CCCB),
-    onSecondary = Color(0xFF1C3435),
-    secondaryContainer = Color(0xFF324B4B),
-    onSecondaryContainer = StitchSecondaryContainer,
-    tertiary = Color(0xFFDCC66E),
-    onTertiary = Color(0xFF3B2F00),
-    tertiaryContainer = Color(0xFF534600),
-    onTertiaryContainer = Color(0xFFF9E287),
-    background = Color(0xFF121413),
-    onBackground = Color(0xFFE2E3E0),
-    surface = Color(0xFF121413),
-    onSurface = Color(0xFFE2E3E0),
-    surfaceVariant = Color(0xFF3F4948),
-    onSurfaceVariant = Color(0xFFBEC9C8),
-    surfaceContainerLowest = Color(0xFF0D0F0E),
-    surfaceContainerLow = Color(0xFF1A1C1B),
-    surfaceContainer = Color(0xFF1E201F),
-    surfaceContainerHigh = Color(0xFF282B29),
-    surfaceContainerHighest = Color(0xFF333634),
-    outline = Color(0xFF889392),
-    outlineVariant = Color(0xFF3F4948),
-    error = Color(0xFFFFB4AB),
-    onError = Color(0xFF690005),
-    errorContainer = Color(0xFF93000A),
-    onErrorContainer = Color(0xFFFFDAD6),
-)
+private val DarkColors =
+    darkColorScheme(
+        primary = Color(0xFF84D4D3),
+        onPrimary = Color(0xFF003737),
+        primaryContainer = Color(0xFF005050),
+        onPrimaryContainer = StitchOnPrimaryContainer,
+        secondary = Color(0xFFB1CCCB),
+        onSecondary = Color(0xFF1C3435),
+        secondaryContainer = Color(0xFF324B4B),
+        onSecondaryContainer = StitchSecondaryContainer,
+        tertiary = Color(0xFFDCC66E),
+        onTertiary = Color(0xFF3B2F00),
+        tertiaryContainer = Color(0xFF534600),
+        onTertiaryContainer = Color(0xFFF9E287),
+        background = Color(0xFF121413),
+        onBackground = Color(0xFFE2E3E0),
+        surface = Color(0xFF121413),
+        onSurface = Color(0xFFE2E3E0),
+        surfaceVariant = Color(0xFF3F4948),
+        onSurfaceVariant = Color(0xFFBEC9C8),
+        surfaceContainerLowest = Color(0xFF0D0F0E),
+        surfaceContainerLow = Color(0xFF1A1C1B),
+        surfaceContainer = Color(0xFF1E201F),
+        surfaceContainerHigh = Color(0xFF282B29),
+        surfaceContainerHighest = Color(0xFF333634),
+        outline = Color(0xFF889392),
+        outlineVariant = Color(0xFF3F4948),
+        error = Color(0xFFFFB4AB),
+        onError = Color(0xFF690005),
+        errorContainer = Color(0xFF93000A),
+        onErrorContainer = Color(0xFFFFDAD6),
+    )
 
-private val AmoledColors = DarkColors.copy(
-    background = Color.Black,
-    surface = Color.Black,
-    surfaceContainerLowest = Color.Black,
-    surfaceContainerLow = Color(0xFF0C0E0D),
-    surfaceContainer = Color(0xFF121413),
-    surfaceContainerHigh = Color(0xFF1A1C1B),
-    surfaceContainerHighest = Color(0xFF222524),
-)
+private val AmoledColors =
+    DarkColors.copy(
+        background = Color.Black,
+        surface = Color.Black,
+        surfaceContainerLowest = Color.Black,
+        surfaceContainerLow = Color(0xFF0C0E0D),
+        surfaceContainer = Color(0xFF121413),
+        surfaceContainerHigh = Color(0xFF1A1C1B),
+        surfaceContainerHighest = Color(0xFF222524),
+    )
 
-private val MySmsTypography = Typography(
-    headlineMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontSize = 24.sp,
-        lineHeight = 32.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.2).sp,
-    ),
-    headlineSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontSize = 20.sp,
-        lineHeight = 28.sp,
-        fontWeight = FontWeight.SemiBold,
-    ),
-    titleLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontSize = 18.sp,
-        lineHeight = 24.sp,
-        fontWeight = FontWeight.SemiBold,
-    ),
-    titleMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontSize = 16.sp,
-        lineHeight = 22.sp,
-        fontWeight = FontWeight.SemiBold,
-    ),
-    titleSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-        fontWeight = FontWeight.SemiBold,
-    ),
-    bodyLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontSize = 16.sp,
-        lineHeight = 24.sp,
-        fontWeight = FontWeight.Normal,
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-        fontWeight = FontWeight.Normal,
-    ),
-    bodySmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        fontWeight = FontWeight.Normal,
-    ),
-    labelLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-        fontWeight = FontWeight.Medium,
-    ),
-    labelMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        fontWeight = FontWeight.Medium,
-    ),
-    labelSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
-        fontWeight = FontWeight.Medium,
-    ),
-)
+private val MySmsTypography =
+    Typography(
+        headlineMedium =
+            TextStyle(
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 24.sp,
+                lineHeight = 32.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-0.2).sp,
+            ),
+        headlineSmall =
+            TextStyle(
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 20.sp,
+                lineHeight = 28.sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
+        titleLarge =
+            TextStyle(
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 18.sp,
+                lineHeight = 24.sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
+        titleMedium =
+            TextStyle(
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 16.sp,
+                lineHeight = 22.sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
+        titleSmall =
+            TextStyle(
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
+        bodyLarge =
+            TextStyle(
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 16.sp,
+                lineHeight = 24.sp,
+                fontWeight = FontWeight.Normal,
+            ),
+        bodyMedium =
+            TextStyle(
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                fontWeight = FontWeight.Normal,
+            ),
+        bodySmall =
+            TextStyle(
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                fontWeight = FontWeight.Normal,
+            ),
+        labelLarge =
+            TextStyle(
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                fontWeight = FontWeight.Medium,
+            ),
+        labelMedium =
+            TextStyle(
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                fontWeight = FontWeight.Medium,
+            ),
+        labelSmall =
+            TextStyle(
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 11.sp,
+                lineHeight = 14.sp,
+                fontWeight = FontWeight.Medium,
+            ),
+    )
 
 @Composable
 fun MySmsTheme(
@@ -243,22 +261,24 @@ fun MySmsTheme(
     content: @Composable () -> Unit,
 ) {
     val systemDark = isSystemInDarkTheme()
-    val useDark = when (themePreference) {
-        ThemePreference.SYSTEM -> systemDark
-        ThemePreference.LIGHT -> false
-        ThemePreference.DARK, ThemePreference.AMOLED -> true
-        null -> darkTheme
-    }
+    val useDark =
+        when (themePreference) {
+            ThemePreference.SYSTEM -> systemDark
+            ThemePreference.LIGHT -> false
+            ThemePreference.DARK, ThemePreference.AMOLED -> true
+            null -> darkTheme
+        }
 
     val context = LocalContext.current
-    val colorScheme = when {
-        themePreference == ThemePreference.AMOLED -> AmoledColors
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (useDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    val colorScheme =
+        when {
+            themePreference == ThemePreference.AMOLED -> AmoledColors
+            dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+                if (useDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            }
+            useDark -> DarkColors
+            else -> LightColors
         }
-        useDark -> DarkColors
-        else -> LightColors
-    }
 
     val extended = if (useDark) DarkExtendedColors else LightExtendedColors
 

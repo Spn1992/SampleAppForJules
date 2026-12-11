@@ -1,14 +1,5 @@
 import groovy.json.JsonOutput
 import groovy.json.JsonSlurper
-import io.gitlab.arturbosch.detekt.extensions.DetektExtension
-import java.io.File
-import java.io.RandomAccessFile
-import org.gradle.api.tasks.testing.Test
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.nio.charset.StandardCharsets
-import java.util.zip.ZipEntry
-import java.util.zip.ZipFile
 import org.gradle.api.attributes.Attribute
 import org.gradle.api.attributes.AttributeCompatibilityRule
 import org.gradle.api.attributes.AttributeDisambiguationRule
@@ -17,6 +8,14 @@ import org.gradle.api.attributes.MultipleCandidatesDetails
 import org.gradle.api.attributes.Usage
 import org.gradle.api.attributes.java.TargetJvmEnvironment
 import org.gradle.api.tasks.CacheableTask
+import org.gradle.api.tasks.testing.Test
+import java.io.File
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.charset.StandardCharsets
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 
 plugins {
     base
@@ -57,7 +56,7 @@ detekt {
         fileTree(rootDir) {
             include("**/src/main/kotlin/**/*.kt", "**/src/standard/kotlin/**/*.kt", "**/src/offline/kotlin/**/*.kt")
             exclude("**/build/**", "build-logic/**")
-        }
+        },
     )
 }
 
@@ -151,17 +150,21 @@ abstract class VerifyNative16KbAlignmentTask : DefaultTask() {
         val violations = mutableListOf<String>()
 
         // 1. Audit transitive native AARs that bundle JNI shared libraries under jni/<abi>/*.so
-        val resolvedArtifacts = aarFiles.files
-            .filter { it.isFile && it.extension == "aar" }
-            .sortedBy { it.name }
+        val resolvedArtifacts =
+            aarFiles.files
+                .filter { it.isFile && it.extension == "aar" }
+                .sortedBy { it.name }
 
         var nativeAarCount = 0
         for (aar in resolvedArtifacts) {
             ZipFile(aar).use { zip ->
-                val soEntries = zip.entries().asSequence()
-                    .filter { !it.isDirectory && it.name.startsWith("jni/") && it.name.endsWith(".so") }
-                    .sortedBy { it.name }
-                    .toList()
+                val soEntries =
+                    zip
+                        .entries()
+                        .asSequence()
+                        .filter { !it.isDirectory && it.name.startsWith("jni/") && it.name.endsWith(".so") }
+                        .sortedBy { it.name }
+                        .toList()
 
                 if (soEntries.isEmpty()) {
                     return@use
@@ -174,13 +177,14 @@ abstract class VerifyNative16KbAlignmentTask : DefaultTask() {
                         foundAbis += parts[1]
                     }
                     val elfBytes = zip.getInputStream(entry).use { it.readBytes() }
-                    val loadAlignments = inspectElfPtLoadAlignments(
-                        artifactName = aar.name,
-                        entryName = entry.name,
-                        elfBytes = elfBytes,
-                        minAlignment = minPageAlignment,
-                        violations = violations,
-                    )
+                    val loadAlignments =
+                        inspectElfPtLoadAlignments(
+                            artifactName = aar.name,
+                            entryName = entry.name,
+                            elfBytes = elfBytes,
+                            minAlignment = minPageAlignment,
+                            violations = violations,
+                        )
                     val formattedAlignments = loadAlignments.joinToString(", ") { "0x${it.toString(16)}" }
                     reportLines += "AAR ${aar.name}!/${entry.name} -> PT_LOAD alignments: [$formattedAlignments]"
                 }
@@ -190,7 +194,7 @@ abstract class VerifyNative16KbAlignmentTask : DefaultTask() {
                     violations += "${aar.name}: missing required 64-bit ABIs $missingAbis (found $foundAbis)"
                 }
                 logger.lifecycle(
-                    "Verified 16 KB (0x4000) ELF alignment for AAR ${aar.name} (${soEntries.size} shared libraries across $foundAbis)"
+                    "Verified 16 KB (0x4000) ELF alignment for AAR ${aar.name} (${soEntries.size} shared libraries across $foundAbis)",
                 )
             }
         }
@@ -201,12 +205,16 @@ abstract class VerifyNative16KbAlignmentTask : DefaultTask() {
 
         // 2. Inspect assembled release APKs for 100% of packaged lib/<abi>/*.so libraries:
         //    enforce both PT_LOAD 0x4000 ELF alignment and uncompressed (STORED) 0x4000 ZIP offsets.
-        val resolvedApks = releaseApkDirs.files
-            .sortedBy { it.invariantSeparatorsPath }
-            .mapNotNull { dirOrFile -> resolveActiveReleaseApk(dirOrFile, violations) }
+        val resolvedApks =
+            releaseApkDirs.files
+                .sortedBy { it.invariantSeparatorsPath }
+                .mapNotNull { dirOrFile -> resolveActiveReleaseApk(dirOrFile, violations) }
 
         if (resolvedApks.size < 2) {
-            violations += "Expected assembled standard and offline release APKs (2 total), found ${resolvedApks.size}: ${resolvedApks.map { it.name }}"
+            violations +=
+                "Expected assembled standard and offline release APKs (2 total), found ${resolvedApks.size}: ${resolvedApks.map {
+                    it.name
+                }}"
         }
 
         var totalApkSoCount = 0
@@ -245,13 +253,14 @@ abstract class VerifyNative16KbAlignmentTask : DefaultTask() {
                     }
 
                     val elfBytes = zip.getInputStream(zipEntry).use { it.readBytes() }
-                    val loadAlignments = inspectElfPtLoadAlignments(
-                        artifactName = apk.name,
-                        entryName = nativeEntry.name,
-                        elfBytes = elfBytes,
-                        minAlignment = minPageAlignment,
-                        violations = violations,
-                    )
+                    val loadAlignments =
+                        inspectElfPtLoadAlignments(
+                            artifactName = apk.name,
+                            entryName = nativeEntry.name,
+                            elfBytes = elfBytes,
+                            minAlignment = minPageAlignment,
+                            violations = violations,
+                        )
                     val formattedAlignments = loadAlignments.joinToString(", ") { "0x${it.toString(16)}" }
                     reportLines += "APK ${apk.name}!/${nativeEntry.name} -> " +
                         "zipOffset=0x${nativeEntry.dataOffset.toString(16)} (method=${nativeEntry.localCompressionMethod}), " +
@@ -265,7 +274,7 @@ abstract class VerifyNative16KbAlignmentTask : DefaultTask() {
             }
             logger.lifecycle(
                 "Verified 16 KB (0x4000) ELF PT_LOAD + uncompressed ZIP alignment for APK ${apk.name} " +
-                    "(${nativeEntries.size} shared libraries across $foundAbis)"
+                    "(${nativeEntries.size} shared libraries across $foundAbis)",
             )
         }
 
@@ -278,12 +287,15 @@ abstract class VerifyNative16KbAlignmentTask : DefaultTask() {
         if (violations.isNotEmpty()) {
             throw GradleException(
                 "Android 16 KB (0x4000) ELF PT_LOAD & APK ZIP alignment check failed:\n" +
-                    violations.joinToString(separator = "\n") { " - $it" }
+                    violations.joinToString(separator = "\n") { " - $it" },
             )
         }
     }
 
-    private fun resolveActiveReleaseApk(dirOrFile: File, violations: MutableList<String>): File? {
+    private fun resolveActiveReleaseApk(
+        dirOrFile: File,
+        violations: MutableList<String>,
+    ): File? {
         if (dirOrFile.isFile && dirOrFile.extension == "apk") {
             return dirOrFile
         }
@@ -301,9 +313,11 @@ abstract class VerifyNative16KbAlignmentTask : DefaultTask() {
                 }
             }
         }
-        val apks = dirOrFile.listFiles()
-            ?.filter { it.isFile && it.extension == "apk" }
-            .orEmpty()
+        val apks =
+            dirOrFile
+                .listFiles()
+                ?.filter { it.isFile && it.extension == "apk" }
+                .orEmpty()
         val signed = apks.firstOrNull { !it.name.endsWith("-unsigned.apk") }
         if (signed != null) return signed
         val unsigned = apks.firstOrNull()
@@ -392,7 +406,7 @@ abstract class VerifyNative16KbAlignmentTask : DefaultTask() {
                 }
 
                 if (localHeaderOffset < 0L || localHeaderOffset + 30L > fileLen) {
-                    violations += "${apkFile.name}!/${entryName}: invalid local file header offset $localHeaderOffset"
+                    violations += "${apkFile.name}!/$entryName: invalid local file header offset $localHeaderOffset"
                     continue
                 }
 
@@ -402,7 +416,7 @@ abstract class VerifyNative16KbAlignmentTask : DefaultTask() {
                 val localBuf = ByteBuffer.wrap(localHdr).order(ByteOrder.LITTLE_ENDIAN)
                 val localSig = localBuf.getInt(0)
                 if (localSig != 0x04034b50) {
-                    violations += "${apkFile.name}!/${entryName}: invalid local file header signature 0x${localSig.toUInt().toString(16)}"
+                    violations += "${apkFile.name}!/$entryName: invalid local file header signature 0x${localSig.toUInt().toString(16)}"
                     continue
                 }
                 val localMethod = localBuf.getShort(8).toInt() and 0xFFFF
@@ -419,18 +433,20 @@ abstract class VerifyNative16KbAlignmentTask : DefaultTask() {
                         magic[2] != 'L'.code.toByte() ||
                         magic[3] != 'F'.code.toByte()
                     ) {
-                        violations += "${apkFile.name}!/${entryName}: expected ELF header magic at ZIP dataOffset 0x${dataOffset.toString(16)}"
+                        violations +=
+                            "${apkFile.name}!/$entryName: expected ELF header magic at ZIP dataOffset 0x${dataOffset.toString(16)}"
                     }
                 }
 
-                entries += ZipNativeEntry(
-                    name = entryName,
-                    cdCompressionMethod = cdMethod,
-                    localCompressionMethod = localMethod,
-                    dataOffset = dataOffset,
-                    compressedSize = compressedSize,
-                    uncompressedSize = uncompressedSize,
-                )
+                entries +=
+                    ZipNativeEntry(
+                        name = entryName,
+                        cdCompressionMethod = cdMethod,
+                        localCompressionMethod = localMethod,
+                        dataOffset = dataOffset,
+                        compressedSize = compressedSize,
+                        uncompressedSize = uncompressedSize,
+                    )
             }
         }
         return entries.sortedBy { it.name }
@@ -454,15 +470,16 @@ abstract class VerifyNative16KbAlignmentTask : DefaultTask() {
         }
 
         val elfClass = elfBytes[4].toInt() and 0xFF // 1 = ELFCLASS32, 2 = ELFCLASS64
-        val elfData = elfBytes[5].toInt() and 0xFF  // 1 = ELFDATA2LSB, 2 = ELFDATA2MSB
-        val byteOrder = when (elfData) {
-            1 -> ByteOrder.LITTLE_ENDIAN
-            2 -> ByteOrder.BIG_ENDIAN
-            else -> {
-                violations += "$artifactName!/$entryName: unsupported ELF endianness $elfData"
-                return emptyList()
+        val elfData = elfBytes[5].toInt() and 0xFF // 1 = ELFDATA2LSB, 2 = ELFDATA2MSB
+        val byteOrder =
+            when (elfData) {
+                1 -> ByteOrder.LITTLE_ENDIAN
+                2 -> ByteOrder.BIG_ENDIAN
+                else -> {
+                    violations += "$artifactName!/$entryName: unsupported ELF endianness $elfData"
+                    return emptyList()
+                }
             }
-        }
 
         val buf = ByteBuffer.wrap(elfBytes).order(byteOrder)
         val phoff: Long
@@ -517,7 +534,9 @@ abstract class VerifyNative16KbAlignmentTask : DefaultTask() {
             val isCongruent = pAlign > 0 && Math.floorMod(pVaddr - pOffset, pAlign) == 0L
             if (pAlign < minAlignment || !isPowerOfTwo || !isCongruent) {
                 violations += "$artifactName!/$entryName: PT_LOAD[$i] has p_align=0x${pAlign.toString(16)} " +
-                    "(p_vaddr=0x${pVaddr.toString(16)}, p_offset=0x${pOffset.toString(16)}); expected >= 0x${minAlignment.toString(16)} power-of-two congruent alignment"
+                    "(p_vaddr=0x${pVaddr.toString(
+                        16,
+                    )}, p_offset=0x${pOffset.toString(16)}); expected >= 0x${minAlignment.toString(16)} power-of-two congruent alignment"
             }
         }
 
@@ -530,7 +549,8 @@ abstract class VerifyNative16KbAlignmentTask : DefaultTask() {
 
 val verifyNative16KbAlignment by tasks.registering(VerifyNative16KbAlignmentTask::class) {
     group = "verification"
-    description = "Verifies 16 KB (0x4000) ELF PT_LOAD alignment and uncompressed 16 KB APK ZIP offsets across release APKs and native AARs."
+    description =
+        "Verifies 16 KB (0x4000) ELF PT_LOAD alignment and uncompressed 16 KB APK ZIP offsets across release APKs and native AARs."
     dependsOn(":app:assembleStandardRelease", ":app:assembleOfflineRelease")
     aarFiles.from(nativeAlignmentAudit)
     releaseApkDirs.from(
@@ -542,33 +562,38 @@ val verifyNative16KbAlignment by tasks.registering(VerifyNative16KbAlignmentTask
 
 val verifyLoggingGuardrails by tasks.registering {
     group = "verification"
-    description = "Verifies production sources do not use raw android.util.Log outside :core:logging, stdout/stderr prints, or sensitive printableCode/body logging."
+    description =
+        "Verifies production sources do not use raw android.util.Log outside :core:logging, stdout/stderr prints, or sensitive printableCode/body logging."
 
     doLast {
         val rawLogCallRegex = Regex("""\bLog\s*\.\s*(?:v|d|i|w|e|wtf|println|getStackTraceString)\s*\(""")
         val printlnCallRegex = Regex("""(?<![.\w])println\s*\(|System\.(?:out|err)\.print(?:ln)?\s*\(|\.printStackTrace\s*\(""")
         val printableCodeInterpRegex = Regex("""\$\{?[^}\n]*\bprintableCode\b""")
-        val sensitiveLogArgRegex = Regex(
-            """(?i)\b(?:[A-Za-z0-9_]*log(?:ger)?|Log|println|print)\s*(?:\.\s*(?:v|d|i|w|e|wtf|info|warn|error|debug|verbose|record\w*))?\s*\([^;{}]{0,400}?(?:\bprintableCode\b|\.\s*body\b|\bsmsBody\b|\bmmsBody\b|\brawBody\b|\bmessageBody\b)"""
-        )
+        val sensitiveLogArgRegex =
+            Regex(
+                """(?i)\b(?:[A-Za-z0-9_]*log(?:ger)?|Log|println|print)\s*(?:\.\s*(?:v|d|i|w|e|wtf|info|warn|error|debug|verbose|record\w*))?\s*\([^;{}]{0,400}?(?:\bprintableCode\b|\.\s*body\b|\bsmsBody\b|\bmmsBody\b|\brawBody\b|\bmessageBody\b)""",
+            )
 
         val violations = mutableListOf<String>()
 
         subprojects.forEach { sub ->
             val srcRoot = sub.file("src")
             if (srcRoot.exists()) {
-                srcRoot.walkTopDown()
+                srcRoot
+                    .walkTopDown()
                     .filter { it.isFile }
                     .forEach { sourceFile ->
                         val rel = sourceFile.relativeTo(sub.projectDir).invariantSeparatorsPath
                         val isTestSource = rel.startsWith("src/test") || rel.startsWith("src/androidTest")
 
                         if (!isTestSource && (sourceFile.extension == "kt" || sourceFile.extension == "java")) {
-                            val codeOnly = sourceFile.readText()
-                                .replace(Regex("/\\*[\\s\\S]*?\\*/"), "")
-                                .lines()
-                                .filterNot { it.trimStart().startsWith("//") }
-                                .joinToString("\n")
+                            val codeOnly =
+                                sourceFile
+                                    .readText()
+                                    .replace(Regex("/\\*[\\s\\S]*?\\*/"), "")
+                                    .lines()
+                                    .filterNot { it.trimStart().startsWith("//") }
+                                    .joinToString("\n")
 
                             if (sub.path != ":core:logging") {
                                 if (codeOnly.contains("import android.util.Log") ||
@@ -598,7 +623,7 @@ val verifyLoggingGuardrails by tasks.registering {
         if (violations.isNotEmpty()) {
             throw GradleException(
                 "Logging & PII guardrail check failed:\n" +
-                    violations.joinToString(separator = "\n") { " - $it" }
+                    violations.joinToString(separator = "\n") { " - $it" },
             )
         }
     }
@@ -606,7 +631,8 @@ val verifyLoggingGuardrails by tasks.registering {
 
 val verifyNetworkIsolation by tasks.registering {
     group = "verification"
-    description = "Verifies only :feature:backup (standard flavor) uses HTTP clients, network bytecode APIs, or INTERNET permission, zero banned SDKs exist, and logging guardrails hold."
+    description =
+        "Verifies only :feature:backup (standard flavor) uses HTTP clients, network bytecode APIs, or INTERNET permission, zero banned SDKs exist, and logging guardrails hold."
     dependsOn(
         "verifyResolvedDependencies",
         "verifyBytecodeIsolation",
@@ -645,24 +671,26 @@ val generateReleaseCycloneDxSbom by tasks.registering {
             }
             @Suppress("UNCHECKED_CAST")
             val artifacts = slurper.parse(inFile) as List<Map<String, Any?>>
-            val components = artifacts.map { item ->
-                val group = item["groupId"].toString()
-                val name = item["artifactId"].toString()
-                val version = item["version"].toString()
+            val components =
+                artifacts.map { item ->
+                    val group = item["groupId"].toString()
+                    val name = item["artifactId"].toString()
+                    val version = item["version"].toString()
+                    mapOf(
+                        "type" to "library",
+                        "group" to group,
+                        "name" to name,
+                        "version" to version,
+                        "purl" to "pkg:maven/$group/$name@$version",
+                    )
+                }
+            val sbom =
                 mapOf(
-                    "type" to "library",
-                    "group" to group,
-                    "name" to name,
-                    "version" to version,
-                    "purl" to "pkg:maven/$group/$name@$version",
+                    "bomFormat" to "CycloneDX",
+                    "specVersion" to "1.5",
+                    "version" to 1,
+                    "components" to components,
                 )
-            }
-            val sbom = mapOf(
-                "bomFormat" to "CycloneDX",
-                "specVersion" to "1.5",
-                "version" to 1,
-                "components" to components,
-            )
             outFile.parentFile.mkdirs()
             outFile.writeText(JsonOutput.prettyPrint(JsonOutput.toJson(sbom)) + "\n")
             logger.lifecycle("Generated CycloneDX 1.5 SBOM (${components.size} runtime components): ${outFile.relativeTo(projectDir)}")
@@ -672,7 +700,8 @@ val generateReleaseCycloneDxSbom by tasks.registering {
 
 val verifyArchitectureBoundaries by tasks.registering {
     group = "verification"
-    description = "Verifies single namespace (com.mysmsapp.privatesms), single Room @Database (PrivateSmsDatabase), exportSchema=true, no destructive migrations, and consolidated theme/logger boundaries."
+    description =
+        "Verifies single namespace (com.mysmsapp.privatesms), single Room @Database (PrivateSmsDatabase), exportSchema=true, no destructive migrations, and consolidated theme/logger boundaries."
 
     doLast {
         val violations = mutableListOf<String>()
@@ -707,16 +736,17 @@ val verifyArchitectureBoundaries by tasks.registering {
                             if (Regex("""fallbackToDestructiveMigration\w*\s*\(""").containsMatchIn(text)) {
                                 violations += "${sub.path}/$rel: fallbackToDestructiveMigration is strictly forbidden"
                             }
-                            val forbiddenLegacySymbols = listOf(
-                                "SmsAppDatabase",
-                                "SqlCipherKeyManager",
-                                "PassbookEntryEntity",
-                                "PassbookExtractor",
-                                "RedactingPrivacySafeLogger",
-                                "RupeeVaultTheme",
-                                "PrivateSmsTheme",
-                                "PassbookColors",
-                            )
+                            val forbiddenLegacySymbols =
+                                listOf(
+                                    "SmsAppDatabase",
+                                    "SqlCipherKeyManager",
+                                    "PassbookEntryEntity",
+                                    "PassbookExtractor",
+                                    "RedactingPrivacySafeLogger",
+                                    "RupeeVaultTheme",
+                                    "PrivateSmsTheme",
+                                    "PassbookColors",
+                                )
                             forbiddenLegacySymbols.forEach { symbol ->
                                 if (text.contains(symbol)) {
                                     violations += "${sub.path}/$rel: references retired legacy symbol '$symbol'"
@@ -729,7 +759,8 @@ val verifyArchitectureBoundaries by tasks.registering {
         }
 
         if (databaseDeclarations.size != 1) {
-            violations += "Expected exactly 1 Room @Database declaration across all modules, found ${databaseDeclarations.size}: $databaseDeclarations"
+            violations +=
+                "Expected exactly 1 Room @Database declaration across all modules, found ${databaseDeclarations.size}: $databaseDeclarations"
         }
 
         val schemaDir = file("core/database/schemas/com.mysmsapp.privatesms.core.database.PrivateSmsDatabase")
@@ -742,7 +773,7 @@ val verifyArchitectureBoundaries by tasks.registering {
         if (violations.isNotEmpty()) {
             throw GradleException(
                 "Architecture boundary verification failed:\n" +
-                    violations.joinToString(separator = "\n") { " - $it" }
+                    violations.joinToString(separator = "\n") { " - $it" },
             )
         }
     }

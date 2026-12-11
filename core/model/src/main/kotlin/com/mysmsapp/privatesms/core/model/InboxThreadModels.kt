@@ -5,7 +5,9 @@ package com.mysmsapp.privatesms.core.model
  * Defaults to [ALL_MESSAGES] so every incoming SMS and MMS in Android `TelephonyProvider` is
  * immediately reachable (`SPEC.md` Section 4 Golden Rule).
  */
-enum class InboxFilterTab(val label: String) {
+enum class InboxFilterTab(
+    val label: String,
+) {
     ALL_MESSAGES("All Messages"),
     PERSONAL("Personal"),
     TRANSACTIONS("Transactions"),
@@ -57,11 +59,12 @@ data class InboxThreadSummary(
     val isUnread: Boolean
         get() = unreadCount > 0
 
-    fun matchesFilter(tab: InboxFilterTab): Boolean = when (tab) {
-        InboxFilterTab.ALL_MESSAGES -> true
-        InboxFilterTab.PERSONAL -> category == SmsCategory.PERSONAL || category == SmsCategory.GENERAL
-        InboxFilterTab.TRANSACTIONS -> category == SmsCategory.TRANSACTIONS
-        InboxFilterTab.PROMOTIONS -> category == SmsCategory.PROMOTIONS
-        InboxFilterTab.STARRED -> isStarred
-    }
+    fun matchesFilter(tab: InboxFilterTab): Boolean =
+        when (tab) {
+            InboxFilterTab.ALL_MESSAGES -> true
+            InboxFilterTab.PERSONAL -> category == SmsCategory.PERSONAL || category == SmsCategory.GENERAL
+            InboxFilterTab.TRANSACTIONS -> category == SmsCategory.TRANSACTIONS
+            InboxFilterTab.PROMOTIONS -> category == SmsCategory.PROMOTIONS
+            InboxFilterTab.STARRED -> isStarred
+        }
 }

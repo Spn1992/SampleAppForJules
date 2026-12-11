@@ -12,8 +12,10 @@ class OfflineDisabledDriveAppDataTransport : DriveAppDataTransport {
         bearerAccessToken: String,
     ): String = throw IOException("Cloud Drive backup is disabled in the offline flavor.")
 
-    override fun downloadBackupBlob(fileId: String, bearerAccessToken: String): ByteArray =
-        throw IOException("Cloud Drive backup is disabled in the offline flavor.")
+    override fun downloadBackupBlob(
+        fileId: String,
+        bearerAccessToken: String,
+    ): ByteArray = throw IOException("Cloud Drive backup is disabled in the offline flavor.")
 }
 
 internal fun createDefaultDriveAppDataTransport(): DriveAppDataTransport = OfflineDisabledDriveAppDataTransport()

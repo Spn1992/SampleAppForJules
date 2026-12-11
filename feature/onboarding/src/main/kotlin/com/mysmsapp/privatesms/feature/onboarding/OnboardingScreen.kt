@@ -68,17 +68,19 @@ fun OnboardingRoute(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
-    val roleRequestLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult(),
-    ) {
-        viewModel.onSmsRoleRequestResult()
-    }
+    val roleRequestLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.StartActivityForResult(),
+        ) {
+            viewModel.onSmsRoleRequestResult()
+        }
 
-    val notificationsPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        viewModel.onNotificationsPermissionResult(granted)
-    }
+    val notificationsPermissionLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission(),
+        ) { granted ->
+            viewModel.onNotificationsPermissionResult(granted)
+        }
 
     LifecycleResumeEffect(viewModel) {
         viewModel.onForegroundResume()
@@ -205,22 +207,25 @@ private fun RoleExplanationScreen(
         bottomBar = {
             Surface(color = MaterialTheme.colorScheme.surface) {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
                 ) {
                     Button(
                         onClick = onRequestSmsRoleClick,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag(OnboardingTestTags.REQUEST_SMS_ROLE_BUTTON),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag(OnboardingTestTags.REQUEST_SMS_ROLE_BUTTON),
                         shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
+                        colors =
+                            ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                     ) {
                         Text(
@@ -233,11 +238,12 @@ private fun RoleExplanationScreen(
         },
     ) { innerPadding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -248,7 +254,9 @@ private fun RoleExplanationScreen(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "Android requires your default SMS handler to receive, send, and organize messages on-device before any SMS permissions are used.",
+                    text =
+                        "Android requires your default SMS handler to receive, send, " +
+                            "and organize messages on-device before any SMS permissions are used.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -256,10 +264,11 @@ private fun RoleExplanationScreen(
 
             if (!uiState.statusAnnouncement.isNullOrBlank()) {
                 Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag(OnboardingTestTags.EXPLANATION_STATUS)
-                        .semantics { liveRegion = LiveRegionMode.Polite },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag(OnboardingTestTags.EXPLANATION_STATUS)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.secondaryContainer,
                 ) {
@@ -275,20 +284,26 @@ private fun RoleExplanationScreen(
             PromiseFeatureCard(
                 icon = Icons.Filled.Lock,
                 title = "100% On-device & Offline",
-                description = "Zero cloud servers, zero ads, and zero network permissions. OTPs, bank alerts, and personal chats stay on your phone.",
+                description =
+                    "Zero cloud servers, zero ads, and zero network permissions. " +
+                        "OTPs, bank alerts, and personal chats stay on your phone.",
             )
 
             PromiseFeatureCard(
                 icon = Icons.Filled.Sms,
                 title = "Existing messages stay untouched",
-                description = "Your Android SMS history is never read, modified, or deleted during setup. Categorization runs locally after setup completes.",
+                description =
+                    "Your Android SMS history is never read, modified, or deleted during setup. " +
+                        "Categorization runs locally after setup completes.",
             )
 
             if (uiState.installSource.isRestrictedSettingsGuarded) {
                 PromiseFeatureCard(
                     icon = Icons.Filled.Security,
                     title = "Sideloaded APK detected (Android ${uiState.installSource.sdkInt})",
-                    description = "Android 13+ guards sideloaded SMS apps. Tap below first so Android unlocks the 'Allow restricted settings' switch in App Info.",
+                    description =
+                        "Android 13+ guards sideloaded SMS apps. Tap below first so Android unlocks " +
+                            "the 'Allow restricted settings' switch in App Info.",
                 )
             }
         }
@@ -314,30 +329,34 @@ private fun NotificationsStepScreen(
         bottomBar = {
             Surface(color = MaterialTheme.colorScheme.surface) {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Button(
                         onClick = onPrimaryClick,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag(OnboardingTestTags.NOTIFICATIONS_PRIMARY_BUTTON),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag(OnboardingTestTags.NOTIFICATIONS_PRIMARY_BUTTON),
                         shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
+                        colors =
+                            ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
                     ) {
                         Text(
-                            text = if (uiState.requiresRuntimeNotificationPrompt) {
-                                "Allow notifications"
-                            } else {
-                                "Finish setup & sort inbox"
-                            },
+                            text =
+                                if (uiState.requiresRuntimeNotificationPrompt) {
+                                    "Allow notifications"
+                                } else {
+                                    "Finish setup & sort inbox"
+                                },
                             style = MaterialTheme.typography.labelLarge,
                         )
                     }
@@ -345,10 +364,11 @@ private fun NotificationsStepScreen(
                     if (uiState.requiresRuntimeNotificationPrompt) {
                         TextButton(
                             onClick = onSkipClick,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag(OnboardingTestTags.NOTIFICATIONS_SKIP_BUTTON),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag(OnboardingTestTags.NOTIFICATIONS_SKIP_BUTTON),
                             shape = CircleShape,
                         ) {
                             Text(
@@ -363,11 +383,12 @@ private fun NotificationsStepScreen(
         },
     ) { innerPadding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -378,7 +399,9 @@ private fun NotificationsStepScreen(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "Default SMS access is active. Enable notifications so personal chats and one-tap OTP cards alert you immediately while promotions stay silent.",
+                    text =
+                        "Default SMS access is active. Enable notifications so personal chats and " +
+                            "one-tap OTP cards alert you immediately while promotions stay silent.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

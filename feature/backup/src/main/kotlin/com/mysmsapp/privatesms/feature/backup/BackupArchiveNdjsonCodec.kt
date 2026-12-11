@@ -33,27 +33,39 @@ sealed interface NdjsonArchiveRecord {
 
     @Serializable
     @SerialName("sms")
-    data class Sms(val record: SmsMessageRecord) : NdjsonArchiveRecord
+    data class Sms(
+        val record: SmsMessageRecord,
+    ) : NdjsonArchiveRecord
 
     @Serializable
     @SerialName("mms")
-    data class Mms(val record: MmsMessageRecord) : NdjsonArchiveRecord
+    data class Mms(
+        val record: MmsMessageRecord,
+    ) : NdjsonArchiveRecord
 
     @Serializable
     @SerialName("rule")
-    data class Rule(val record: SenderRuleRecord) : NdjsonArchiveRecord
+    data class Rule(
+        val record: SenderRuleRecord,
+    ) : NdjsonArchiveRecord
 
     @Serializable
     @SerialName("reminder")
-    data class Reminder(val record: ReminderRecord) : NdjsonArchiveRecord
+    data class Reminder(
+        val record: ReminderRecord,
+    ) : NdjsonArchiveRecord
 
     @Serializable
     @SerialName("finance")
-    data class Finance(val record: FinanceTransactionRecord) : NdjsonArchiveRecord
+    data class Finance(
+        val record: FinanceTransactionRecord,
+    ) : NdjsonArchiveRecord
 
     @Serializable
     @SerialName("blob")
-    data class BlobRef(val record: SidecarBlobReference) : NdjsonArchiveRecord
+    data class BlobRef(
+        val record: SidecarBlobReference,
+    ) : NdjsonArchiveRecord
 }
 
 data class ExtractedManifestBlobs(
@@ -68,11 +80,12 @@ data class ExtractedManifestBlobs(
  * stream in O(1) memory under `-Xmx256m`.
  */
 object BackupArchiveNdjsonCodec {
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-        classDiscriminator = "type"
-    }
+    private val json =
+        Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+            classDiscriminator = "type"
+        }
 
     fun openWriter(outputStream: OutputStream): NdjsonRecordWriter =
         NdjsonRecordWriter(
@@ -108,7 +121,11 @@ object BackupArchiveNdjsonCodec {
                 }
                 is NdjsonArchiveRecord.Mms -> {
                     for (part in record.record.parts) {
-                        val sha = part.blobSha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+                        val sha =
+                            part.blobSha256
+                                ?.trim()
+                                ?.lowercase()
+                                ?.takeIf { it.isNotEmpty() }
                         if (sha != null) {
                             referencedShas.add(sha)
                         }

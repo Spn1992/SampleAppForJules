@@ -13,21 +13,24 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class AppBootstrapRepository @Inject constructor(
-    private val backupTransportPolicy: BackupTransportPolicy,
-) : BootstrapRepository {
-    override fun readBootstrapMetadata(): BootstrapMetadata =
-        BootstrapMetadata(
-            appName = BuildConfig.APP_NAME,
-            applicationId = "com.mysmsapp.privatesms",
-            flavor = if (BuildConfig.OFFLINE_ONLY || !backupTransportPolicy.requiresNetworkPermission) {
-                DistributionFlavor.OFFLINE
-            } else {
-                DistributionFlavor.STANDARD
-            },
-            databaseEncryptedWithSqlCipher = true,
-        )
-}
+class AppBootstrapRepository
+    @Inject
+    constructor(
+        private val backupTransportPolicy: BackupTransportPolicy,
+    ) : BootstrapRepository {
+        override fun readBootstrapMetadata(): BootstrapMetadata =
+            BootstrapMetadata(
+                appName = BuildConfig.APP_NAME,
+                applicationId = "com.mysmsapp.privatesms",
+                flavor =
+                    if (BuildConfig.OFFLINE_ONLY || !backupTransportPolicy.requiresNetworkPermission) {
+                        DistributionFlavor.OFFLINE
+                    } else {
+                        DistributionFlavor.STANDARD
+                    },
+                databaseEncryptedWithSqlCipher = true,
+            )
+    }
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -38,7 +41,5 @@ abstract class BootstrapBindingModule {
 
     @Binds
     @Singleton
-    abstract fun bindTelephonySmsBatchIngestor(
-        impl: SqlCipherTelephonySmsBatchIngestor,
-    ): TelephonySmsBatchIngestor
+    abstract fun bindTelephonySmsBatchIngestor(impl: SqlCipherTelephonySmsBatchIngestor): TelephonySmsBatchIngestor
 }

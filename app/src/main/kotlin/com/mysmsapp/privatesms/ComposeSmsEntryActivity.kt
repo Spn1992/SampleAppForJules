@@ -17,12 +17,13 @@ class ComposeSmsEntryActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val draft = ComposeSmsUriParser.parseComposeIntent(intent)
-        val launch = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra(ComposeDestination.EXTRA_OPEN_COMPOSE, true)
-            putExtra(ComposeDestination.EXTRA_RECIPIENTS, draft.recipients)
-            putExtra(ComposeDestination.EXTRA_BODY, draft.body)
-        }
+        val launch =
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(ComposeDestination.EXTRA_OPEN_COMPOSE, true)
+                putExtra(ComposeDestination.EXTRA_RECIPIENTS, draft.recipients)
+                putExtra(ComposeDestination.EXTRA_BODY, draft.body)
+            }
         startActivity(launch)
         finish()
     }

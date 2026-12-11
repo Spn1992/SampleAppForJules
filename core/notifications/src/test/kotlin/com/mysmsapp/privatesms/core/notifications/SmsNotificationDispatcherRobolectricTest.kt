@@ -35,18 +35,19 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
 class SmsNotificationDispatcherRobolectricTest {
-
     private fun registerLauncherActivity(context: Context) {
         val pm = shadowOf(context.packageManager)
-        val activityInfo = ActivityInfo().apply {
-            packageName = context.packageName
-            name = "${context.packageName}.MainActivity"
-            exported = true
-        }
+        val activityInfo =
+            ActivityInfo().apply {
+                packageName = context.packageName
+                name = "${context.packageName}.MainActivity"
+                exported = true
+            }
         pm.addOrUpdateActivity(activityInfo)
-        val launcherFilter = IntentFilter(Intent.ACTION_MAIN).apply {
-            addCategory(Intent.CATEGORY_LAUNCHER)
-        }
+        val launcherFilter =
+            IntentFilter(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+            }
         pm.addIntentFilterForActivity(
             android.content.ComponentName(context.packageName, activityInfo.name),
             launcherFilter,
@@ -98,7 +99,13 @@ class SmsNotificationDispatcherRobolectricTest {
         val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(otpNotification)
         assertNotNull("Expected MessagingStyle on incoming OTP SMS", style)
         assertEquals(1, style!!.messages.size)
-        assertEquals("Your OTP is 849201 for Airtel account login.", style.messages.single().text.toString())
+        assertEquals(
+            "Your OTP is 849201 for Airtel account login.",
+            style.messages
+                .single()
+                .text
+                .toString(),
+        )
 
         // Verify Copy OTP and Mark as read actions (and NO Reply action for OTP)
         val actions = otpNotification.actions?.toList().orEmpty()
@@ -129,8 +136,11 @@ class SmsNotificationDispatcherRobolectricTest {
         )
         val failedNotif = shadowManager.allNotifications.first { it.channelId == "failed_messages" }
         assertEquals(Notification.VISIBILITY_PRIVATE, failedNotif.visibility)
-        val failedPublicText = failedNotif.publicVersion.extras
-            .getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+        val failedPublicText =
+            failedNotif.publicVersion.extras
+                .getCharSequence(Notification.EXTRA_TEXT)
+                ?.toString()
+                .orEmpty()
         assertFalse(failedPublicText.contains("9876543210"))
         assertEquals("Message not sent", failedPublicText)
 
@@ -220,9 +230,10 @@ class SmsNotificationDispatcherRobolectricTest {
         val contentPi15 = shadowOf(notif15.contentIntent)
         val contentPi16 = shadowOf(notif16.contentIntent)
         assertNotEquals(contentPi15.requestCode, contentPi16.requestCode)
-        val expectedLaunchFlags = Intent.FLAG_ACTIVITY_NEW_TASK or
-            Intent.FLAG_ACTIVITY_CLEAR_TOP or
-            Intent.FLAG_ACTIVITY_SINGLE_TOP
+        val expectedLaunchFlags =
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
         assertEquals(
             "Launch intent must include NEW_TASK, CLEAR_TOP, and SINGLE_TOP for warm-start onNewIntent delivery",
             expectedLaunchFlags,
@@ -282,7 +293,14 @@ class SmsNotificationDispatcherRobolectricTest {
         assertEquals(Notification.VISIBILITY_PRIVATE, mmsNotif.visibility)
         val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(mmsNotif)
         assertNotNull("Expected MessagingStyle on incoming MMS", style)
-        assertEquals("MMS · Vacation photos", style!!.messages.single().text.toString())
+        assertEquals(
+            "MMS · Vacation photos",
+            style!!
+                .messages
+                .single()
+                .text
+                .toString(),
+        )
 
         val actionTitles = mmsNotif.actions.map { it.title.toString() }
         assertTrue("Expected Reply action on personal MMS", "Reply" in actionTitles)
@@ -295,67 +313,70 @@ class SmsNotificationDispatcherRobolectricTest {
     }
 
     @Test
-    fun `vaulted and trashed threads suppress notifications and group summary completely`() = runBlocking {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val app = context as Application
-        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    fun `vaulted and trashed threads suppress notifications and group summary completely`() =
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val app = context as Application
+            shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
 
-        val db = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
-            .allowMainThreadQueries()
-            .build()
-        try {
-            val dao = db.vaultTrashDao()
-            dao.upsertVaultedThread(
-                VaultedThreadEntity(
+            val db =
+                Room
+                    .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                    .allowMainThreadQueries()
+                    .build()
+            try {
+                val dao = db.vaultTrashDao()
+                dao.upsertVaultedThread(
+                    VaultedThreadEntity(
+                        threadId = 42L,
+                        normalizedAddressKey = "+919876543210",
+                        lockedAtMillis = 1_730_000_000_000L,
+                    ),
+                )
+                dao.insertMessageMeta(
+                    MessageMetaEntity(
+                        protocol = MessageProtocol.SMS,
+                        providerMessageId = 505L,
+                        threadId = 99L,
+                        address = "+919876500000",
+                        storageState = MessageStorageState.TRASH_OWNED,
+                        timestampMillis = 1_730_000_000_000L,
+                        isRead = false,
+                        displayTitle = "+919876500000",
+                        previewSummary = "Trashed message",
+                        createdAtMillis = 1_730_000_000_000L,
+                        updatedAtMillis = 1_730_000_000_000L,
+                    ),
+                )
+
+                val filter = MessageNotificationPrivacyFilter(dao)
+                val dispatcher = AndroidSmsNotificationDispatcher(context, filter)
+
+                dispatcher.notifyIncomingSms(
+                    messageUri = Uri.parse("content://sms/inbox/404"),
+                    sender = "+919876543210",
+                    body = "Secret vaulted message",
+                    subId = 1,
                     threadId = 42L,
-                    normalizedAddressKey = "+919876543210",
-                    lockedAtMillis = 1_730_000_000_000L,
-                ),
-            )
-            dao.insertMessageMeta(
-                MessageMetaEntity(
-                    protocol = MessageProtocol.SMS,
-                    providerMessageId = 505L,
+                )
+                dispatcher.notifyIncomingSms(
+                    messageUri = Uri.parse("content://sms/inbox/505"),
+                    sender = "+919876500000",
+                    body = "Trashed message",
+                    subId = 1,
                     threadId = 99L,
-                    address = "+919876500000",
-                    storageState = MessageStorageState.TRASH_OWNED,
-                    timestampMillis = 1_730_000_000_000L,
-                    isRead = false,
-                    displayTitle = "+919876500000",
-                    previewSummary = "Trashed message",
-                    createdAtMillis = 1_730_000_000_000L,
-                    updatedAtMillis = 1_730_000_000_000L,
-                ),
-            )
+                )
 
-            val filter = MessageNotificationPrivacyFilter(dao)
-            val dispatcher = AndroidSmsNotificationDispatcher(context, filter)
-
-            dispatcher.notifyIncomingSms(
-                messageUri = Uri.parse("content://sms/inbox/404"),
-                sender = "+919876543210",
-                body = "Secret vaulted message",
-                subId = 1,
-                threadId = 42L,
-            )
-            dispatcher.notifyIncomingSms(
-                messageUri = Uri.parse("content://sms/inbox/505"),
-                sender = "+919876500000",
-                body = "Trashed message",
-                subId = 1,
-                threadId = 99L,
-            )
-
-            val manager = context.getSystemService(NotificationManager::class.java)!!
-            assertEquals(
-                "Vaulted and trashed threads must never emit notifications or group summaries",
-                0,
-                shadowOf(manager).allNotifications.size,
-            )
-        } finally {
-            db.close()
+                val manager = context.getSystemService(NotificationManager::class.java)!!
+                assertEquals(
+                    "Vaulted and trashed threads must never emit notifications or group summaries",
+                    0,
+                    shadowOf(manager).allNotifications.size,
+                )
+            } finally {
+                db.close()
+            }
         }
-    }
 
     @Test
     fun `prunes stale threadStates against activeNotifications when notification is dismissed outside dispatcher`() {
@@ -397,7 +418,13 @@ class SmsNotificationDispatcherRobolectricTest {
             1,
             style!!.messages.size,
         )
-        assertEquals("Your OTP is 999888 for login.", style.messages.single().text.toString())
+        assertEquals(
+            "Your OTP is 999888 for login.",
+            style.messages
+                .single()
+                .text
+                .toString(),
+        )
     }
 
     @Test
@@ -427,7 +454,19 @@ class SmsNotificationDispatcherRobolectricTest {
         val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notif)
         assertNotNull(style)
         assertEquals(20, style!!.messages.size)
-        assertEquals("Message #6", style.messages.first().text.toString())
-        assertEquals("Message #25", style.messages.last().text.toString())
+        assertEquals(
+            "Message #6",
+            style.messages
+                .first()
+                .text
+                .toString(),
+        )
+        assertEquals(
+            "Message #25",
+            style.messages
+                .last()
+                .text
+                .toString(),
+        )
     }
 }

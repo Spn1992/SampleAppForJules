@@ -12,8 +12,9 @@ package com.mysmsapp.privatesms.core.telephony
  * matching `normalized_date` in AOSP `MmsSmsProvider.java:L1004-L1007`.
  */
 @JvmInline
-value class EpochMillis(val value: Long) : Comparable<EpochMillis> {
-
+value class EpochMillis(
+    val value: Long,
+) : Comparable<EpochMillis> {
     /**
      * True when this timestamp represents a populated positive instant (`> 0L`).
      * `0L` is preserved as the sentinel for absent optional columns such as `Mms.DATE_SENT`.
@@ -61,11 +62,12 @@ value class EpochMillis(val value: Long) : Comparable<EpochMillis> {
          *   legacy rows already stored in milliseconds) are kept unchanged.
          */
         fun fromMmsProvider(rawTimestamp: Long): EpochMillis {
-            val normalized = if (rawTimestamp in 1L until MMS_EPOCH_SECONDS_UPPER_BOUND) {
-                rawTimestamp * MILLIS_PER_SECOND
-            } else {
-                rawTimestamp
-            }
+            val normalized =
+                if (rawTimestamp in 1L until MMS_EPOCH_SECONDS_UPPER_BOUND) {
+                    rawTimestamp * MILLIS_PER_SECOND
+                } else {
+                    rawTimestamp
+                }
             return EpochMillis(normalized)
         }
 

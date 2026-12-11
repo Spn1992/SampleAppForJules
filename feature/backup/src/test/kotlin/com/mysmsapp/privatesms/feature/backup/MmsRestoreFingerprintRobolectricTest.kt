@@ -31,7 +31,6 @@ import kotlin.random.Random
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class MmsRestoreFingerprintRobolectricTest {
-
     @get:Rule
     val tempFolder = TemporaryFolder()
 
@@ -58,11 +57,12 @@ class MmsRestoreFingerprintRobolectricTest {
         val backupTimestamp = EpochMillis(1_796_485_331_456L)
 
         // Write MMS row to content://mms using MmsTimestampStore (truncates to 1_796_485_331L seconds)
-        val mmsValues = MmsTimestampStore.buildMmsContentValues(
-            date = backupTimestamp,
-            messageBox = Telephony.Mms.MESSAGE_BOX_INBOX,
-            messageId = "<mms-stream-test-01@carrier.in>",
-        )
+        val mmsValues =
+            MmsTimestampStore.buildMmsContentValues(
+                date = backupTimestamp,
+                messageBox = Telephony.Mms.MESSAGE_BOX_INBOX,
+                messageId = "<mms-stream-test-01@carrier.in>",
+            )
         val mmsUri = context.contentResolver.insert(Telephony.Mms.CONTENT_URI, mmsValues)!!
         val mmsId = ContentUris.parseId(mmsUri)
 
@@ -85,42 +85,48 @@ class MmsRestoreFingerprintRobolectricTest {
             text = captionNfd, // _data is NULL -> openInputStream throws FileNotFoundException -> NFC text fallback
         )
 
-        val providerFingerprint = context.contentResolver.query(
-            ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsId),
-            null,
-            null,
-            null,
-            null,
-        )!!.use { cursor ->
-            cursor.moveToFirst()
-            fingerprinter.fingerprintMmsFromProvider(context.contentResolver, cursor)
-        }
+        val providerFingerprint =
+            context.contentResolver
+                .query(
+                    ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsId),
+                    null,
+                    null,
+                    null,
+                    null,
+                )!!
+                .use { cursor ->
+                    cursor.moveToFirst()
+                    fingerprinter.fingerprintMmsFromProvider(context.contentResolver, cursor)
+                }
 
         // Expected backup fingerprint computed with millisecond EpochMillis (456ms sub-second offset)
-        val expectedBackupFingerprint = fingerprinter.fingerprintMms(
-            MmsFingerprintInput(
-                messageId = "<mms-stream-test-01@carrier.in>",
-                timestamp = backupTimestamp,
-                messageBox = Telephony.Mms.MESSAGE_BOX_INBOX,
-                addresses = listOf(
-                    MmsAddressRole(MmsAddressRole.TYPE_FROM, "+919876543210"),
-                    MmsAddressRole(MmsAddressRole.TYPE_TO, "+919811122233"),
+        val expectedBackupFingerprint =
+            fingerprinter.fingerprintMms(
+                MmsFingerprintInput(
+                    messageId = "<mms-stream-test-01@carrier.in>",
+                    timestamp = backupTimestamp,
+                    messageBox = Telephony.Mms.MESSAGE_BOX_INBOX,
+                    addresses =
+                        listOf(
+                            MmsAddressRole(MmsAddressRole.TYPE_FROM, "+919876543210"),
+                            MmsAddressRole(MmsAddressRole.TYPE_TO, "+919811122233"),
+                        ),
+                    parts =
+                        listOf(
+                            MmsPartDigest(
+                                contentType = "text/plain",
+                                payloadSha256Hex = expectedCaptionHash.sha256Hex,
+                                byteSize = expectedCaptionHash.byteSize,
+                            ),
+                            MmsPartDigest(
+                                contentType = "image/jpeg",
+                                payloadSha256Hex = expectedBinaryHash.sha256Hex,
+                                fileName = "receipt_photo.jpg",
+                                byteSize = expectedBinaryHash.byteSize,
+                            ),
+                        ),
                 ),
-                parts = listOf(
-                    MmsPartDigest(
-                        contentType = "text/plain",
-                        payloadSha256Hex = expectedCaptionHash.sha256Hex,
-                        byteSize = expectedCaptionHash.byteSize,
-                    ),
-                    MmsPartDigest(
-                        contentType = "image/jpeg",
-                        payloadSha256Hex = expectedBinaryHash.sha256Hex,
-                        fileName = "receipt_photo.jpg",
-                        byteSize = expectedBinaryHash.byteSize,
-                    ),
-                ),
-            ),
-        )
+            )
 
         assertEquals(expectedBackupFingerprint, providerFingerprint)
     }
@@ -133,73 +139,84 @@ class MmsRestoreFingerprintRobolectricTest {
         val imageTwoHash = PartPayloadHasher.hashBytes(imageTwo)
 
         // Existing device has media-only MMS #1 (blank MESSAGE_ID and TRANSACTION_ID)
-        val mms1Uri = context.contentResolver.insert(
-            Telephony.Mms.CONTENT_URI,
-            MmsTimestampStore.buildMmsContentValues(date = EpochMillis(1_796_485_500_000L)),
-        )!!
+        val mms1Uri =
+            context.contentResolver.insert(
+                Telephony.Mms.CONTENT_URI,
+                MmsTimestampStore.buildMmsContentValues(date = EpochMillis(1_796_485_500_000L)),
+            )!!
         val mms1Id = ContentUris.parseId(mms1Uri)
         provider.insertAddr(mms1Id, MmsAddressRole.TYPE_FROM, "+919876543210")
         provider.insertAddr(mms1Id, MmsAddressRole.TYPE_TO, "+919811122233")
         provider.insertBinaryPart(mms1Id, seq = 0, contentType = "image/png", bytes = imageOne)
 
-        val existingDeviceFingerprints = context.contentResolver.query(
-            Telephony.Mms.CONTENT_URI,
-            null,
-            null,
-            null,
-            null,
-        )!!.use { cursor ->
-            val set = LinkedHashSet<RestoreFingerprint>()
-            while (cursor.moveToNext()) {
-                set.add(fingerprinter.fingerprintMmsFromProvider(context.contentResolver, cursor))
-            }
-            set
-        }
+        val existingDeviceFingerprints =
+            context.contentResolver
+                .query(
+                    Telephony.Mms.CONTENT_URI,
+                    null,
+                    null,
+                    null,
+                    null,
+                )!!
+                .use { cursor ->
+                    val set = LinkedHashSet<RestoreFingerprint>()
+                    while (cursor.moveToNext()) {
+                        set.add(fingerprinter.fingerprintMmsFromProvider(context.contentResolver, cursor))
+                    }
+                    set
+                }
         assertEquals(1, existingDeviceFingerprints.size)
 
         // Backup archive contains both MMS #1 (at .789s) and distinct photo MMS #2 in the same second (.912s)
-        val backupMms1 = MmsFingerprintInput(
-            messageId = "",
-            transactionId = null,
-            timestamp = EpochMillis(1_796_485_500_789L),
-            addresses = listOf(
-                MmsAddressRole(MmsAddressRole.TYPE_FROM, "09876543210"),
-                MmsAddressRole(MmsAddressRole.TYPE_TO, "09811122233"),
-            ),
-            parts = listOf(
-                MmsPartDigest(
-                    contentType = "image/png",
-                    payloadSha256Hex = imageOneHash.sha256Hex,
-                    byteSize = imageOneHash.byteSize,
-                ),
-            ),
-        )
-        val backupMms2 = MmsFingerprintInput(
-            messageId = null,
-            transactionId = "  ",
-            timestamp = EpochMillis(1_796_485_500_912L),
-            addresses = listOf(
-                MmsAddressRole(MmsAddressRole.TYPE_FROM, "09876543210"),
-                MmsAddressRole(MmsAddressRole.TYPE_TO, "09811122233"),
-            ),
-            parts = listOf(
-                MmsPartDigest(
-                    contentType = "image/png",
-                    payloadSha256Hex = imageTwoHash.sha256Hex,
-                    byteSize = imageTwoHash.byteSize,
-                ),
-            ),
-        )
+        val backupMms1 =
+            MmsFingerprintInput(
+                messageId = "",
+                transactionId = null,
+                timestamp = EpochMillis(1_796_485_500_789L),
+                addresses =
+                    listOf(
+                        MmsAddressRole(MmsAddressRole.TYPE_FROM, "09876543210"),
+                        MmsAddressRole(MmsAddressRole.TYPE_TO, "09811122233"),
+                    ),
+                parts =
+                    listOf(
+                        MmsPartDigest(
+                            contentType = "image/png",
+                            payloadSha256Hex = imageOneHash.sha256Hex,
+                            byteSize = imageOneHash.byteSize,
+                        ),
+                    ),
+            )
+        val backupMms2 =
+            MmsFingerprintInput(
+                messageId = null,
+                transactionId = "  ",
+                timestamp = EpochMillis(1_796_485_500_912L),
+                addresses =
+                    listOf(
+                        MmsAddressRole(MmsAddressRole.TYPE_FROM, "09876543210"),
+                        MmsAddressRole(MmsAddressRole.TYPE_TO, "09811122233"),
+                    ),
+                parts =
+                    listOf(
+                        MmsPartDigest(
+                            contentType = "image/png",
+                            payloadSha256Hex = imageTwoHash.sha256Hex,
+                            byteSize = imageTwoHash.byteSize,
+                        ),
+                    ),
+            )
 
         assertNotEquals(
             fingerprinter.fingerprintMms(backupMms1),
             fingerprinter.fingerprintMms(backupMms2),
         )
 
-        val plan = RestoreDeduplicator(fingerprinter).planMerge(
-            existingFingerprints = existingDeviceFingerprints,
-            incomingItems = listOf(backupMms1, backupMms2),
-        ) { fp, item -> fp.fingerprintMms(item) }
+        val plan =
+            RestoreDeduplicator(fingerprinter).planMerge(
+                existingFingerprints = existingDeviceFingerprints,
+                incomingItems = listOf(backupMms1, backupMms2),
+            ) { fp, item -> fp.fingerprintMms(item) }
 
         assertEquals(listOf(backupMms2), plan.toInsert)
         assertEquals(listOf(backupMms1), plan.skippedDuplicates)
@@ -210,55 +227,63 @@ class MmsRestoreFingerprintRobolectricTest {
     fun `fingerprints MMS on Android 8_0 minSdk 26 using pre-API 30 MmsUris fallback paths`() {
         val payloadBytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
         val payloadHash = PartPayloadHasher.hashBytes(payloadBytes)
-        val mmsUri = context.contentResolver.insert(
-            Telephony.Mms.CONTENT_URI,
-            MmsTimestampStore.buildMmsContentValues(
-                date = EpochMillis(1_796_485_900_321L),
-                transactionId = "tx-api26-fallback",
-            ),
-        )!!
+        val mmsUri =
+            context.contentResolver.insert(
+                Telephony.Mms.CONTENT_URI,
+                MmsTimestampStore.buildMmsContentValues(
+                    date = EpochMillis(1_796_485_900_321L),
+                    transactionId = "tx-api26-fallback",
+                ),
+            )!!
         val mmsId = ContentUris.parseId(mmsUri)
         provider.insertAddr(mmsId, MmsAddressRole.TYPE_FROM, "+919876543210")
         provider.insertBinaryPart(mmsId, seq = 0, contentType = "image/png", bytes = payloadBytes)
 
-        val providerFingerprint = context.contentResolver.query(
-            ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsId),
-            null,
-            null,
-            null,
-            null,
-        )!!.use { cursor ->
-            cursor.moveToFirst()
-            fingerprinter.fingerprintMmsFromProvider(context.contentResolver, cursor)
-        }
+        val providerFingerprint =
+            context.contentResolver
+                .query(
+                    ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsId),
+                    null,
+                    null,
+                    null,
+                    null,
+                )!!
+                .use { cursor ->
+                    cursor.moveToFirst()
+                    fingerprinter.fingerprintMmsFromProvider(context.contentResolver, cursor)
+                }
 
-        val expected = fingerprinter.fingerprintMms(
-            MmsFingerprintInput(
-                transactionId = "tx-api26-already-synced",
-                timestamp = EpochMillis(1_796_485_900_999L),
-                addresses = listOf(MmsAddressRole(MmsAddressRole.TYPE_FROM, "09876543210")),
-                parts = listOf(
-                    MmsPartDigest(
-                        contentType = "image/png",
-                        payloadSha256Hex = payloadHash.sha256Hex,
-                        byteSize = payloadHash.byteSize,
-                    ),
+        val expected =
+            fingerprinter.fingerprintMms(
+                MmsFingerprintInput(
+                    transactionId = "tx-api26-already-synced",
+                    timestamp = EpochMillis(1_796_485_900_999L),
+                    addresses = listOf(MmsAddressRole(MmsAddressRole.TYPE_FROM, "09876543210")),
+                    parts =
+                        listOf(
+                            MmsPartDigest(
+                                contentType = "image/png",
+                                payloadSha256Hex = payloadHash.sha256Hex,
+                                byteSize = payloadHash.byteSize,
+                            ),
+                        ),
                 ),
-            ),
-        )
+            )
         assertEquals(expected, providerFingerprint)
     }
 
     @Test
+    @Suppress("ktlint:standard:max-line-length")
     fun `matches file-backed NFD text and SMIL _data parts against inline NFC Part_TEXT with PduPersister UTF-8 subject and coalesced filenames`() {
         val ts = EpochMillis(1_796_486_100_000L)
         val subjectNfd = "Statement Cafe\u0301 \u20B9500"
         val subjectNfc = "Statement Caf\u00E9 \u20B9500"
         // Simulate AOSP PduPersister.toIsoString(utf8Bytes) + SUBJECT_CHARSET = 106 (UTF-8)
-        val pduIsoWrappedSubject = String(
-            subjectNfd.toByteArray(StandardCharsets.UTF_8),
-            StandardCharsets.ISO_8859_1,
-        )
+        val pduIsoWrappedSubject =
+            String(
+                subjectNfd.toByteArray(StandardCharsets.UTF_8),
+                StandardCharsets.ISO_8859_1,
+            )
 
         val smilNfd = "<smil><body><par><text src=\"Note_Cafe\u0301.txt\"/></par></body></smil>"
         val smilNfc = "<smil><body><par><text src=\"Note_Caf\u00E9.txt\"/></par></body></smil>"
@@ -266,14 +291,16 @@ class MmsRestoreFingerprintRobolectricTest {
         val bodyNfc = "Hello Caf\u00E9\nAmount: \u20B91,250"
 
         // Device 1: _data file-backed NFD UTF-8 streams, literal "null" FILENAME falling through to CONTENT_LOCATION
-        val mms1Values = MmsTimestampStore.buildMmsContentValues(
-            date = ts,
-            messageBox = Telephony.Mms.MESSAGE_BOX_INBOX,
-            messageId = "<mms-nfc-file-vs-inline@carrier.in>",
-        ).apply {
-            put(Telephony.Mms.SUBJECT, pduIsoWrappedSubject)
-            put(Telephony.Mms.SUBJECT_CHARSET, 106)
-        }
+        val mms1Values =
+            MmsTimestampStore
+                .buildMmsContentValues(
+                    date = ts,
+                    messageBox = Telephony.Mms.MESSAGE_BOX_INBOX,
+                    messageId = "<mms-nfc-file-vs-inline@carrier.in>",
+                ).apply {
+                    put(Telephony.Mms.SUBJECT, pduIsoWrappedSubject)
+                    put(Telephony.Mms.SUBJECT_CHARSET, 106)
+                }
         val mms1Id = ContentUris.parseId(context.contentResolver.insert(Telephony.Mms.CONTENT_URI, mms1Values)!!)
         provider.insertAddr(mms1Id, MmsAddressRole.TYPE_FROM, "0919876543210")
         provider.insertAddr(mms1Id, MmsAddressRole.TYPE_TO, "+91 098111-22233")
@@ -296,14 +323,16 @@ class MmsRestoreFingerprintRobolectricTest {
         )
 
         // Device 2: inline Part.TEXT (_data == null) in NFC with direct Unicode subject and FILENAME set
-        val mms2Values = MmsTimestampStore.buildMmsContentValues(
-            date = ts,
-            messageBox = Telephony.Mms.MESSAGE_BOX_INBOX,
-            messageId = "<mms-nfc-file-vs-inline@carrier.in>",
-        ).apply {
-            put(Telephony.Mms.SUBJECT, subjectNfc)
-            put(Telephony.Mms.SUBJECT_CHARSET, 106)
-        }
+        val mms2Values =
+            MmsTimestampStore
+                .buildMmsContentValues(
+                    date = ts,
+                    messageBox = Telephony.Mms.MESSAGE_BOX_INBOX,
+                    messageId = "<mms-nfc-file-vs-inline@carrier.in>",
+                ).apply {
+                    put(Telephony.Mms.SUBJECT, subjectNfc)
+                    put(Telephony.Mms.SUBJECT_CHARSET, 106)
+                }
         val mms2Id = ContentUris.parseId(context.contentResolver.insert(Telephony.Mms.CONTENT_URI, mms2Values)!!)
         provider.insertAddr(mms2Id, MmsAddressRole.TYPE_FROM, "+919876543210")
         provider.insertAddr(mms2Id, MmsAddressRole.TYPE_TO, "+919811122233")
@@ -333,24 +362,26 @@ class MmsRestoreFingerprintRobolectricTest {
         val textNfc = "Sent MMS photo caption"
 
         // Backup source: outgoing SendReq with literal "null" MESSAGE_ID, local TRANSACTION_ID, and insert-address-token
-        val sendReqValues = MmsTimestampStore.buildMmsContentValues(
-            date = ts,
-            messageBox = Telephony.Mms.MESSAGE_BOX_SENT,
-            messageId = "null",
-            transactionId = "T-sendreq-local-001",
-        )
+        val sendReqValues =
+            MmsTimestampStore.buildMmsContentValues(
+                date = ts,
+                messageBox = Telephony.Mms.MESSAGE_BOX_SENT,
+                messageId = "null",
+                transactionId = "T-sendreq-local-001",
+            )
         val sendReqId = ContentUris.parseId(context.contentResolver.insert(Telephony.Mms.CONTENT_URI, sendReqValues)!!)
         provider.insertAddr(sendReqId, MmsAddressRole.TYPE_FROM, "insert-address-token")
         provider.insertAddr(sendReqId, MmsAddressRole.TYPE_TO, "09811122233")
         provider.insertTextPart(sendReqId, seq = 0, contentType = "text/plain", text = textNfc, name = "body.txt")
 
         // Target device: restored / carrier-resolved SENT MMS with SIM MSISDN in TYPE_FROM and different TRANSACTION_ID
-        val resolvedValues = MmsTimestampStore.buildMmsContentValues(
-            date = EpochMillis(1_796_486_200_000L),
-            messageBox = Telephony.Mms.MESSAGE_BOX_SENT,
-            messageId = null,
-            transactionId = "T-sendreq-restored-999",
-        )
+        val resolvedValues =
+            MmsTimestampStore.buildMmsContentValues(
+                date = EpochMillis(1_796_486_200_000L),
+                messageBox = Telephony.Mms.MESSAGE_BOX_SENT,
+                messageId = null,
+                transactionId = "T-sendreq-restored-999",
+            )
         val resolvedId = ContentUris.parseId(context.contentResolver.insert(Telephony.Mms.CONTENT_URI, resolvedValues)!!)
         provider.insertAddr(resolvedId, MmsAddressRole.TYPE_FROM, "+91 (98765) 43210")
         provider.insertAddr(resolvedId, MmsAddressRole.TYPE_TO, "+919811122233")
@@ -361,10 +392,11 @@ class MmsRestoreFingerprintRobolectricTest {
         assertEquals(fpSendReq, fpResolved)
 
         // Self-MMS in INBOX with identical payload and timestamp must NOT collide with SENT box
-        val selfInboxValues = MmsTimestampStore.buildMmsContentValues(
-            date = ts,
-            messageBox = Telephony.Mms.MESSAGE_BOX_INBOX,
-        )
+        val selfInboxValues =
+            MmsTimestampStore.buildMmsContentValues(
+                date = ts,
+                messageBox = Telephony.Mms.MESSAGE_BOX_INBOX,
+            )
         val selfInboxId = ContentUris.parseId(context.contentResolver.insert(Telephony.Mms.CONTENT_URI, selfInboxValues)!!)
         provider.insertAddr(selfInboxId, MmsAddressRole.TYPE_FROM, "+919811122233")
         provider.insertAddr(selfInboxId, MmsAddressRole.TYPE_TO, "+919811122233")
@@ -376,39 +408,44 @@ class MmsRestoreFingerprintRobolectricTest {
 
     @Test
     fun `fingerprintSmsCursorRow preserves self-message INBOX and SENT rows`() {
-        val columns = arrayOf(
-            Telephony.Sms.ADDRESS,
-            Telephony.Sms.DATE,
-            Telephony.Sms.BODY,
-            Telephony.Sms.TYPE,
-        )
-        val cursor = MatrixCursor(columns).apply {
-            addRow(arrayOf<Any?>("+919876543210", 1_796_486_300_123L, "Note to self", Telephony.Sms.MESSAGE_TYPE_SENT))
-            addRow(arrayOf<Any?>("09876543210", 1_796_486_300_123L, "Note to self", Telephony.Sms.MESSAGE_TYPE_INBOX))
-        }
-
-        val fingerprints = cursor.use { c ->
-            val list = ArrayList<RestoreFingerprint>(2)
-            while (c.moveToNext()) {
-                list.add(fingerprinter.fingerprintSmsCursorRow(c))
+        val columns =
+            arrayOf(
+                Telephony.Sms.ADDRESS,
+                Telephony.Sms.DATE,
+                Telephony.Sms.BODY,
+                Telephony.Sms.TYPE,
+            )
+        val cursor =
+            MatrixCursor(columns).apply {
+                addRow(arrayOf<Any?>("+919876543210", 1_796_486_300_123L, "Note to self", Telephony.Sms.MESSAGE_TYPE_SENT))
+                addRow(arrayOf<Any?>("09876543210", 1_796_486_300_123L, "Note to self", Telephony.Sms.MESSAGE_TYPE_INBOX))
             }
-            list
-        }
+
+        val fingerprints =
+            cursor.use { c ->
+                val list = ArrayList<RestoreFingerprint>(2)
+                while (c.moveToNext()) {
+                    list.add(fingerprinter.fingerprintSmsCursorRow(c))
+                }
+                list
+            }
         assertEquals(2, fingerprints.size)
         assertNotEquals(fingerprints[0], fingerprints[1])
     }
 
     private fun querySingleMmsFingerprint(mmsId: Long): RestoreFingerprint =
-        context.contentResolver.query(
-            ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsId),
-            null,
-            null,
-            null,
-            null,
-        )!!.use { cursor ->
-            cursor.moveToFirst()
-            fingerprinter.fingerprintMmsFromProvider(context.contentResolver, cursor)
-        }
+        context.contentResolver
+            .query(
+                ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsId),
+                null,
+                null,
+                null,
+                null,
+            )!!
+            .use { cursor ->
+                cursor.moveToFirst()
+                fingerprinter.fingerprintMmsFromProvider(context.contentResolver, cursor)
+            }
 
     /**
      * Realistic in-memory `content://mms` provider modeling AOSP `MmsProvider` tables:
@@ -431,13 +468,18 @@ class MmsRestoreFingerprintRobolectricTest {
 
         override fun onCreate(): Boolean = true
 
-        fun insertAddr(mmsId: Long, type: Int, address: String) {
-            val row = ContentValues().apply {
-                put(BaseColumns._ID, nextAddrId++)
-                put(Telephony.Mms.Addr.MSG_ID, mmsId)
-                put(Telephony.Mms.Addr.TYPE, type)
-                put(Telephony.Mms.Addr.ADDRESS, address)
-            }
+        fun insertAddr(
+            mmsId: Long,
+            type: Int,
+            address: String,
+        ) {
+            val row =
+                ContentValues().apply {
+                    put(BaseColumns._ID, nextAddrId++)
+                    put(Telephony.Mms.Addr.MSG_ID, mmsId)
+                    put(Telephony.Mms.Addr.TYPE, type)
+                    put(Telephony.Mms.Addr.ADDRESS, address)
+                }
             addrRowsByMms.getOrPut(mmsId) { ArrayList() }.add(row)
         }
 
@@ -452,16 +494,17 @@ class MmsRestoreFingerprintRobolectricTest {
         ): Long {
             val partId = nextPartId++
             val file = File(attachmentDir, "part_$partId.bin").apply { writeBytes(bytes) }
-            val row = ContentValues().apply {
-                put(BaseColumns._ID, partId)
-                put(Telephony.Mms.Part.MSG_ID, mmsId)
-                put(Telephony.Mms.Part.SEQ, seq)
-                put(Telephony.Mms.Part.CONTENT_TYPE, contentType)
-                put(Telephony.Mms.Part._DATA, file.absolutePath)
-                if (fileName != null) put(Telephony.Mms.Part.FILENAME, fileName)
-                if (name != null) put(Telephony.Mms.Part.NAME, name)
-                if (contentLocation != null) put(Telephony.Mms.Part.CONTENT_LOCATION, contentLocation)
-            }
+            val row =
+                ContentValues().apply {
+                    put(BaseColumns._ID, partId)
+                    put(Telephony.Mms.Part.MSG_ID, mmsId)
+                    put(Telephony.Mms.Part.SEQ, seq)
+                    put(Telephony.Mms.Part.CONTENT_TYPE, contentType)
+                    put(Telephony.Mms.Part._DATA, file.absolutePath)
+                    if (fileName != null) put(Telephony.Mms.Part.FILENAME, fileName)
+                    if (name != null) put(Telephony.Mms.Part.NAME, name)
+                    if (contentLocation != null) put(Telephony.Mms.Part.CONTENT_LOCATION, contentLocation)
+                }
             partRowsByMms.getOrPut(mmsId) { ArrayList() }.add(row)
             partFilesById[partId] = file
             return partId
@@ -477,26 +520,31 @@ class MmsRestoreFingerprintRobolectricTest {
             contentLocation: String? = null,
         ): Long {
             val partId = nextPartId++
-            val row = ContentValues().apply {
-                put(BaseColumns._ID, partId)
-                put(Telephony.Mms.Part.MSG_ID, mmsId)
-                put(Telephony.Mms.Part.SEQ, seq)
-                put(Telephony.Mms.Part.CONTENT_TYPE, contentType)
-                put(Telephony.Mms.Part.TEXT, text)
-                if (fileName != null) put(Telephony.Mms.Part.FILENAME, fileName)
-                if (name != null) put(Telephony.Mms.Part.NAME, name)
-                if (contentLocation != null) put(Telephony.Mms.Part.CONTENT_LOCATION, contentLocation)
-            }
+            val row =
+                ContentValues().apply {
+                    put(BaseColumns._ID, partId)
+                    put(Telephony.Mms.Part.MSG_ID, mmsId)
+                    put(Telephony.Mms.Part.SEQ, seq)
+                    put(Telephony.Mms.Part.CONTENT_TYPE, contentType)
+                    put(Telephony.Mms.Part.TEXT, text)
+                    if (fileName != null) put(Telephony.Mms.Part.FILENAME, fileName)
+                    if (name != null) put(Telephony.Mms.Part.NAME, name)
+                    if (contentLocation != null) put(Telephony.Mms.Part.CONTENT_LOCATION, contentLocation)
+                }
             partRowsByMms.getOrPut(mmsId) { ArrayList() }.add(row)
             partFilesById[partId] = null
             return partId
         }
 
-        override fun insert(uri: Uri, values: ContentValues?): Uri {
+        override fun insert(
+            uri: Uri,
+            values: ContentValues?,
+        ): Uri {
             val id = nextMmsId++
-            val row = ContentValues(values ?: ContentValues()).apply {
-                put(BaseColumns._ID, id)
-            }
+            val row =
+                ContentValues(values ?: ContentValues()).apply {
+                    put(BaseColumns._ID, id)
+                }
             mmsRows[id] = row
             return ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, id)
         }
@@ -510,10 +558,11 @@ class MmsRestoreFingerprintRobolectricTest {
         ): Cursor {
             val segments = uri.pathSegments
             return when {
-                segments.isEmpty() -> buildCursor(
-                    projection ?: DEFAULT_MMS_COLS,
-                    mmsRows.values.toList(),
-                )
+                segments.isEmpty() ->
+                    buildCursor(
+                        projection ?: DEFAULT_MMS_COLS,
+                        mmsRows.values.toList(),
+                    )
                 segments.size == 1 && segments[0].all { it.isDigit() } -> {
                     val mmsId = segments[0].toLong()
                     buildCursor(
@@ -547,18 +596,25 @@ class MmsRestoreFingerprintRobolectricTest {
             }
         }
 
-        override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+        override fun openFile(
+            uri: Uri,
+            mode: String,
+        ): ParcelFileDescriptor {
             val segments = uri.pathSegments
             if (segments.size == 2 && segments[0] == "part") {
                 val partId = segments[1].toLong()
-                val file = partFilesById[partId]
-                    ?: throw FileNotFoundException("No _data file for inline text part $partId")
+                val file =
+                    partFilesById[partId]
+                        ?: throw FileNotFoundException("No _data file for inline text part $partId")
                 return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
             }
             throw FileNotFoundException("Unsupported URI: $uri")
         }
 
-        private fun buildCursor(columns: Array<out String>, rows: List<ContentValues>): Cursor {
+        private fun buildCursor(
+            columns: Array<out String>,
+            rows: List<ContentValues>,
+        ): Cursor {
             val cursor = MatrixCursor(columns)
             for (row in rows) {
                 cursor.addRow(columns.map { col -> row.get(col) }.toTypedArray())
@@ -567,7 +623,13 @@ class MmsRestoreFingerprintRobolectricTest {
         }
 
         override fun getType(uri: Uri): String? = null
-        override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+
+        override fun delete(
+            uri: Uri,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+        ): Int = 0
+
         override fun update(
             uri: Uri,
             values: ContentValues?,
@@ -576,16 +638,17 @@ class MmsRestoreFingerprintRobolectricTest {
         ): Int = 0
 
         companion object {
-            private val DEFAULT_MMS_COLS = arrayOf(
-                BaseColumns._ID,
-                Telephony.Mms.DATE,
-                Telephony.Mms.DATE_SENT,
-                Telephony.Mms.MESSAGE_BOX,
-                Telephony.Mms.MESSAGE_ID,
-                Telephony.Mms.TRANSACTION_ID,
-                Telephony.Mms.SUBJECT,
-                Telephony.Mms.SUBJECT_CHARSET,
-            )
+            private val DEFAULT_MMS_COLS =
+                arrayOf(
+                    BaseColumns._ID,
+                    Telephony.Mms.DATE,
+                    Telephony.Mms.DATE_SENT,
+                    Telephony.Mms.MESSAGE_BOX,
+                    Telephony.Mms.MESSAGE_ID,
+                    Telephony.Mms.TRANSACTION_ID,
+                    Telephony.Mms.SUBJECT,
+                    Telephony.Mms.SUBJECT_CHARSET,
+                )
         }
     }
 }

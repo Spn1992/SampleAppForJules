@@ -2,25 +2,23 @@ package com.mysmsapp.privatesms.core.security
 
 import android.os.Build
 import androidx.biometric.BiometricManager
-import java.io.File
-import java.nio.charset.StandardCharsets
-import java.security.GeneralSecurityException
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import java.nio.charset.StandardCharsets
+import java.security.GeneralSecurityException
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
 
 class VaultPinStoreAndAuthSessionTest {
-
     @TempDir
     lateinit var tempDir: File
 
-    private fun testWrappingKey(): SecretKey =
-        KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+    private fun testWrappingKey(): SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
 
     @Test
     fun `vault pin wrapping key policy enforces non-biometric AES-256-GCM invariant`() {
@@ -40,16 +38,18 @@ class VaultPinStoreAndAuthSessionTest {
         val wrappingKey = testWrappingKey()
         var now = 10_000_000L
 
-        val store1 = KeystoreVaultPinStore(
-            noBackupDir = tempDir,
-            wrappingKeyProvider = { wrappingKey },
-        )
-        val session1 = VaultAuthSessionManager(
-            pinStore = store1,
-            clockMillis = { now },
-            inactivityTimeoutMillis = 5L * 60L * 1000L,
-            pbkdf2Iterations = 20_000,
-        )
+        val store1 =
+            KeystoreVaultPinStore(
+                noBackupDir = tempDir,
+                wrappingKeyProvider = { wrappingKey },
+            )
+        val session1 =
+            VaultAuthSessionManager(
+                pinStore = store1,
+                clockMillis = { now },
+                inactivityTimeoutMillis = 5L * 60L * 1000L,
+                pbkdf2Iterations = 20_000,
+            )
         assertFalse(session1.isPinConfigured.value)
 
         val pinBuffer = "482915".toCharArray()
@@ -66,16 +66,18 @@ class VaultPinStoreAndAuthSessionTest {
         assertFalse(rawDiskText.contains("482915"))
 
         // Simulate app restart with brand-new store & session manager instances
-        val store2 = KeystoreVaultPinStore(
-            noBackupDir = tempDir,
-            wrappingKeyProvider = { wrappingKey },
-        )
-        val session2 = VaultAuthSessionManager(
-            pinStore = store2,
-            clockMillis = { now },
-            inactivityTimeoutMillis = 5L * 60L * 1000L,
-            pbkdf2Iterations = 20_000,
-        )
+        val store2 =
+            KeystoreVaultPinStore(
+                noBackupDir = tempDir,
+                wrappingKeyProvider = { wrappingKey },
+            )
+        val session2 =
+            VaultAuthSessionManager(
+                pinStore = store2,
+                clockMillis = { now },
+                inactivityTimeoutMillis = 5L * 60L * 1000L,
+                pbkdf2Iterations = 20_000,
+            )
         assertTrue(session2.isPinConfigured.value)
         assertFalse(session2.isUnlocked.value)
 
@@ -87,12 +89,13 @@ class VaultPinStoreAndAuthSessionTest {
         assertTrue(session2.isThrottled(now))
 
         // Restart during throttle window: throttle state must still be enforced
-        val session3 = VaultAuthSessionManager(
-            pinStore = KeystoreVaultPinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }),
-            clockMillis = { now },
-            inactivityTimeoutMillis = 5L * 60L * 1000L,
-            pbkdf2Iterations = 20_000,
-        )
+        val session3 =
+            VaultAuthSessionManager(
+                pinStore = KeystoreVaultPinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }),
+                clockMillis = { now },
+                inactivityTimeoutMillis = 5L * 60L * 1000L,
+                pbkdf2Iterations = 20_000,
+            )
         assertEquals(1, session3.failedAttempts.value)
         assertTrue(session3.isThrottled(now))
         assertFalse(session3.unlockWithPin("482915".toCharArray()))
@@ -110,9 +113,10 @@ class VaultPinStoreAndAuthSessionTest {
         assertFalse(session3.isUnlocked.value)
 
         // Tampering with ciphertext fails AEAD decryption
-        val tampered = stateFile.readBytes().also { bytes ->
-            bytes[bytes.lastIndex] = (bytes.last().toInt() xor 0xFF).toByte()
-        }
+        val tampered =
+            stateFile.readBytes().also { bytes ->
+                bytes[bytes.lastIndex] = (bytes.last().toInt() xor 0xFF).toByte()
+            }
         stateFile.writeBytes(tampered)
         assertThrows(GeneralSecurityException::class.java) {
             KeystoreVaultPinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }).read()
@@ -204,15 +208,17 @@ class VaultPinStoreAndAuthSessionTest {
         val wrappingKey = testWrappingKey()
         var now = 20_000_000L
 
-        val store1 = KeystoreVaultPinStore(
-            noBackupDir = tempDir,
-            wrappingKeyProvider = { wrappingKey },
-        )
-        val session1 = VaultAuthSessionManager(
-            pinStore = store1,
-            clockMillis = { now },
-            pbkdf2Iterations = 10_000,
-        )
+        val store1 =
+            KeystoreVaultPinStore(
+                noBackupDir = tempDir,
+                wrappingKeyProvider = { wrappingKey },
+            )
+        val session1 =
+            VaultAuthSessionManager(
+                pinStore = store1,
+                clockMillis = { now },
+                pbkdf2Iterations = 10_000,
+            )
         assertFalse(session1.isFinanceLockEnabled.value)
         assertFalse(session1.isAppLockEnabled.value)
 
@@ -223,11 +229,12 @@ class VaultPinStoreAndAuthSessionTest {
         assertTrue(session1.isAppLockEnabled.value)
 
         // Simulate cold restart with brand-new store and session manager
-        val session2 = VaultAuthSessionManager(
-            pinStore = KeystoreVaultPinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }),
-            clockMillis = { now },
-            pbkdf2Iterations = 10_000,
-        )
+        val session2 =
+            VaultAuthSessionManager(
+                pinStore = KeystoreVaultPinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }),
+                clockMillis = { now },
+                pbkdf2Iterations = 10_000,
+            )
         assertTrue(session2.isFinanceLockEnabled.value)
         assertTrue(session2.isAppLockEnabled.value)
         assertFalse(session2.isUnlocked.value)
@@ -260,11 +267,12 @@ class VaultPinStoreAndAuthSessionTest {
         // Disabling persists across restart
         session2.setFinanceLockEnabled(false)
         session2.setAppLockEnabled(false)
-        val session3 = VaultAuthSessionManager(
-            pinStore = KeystoreVaultPinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }),
-            clockMillis = { now },
-            pbkdf2Iterations = 10_000,
-        )
+        val session3 =
+            VaultAuthSessionManager(
+                pinStore = KeystoreVaultPinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }),
+                clockMillis = { now },
+                pbkdf2Iterations = 10_000,
+            )
         assertFalse(session3.isFinanceLockEnabled.value)
         assertFalse(session3.isAppLockEnabled.value)
     }

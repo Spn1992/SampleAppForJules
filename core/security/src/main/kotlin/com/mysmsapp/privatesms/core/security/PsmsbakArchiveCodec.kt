@@ -48,20 +48,23 @@ data class KdfSpec(
         }
     }
 
-    internal fun toSlot1KdfSpec(): Slot1KdfSpec = when (algorithm) {
-        KdfAlgorithm.ARGON2ID -> Slot1KdfSpec(
-            algorithm = Slot1KdfAlgorithm.ARGON2ID_V13,
-            memoryKiB = argon2MemoryKiB,
-            iterations = argon2Iterations,
-            parallelism = argon2Parallelism,
-        )
-        KdfAlgorithm.PBKDF2_HMAC_SHA256 -> Slot1KdfSpec(
-            algorithm = Slot1KdfAlgorithm.PBKDF2_HMAC_SHA256,
-            memoryKiB = 0,
-            iterations = pbkdf2Iterations,
-            parallelism = 1,
-        )
-    }
+    internal fun toSlot1KdfSpec(): Slot1KdfSpec =
+        when (algorithm) {
+            KdfAlgorithm.ARGON2ID ->
+                Slot1KdfSpec(
+                    algorithm = Slot1KdfAlgorithm.ARGON2ID_V13,
+                    memoryKiB = argon2MemoryKiB,
+                    iterations = argon2Iterations,
+                    parallelism = argon2Parallelism,
+                )
+            KdfAlgorithm.PBKDF2_HMAC_SHA256 ->
+                Slot1KdfSpec(
+                    algorithm = Slot1KdfAlgorithm.PBKDF2_HMAC_SHA256,
+                    memoryKiB = 0,
+                    iterations = pbkdf2Iterations,
+                    parallelism = 1,
+                )
+        }
 
     companion object {
         const val SALT_BYTES = 16
@@ -95,8 +98,13 @@ data class PsmsbakHeader(
 }
 
 sealed interface BackupUnlockCredential {
-    class Passphrase(val value: CharArray) : BackupUnlockCredential
-    class RecoveryKey(val formattedKey: String) : BackupUnlockCredential
+    class Passphrase(
+        val value: CharArray,
+    ) : BackupUnlockCredential
+
+    class RecoveryKey(
+        val formattedKey: String,
+    ) : BackupUnlockCredential
 }
 
 data class VerifiedArchiveResult(
@@ -118,10 +126,11 @@ object PsmsbakArchiveCodec {
     private const val MAX_HEADER_BYTES = 64 * 1024
 
     private val keyDerivation = BackupKeyDerivation()
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
+    private val json =
+        Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
 
     init {
         AeadConfig.register()
@@ -137,9 +146,7 @@ object PsmsbakArchiveCodec {
                 prefix[idx] == BackupEnvelopeHeader.MAGIC_BYTES[idx]
             }
 
-    fun inspectHeader(archiveBytes: ByteArray): PsmsbakHeader {
-        return parseSections(archiveBytes).first
-    }
+    fun inspectHeader(archiveBytes: ByteArray): PsmsbakHeader = parseSections(archiveBytes).first
 
     fun decryptAndVerify(
         archiveBytes: ByteArray,
@@ -159,36 +166,41 @@ object PsmsbakArchiveCodec {
         var normalizedRecovery: CharArray? = null
 
         try {
-            dek = when (credential) {
-                is BackupUnlockCredential.Passphrase -> {
-                    val salt = Base64.getDecoder().decode(header.passphraseSaltBase64)
-                    val wrappedDek = Base64.getDecoder().decode(header.wrappedDekPassphraseBase64)
-                    val derivedKek = keyDerivation.deriveSlot1KekFromHeader(
-                        passphrase = credential.value,
-                        salt = salt,
-                        spec = slot1KdfSpec,
-                    )
-                    kek = derivedKek
-                    AesGcmJce(derivedKek).decrypt(wrappedDek, PASSPHRASE_SLOT_AAD)
+            dek =
+                when (credential) {
+                    is BackupUnlockCredential.Passphrase -> {
+                        val salt = Base64.getDecoder().decode(header.passphraseSaltBase64)
+                        val wrappedDek = Base64.getDecoder().decode(header.wrappedDekPassphraseBase64)
+                        val derivedKek =
+                            keyDerivation.deriveSlot1KekFromHeader(
+                                passphrase = credential.value,
+                                salt = salt,
+                                spec = slot1KdfSpec,
+                            )
+                        kek = derivedKek
+                        AesGcmJce(derivedKek).decrypt(wrappedDek, PASSPHRASE_SLOT_AAD)
+                    }
+                    is BackupUnlockCredential.RecoveryKey -> {
+                        val saltB64 =
+                            header.recoverySaltBase64
+                                ?: throw GeneralSecurityException("Archive does not contain a recovery key slot")
+                        val wrappedDekB64 =
+                            header.wrappedDekRecoveryBase64
+                                ?: throw GeneralSecurityException("Archive does not contain a wrapped recovery key")
+                        val normalized = RecoveryKeyGenerator.normalize(credential.formattedKey)
+                        normalizedRecovery = normalized
+                        val salt = Base64.getDecoder().decode(saltB64)
+                        val wrappedDek = Base64.getDecoder().decode(wrappedDekB64)
+                        val derivedKek =
+                            keyDerivation.deriveSlot1KekFromHeader(
+                                passphrase = normalized,
+                                salt = salt,
+                                spec = slot1KdfSpec,
+                            )
+                        kek = derivedKek
+                        AesGcmJce(derivedKek).decrypt(wrappedDek, RECOVERY_SLOT_AAD)
+                    }
                 }
-                is BackupUnlockCredential.RecoveryKey -> {
-                    val saltB64 = header.recoverySaltBase64
-                        ?: throw GeneralSecurityException("Archive does not contain a recovery key slot")
-                    val wrappedDekB64 = header.wrappedDekRecoveryBase64
-                        ?: throw GeneralSecurityException("Archive does not contain a wrapped recovery key")
-                    val normalized = RecoveryKeyGenerator.normalize(credential.formattedKey)
-                    normalizedRecovery = normalized
-                    val salt = Base64.getDecoder().decode(saltB64)
-                    val wrappedDek = Base64.getDecoder().decode(wrappedDekB64)
-                    val derivedKek = keyDerivation.deriveSlot1KekFromHeader(
-                        passphrase = normalized,
-                        salt = salt,
-                        spec = slot1KdfSpec,
-                    )
-                    kek = derivedKek
-                    AesGcmJce(derivedKek).decrypt(wrappedDek, RECOVERY_SLOT_AAD)
-                }
-            }
 
             val plaintextBytes = AesGcmJce(dek).decrypt(ciphertext, headerBytes)
             val actualSha256 = sha256Hex(plaintextBytes)
@@ -200,9 +212,10 @@ object PsmsbakArchiveCodec {
                 throw GeneralSecurityException("Archive payload SHA-256 checksum mismatch")
             }
 
-            val payload = json.decodeFromString<BackupPayload>(
-                String(plaintextBytes, StandardCharsets.UTF_8),
-            )
+            val payload =
+                json.decodeFromString<BackupPayload>(
+                    String(plaintextBytes, StandardCharsets.UTF_8),
+                )
             return VerifiedArchiveResult(header = header, payload = payload)
         } finally {
             kek?.let { Arrays.fill(it, 0.toByte()) }
@@ -237,11 +250,12 @@ object PsmsbakArchiveCodec {
             if (ciphertext.isEmpty()) {
                 throw GeneralSecurityException("Empty .psmsbak ciphertext")
             }
-            val header = try {
-                json.decodeFromString<PsmsbakHeader>(String(headerBytes, StandardCharsets.UTF_8))
-            } catch (e: Exception) {
-                throw GeneralSecurityException("Malformed .psmsbak header JSON", e)
-            }
+            val header =
+                try {
+                    json.decodeFromString<PsmsbakHeader>(String(headerBytes, StandardCharsets.UTF_8))
+                } catch (e: Exception) {
+                    throw GeneralSecurityException("Malformed .psmsbak header JSON", e)
+                }
             return Triple(header, headerBytes, ciphertext)
         }
     }

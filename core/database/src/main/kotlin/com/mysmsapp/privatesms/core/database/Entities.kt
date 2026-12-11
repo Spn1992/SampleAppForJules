@@ -20,8 +20,8 @@ import com.mysmsapp.privatesms.intelligence.rules.SmsTemplateNormalizer
     tableName = "scoped_move_rules",
     indices = [
         Index(value = ["normalizedSender"]),
-        Index(value = ["normalizedSender", "scope", "scopedCompositeKey"], unique = true)
-    ]
+        Index(value = ["normalizedSender", "scope", "scopedCompositeKey"], unique = true),
+    ],
 )
 data class ScopedMoveRuleEntity(
     @PrimaryKey
@@ -35,17 +35,19 @@ data class ScopedMoveRuleEntity(
     val scopedCompositeKey: String,
     val intentLabelsCsv: String,
     val createdAtEpochMs: Long,
-    val updatedAtEpochMs: Long
+    val updatedAtEpochMs: Long,
 ) {
     fun toModel(): ScopedMoveRule {
         val parsedScope = RuleScope.valueOf(scope)
-        val parsedLabels = if (intentLabelsCsv.isBlank()) {
-            emptySet()
-        } else {
-            intentLabelsCsv.split(",")
-                .mapNotNull { token -> runCatching { MessageLabel.valueOf(token.trim()) }.getOrNull() }
-                .toSet()
-        }
+        val parsedLabels =
+            if (intentLabelsCsv.isBlank()) {
+                emptySet()
+            } else {
+                intentLabelsCsv
+                    .split(",")
+                    .mapNotNull { token -> runCatching { MessageLabel.valueOf(token.trim()) }.getOrNull() }
+                    .toSet()
+            }
         return ScopedMoveRule(
             ruleId = ruleId,
             normalizedSender = normalizedSender,
@@ -56,7 +58,7 @@ data class ScopedMoveRuleEntity(
             normalizedTemplateHash = normalizedTemplateHash,
             intentLabels = parsedLabels,
             createdAtEpochMs = createdAtEpochMs,
-            updatedAtEpochMs = updatedAtEpochMs
+            updatedAtEpochMs = updatedAtEpochMs,
         )
     }
 
@@ -65,19 +67,22 @@ data class ScopedMoveRuleEntity(
             require(rule.scope == RuleScope.SIMILAR_MESSAGES || rule.scope == RuleScope.ALL_NON_OTP) {
                 "Whole-sender rules are prohibited; only SIMILAR_MESSAGES and ALL_NON_OTP are persisted."
             }
-            val canonicalLabelsCsv = rule.intentLabels
-                .map { it.name }
-                .sorted()
-                .joinToString(",")
-            val compositeKey = when (rule.scope) {
-                RuleScope.SIMILAR_MESSAGES -> SmsTemplateNormalizer.computeScopedSimilarKey(
-                    normalizedSender = rule.normalizedSender,
-                    normalizedTemplateHash = rule.normalizedTemplateHash,
-                    intentLabels = rule.intentLabels
-                )
-                RuleScope.ALL_NON_OTP -> "ALL_NON_OTP:${rule.normalizedSender}"
-                RuleScope.JUST_THIS_MESSAGE -> error("Unreachable")
-            }
+            val canonicalLabelsCsv =
+                rule.intentLabels
+                    .map { it.name }
+                    .sorted()
+                    .joinToString(",")
+            val compositeKey =
+                when (rule.scope) {
+                    RuleScope.SIMILAR_MESSAGES ->
+                        SmsTemplateNormalizer.computeScopedSimilarKey(
+                            normalizedSender = rule.normalizedSender,
+                            normalizedTemplateHash = rule.normalizedTemplateHash,
+                            intentLabels = rule.intentLabels,
+                        )
+                    RuleScope.ALL_NON_OTP -> "ALL_NON_OTP:${rule.normalizedSender}"
+                    RuleScope.JUST_THIS_MESSAGE -> error("Unreachable")
+                }
             return ScopedMoveRuleEntity(
                 ruleId = rule.ruleId,
                 normalizedSender = rule.normalizedSender,
@@ -89,7 +94,7 @@ data class ScopedMoveRuleEntity(
                 scopedCompositeKey = compositeKey,
                 intentLabelsCsv = canonicalLabelsCsv,
                 createdAtEpochMs = rule.createdAtEpochMs,
-                updatedAtEpochMs = rule.updatedAtEpochMs
+                updatedAtEpochMs = rule.updatedAtEpochMs,
             )
         }
     }
@@ -101,14 +106,15 @@ data class SingleMessageOverrideEntity(
     val messageId: String,
     val targetCategory: String,
     val customFolderName: String?,
-    val updatedAtEpochMs: Long
+    val updatedAtEpochMs: Long,
 ) {
-    fun toModel(): SingleMessageOverride = SingleMessageOverride(
-        messageId = messageId,
-        targetCategory = SmsCategory.valueOf(targetCategory),
-        customFolderName = customFolderName,
-        updatedAtEpochMs = updatedAtEpochMs
-    )
+    fun toModel(): SingleMessageOverride =
+        SingleMessageOverride(
+            messageId = messageId,
+            targetCategory = SmsCategory.valueOf(targetCategory),
+            customFolderName = customFolderName,
+            updatedAtEpochMs = updatedAtEpochMs,
+        )
 
     companion object {
         fun fromModel(override: SingleMessageOverride): SingleMessageOverrideEntity =
@@ -116,7 +122,7 @@ data class SingleMessageOverrideEntity(
                 messageId = override.messageId,
                 targetCategory = override.targetCategory.name,
                 customFolderName = override.customFolderName,
-                updatedAtEpochMs = override.updatedAtEpochMs
+                updatedAtEpochMs = override.updatedAtEpochMs,
             )
     }
 }
@@ -129,8 +135,8 @@ data class SingleMessageOverrideEntity(
     tableName = "classification_audit_records",
     indices = [
         Index(value = ["category"]),
-        Index(value = ["normalizedTemplateHash"])
-    ]
+        Index(value = ["normalizedTemplateHash"]),
+    ],
 )
 data class ClassificationAuditEntity(
     @PrimaryKey
@@ -149,29 +155,34 @@ data class ClassificationAuditEntity(
     val phishingFlagged: Boolean,
     val passbookEligible: Boolean,
     val visibleInAllMessages: Boolean,
-    val evaluatedAtEpochMs: Long
+    val evaluatedAtEpochMs: Long,
 ) {
     companion object {
         fun fromDecision(
             decision: ClassificationDecision,
-            evaluatedAtEpochMs: Long
-        ): ClassificationAuditEntity = ClassificationAuditEntity(
-            messageId = decision.messageId,
-            category = decision.category.name,
-            customFolderName = decision.customFolderName,
-            labelsCsv = decision.labels.map { it.name }.sorted().joinToString(","),
-            transactionScore = decision.transactionScore,
-            promotionScore = decision.promotionScore,
-            confidence = decision.confidence,
-            traiSuffix = decision.traiHeader.suffix.name,
-            traiPriorWeight = decision.whyIsThisHere.traiPriorWeight,
-            winningRuleId = decision.winningRuleId,
-            rulePackVersion = decision.rulePackVersion,
-            normalizedTemplateHash = decision.normalizedTemplateHash,
-            phishingFlagged = decision.phishingBanner != null,
-            passbookEligible = decision.passbookEligible,
-            visibleInAllMessages = true,
-            evaluatedAtEpochMs = evaluatedAtEpochMs
-        )
+            evaluatedAtEpochMs: Long,
+        ): ClassificationAuditEntity =
+            ClassificationAuditEntity(
+                messageId = decision.messageId,
+                category = decision.category.name,
+                customFolderName = decision.customFolderName,
+                labelsCsv =
+                    decision.labels
+                        .map { it.name }
+                        .sorted()
+                        .joinToString(","),
+                transactionScore = decision.transactionScore,
+                promotionScore = decision.promotionScore,
+                confidence = decision.confidence,
+                traiSuffix = decision.traiHeader.suffix.name,
+                traiPriorWeight = decision.whyIsThisHere.traiPriorWeight,
+                winningRuleId = decision.winningRuleId,
+                rulePackVersion = decision.rulePackVersion,
+                normalizedTemplateHash = decision.normalizedTemplateHash,
+                phishingFlagged = decision.phishingBanner != null,
+                passbookEligible = decision.passbookEligible,
+                visibleInAllMessages = true,
+                evaluatedAtEpochMs = evaluatedAtEpochMs,
+            )
     }
 }

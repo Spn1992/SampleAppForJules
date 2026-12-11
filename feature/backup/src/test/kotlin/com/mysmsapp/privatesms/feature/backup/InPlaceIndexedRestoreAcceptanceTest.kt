@@ -13,7 +13,6 @@ import android.provider.Telephony
 import androidx.test.core.app.ApplicationProvider
 import com.google.crypto.tink.aead.AeadConfig
 import com.google.crypto.tink.subtle.AesGcmJce
-import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
 import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ReminderEntity
@@ -60,18 +59,6 @@ import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.PersistentSmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
 import com.mysmsapp.privatesms.feature.backup.worker.DeviceBackupPayloadProvider
-import java.io.ByteArrayOutputStream
-import java.io.DataOutputStream
-import java.io.File
-import java.nio.charset.StandardCharsets
-import java.security.SecureRandom
-import java.util.Base64
-import java.util.UUID
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.inject.Provider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -92,11 +79,22 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAlarmManager
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.nio.charset.StandardCharsets
+import java.security.SecureRandom
+import java.util.Base64
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.inject.Provider
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class InPlaceIndexedRestoreAcceptanceTest {
-
     @get:Rule
     val tempFolder = TemporaryFolder()
 
@@ -105,11 +103,12 @@ class InPlaceIndexedRestoreAcceptanceTest {
     private lateinit var sourceDb: PrivateSmsDatabase
     private lateinit var targetDb: PrivateSmsDatabase
 
-    private val testArgon2Config = Argon2idConfig(
-        memoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
-        iterations = Argon2idConfig.MIN_ITERATIONS,
-        parallelism = 1,
-    )
+    private val testArgon2Config =
+        Argon2idConfig(
+            memoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
+            iterations = Argon2idConfig.MIN_ITERATIONS,
+            parallelism = 1,
+        )
 
     @Before
     fun setUp() {
@@ -118,10 +117,11 @@ class InPlaceIndexedRestoreAcceptanceTest {
             Manifest.permission.READ_SMS,
             Manifest.permission.POST_NOTIFICATIONS,
         )
-        smsProvider = Robolectric.setupContentProvider(
-            InstrumentedTelephonySmsProvider::class.java,
-            Telephony.Sms.CONTENT_URI.authority,
-        )
+        smsProvider =
+            Robolectric.setupContentProvider(
+                InstrumentedTelephonySmsProvider::class.java,
+                Telephony.Sms.CONTENT_URI.authority,
+            )
         sourceDb = PrivateSmsDatabase.buildInMemoryForTest(application)
         targetDb = PrivateSmsDatabase.buildInMemoryForTest(application)
         val dpDir = application.createDeviceProtectedStorageContext().noBackupFilesDir
@@ -141,56 +141,62 @@ class InPlaceIndexedRestoreAcceptanceTest {
         val passphrase = "overwrite-in-place-passphrase".toCharArray()
         val recoveryKey = RecoveryKey.generate()
 
-        val archivedMessage = SmsMessageRecord(
-            address = "+919876543210",
-            timestampEpochMs = 1_765_000_000_000L,
-            body = "Archived canonical SMS body from backup",
-            isIncoming = true,
-            simSlot = 1,
-            isStarred = true,
-            category = SmsCategory.TRANSACTIONS.name,
-            labels = listOf("IMPORTANT", "BANK"),
-            smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
-            isRead = false,
-            isSeen = false,
-        )
-        val archiveBytes = encryptPayloadToPsmsbk01Bytes(
-            payload = BackupPayload(
-                createdAtEpochMs = 1_765_000_100_000L,
-                messages = listOf(archivedMessage),
-            ),
-            passphrase = passphrase,
-            recoveryKey = recoveryKey,
-        )
+        val archivedMessage =
+            SmsMessageRecord(
+                address = "+919876543210",
+                timestampEpochMs = 1_765_000_000_000L,
+                body = "Archived canonical SMS body from backup",
+                isIncoming = true,
+                simSlot = 1,
+                isStarred = true,
+                category = SmsCategory.TRANSACTIONS.name,
+                labels = listOf("IMPORTANT", "BANK"),
+                smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                isRead = false,
+                isSeen = false,
+            )
+        val archiveBytes =
+            encryptPayloadToPsmsbk01Bytes(
+                payload =
+                    BackupPayload(
+                        createdAtEpochMs = 1_765_000_100_000L,
+                        messages = listOf(archivedMessage),
+                    ),
+                passphrase = passphrase,
+                recoveryKey = recoveryKey,
+            )
 
         // Seed a conflicting local message at the exact same (address, timestamp, smsType) slot.
         smsProvider.clearAll()
         smsProvider.resetSequence(42L)
-        val existingId = smsProvider.seedRow(
-            address = "+919876543210",
-            body = "Locally modified conflicting body",
-            date = 1_765_000_000_000L,
-            type = Telephony.Sms.MESSAGE_TYPE_INBOX,
-            read = 1,
-            seen = 1,
-        )
+        val existingId =
+            smsProvider.seedRow(
+                address = "+919876543210",
+                body = "Locally modified conflicting body",
+                date = 1_765_000_000_000L,
+                type = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                read = 1,
+                seen = 1,
+            )
         assertEquals(42L, existingId)
         assertEquals(1, smsProvider.rowCount())
         smsProvider.resetCounters()
 
-        val store = PersistentSmsRestoreStore(
-            context = application,
-            databaseProvider = Provider { targetDb },
-            smsRoleController = TestSmsRoleController(held = true),
-            logger = logger,
-        )
+        val store =
+            PersistentSmsRestoreStore(
+                context = application,
+                databaseProvider = Provider { targetDb },
+                smsRoleController = TestSmsRoleController(held = true),
+                logger = logger,
+            )
         val manager = BackupRestoreManager(store, logger)
 
-        val outcome = manager.restoreFromStream(
-            openArchiveStream = { archiveBytes.inputStream() },
-            credential = BackupUnlockCredential.Passphrase(passphrase),
-            conflictPolicy = ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
-        )
+        val outcome =
+            manager.restoreFromStream(
+                openArchiveStream = { archiveBytes.inputStream() },
+                credential = BackupUnlockCredential.Passphrase(passphrase),
+                conflictPolicy = ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
+            )
         assertTrue("Expected Completed outcome, got $outcome", outcome is RestoreOutcome.Completed)
         val summary = (outcome as RestoreOutcome.Completed).summary
 
@@ -221,23 +227,26 @@ class InPlaceIndexedRestoreAcceptanceTest {
         val passphrase = "overwrite-fallback-passphrase".toCharArray()
         val recoveryKey = RecoveryKey.generate()
 
-        val archivedMessage = SmsMessageRecord(
-            address = "+919876543210",
-            timestampEpochMs = 1_765_000_000_000L,
-            body = "Archived fallback body",
-            isIncoming = true,
-            category = SmsCategory.TRANSACTIONS.name,
-            labels = listOf("FALLBACK"),
-            smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
-        )
-        val archiveBytes = encryptPayloadToPsmsbk01Bytes(
-            payload = BackupPayload(
-                createdAtEpochMs = 1_765_000_100_000L,
-                messages = listOf(archivedMessage),
-            ),
-            passphrase = passphrase,
-            recoveryKey = recoveryKey,
-        )
+        val archivedMessage =
+            SmsMessageRecord(
+                address = "+919876543210",
+                timestampEpochMs = 1_765_000_000_000L,
+                body = "Archived fallback body",
+                isIncoming = true,
+                category = SmsCategory.TRANSACTIONS.name,
+                labels = listOf("FALLBACK"),
+                smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+            )
+        val archiveBytes =
+            encryptPayloadToPsmsbk01Bytes(
+                payload =
+                    BackupPayload(
+                        createdAtEpochMs = 1_765_000_100_000L,
+                        messages = listOf(archivedMessage),
+                    ),
+                passphrase = passphrase,
+                recoveryKey = recoveryKey,
+            )
 
         smsProvider.clearAll()
         smsProvider.resetSequence(77L)
@@ -250,19 +259,21 @@ class InPlaceIndexedRestoreAcceptanceTest {
         smsProvider.forceUpdateZero = true
         smsProvider.resetCounters()
 
-        val store = PersistentSmsRestoreStore(
-            context = application,
-            databaseProvider = Provider { targetDb },
-            smsRoleController = TestSmsRoleController(held = true),
-            logger = logger,
-        )
+        val store =
+            PersistentSmsRestoreStore(
+                context = application,
+                databaseProvider = Provider { targetDb },
+                smsRoleController = TestSmsRoleController(held = true),
+                logger = logger,
+            )
         val manager = BackupRestoreManager(store, logger)
 
-        val outcome = manager.restoreFromStream(
-            openArchiveStream = { archiveBytes.inputStream() },
-            credential = BackupUnlockCredential.Passphrase(passphrase),
-            conflictPolicy = ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
-        ) as RestoreOutcome.Completed
+        val outcome =
+            manager.restoreFromStream(
+                openArchiveStream = { archiveBytes.inputStream() },
+                credential = BackupUnlockCredential.Passphrase(passphrase),
+                conflictPolicy = ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
+            ) as RestoreOutcome.Completed
 
         assertEquals(0, outcome.summary.messagesInserted)
         assertEquals(1, outcome.summary.conflictsOverwritten)
@@ -284,23 +295,26 @@ class InPlaceIndexedRestoreAcceptanceTest {
         val passphrase = "indexed-1000-passphrase".toCharArray()
         val recoveryKey = RecoveryKey.generate()
 
-        val messages = (1..1_000).map { i ->
-            SmsMessageRecord(
-                address = "+91981000${"%04d".format(i)}",
-                timestampEpochMs = 1_765_100_000_000L + i * 1_000L,
-                body = "Archived message #$i",
-                isIncoming = true,
-                smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+        val messages =
+            (1..1_000).map { i ->
+                SmsMessageRecord(
+                    address = "+91981000${"%04d".format(i)}",
+                    timestampEpochMs = 1_765_100_000_000L + i * 1_000L,
+                    body = "Archived message #$i",
+                    isIncoming = true,
+                    smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                )
+            }
+        val archiveBytes =
+            encryptPayloadToPsmsbk01Bytes(
+                payload =
+                    BackupPayload(
+                        createdAtEpochMs = 1_765_102_000_000L,
+                        messages = messages,
+                    ),
+                passphrase = passphrase,
+                recoveryKey = recoveryKey,
             )
-        }
-        val archiveBytes = encryptPayloadToPsmsbk01Bytes(
-            payload = BackupPayload(
-                createdAtEpochMs = 1_765_102_000_000L,
-                messages = messages,
-            ),
-            passphrase = passphrase,
-            recoveryKey = recoveryKey,
-        )
 
         // Seed a non-empty local store with 1 conflicting message and 1 exact duplicate.
         smsProvider.clearAll()
@@ -318,20 +332,22 @@ class InPlaceIndexedRestoreAcceptanceTest {
         )
         smsProvider.resetCounters()
 
-        val store = PersistentSmsRestoreStore(
-            context = application,
-            databaseProvider = Provider { targetDb },
-            smsRoleController = TestSmsRoleController(held = true),
-            logger = logger,
-        )
+        val store =
+            PersistentSmsRestoreStore(
+                context = application,
+                databaseProvider = Provider { targetDb },
+                smsRoleController = TestSmsRoleController(held = true),
+                logger = logger,
+            )
         val manager = BackupRestoreManager(store, logger)
 
         // Pass 1 only (returns ConfirmationRequired): must query Telephony.Sms.CONTENT_URI exactly once.
-        val pass1Outcome = manager.restoreFromStream(
-            openArchiveStream = { archiveBytes.inputStream() },
-            credential = BackupUnlockCredential.Passphrase(passphrase),
-            conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
-        )
+        val pass1Outcome =
+            manager.restoreFromStream(
+                openArchiveStream = { archiveBytes.inputStream() },
+                credential = BackupUnlockCredential.Passphrase(passphrase),
+                conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
+            )
         assertTrue("Expected ConfirmationRequired, got $pass1Outcome", pass1Outcome is RestoreOutcome.ConfirmationRequired)
         val confirmation = pass1Outcome as RestoreOutcome.ConfirmationRequired
         assertEquals(1, confirmation.conflictingMessageCount)
@@ -344,11 +360,12 @@ class InPlaceIndexedRestoreAcceptanceTest {
 
         // Pass 1 + Pass 2 full overwrite session: must also query Telephony.Sms.CONTENT_URI exactly once.
         smsProvider.resetCounters()
-        val fullOutcome = manager.restoreFromStream(
-            openArchiveStream = { archiveBytes.inputStream() },
-            credential = BackupUnlockCredential.Passphrase(passphrase),
-            conflictPolicy = ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
-        ) as RestoreOutcome.Completed
+        val fullOutcome =
+            manager.restoreFromStream(
+                openArchiveStream = { archiveBytes.inputStream() },
+                credential = BackupUnlockCredential.Passphrase(passphrase),
+                conflictPolicy = ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
+            ) as RestoreOutcome.Completed
         assertEquals(998, fullOutcome.summary.messagesInserted)
         assertEquals(1, fullOutcome.summary.duplicatesSkipped)
         assertEquals(1, fullOutcome.summary.conflictsOverwritten)
@@ -475,37 +492,42 @@ class InPlaceIndexedRestoreAcceptanceTest {
             )
         }
 
-        val payload = DeviceBackupPayloadProvider(
-            context = application,
-            databaseProvider = Provider { sourceDb },
-        ).collectPayload(futureBase)
+        val payload =
+            DeviceBackupPayloadProvider(
+                context = application,
+                databaseProvider = Provider { sourceDb },
+            ).collectPayload(futureBase)
         assertEquals(3, payload.reminders.size)
 
-        val archiveBytes = encryptPayloadToPsmsbk01Bytes(
-            payload = payload,
-            passphrase = passphrase,
-            recoveryKey = recoveryKey,
-        )
+        val archiveBytes =
+            encryptPayloadToPsmsbk01Bytes(
+                payload = payload,
+                passphrase = passphrase,
+                recoveryKey = recoveryKey,
+            )
 
         val directBootIndexStore = createDirectBootIndexStore()
         val coordinator = createCoordinator(targetDb, directBootIndexStore)
-        val store = PersistentSmsRestoreStore(
-            context = application,
-            databaseProvider = Provider { targetDb },
-            smsRoleController = TestSmsRoleController(held = true),
-            logger = logger,
-            scheduleCoordinatorProvider = Provider { coordinator },
-        )
+        val store =
+            PersistentSmsRestoreStore(
+                context = application,
+                databaseProvider = Provider { targetDb },
+                smsRoleController = TestSmsRoleController(held = true),
+                logger = logger,
+                scheduleCoordinatorProvider = Provider { coordinator },
+            )
 
-        val outcome = BackupRestoreManager(store, logger).restoreFromStream(
-            openArchiveStream = { archiveBytes.inputStream() },
-            credential = BackupUnlockCredential.Passphrase(passphrase),
-        ) as RestoreOutcome.Completed
+        val outcome =
+            BackupRestoreManager(store, logger).restoreFromStream(
+                openArchiveStream = { archiveBytes.inputStream() },
+                credential = BackupUnlockCredential.Passphrase(passphrase),
+            ) as RestoreOutcome.Completed
         assertEquals(3, outcome.summary.remindersMerged)
 
-        val restoredBundles = runBlocking {
-            targetDb.reminderScheduleDao().observeAllRemindersWithSchedules().first()
-        }.associateBy { it.reminder.reminderId }
+        val restoredBundles =
+            runBlocking {
+                targetDb.reminderScheduleDao().observeAllRemindersWithSchedules().first()
+            }.associateBy { it.reminder.reminderId }
 
         assertEquals(3, restoredBundles.size)
 
@@ -694,32 +716,37 @@ class InPlaceIndexedRestoreAcceptanceTest {
             )
         }
 
-        val payload = DeviceBackupPayloadProvider(
-            context = application,
-            databaseProvider = Provider { sourceDb },
-        ).collectPayload(baseTime + 10_000L)
+        val payload =
+            DeviceBackupPayloadProvider(
+                context = application,
+                databaseProvider = Provider { sourceDb },
+            ).collectPayload(baseTime + 10_000L)
         assertEquals(4, payload.financeTransactions.size)
 
-        val archiveBytes = encryptPayloadToPsmsbk01Bytes(
-            payload = payload,
-            passphrase = passphrase,
-            recoveryKey = recoveryKey,
-        )
+        val archiveBytes =
+            encryptPayloadToPsmsbk01Bytes(
+                payload = payload,
+                passphrase = passphrase,
+                recoveryKey = recoveryKey,
+            )
 
-        val store = PersistentSmsRestoreStore(
-            context = application,
-            databaseProvider = Provider { targetDb },
-            smsRoleController = TestSmsRoleController(held = true),
-            logger = logger,
-        )
-        val outcome = BackupRestoreManager(store, logger).restoreFromStream(
-            openArchiveStream = { archiveBytes.inputStream() },
-            credential = BackupUnlockCredential.Passphrase(passphrase),
-        ) as RestoreOutcome.Completed
+        val store =
+            PersistentSmsRestoreStore(
+                context = application,
+                databaseProvider = Provider { targetDb },
+                smsRoleController = TestSmsRoleController(held = true),
+                logger = logger,
+            )
+        val outcome =
+            BackupRestoreManager(store, logger).restoreFromStream(
+                openArchiveStream = { archiveBytes.inputStream() },
+                credential = BackupUnlockCredential.Passphrase(passphrase),
+            ) as RestoreOutcome.Completed
         assertEquals(4, outcome.summary.financeRecordsMerged)
 
-        val restoredTxns = runBlocking { targetDb.passbookDao().getTransactionsSnapshot() }
-            .associateBy { it.id }
+        val restoredTxns =
+            runBlocking { targetDb.passbookDao().getTransactionsSnapshot() }
+                .associateBy { it.id }
         assertEquals(4, restoredTxns.size)
 
         val upcoming = restoredTxns.getValue("tx-upcoming-mandate")
@@ -751,9 +778,10 @@ class InPlaceIndexedRestoreAcceptanceTest {
         assertTrue(transfer.userOverridden)
 
         // Net spend must ONLY count CREDIT_CARD_UPI_SPEND (125_000 paise), NOT mandates or internal transfers.
-        val netSpendPaise = restoredTxns.values
-            .filter { it.state.countsTowardNetSpend }
-            .sumOf { it.amountPaise }
+        val netSpendPaise =
+            restoredTxns.values
+                .filter { it.state.countsTowardNetSpend }
+                .sumOf { it.amountPaise }
         assertEquals(125_000L, netSpendPaise)
 
         // Matching FinancialAccountEntity rows must be upserted via PassbookDao.upsertAccounts.
@@ -778,7 +806,8 @@ class InPlaceIndexedRestoreAcceptanceTest {
         val futureDue = System.currentTimeMillis() + 48 * 60 * 60 * 1_000L
 
         // Raw legacy BackupPayload JSON omitting all new ReminderRecord and FinanceTransactionRecord fields.
-        val legacyPayloadJson = """
+        val legacyPayloadJson =
+            """
             {
               "schemaVersion": 1,
               "createdAtEpochMs": 1765000000000,
@@ -816,33 +845,36 @@ class InPlaceIndexedRestoreAcceptanceTest {
                 }
               ]
             }
-        """.trimIndent()
+            """.trimIndent()
 
         val legacyArchiveBytes = encryptLegacyPsmsbak1Archive(legacyPayloadJson, passphrase)
         smsProvider.clearAll()
 
         val directBootIndexStore = createDirectBootIndexStore()
         val coordinator = createCoordinator(targetDb, directBootIndexStore)
-        val store = PersistentSmsRestoreStore(
-            context = application,
-            databaseProvider = Provider { targetDb },
-            smsRoleController = TestSmsRoleController(held = true),
-            logger = logger,
-            scheduleCoordinatorProvider = Provider { coordinator },
-        )
+        val store =
+            PersistentSmsRestoreStore(
+                context = application,
+                databaseProvider = Provider { targetDb },
+                smsRoleController = TestSmsRoleController(held = true),
+                logger = logger,
+                scheduleCoordinatorProvider = Provider { coordinator },
+            )
 
-        val outcome = BackupRestoreManager(store, logger).restoreFromArchiveBytes(
-            archiveBytes = legacyArchiveBytes,
-            credential = BackupUnlockCredential.Passphrase(passphrase),
-        ) as RestoreOutcome.Completed
+        val outcome =
+            BackupRestoreManager(store, logger).restoreFromArchiveBytes(
+                archiveBytes = legacyArchiveBytes,
+                credential = BackupUnlockCredential.Passphrase(passphrase),
+            ) as RestoreOutcome.Completed
 
         assertEquals(1, outcome.summary.messagesInserted)
         assertEquals(1, outcome.summary.remindersMerged)
         assertEquals(1, outcome.summary.financeRecordsMerged)
 
-        val reminderBundles = runBlocking {
-            targetDb.reminderScheduleDao().observeAllRemindersWithSchedules().first()
-        }
+        val reminderBundles =
+            runBlocking {
+                targetDb.reminderScheduleDao().observeAllRemindersWithSchedules().first()
+            }
         assertEquals(1, reminderBundles.size)
         val restoredRem = reminderBundles.single()
         assertEquals("legacy-rem-1", restoredRem.reminder.reminderId)
@@ -873,11 +905,14 @@ class InPlaceIndexedRestoreAcceptanceTest {
     ): ByteArray {
         val backupId = UUID.randomUUID()
         val archiveFile = File(tempFolder.root, "test-$backupId.psmsbak")
-        val store = object : BackupArtifactStore {
-            override val storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF
-            override fun openOutputStream(): java.io.OutputStream = archiveFile.outputStream()
-            override fun openInputStream(): java.io.InputStream = archiveFile.inputStream()
-        }
+        val store =
+            object : BackupArtifactStore {
+                override val storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF
+
+                override fun openOutputStream(): java.io.OutputStream = archiveFile.outputStream()
+
+                override fun openInputStream(): java.io.InputStream = archiveFile.inputStream()
+            }
         StreamingBackupEngine().createAndVerifyBackup(
             destinationStore = store,
             passphrase = passphrase.copyOf(),
@@ -914,36 +949,41 @@ class InPlaceIndexedRestoreAcceptanceTest {
         val random = SecureRandom()
         val salt = ByteArray(KdfSpec.SALT_BYTES).also { random.nextBytes(it) }
         val dek = ByteArray(KdfSpec.KEY_BYTES).also { random.nextBytes(it) }
-        val kdfSpec = KdfSpec(
-            algorithm = KdfAlgorithm.ARGON2ID,
-            argon2MemoryKiB = KdfSpec.MIN_ARGON2_MEMORY_KIB,
-            argon2Iterations = KdfSpec.MIN_ARGON2_ITERATIONS,
-            argon2Parallelism = 1,
-        )
-        val kek = BackupKeyDerivation().deriveSlot1KekFromHeader(
-            passphrase = passphrase,
-            salt = salt,
-            spec = Slot1KdfSpec(
-                algorithm = Slot1KdfAlgorithm.ARGON2ID_V13,
-                memoryKiB = kdfSpec.argon2MemoryKiB,
-                iterations = kdfSpec.argon2Iterations,
-                parallelism = kdfSpec.argon2Parallelism,
-            ),
-        )
-        val wrappedDek = AesGcmJce(kek).encrypt(
-            dek,
-            "psmsbak-v1-dek-slot-passphrase".toByteArray(StandardCharsets.US_ASCII),
-        )
+        val kdfSpec =
+            KdfSpec(
+                algorithm = KdfAlgorithm.ARGON2ID,
+                argon2MemoryKiB = KdfSpec.MIN_ARGON2_MEMORY_KIB,
+                argon2Iterations = KdfSpec.MIN_ARGON2_ITERATIONS,
+                argon2Parallelism = 1,
+            )
+        val kek =
+            BackupKeyDerivation().deriveSlot1KekFromHeader(
+                passphrase = passphrase,
+                salt = salt,
+                spec =
+                    Slot1KdfSpec(
+                        algorithm = Slot1KdfAlgorithm.ARGON2ID_V13,
+                        memoryKiB = kdfSpec.argon2MemoryKiB,
+                        iterations = kdfSpec.argon2Iterations,
+                        parallelism = kdfSpec.argon2Parallelism,
+                    ),
+            )
+        val wrappedDek =
+            AesGcmJce(kek).encrypt(
+                dek,
+                "psmsbak-v1-dek-slot-passphrase".toByteArray(StandardCharsets.US_ASCII),
+            )
         val plaintextBytes = plaintextJson.toByteArray(StandardCharsets.UTF_8)
-        val header = PsmsbakHeader(
-            formatVersion = PsmsbakHeader.CURRENT_FORMAT_VERSION,
-            createdAtEpochMs = 1_765_000_000_000L,
-            kdfSpec = kdfSpec,
-            passphraseSaltBase64 = Base64.getEncoder().encodeToString(salt),
-            wrappedDekPassphraseBase64 = Base64.getEncoder().encodeToString(wrappedDek),
-            payloadSha256Hex = PsmsbakArchiveCodec.sha256Hex(plaintextBytes),
-            messageCount = 1,
-        )
+        val header =
+            PsmsbakHeader(
+                formatVersion = PsmsbakHeader.CURRENT_FORMAT_VERSION,
+                createdAtEpochMs = 1_765_000_000_000L,
+                kdfSpec = kdfSpec,
+                passphraseSaltBase64 = Base64.getEncoder().encodeToString(salt),
+                wrappedDekPassphraseBase64 = Base64.getEncoder().encodeToString(wrappedDek),
+                payloadSha256Hex = PsmsbakArchiveCodec.sha256Hex(plaintextBytes),
+                messageCount = 1,
+            )
         val headerBytes = headerJson.encodeToString(header).toByteArray(StandardCharsets.UTF_8)
         val ciphertext = AesGcmJce(dek).encrypt(plaintextBytes, headerBytes)
         val baos = ByteArrayOutputStream()
@@ -960,9 +1000,10 @@ class InPlaceIndexedRestoreAcceptanceTest {
         val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
         return DirectBootTriggerIndexStore(
             context = application,
-            wrappingKeyProvider = object : DirectBootWrappingKeyProvider {
-                override fun getOrCreateWrappingKey(): SecretKey = wrappingKey
-            },
+            wrappingKeyProvider =
+                object : DirectBootWrappingKeyProvider {
+                    override fun getOrCreateWrappingKey(): SecretKey = wrappingKey
+                },
         )
     }
 
@@ -970,47 +1011,60 @@ class InPlaceIndexedRestoreAcceptanceTest {
         db: PrivateSmsDatabase,
         indexStore: DirectBootTriggerIndexStore,
     ): DirectBootScheduleCoordinator {
-        val exactAlarmCapability = object : ExactAlarmCapability {
-            override fun canScheduleExactAlarms(): Boolean = true
-            override fun createRequestExactAlarmIntent(): Intent = Intent()
-        }
-        val userUnlockedChecker = object : UserUnlockedChecker {
-            override fun isUserUnlocked(): Boolean = true
-        }
-        val fallbackWorkScheduler = object : FallbackWorkScheduler {
-            override fun scheduleInexactFallbackWork(uniqueKey: String, delayMillis: Long) = Unit
-            override fun cancelInexactFallbackWork(uniqueKey: String) = Unit
-        }
+        val exactAlarmCapability =
+            object : ExactAlarmCapability {
+                override fun canScheduleExactAlarms(): Boolean = true
+
+                override fun createRequestExactAlarmIntent(): Intent = Intent()
+            }
+        val userUnlockedChecker =
+            object : UserUnlockedChecker {
+                override fun isUserUnlocked(): Boolean = true
+            }
+        val fallbackWorkScheduler =
+            object : FallbackWorkScheduler {
+                override fun scheduleInexactFallbackWork(
+                    uniqueKey: String,
+                    delayMillis: Long,
+                ) = Unit
+
+                override fun cancelInexactFallbackWork(uniqueKey: String) = Unit
+            }
         lateinit var coordinator: DirectBootScheduleCoordinator
         val notificationHelper = ScheduleNotificationHelper(application)
-        val noopInboxSorter = object : BackgroundInboxSorter {
-            override val sortingState: StateFlow<InboxSortingState> =
-                MutableStateFlow(InboxSortingState.UpToDate(0))
-            override fun syncAuthorizationState() = Unit
-            override fun startInitialSortIfAuthorized() = Unit
-        }
-        val radioDispatcher = ScheduledSmsRadioDispatcher(
-            context = application,
-            ledgerDaoProvider = Provider<ScheduledMessageLedgerDao> { db.scheduledMessageLedgerDao() },
-            directBootIndexStore = indexStore,
-            notificationHelper = notificationHelper,
-            exactAlarmCapability = exactAlarmCapability,
-            smsRadioTransport = AndroidSmsRadioTransport(application),
-            providerStore = TelephonySmsProviderStore(application, noopInboxSorter),
-            smsRoleController = TestSmsRoleController(held = true),
-            coordinatorProvider = Provider { coordinator },
-        )
-        coordinator = DirectBootScheduleCoordinator(
-            context = application,
-            directBootIndexStore = indexStore,
-            notificationHelper = notificationHelper,
-            exactAlarmCapability = exactAlarmCapability,
-            userUnlockedChecker = userUnlockedChecker,
-            fallbackWorkScheduler = fallbackWorkScheduler,
-            reminderDaoProvider = Provider<ReminderScheduleDao> { db.reminderScheduleDao() },
-            ledgerDaoProvider = Provider<ScheduledMessageLedgerDao> { db.scheduledMessageLedgerDao() },
-            radioDispatcherProvider = Provider { radioDispatcher },
-        )
+        val noopInboxSorter =
+            object : BackgroundInboxSorter {
+                override val sortingState: StateFlow<InboxSortingState> =
+                    MutableStateFlow(InboxSortingState.UpToDate(0))
+
+                override fun syncAuthorizationState() = Unit
+
+                override fun startInitialSortIfAuthorized() = Unit
+            }
+        val radioDispatcher =
+            ScheduledSmsRadioDispatcher(
+                context = application,
+                ledgerDaoProvider = Provider<ScheduledMessageLedgerDao> { db.scheduledMessageLedgerDao() },
+                directBootIndexStore = indexStore,
+                notificationHelper = notificationHelper,
+                exactAlarmCapability = exactAlarmCapability,
+                smsRadioTransport = AndroidSmsRadioTransport(application),
+                providerStore = TelephonySmsProviderStore(application, noopInboxSorter),
+                smsRoleController = TestSmsRoleController(held = true),
+                coordinatorProvider = Provider { coordinator },
+            )
+        coordinator =
+            DirectBootScheduleCoordinator(
+                context = application,
+                directBootIndexStore = indexStore,
+                notificationHelper = notificationHelper,
+                exactAlarmCapability = exactAlarmCapability,
+                userUnlockedChecker = userUnlockedChecker,
+                fallbackWorkScheduler = fallbackWorkScheduler,
+                reminderDaoProvider = Provider<ReminderScheduleDao> { db.reminderScheduleDao() },
+                ledgerDaoProvider = Provider<ScheduledMessageLedgerDao> { db.scheduledMessageLedgerDao() },
+                radioDispatcherProvider = Provider { radioDispatcher },
+            )
         return coordinator
     }
 
@@ -1019,13 +1073,20 @@ class InPlaceIndexedRestoreAcceptanceTest {
     }
 }
 
-private class TestSmsRoleController(private val held: Boolean) : SmsRoleController {
+private class TestSmsRoleController(
+    private val held: Boolean,
+) : SmsRoleController {
     override val packageName: String = "com.mysmsapp.privatesms"
     override val sdkInt: Int = 34
+
     override fun isSmsRoleAvailable(): Boolean = true
+
     override fun isSmsRoleHeld(): Boolean = held
+
     override fun isNotificationsPermissionGranted(): Boolean = true
+
     override fun createRequestSmsRoleIntent(): Intent = Intent()
+
     override fun createAppInfoSettingsIntent(): Intent = Intent()
 }
 
@@ -1083,10 +1144,15 @@ class InstrumentedTelephonySmsProvider : ContentProvider() {
     }
 
     fun queryCalls(): Int = queries.get()
+
     fun insertCalls(): Int = inserts.get()
+
     fun updateCalls(): Int = updates.get()
+
     fun deleteCalls(): Int = deletes.get()
+
     fun allRows(): List<Row> = rows.toList()
+
     fun rowCount(): Int = rows.size
 
     override fun onCreate(): Boolean = true
@@ -1099,18 +1165,19 @@ class InstrumentedTelephonySmsProvider : ContentProvider() {
         sortOrder: String?,
     ): Cursor {
         queries.incrementAndGet()
-        val cols = arrayOf(
-            Telephony.Sms._ID,
-            Telephony.Sms.ADDRESS,
-            Telephony.Sms.BODY,
-            Telephony.Sms.DATE,
-            Telephony.Sms.DATE_SENT,
-            Telephony.Sms.TYPE,
-            Telephony.Sms.READ,
-            Telephony.Sms.SEEN,
-            Telephony.Sms.SUBSCRIPTION_ID,
-            Telephony.Sms.LOCKED,
-        )
+        val cols =
+            arrayOf(
+                Telephony.Sms._ID,
+                Telephony.Sms.ADDRESS,
+                Telephony.Sms.BODY,
+                Telephony.Sms.DATE,
+                Telephony.Sms.DATE_SENT,
+                Telephony.Sms.TYPE,
+                Telephony.Sms.READ,
+                Telephony.Sms.SEEN,
+                Telephony.Sms.SUBSCRIPTION_ID,
+                Telephony.Sms.LOCKED,
+            )
         val cursor = MatrixCursor(cols)
         for (row in rows) {
             cursor.addRow(
@@ -1133,23 +1200,31 @@ class InstrumentedTelephonySmsProvider : ContentProvider() {
 
     override fun getType(uri: Uri): String = "vnd.android.cursor.dir/sms"
 
-    override fun insert(uri: Uri, values: ContentValues?): Uri {
+    override fun insert(
+        uri: Uri,
+        values: ContentValues?,
+    ): Uri {
         inserts.incrementAndGet()
         val v = values ?: ContentValues()
-        val id = seedRow(
-            address = v.getAsString(Telephony.Sms.ADDRESS).orEmpty(),
-            body = v.getAsString(Telephony.Sms.BODY).orEmpty(),
-            date = v.getAsLong(Telephony.Sms.DATE) ?: 0L,
-            type = v.getAsInteger(Telephony.Sms.TYPE) ?: Telephony.Sms.MESSAGE_TYPE_INBOX,
-            read = v.getAsInteger(Telephony.Sms.READ) ?: 1,
-            seen = v.getAsInteger(Telephony.Sms.SEEN) ?: 1,
-            subId = v.getAsInteger(Telephony.Sms.SUBSCRIPTION_ID) ?: 1,
-            locked = v.getAsInteger(Telephony.Sms.LOCKED) ?: 0,
-        )
+        val id =
+            seedRow(
+                address = v.getAsString(Telephony.Sms.ADDRESS).orEmpty(),
+                body = v.getAsString(Telephony.Sms.BODY).orEmpty(),
+                date = v.getAsLong(Telephony.Sms.DATE) ?: 0L,
+                type = v.getAsInteger(Telephony.Sms.TYPE) ?: Telephony.Sms.MESSAGE_TYPE_INBOX,
+                read = v.getAsInteger(Telephony.Sms.READ) ?: 1,
+                seen = v.getAsInteger(Telephony.Sms.SEEN) ?: 1,
+                subId = v.getAsInteger(Telephony.Sms.SUBSCRIPTION_ID) ?: 1,
+                locked = v.getAsInteger(Telephony.Sms.LOCKED) ?: 0,
+            )
         return ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, id)
     }
 
-    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int {
+    override fun delete(
+        uri: Uri,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int {
         deletes.incrementAndGet()
         val id = runCatching { ContentUris.parseId(uri) }.getOrNull() ?: return 0
         val removed = rows.removeIf { it.id == id }
@@ -1168,16 +1243,17 @@ class InstrumentedTelephonySmsProvider : ContentProvider() {
         val idx = rows.indexOfFirst { it.id == id }
         if (idx < 0 || values == null) return 0
         val current = rows[idx]
-        rows[idx] = current.copy(
-            address = values.getAsString(Telephony.Sms.ADDRESS) ?: current.address,
-            body = values.getAsString(Telephony.Sms.BODY) ?: current.body,
-            date = values.getAsLong(Telephony.Sms.DATE) ?: current.date,
-            type = values.getAsInteger(Telephony.Sms.TYPE) ?: current.type,
-            read = values.getAsInteger(Telephony.Sms.READ) ?: current.read,
-            seen = values.getAsInteger(Telephony.Sms.SEEN) ?: current.seen,
-            subId = values.getAsInteger(Telephony.Sms.SUBSCRIPTION_ID) ?: current.subId,
-            locked = values.getAsInteger(Telephony.Sms.LOCKED) ?: current.locked,
-        )
+        rows[idx] =
+            current.copy(
+                address = values.getAsString(Telephony.Sms.ADDRESS) ?: current.address,
+                body = values.getAsString(Telephony.Sms.BODY) ?: current.body,
+                date = values.getAsLong(Telephony.Sms.DATE) ?: current.date,
+                type = values.getAsInteger(Telephony.Sms.TYPE) ?: current.type,
+                read = values.getAsInteger(Telephony.Sms.READ) ?: current.read,
+                seen = values.getAsInteger(Telephony.Sms.SEEN) ?: current.seen,
+                subId = values.getAsInteger(Telephony.Sms.SUBSCRIPTION_ID) ?: current.subId,
+                locked = values.getAsInteger(Telephony.Sms.LOCKED) ?: current.locked,
+            )
         return 1
     }
 }

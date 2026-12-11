@@ -20,9 +20,8 @@ class ScheduledBackupWorker(
     private val orchestrator: BackupOrchestrator,
     private val clockEpochMs: () -> Long = { System.currentTimeMillis() },
 ) : CoroutineWorker(appContext, workerParams) {
-
-    override suspend fun doWork(): Result {
-        return try {
+    override suspend fun doWork(): Result =
+        try {
             orchestrator.runBackupNow(clockEpochMs())
             Result.success()
         } catch (_: SecurityException) {
@@ -33,7 +32,6 @@ class ScheduledBackupWorker(
         } catch (_: Exception) {
             Result.retry()
         }
-    }
 
     companion object {
         const val UNIQUE_PERIODIC_WORK_NAME = "privatesms_scheduled_saf_backup"
@@ -48,8 +46,8 @@ class BackupWorkerFactory(
         appContext: Context,
         workerClassName: String,
         workerParameters: WorkerParameters,
-    ): ScheduledBackupWorker? {
-        return if (workerClassName == ScheduledBackupWorker::class.java.name) {
+    ): ScheduledBackupWorker? =
+        if (workerClassName == ScheduledBackupWorker::class.java.name) {
             ScheduledBackupWorker(
                 appContext = appContext,
                 workerParams = workerParameters,
@@ -59,7 +57,6 @@ class BackupWorkerFactory(
         } else {
             null
         }
-    }
 }
 
 object BackupScheduler {
@@ -68,16 +65,19 @@ object BackupScheduler {
      * backups execute reliably across 14+ days offline without OAuth or Wi-Fi blockers.
      */
     fun buildPeriodicRequest(config: BackupScheduleConfig): PeriodicWorkRequest? {
-        val repeatDays = when (config.frequency) {
-            ScheduleFrequency.MANUAL -> return null
-            ScheduleFrequency.DAILY -> 1L
-            ScheduleFrequency.WEEKLY -> 7L
-        }
+        val repeatDays =
+            when (config.frequency) {
+                ScheduleFrequency.MANUAL -> return null
+                ScheduleFrequency.DAILY -> 1L
+                ScheduleFrequency.WEEKLY -> 7L
+            }
 
-        val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.NOT_REQUIRED)
-            .setRequiresCharging(config.chargingOnly)
-            .build()
+        val constraints =
+            Constraints
+                .Builder()
+                .setRequiredNetworkType(NetworkType.NOT_REQUIRED)
+                .setRequiresCharging(config.chargingOnly)
+                .build()
 
         return PeriodicWorkRequestBuilder<ScheduledBackupWorker>(repeatDays, TimeUnit.DAYS)
             .setConstraints(constraints)

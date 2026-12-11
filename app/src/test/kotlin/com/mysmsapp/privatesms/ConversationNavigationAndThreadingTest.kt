@@ -23,34 +23,36 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
 class ConversationNavigationAndThreadingTest {
-
     @get:Rule(order = 0)
-    val registerComponentActivityRule = object : ExternalResource() {
-        override fun before() {
-            val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-            val info = ActivityInfo().apply {
-                name = ComponentActivity::class.java.name
-                packageName = context.packageName
+    val registerComponentActivityRule =
+        object : ExternalResource() {
+            override fun before() {
+                val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+                val info =
+                    ActivityInfo().apply {
+                        name = ComponentActivity::class.java.name
+                        packageName = context.packageName
+                    }
+                shadowOf(context.packageManager).addOrUpdateActivity(info)
             }
-            shadowOf(context.packageManager).addOrUpdateActivity(info)
         }
-    }
 
     @get:Rule(order = 1)
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
     fun `AppRoutes conversationRoute navigates reliably for all sender formats and threadId edge cases without double decoding`() {
-        val testCases = listOf(
-            "+919876543210" to 101L,
-            "+91 98765 43210" to 102L,
-            "AX-HDFCBK-S" to 103L,
-            "A/B?C#D&E=F%20G" to 104L,
-            "100% Cashback" to 105L,
-            "" to 42L,
-            "   " to -1L,
-            "567676" to 0L,
-        )
+        val testCases =
+            listOf(
+                "+919876543210" to 101L,
+                "+91 98765 43210" to 102L,
+                "AX-HDFCBK-S" to 103L,
+                "A/B?C#D&E=F%20G" to 104L,
+                "100% Cashback" to 105L,
+                "" to 42L,
+                "   " to -1L,
+                "567676" to 0L,
+            )
         val received = mutableListOf<Pair<String, Long>>()
         lateinit var controller: androidx.navigation.NavHostController
 
@@ -64,23 +66,26 @@ class ConversationNavigationAndThreadingTest {
                 composable(AppRoutes.INBOX) {}
                 composable(
                     route = AppRoutes.CONVERSATION_PATTERN,
-                    arguments = listOf(
-                        navArgument(AppRoutes.CONVERSATION_ARG_SENDER) {
-                            type = NavType.StringType
-                            defaultValue = ""
-                        },
-                        navArgument(AppRoutes.CONVERSATION_ARG_THREAD_ID) {
-                            type = NavType.LongType
-                            defaultValue = -1L
-                        },
-                    ),
+                    arguments =
+                        listOf(
+                            navArgument(AppRoutes.CONVERSATION_ARG_SENDER) {
+                                type = NavType.StringType
+                                defaultValue = ""
+                            },
+                            navArgument(AppRoutes.CONVERSATION_ARG_THREAD_ID) {
+                                type = NavType.LongType
+                                defaultValue = -1L
+                            },
+                        ),
                 ) { backStackEntry ->
-                    val sender = backStackEntry.arguments
-                        ?.getString(AppRoutes.CONVERSATION_ARG_SENDER)
-                        .orEmpty()
-                    val threadId = backStackEntry.arguments
-                        ?.getLong(AppRoutes.CONVERSATION_ARG_THREAD_ID)
-                        ?: -1L
+                    val sender =
+                        backStackEntry.arguments
+                            ?.getString(AppRoutes.CONVERSATION_ARG_SENDER)
+                            .orEmpty()
+                    val threadId =
+                        backStackEntry.arguments
+                            ?.getLong(AppRoutes.CONVERSATION_ARG_THREAD_ID)
+                            ?: -1L
                     LaunchedEffect(sender, threadId) {
                         received += sender to threadId
                     }

@@ -43,7 +43,9 @@ object Wap209Headers {
     const val BOOL_NO: Int = 0x81
 }
 
-enum class MmsMessageType(val wireOctet: Int) {
+enum class MmsMessageType(
+    val wireOctet: Int,
+) {
     SEND_REQ(0x80),
     SEND_CONF(0x81),
     NOTIFICATION_IND(0x82),
@@ -54,12 +56,15 @@ enum class MmsMessageType(val wireOctet: Int) {
     ;
 
     companion object {
-        fun fromWireOctet(octet: Int): MmsMessageType? =
-            entries.firstOrNull { it.wireOctet == octet }
+        fun fromWireOctet(octet: Int): MmsMessageType? = entries.firstOrNull { it.wireOctet == octet }
     }
 }
 
-enum class MmsVersion(val major: Int, val minor: Int, val wireOctet: Int) {
+enum class MmsVersion(
+    val major: Int,
+    val minor: Int,
+    val wireOctet: Int,
+) {
     V1_0(1, 0, 0x90),
     V1_1(1, 1, 0x91),
     V1_2(1, 2, 0x92),
@@ -70,12 +75,14 @@ enum class MmsVersion(val major: Int, val minor: Int, val wireOctet: Int) {
         get() = wireOctet and 0x7F
 
     companion object {
-        fun fromWireOctet(octet: Int): MmsVersion =
-            entries.firstOrNull { it.wireOctet == octet } ?: V1_2
+        fun fromWireOctet(octet: Int): MmsVersion = entries.firstOrNull { it.wireOctet == octet } ?: V1_2
     }
 }
 
-enum class MmsMessageClass(val wireOctet: Int, val tokenName: String) {
+enum class MmsMessageClass(
+    val wireOctet: Int,
+    val tokenName: String,
+) {
     PERSONAL(0x80, "personal"),
     ADVERTISEMENT(0x81, "advertisement"),
     INFORMATIONAL(0x82, "informational"),
@@ -83,27 +90,29 @@ enum class MmsMessageClass(val wireOctet: Int, val tokenName: String) {
     ;
 
     companion object {
-        fun fromWireOctet(octet: Int): MmsMessageClass =
-            entries.firstOrNull { it.wireOctet == octet } ?: PERSONAL
+        fun fromWireOctet(octet: Int): MmsMessageClass = entries.firstOrNull { it.wireOctet == octet } ?: PERSONAL
 
         fun fromToken(token: String): MmsMessageClass =
             entries.firstOrNull { it.tokenName.equals(token.trim(), ignoreCase = true) } ?: PERSONAL
     }
 }
 
-enum class MmsPriority(val wireOctet: Int) {
+enum class MmsPriority(
+    val wireOctet: Int,
+) {
     LOW(0x80),
     NORMAL(0x81),
     HIGH(0x82),
     ;
 
     companion object {
-        fun fromWireOctet(octet: Int): MmsPriority =
-            entries.firstOrNull { it.wireOctet == octet } ?: NORMAL
+        fun fromWireOctet(octet: Int): MmsPriority = entries.firstOrNull { it.wireOctet == octet } ?: NORMAL
     }
 }
 
-enum class MmsDeliveryStatus(val wireOctet: Int) {
+enum class MmsDeliveryStatus(
+    val wireOctet: Int,
+) {
     EXPIRED(0x80),
     RETRIEVED(0x81),
     REJECTED(0x82),
@@ -115,12 +124,15 @@ enum class MmsDeliveryStatus(val wireOctet: Int) {
     ;
 
     companion object {
-        fun fromWireOctet(octet: Int): MmsDeliveryStatus =
-            entries.firstOrNull { it.wireOctet == octet } ?: INDETERMINATE
+        fun fromWireOctet(octet: Int): MmsDeliveryStatus = entries.firstOrNull { it.wireOctet == octet } ?: INDETERMINATE
     }
 }
 
-enum class MmsResponseStatus(val wireOctet: Int, val isSuccess: Boolean, val isTransientFailure: Boolean) {
+enum class MmsResponseStatus(
+    val wireOctet: Int,
+    val isSuccess: Boolean,
+    val isTransientFailure: Boolean,
+) {
     OK(0x80, isSuccess = true, isTransientFailure = false),
     ERR_UNSPECIFIED(0x81, isSuccess = false, isTransientFailure = false),
     ERR_SERVICE_DENIED(0x82, isSuccess = false, isTransientFailure = false),
@@ -149,7 +161,11 @@ enum class MmsResponseStatus(val wireOctet: Int, val isSuccess: Boolean, val isT
     }
 }
 
-enum class MmsRetrieveStatus(val wireOctet: Int, val isSuccess: Boolean, val isTransientFailure: Boolean) {
+enum class MmsRetrieveStatus(
+    val wireOctet: Int,
+    val isSuccess: Boolean,
+    val isTransientFailure: Boolean,
+) {
     OK(0x80, isSuccess = true, isTransientFailure = false),
     ERR_TRANSIENT_FAILURE(0xC0, isSuccess = false, isTransientFailure = true),
     ERR_TRANSIENT_MESSAGE_NOT_FOUND(0xC1, isSuccess = false, isTransientFailure = true),
@@ -168,7 +184,9 @@ enum class MmsRetrieveStatus(val wireOctet: Int, val isSuccess: Boolean, val isT
     }
 }
 
-enum class MmsAddressType(val suffix: String) {
+enum class MmsAddressType(
+    val suffix: String,
+) {
     PLMN("/TYPE=PLMN"),
     IPV4("/TYPE=IPv4"),
     IPV6("/TYPE=IPv6"),
@@ -186,11 +204,12 @@ data class MmsAddress(
     val charsetMibEnum: Int = MmsCharset.MIB_UTF_8,
 ) {
     fun toWireEncodedText(): MmsEncodedText {
-        val wireText = if (type.suffix.isNotEmpty() && !address.endsWith(type.suffix, ignoreCase = true)) {
-            address + type.suffix
-        } else {
-            address
-        }
+        val wireText =
+            if (type.suffix.isNotEmpty() && !address.endsWith(type.suffix, ignoreCase = true)) {
+                address + type.suffix
+            } else {
+                address
+            }
         val asciiSafe = wireText.all { it.code in 0x20..0x7E }
         return MmsEncodedText(
             text = wireText,
@@ -224,17 +243,19 @@ data class MmsAddress(
             }
             val token = match.groupValues[1].uppercase()
             val stripped = raw.substring(0, match.range.first).trim()
-            val parsedType = when (token) {
-                "PLMN" -> MmsAddressType.PLMN
-                "IPV4" -> MmsAddressType.IPV4
-                "IPV6" -> MmsAddressType.IPV6
-                else -> inferType(stripped)
-            }
-            val normalized = if (parsedType == MmsAddressType.PLMN) {
-                normalizePhoneIfPlmn(stripped)
-            } else {
-                stripped
-            }
+            val parsedType =
+                when (token) {
+                    "PLMN" -> MmsAddressType.PLMN
+                    "IPV4" -> MmsAddressType.IPV4
+                    "IPV6" -> MmsAddressType.IPV6
+                    else -> inferType(stripped)
+                }
+            val normalized =
+                if (parsedType == MmsAddressType.PLMN) {
+                    normalizePhoneIfPlmn(stripped)
+                } else {
+                    stripped
+                }
             return MmsAddress(
                 address = normalized,
                 type = parsedType,
@@ -242,13 +263,12 @@ data class MmsAddress(
             )
         }
 
-        private fun normalizePhoneIfPlmn(value: String): String {
-            return if (PLMN_REGEX.matches(value)) {
+        private fun normalizePhoneIfPlmn(value: String): String =
+            if (PLMN_REGEX.matches(value)) {
                 value.filter { it.isDigit() || it == '+' }
             } else {
                 value
             }
-        }
     }
 }
 
@@ -332,11 +352,12 @@ data class SendReqPdu(
     val priority: MmsPriority = MmsPriority.NORMAL,
     val deliveryReport: Boolean = false,
     val readReport: Boolean = false,
-    val contentType: WspContentType = WspContentType(
-        mimeType = WspContentTypeCodec.MIME_MULTIPART_RELATED,
-        typeParam = WspContentTypeCodec.MIME_SMIL,
-        startParam = SmilDocumentBuilder.SMIL_CONTENT_ID,
-    ),
+    val contentType: WspContentType =
+        WspContentType(
+            mimeType = WspContentTypeCodec.MIME_MULTIPART_RELATED,
+            typeParam = WspContentTypeCodec.MIME_SMIL,
+            startParam = SmilDocumentBuilder.SMIL_CONTENT_ID,
+        ),
     val parts: List<MmsPart>,
 ) : MmsPdu {
     override val messageType: MmsMessageType = MmsMessageType.SEND_REQ

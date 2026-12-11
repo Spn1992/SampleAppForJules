@@ -50,19 +50,21 @@ object SmsSegmentCounter {
             )
         }
 
-        val platformResult = runCatching {
-            SmsMessage.calculateLength(body, false)
-        }.getOrNull()
+        val platformResult =
+            runCatching {
+                SmsMessage.calculateLength(body, false)
+            }.getOrNull()
 
         if (platformResult != null && platformResult.size >= 4 && platformResult[0] > 0) {
             val segments = platformResult[0]
             val codeUnitsUsed = platformResult[1]
             val remaining = platformResult[2].coerceAtLeast(0)
-            val encoding = if (platformResult[3] == SmsMessage.ENCODING_16BIT) {
-                SmsEncoding.UCS_2
-            } else {
-                SmsEncoding.GSM_7
-            }
+            val encoding =
+                if (platformResult[3] == SmsMessage.ENCODING_16BIT) {
+                    SmsEncoding.UCS_2
+                } else {
+                    SmsEncoding.GSM_7
+                }
             return SmsSegmentMetrics(
                 charCount = body.length.coerceAtLeast(codeUnitsUsed.coerceAtMost(body.length)),
                 segmentCount = segments,
@@ -87,11 +89,12 @@ object SmsSegmentCounter {
         val isUcs2 = requiresUcs2(body)
         if (isUcs2) {
             val codeUnits = body.length
-            val segments = if (codeUnits <= UCS2_SINGLE_LIMIT) {
-                1
-            } else {
-                ((codeUnits - 1) / UCS2_MULTIPART_LIMIT) + 1
-            }
+            val segments =
+                if (codeUnits <= UCS2_SINGLE_LIMIT) {
+                    1
+                } else {
+                    ((codeUnits - 1) / UCS2_MULTIPART_LIMIT) + 1
+                }
             val capacity = if (segments == 1) UCS2_SINGLE_LIMIT else segments * UCS2_MULTIPART_LIMIT
             return SmsSegmentMetrics(
                 charCount = body.length,
@@ -105,11 +108,12 @@ object SmsSegmentCounter {
         for (ch in body) {
             septets += if (ch in GSM7_EXTENDED_CHARS) 2 else 1
         }
-        val segments = if (septets <= GSM7_SINGLE_LIMIT) {
-            1
-        } else {
-            ((septets - 1) / GSM7_MULTIPART_LIMIT) + 1
-        }
+        val segments =
+            if (septets <= GSM7_SINGLE_LIMIT) {
+                1
+            } else {
+                ((septets - 1) / GSM7_MULTIPART_LIMIT) + 1
+            }
         val capacity = if (segments == 1) GSM7_SINGLE_LIMIT else segments * GSM7_MULTIPART_LIMIT
         return SmsSegmentMetrics(
             charCount = body.length,

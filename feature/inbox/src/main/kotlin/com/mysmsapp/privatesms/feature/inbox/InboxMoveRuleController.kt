@@ -20,31 +20,33 @@ class InboxMoveRuleController(
     senderHeader: String,
     initialMessages: List<IncomingSms>,
     initialSelectedMessageId: String? = initialMessages.lastOrNull()?.messageId,
-    initialSheetMode: ActiveSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE
+    initialSheetMode: ActiveSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
 ) {
     private var rawMessages: List<IncomingSms> = initialMessages
 
-    private val _uiState = MutableStateFlow(
-        ConversationMoveUiState(
-            threadHeader = TraiHeaderParser.parse(senderHeader),
-            messages = emptyList(),
-            selectedMessageId = initialSelectedMessageId,
-            activeSheetMode = initialSheetMode,
-            selectedDestination = SmsCategory.PROMOTIONS,
-            selectedScope = RuleScope.SIMILAR_MESSAGES
+    private val _uiState =
+        MutableStateFlow(
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse(senderHeader),
+                messages = emptyList(),
+                selectedMessageId = initialSelectedMessageId,
+                activeSheetMode = initialSheetMode,
+                selectedDestination = SmsCategory.PROMOTIONS,
+                selectedScope = RuleScope.SIMILAR_MESSAGES,
+            ),
         )
-    )
     val uiState: StateFlow<ConversationMoveUiState> = _uiState.asStateFlow()
 
     suspend fun refresh() {
         val evaluated: List<EvaluatedSmsMessage> = repository.evaluateAndPersistBatch(rawMessages)
         _uiState.update { current ->
-            val selected = evaluated.firstOrNull { it.sms.messageId == current.selectedMessageId }
-                ?: evaluated.lastOrNull()
+            val selected =
+                evaluated.firstOrNull { it.sms.messageId == current.selectedMessageId }
+                    ?: evaluated.lastOrNull()
             current.copy(
                 messages = evaluated,
                 selectedMessageId = selected?.sms?.messageId,
-                selectedDestination = selected?.decision?.category ?: current.selectedDestination
+                selectedDestination = selected?.decision?.category ?: current.selectedDestination,
             )
         }
     }
@@ -52,13 +54,18 @@ class InboxMoveRuleController(
     fun selectMessageForMove(messageId: String) {
         _uiState.update { current ->
             val targetItem = current.messages.firstOrNull { it.sms.messageId == messageId }
-            val existingScope = targetItem?.decision?.whyIsThisHere?.appliedScopedRule?.scope
-                ?: RuleScope.SIMILAR_MESSAGES
+            val existingScope =
+                targetItem
+                    ?.decision
+                    ?.whyIsThisHere
+                    ?.appliedScopedRule
+                    ?.scope
+                    ?: RuleScope.SIMILAR_MESSAGES
             current.copy(
                 selectedMessageId = messageId,
                 selectedDestination = targetItem?.decision?.category ?: SmsCategory.PROMOTIONS,
                 selectedScope = existingScope,
-                activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE
+                activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
             )
         }
     }
@@ -80,13 +87,18 @@ class InboxMoveRuleController(
 
     fun openEditRuleSheet() {
         _uiState.update { current ->
-            val existingRule = current.selectedItem?.decision?.whyIsThisHere?.appliedScopedRule
+            val existingRule =
+                current.selectedItem
+                    ?.decision
+                    ?.whyIsThisHere
+                    ?.appliedScopedRule
             current.copy(
-                selectedDestination = existingRule?.targetCategory
-                    ?: current.selectedItem?.decision?.category
-                    ?: SmsCategory.PROMOTIONS,
+                selectedDestination =
+                    existingRule?.targetCategory
+                        ?: current.selectedItem?.decision?.category
+                        ?: SmsCategory.PROMOTIONS,
                 selectedScope = existingRule?.scope ?: RuleScope.SIMILAR_MESSAGES,
-                activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE
+                activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
             )
         }
     }
@@ -98,19 +110,21 @@ class InboxMoveRuleController(
     suspend fun applyScopedMove() {
         val current = _uiState.value
         val anchor = current.selectedItem ?: return
-        val existingRuleId = anchor.decision.whyIsThisHere.appliedScopedRule?.ruleId
+        val existingRuleId =
+            anchor.decision.whyIsThisHere.appliedScopedRule
+                ?.ruleId
         repository.applyMoveDecision(
             anchorSms = anchor.sms,
             targetCategory = current.selectedDestination,
             scope = current.selectedScope,
             customFolderName = if (current.selectedDestination == SmsCategory.CUSTOM_FOLDER) "Saved" else null,
-            existingRuleIdToUpdate = existingRuleId
+            existingRuleIdToUpdate = existingRuleId,
         )
         val evaluated = repository.evaluateAndPersistBatch(rawMessages)
         _uiState.update {
             it.copy(
                 messages = evaluated,
-                activeSheetMode = ActiveSheetMode.NONE
+                activeSheetMode = ActiveSheetMode.NONE,
             )
         }
     }
@@ -122,13 +136,13 @@ class InboxMoveRuleController(
             anchorSms = anchor.sms,
             targetCategory = current.selectedDestination,
             scope = RuleScope.JUST_THIS_MESSAGE,
-            customFolderName = if (current.selectedDestination == SmsCategory.CUSTOM_FOLDER) "Saved" else null
+            customFolderName = if (current.selectedDestination == SmsCategory.CUSTOM_FOLDER) "Saved" else null,
         )
         val evaluated = repository.evaluateAndPersistBatch(rawMessages)
         _uiState.update {
             it.copy(
                 messages = evaluated,
-                activeSheetMode = ActiveSheetMode.NONE
+                activeSheetMode = ActiveSheetMode.NONE,
             )
         }
     }
@@ -139,7 +153,7 @@ class InboxMoveRuleController(
         _uiState.update {
             it.copy(
                 messages = evaluated,
-                activeSheetMode = ActiveSheetMode.WHY_IS_THIS_HERE
+                activeSheetMode = ActiveSheetMode.WHY_IS_THIS_HERE,
             )
         }
     }

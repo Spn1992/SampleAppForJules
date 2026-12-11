@@ -22,7 +22,6 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class MmsTimestampProviderRobolectricTest {
-
     private lateinit var context: Context
     private lateinit var mmsProvider: FakeMmsContentProvider
 
@@ -34,13 +33,14 @@ class MmsTimestampProviderRobolectricTest {
 
     @Test
     fun `reads epoch-second DATE and absent DATE_SENT from content mms as normalized EpochMillis`() {
-        val insertedUri = context.contentResolver.insert(
-            Telephony.Mms.CONTENT_URI,
-            ContentValues().apply {
-                put(Telephony.Mms.DATE, 1_796_485_331L)
-                put(Telephony.Mms.DATE_SENT, 0L)
-            },
-        )
+        val insertedUri =
+            context.contentResolver.insert(
+                Telephony.Mms.CONTENT_URI,
+                ContentValues().apply {
+                    put(Telephony.Mms.DATE, 1_796_485_331L)
+                    put(Telephony.Mms.DATE_SENT, 0L)
+                },
+            )
         assertNotNull(insertedUri)
         val mmsId = ContentUris.parseId(insertedUri!!)
 
@@ -53,13 +53,14 @@ class MmsTimestampProviderRobolectricTest {
     @Test
     fun `skips multiplying by 1000L when legacy or OEM content mms row stores milliseconds`() {
         val oemMillis = 1_796_485_331_654L
-        val insertedUri = context.contentResolver.insert(
-            Telephony.Mms.CONTENT_URI,
-            ContentValues().apply {
-                put(Telephony.Mms.DATE, oemMillis)
-                put(Telephony.Mms.DATE_SENT, 10_000_000_000L)
-            },
-        )
+        val insertedUri =
+            context.contentResolver.insert(
+                Telephony.Mms.CONTENT_URI,
+                ContentValues().apply {
+                    put(Telephony.Mms.DATE, oemMillis)
+                    put(Telephony.Mms.DATE_SENT, 10_000_000_000L)
+                },
+            )
         val mmsId = ContentUris.parseId(insertedUri!!)
 
         val timestamps = MmsTimestampStore.readTimestamps(context.contentResolver, mmsId)
@@ -73,12 +74,13 @@ class MmsTimestampProviderRobolectricTest {
         val dateMillis = EpochMillis(1_796_485_331_456L)
         val dateSentMillis = EpochMillis(1_796_485_329_900L)
 
-        val values = MmsTimestampStore.buildMmsContentValues(
-            date = dateMillis,
-            dateSent = dateSentMillis,
-            messageBox = Telephony.Mms.MESSAGE_BOX_INBOX,
-            messageId = "<msg-123@carrier.example>",
-        )
+        val values =
+            MmsTimestampStore.buildMmsContentValues(
+                date = dateMillis,
+                dateSent = dateSentMillis,
+                messageBox = Telephony.Mms.MESSAGE_BOX_INBOX,
+                messageId = "<msg-123@carrier.example>",
+            )
 
         val insertedUri = context.contentResolver.insert(Telephony.Mms.CONTENT_URI, values)
         val mmsId = ContentUris.parseId(insertedUri!!)
@@ -97,17 +99,19 @@ class MmsTimestampProviderRobolectricTest {
 
     @Test
     fun `SMS cursor and ContentValues extensions preserve millisecond precision`() {
-        val smsTimestamps = NormalizedMessageTimestamps(
-            date = EpochMillis(1_796_485_331_456L),
-            dateSent = EpochMillis(1_796_485_330_123L),
-        )
+        val smsTimestamps =
+            NormalizedMessageTimestamps(
+                date = EpochMillis(1_796_485_331_456L),
+                dateSent = EpochMillis(1_796_485_330_123L),
+            )
         val values = ContentValues().apply { putSmsTimestamps(smsTimestamps) }
         assertEquals(1_796_485_331_456L, values.getAsLong(Telephony.Sms.DATE).toLong())
         assertEquals(1_796_485_330_123L, values.getAsLong(Telephony.Sms.DATE_SENT).toLong())
 
-        val cursor = MatrixCursor(arrayOf(Telephony.Sms.DATE, Telephony.Sms.DATE_SENT)).apply {
-            addRow(arrayOf<Any?>(1_796_485_331_456L, null))
-        }
+        val cursor =
+            MatrixCursor(arrayOf(Telephony.Sms.DATE, Telephony.Sms.DATE_SENT)).apply {
+                addRow(arrayOf<Any?>(1_796_485_331_456L, null))
+            }
         cursor.use {
             it.moveToFirst()
             val read = it.readSmsTimestamps()
@@ -124,11 +128,15 @@ class MmsTimestampProviderRobolectricTest {
 
         override fun onCreate(): Boolean = true
 
-        override fun insert(uri: Uri, values: ContentValues?): Uri {
+        override fun insert(
+            uri: Uri,
+            values: ContentValues?,
+        ): Uri {
             val id = nextId++
-            val copy = ContentValues(values ?: ContentValues()).apply {
-                put(BaseColumns._ID, id)
-            }
+            val copy =
+                ContentValues(values ?: ContentValues()).apply {
+                    put(BaseColumns._ID, id)
+                }
             rows[id] = copy
             return ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, id)
         }
@@ -140,18 +148,20 @@ class MmsTimestampProviderRobolectricTest {
             selectionArgs: Array<out String>?,
             sortOrder: String?,
         ): Cursor {
-            val cols = projection ?: arrayOf(
-                BaseColumns._ID,
-                Telephony.Mms.DATE,
-                Telephony.Mms.DATE_SENT,
-            )
+            val cols =
+                projection ?: arrayOf(
+                    BaseColumns._ID,
+                    Telephony.Mms.DATE,
+                    Telephony.Mms.DATE_SENT,
+                )
             val cursor = MatrixCursor(cols)
-            val targetRows = if (uri.pathSegments.size == 1) {
-                val id = uri.lastPathSegment!!.toLong()
-                listOfNotNull(rows[id])
-            } else {
-                rows.values.toList()
-            }
+            val targetRows =
+                if (uri.pathSegments.size == 1) {
+                    val id = uri.lastPathSegment!!.toLong()
+                    listOfNotNull(rows[id])
+                } else {
+                    rows.values.toList()
+                }
             for (row in targetRows) {
                 cursor.addRow(cols.map { col -> row.get(col) }.toTypedArray())
             }
@@ -159,7 +169,13 @@ class MmsTimestampProviderRobolectricTest {
         }
 
         override fun getType(uri: Uri): String? = null
-        override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+
+        override fun delete(
+            uri: Uri,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+        ): Int = 0
+
         override fun update(
             uri: Uri,
             values: ContentValues?,

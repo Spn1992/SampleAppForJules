@@ -114,7 +114,7 @@ interface PassbookDao {
         SELECT * FROM sms_message_meta
         WHERE category = :category
         ORDER BY timestampEpochMillis DESC
-        """
+        """,
     )
     suspend fun getMessagesByCategorySnapshot(category: String): List<SmsMessageMetaEntity>
 
@@ -124,17 +124,23 @@ interface PassbookDao {
         WHERE smsId > :afterSmsId
         ORDER BY smsId ASC
         LIMIT :limit
-        """
+        """,
     )
-    suspend fun getSmsIdsPage(afterSmsId: String, limit: Int): List<String>
+    suspend fun getSmsIdsPage(
+        afterSmsId: String,
+        limit: Int,
+    ): List<String>
 
     @Query(
         """
         SELECT COUNT(*) FROM sms_message_meta
         WHERE smsId IN (:smsIds) AND category = :category
-        """
+        """,
     )
-    suspend fun countMessagesByIdsAndCategory(smsIds: List<String>, category: String): Int
+    suspend fun countMessagesByIdsAndCategory(
+        smsIds: List<String>,
+        category: String,
+    ): Int
 
     @Query("DELETE FROM smart_reminders WHERE sourceSmsId IN (:smsIds)")
     suspend fun deleteRemindersBySourceSmsIds(smsIds: List<String>): Int
@@ -149,7 +155,7 @@ interface PassbookDao {
         """
         DELETE FROM financial_accounts
         WHERE accountId NOT IN (SELECT DISTINCT accountId FROM financial_transactions)
-        """
+        """,
     )
     suspend fun deleteOrphanedAccounts(): Int
 
@@ -169,7 +175,7 @@ interface PassbookDao {
            OR senderAddress LIKE '%' || :query || '%' COLLATE NOCASE
            OR smsId LIKE '%' || :query || '%' COLLATE NOCASE
         ORDER BY timestampEpochMillis DESC
-        """
+        """,
     )
     fun searchMessages(query: String): Flow<List<SmsMessageMetaEntity>>
 
@@ -178,7 +184,7 @@ interface PassbookDao {
         SELECT * FROM sms_message_meta
         WHERE senderAddress = :senderAddress COLLATE NOCASE
         ORDER BY timestampEpochMillis ASC
-        """
+        """,
     )
     fun observeMessagesBySender(senderAddress: String): Flow<List<SmsMessageMetaEntity>>
 

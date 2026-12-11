@@ -14,15 +14,15 @@ import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import com.mysmsapp.privatesms.intelligence.rules.SmsTemplateNormalizer
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
-import java.util.UUID
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.UUID
 
 data class EvaluatedSmsMessage(
     val sms: IncomingSms,
     val decision: ClassificationDecision,
-    val financialTransaction: FinancialTransaction?
+    val financialTransaction: FinancialTransaction?,
 )
 
 /**
@@ -37,64 +37,71 @@ class ScopedInboxRepository(
     private val passbookRepository: OfflinePassbookRepository = OfflinePassbookRepository(database.passbookDao()),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
-
     suspend fun evaluateAndPersistBatch(
         messages: List<IncomingSms>,
-        nowEpochMs: Long = System.currentTimeMillis()
-    ): List<EvaluatedSmsMessage> = withContext(ioDispatcher) {
-        val rules = database.scopedMoveRuleDao().getAllRules().map { it.toModel() }
-        val overrides = database.singleMessageOverrideDao()
-            .getAllOverrides()
-            .associate { it.messageId to it.toModel() }
+        nowEpochMs: Long = System.currentTimeMillis(),
+    ): List<EvaluatedSmsMessage> =
+        withContext(ioDispatcher) {
+            val rules = database.scopedMoveRuleDao().getAllRules().map { it.toModel() }
+            val overrides =
+                database
+                    .singleMessageOverrideDao()
+                    .getAllOverrides()
+                    .associate { it.messageId to it.toModel() }
 
-        val decisions = messages.map { sms ->
-            sms to scorer.classify(
-                sms = sms,
-                scopedRules = rules,
-                singleMessageOverrides = overrides
+            val decisions =
+                messages.map { sms ->
+                    sms to
+                        scorer.classify(
+                            sms = sms,
+                            scopedRules = rules,
+                            singleMessageOverrides = overrides,
+                        )
+                }
+
+            val auditRecords =
+                decisions.map { (_, decision) ->
+                    ClassificationAuditEntity.fromDecision(decision, nowEpochMs)
+                }
+            database.classificationAuditDao().upsertAll(auditRecords)
+
+            val smsRecords =
+                decisions.map { (sms, decision) ->
+                    PassbookSmsRecord(
+                        smsId = sms.messageId,
+                        senderAddress = sms.sender,
+                        body = sms.body,
+                        timestampEpochMillis = sms.timestampEpochMs,
+                        category = decision.category.displayName,
+                    )
+                }
+            val ledgerSummary =
+                passbookLedgerEngine.processClassifiedBatch(
+                    items = decisions,
+                    referenceTimeEpochMillis = nowEpochMs,
+                )
+            val validTxnByMsgId = ledgerSummary.allTransactions.associateBy { it.sourceSmsId }
+
+            passbookRepository.persistComputedLedger(
+                messages = smsRecords,
+                summary = ledgerSummary,
+                nowMillis = nowEpochMs,
             )
-        }
+            for ((sms, _) in decisions) {
+                if (validTxnByMsgId[sms.messageId] == null) {
+                    // Ensure messages moved out of Transactions or rejected by anchors do not linger in Passbook
+                    passbookRepository.deleteTransactionsBySourceSmsId(sms.messageId)
+                }
+            }
 
-        val auditRecords = decisions.map { (_, decision) ->
-            ClassificationAuditEntity.fromDecision(decision, nowEpochMs)
-        }
-        database.classificationAuditDao().upsertAll(auditRecords)
-
-        val smsRecords = decisions.map { (sms, decision) ->
-            PassbookSmsRecord(
-                smsId = sms.messageId,
-                senderAddress = sms.sender,
-                body = sms.body,
-                timestampEpochMillis = sms.timestampEpochMs,
-                category = decision.category.displayName
-            )
-        }
-        val ledgerSummary = passbookLedgerEngine.processClassifiedBatch(
-            items = decisions,
-            referenceTimeEpochMillis = nowEpochMs
-        )
-        val validTxnByMsgId = ledgerSummary.allTransactions.associateBy { it.sourceSmsId }
-
-        passbookRepository.persistComputedLedger(
-            messages = smsRecords,
-            summary = ledgerSummary,
-            nowMillis = nowEpochMs
-        )
-        for ((sms, _) in decisions) {
-            if (validTxnByMsgId[sms.messageId] == null) {
-                // Ensure messages moved out of Transactions or rejected by anchors do not linger in Passbook
-                passbookRepository.deleteTransactionsBySourceSmsId(sms.messageId)
+            decisions.map { (sms, decision) ->
+                EvaluatedSmsMessage(
+                    sms = sms,
+                    decision = decision,
+                    financialTransaction = validTxnByMsgId[sms.messageId],
+                )
             }
         }
-
-        decisions.map { (sms, decision) ->
-            EvaluatedSmsMessage(
-                sms = sms,
-                decision = decision,
-                financialTransaction = validTxnByMsgId[sms.messageId]
-            )
-        }
-    }
 
     /**
      * Applies a user Move decision:
@@ -108,55 +115,60 @@ class ScopedInboxRepository(
         scope: RuleScope,
         customFolderName: String? = null,
         existingRuleIdToUpdate: String? = null,
-        nowEpochMs: Long = System.currentTimeMillis()
-    ): ScopedMoveRule? = withContext(ioDispatcher) {
-        if (scope == RuleScope.JUST_THIS_MESSAGE) {
-            database.singleMessageOverrideDao().upsertOverride(
-                SingleMessageOverrideEntity.fromModel(
-                    SingleMessageOverride(
-                        messageId = anchorSms.messageId,
-                        targetCategory = targetCategory,
-                        customFolderName = customFolderName,
-                        updatedAtEpochMs = nowEpochMs
-                    )
+        nowEpochMs: Long = System.currentTimeMillis(),
+    ): ScopedMoveRule? =
+        withContext(ioDispatcher) {
+            if (scope == RuleScope.JUST_THIS_MESSAGE) {
+                database.singleMessageOverrideDao().upsertOverride(
+                    SingleMessageOverrideEntity.fromModel(
+                        SingleMessageOverride(
+                            messageId = anchorSms.messageId,
+                            targetCategory = targetCategory,
+                            customFolderName = customFolderName,
+                            updatedAtEpochMs = nowEpochMs,
+                        ),
+                    ),
                 )
-            )
-            return@withContext null
+                return@withContext null
+            }
+
+            // Compute content-derived template hash and intent labels without existing user overrides
+            val baselineDecision = scorer.classify(anchorSms)
+            val header = TraiHeaderParser.parse(anchorSms.sender)
+            val templateHash = SmsTemplateNormalizer.computeTemplateHash(anchorSms.body)
+            val ruleId =
+                existingRuleIdToUpdate
+                    ?: "rule_${scope.name.lowercase()}_${UUID.randomUUID().toString().take(8)}"
+
+            val rule =
+                ScopedMoveRule(
+                    ruleId = ruleId,
+                    normalizedSender = header.normalizedSender,
+                    displaySender = header.rawSender.ifBlank { header.normalizedSender },
+                    scope = scope,
+                    targetCategory = targetCategory,
+                    customFolderName = customFolderName,
+                    normalizedTemplateHash = templateHash,
+                    intentLabels = baselineDecision.labels,
+                    createdAtEpochMs = nowEpochMs,
+                    updatedAtEpochMs = nowEpochMs,
+                )
+
+            database.scopedMoveRuleDao().upsertRule(ScopedMoveRuleEntity.fromModel(rule))
+            // Clear any single-message override so the scoped rule cleanly governs this message too
+            database.singleMessageOverrideDao().deleteByMessageId(anchorSms.messageId)
+            rule
         }
 
-        // Compute content-derived template hash and intent labels without existing user overrides
-        val baselineDecision = scorer.classify(anchorSms)
-        val header = TraiHeaderParser.parse(anchorSms.sender)
-        val templateHash = SmsTemplateNormalizer.computeTemplateHash(anchorSms.body)
-        val ruleId = existingRuleIdToUpdate
-            ?: "rule_${scope.name.lowercase()}_${UUID.randomUUID().toString().take(8)}"
+    suspend fun deleteScopedRule(ruleId: String) =
+        withContext(ioDispatcher) {
+            database.scopedMoveRuleDao().deleteRuleById(ruleId)
+        }
 
-        val rule = ScopedMoveRule(
-            ruleId = ruleId,
-            normalizedSender = header.normalizedSender,
-            displaySender = header.rawSender.ifBlank { header.normalizedSender },
-            scope = scope,
-            targetCategory = targetCategory,
-            customFolderName = customFolderName,
-            normalizedTemplateHash = templateHash,
-            intentLabels = baselineDecision.labels,
-            createdAtEpochMs = nowEpochMs,
-            updatedAtEpochMs = nowEpochMs
-        )
-
-        database.scopedMoveRuleDao().upsertRule(ScopedMoveRuleEntity.fromModel(rule))
-        // Clear any single-message override so the scoped rule cleanly governs this message too
-        database.singleMessageOverrideDao().deleteByMessageId(anchorSms.messageId)
-        rule
-    }
-
-    suspend fun deleteScopedRule(ruleId: String) = withContext(ioDispatcher) {
-        database.scopedMoveRuleDao().deleteRuleById(ruleId)
-    }
-
-    suspend fun getAllScopedRules(): List<ScopedMoveRule> = withContext(ioDispatcher) {
-        database.scopedMoveRuleDao().getAllRules().map { it.toModel() }
-    }
+    suspend fun getAllScopedRules(): List<ScopedMoveRule> =
+        withContext(ioDispatcher) {
+            database.scopedMoveRuleDao().getAllRules().map { it.toModel() }
+        }
 
     suspend fun getAllPassbookTransactions(): List<com.mysmsapp.privatesms.core.model.FinancialTransaction> =
         withContext(ioDispatcher) {

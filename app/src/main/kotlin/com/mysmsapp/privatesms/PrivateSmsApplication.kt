@@ -18,19 +18,20 @@ import com.mysmsapp.privatesms.core.telephony.schedule.ReconcileReason
 import com.mysmsapp.privatesms.feature.backup.worker.BackupWorkerFactory
 import dagger.Lazy
 import dagger.hilt.android.HiltAndroidApp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import javax.inject.Inject
 import javax.inject.Provider
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 
 @HiltAndroidApp
-class PrivateSmsApplication : Application(), Configuration.Provider {
-
+class PrivateSmsApplication :
+    Application(),
+    Configuration.Provider {
     @Inject
     lateinit var scheduleCoordinator: DirectBootScheduleCoordinator
 
@@ -48,50 +49,58 @@ class PrivateSmsApplication : Application(), Configuration.Provider {
 
     override val workManagerConfiguration: Configuration
         get() {
-            val compositeFactory = DelegatingWorkerFactory().apply {
-                addFactory(backupWorkerFactory.get())
-                addFactory(trashPurgeWorkerFactory.get())
-            }
-            return Configuration.Builder()
+            val compositeFactory =
+                DelegatingWorkerFactory().apply {
+                    addFactory(backupWorkerFactory.get())
+                    addFactory(trashPurgeWorkerFactory.get())
+                }
+            return Configuration
+                .Builder()
                 .setWorkerFactory(compositeFactory)
                 .build()
         }
 
-    internal var startupCleanupExecutor: Executor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "privatesms-legacy-temp-sweeper").apply { isDaemon = true }
-    }
+    internal var startupCleanupExecutor: Executor =
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "privatesms-legacy-temp-sweeper").apply { isDaemon = true }
+        }
 
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private val userUnlockedReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent?) {
-            if (intent?.action == Intent.ACTION_USER_UNLOCKED) {
-                if (::onboardingStateStoreProvider.isInitialized) {
-                    runCatching { onboardingStateStoreProvider.get() }
-                }
-                applicationScope.launch {
-                    runCatching {
-                        scheduleCoordinator.reconcileAll(ReconcileReason.USER_UNLOCKED)
+    private val userUnlockedReceiver =
+        object : BroadcastReceiver() {
+            override fun onReceive(
+                context: Context,
+                intent: Intent?,
+            ) {
+                if (intent?.action == Intent.ACTION_USER_UNLOCKED) {
+                    if (::onboardingStateStoreProvider.isInitialized) {
+                        runCatching { onboardingStateStoreProvider.get() }
                     }
-                }
-                val dirsToSweep = runCatching { listOfNotNull(cacheDir, filesDir) }.getOrDefault(emptyList())
-                if (dirsToSweep.isNotEmpty()) {
-                    startupCleanupExecutor.execute {
-                        sweepLegacyBackupTempFiles(dirsToSweep)
+                    applicationScope.launch {
+                        runCatching {
+                            scheduleCoordinator.reconcileAll(ReconcileReason.USER_UNLOCKED)
+                        }
+                    }
+                    val dirsToSweep = runCatching { listOfNotNull(cacheDir, filesDir) }.getOrDefault(emptyList())
+                    if (dirsToSweep.isNotEmpty()) {
+                        startupCleanupExecutor.execute {
+                            sweepLegacyBackupTempFiles(dirsToSweep)
+                        }
                     }
                 }
             }
         }
-    }
 
     override fun onCreate() {
         super.onCreate()
         if (::notificationDispatcher.isInitialized) {
             runCatching { notificationDispatcher.ensureChannelsRegistered() }
         }
-        val userUnlocked = runCatching {
-            getSystemService(UserManager::class.java)?.isUserUnlocked ?: true
-        }.getOrDefault(true)
+        val userUnlocked =
+            runCatching {
+                getSystemService(UserManager::class.java)?.isUserUnlocked ?: true
+            }.getOrDefault(true)
         if (userUnlocked) {
             if (::onboardingStateStoreProvider.isInitialized) {
                 runCatching { onboardingStateStoreProvider.get() }
@@ -139,7 +148,8 @@ class PrivateSmsApplication : Application(), Configuration.Provider {
             var deletedCount = 0
             for (root in directories) {
                 if (!root.exists() || !root.isDirectory) continue
-                root.walkTopDown()
+                root
+                    .walkTopDown()
                     .filter { it.isFile && isLegacyBackupTempFile(it.name) }
                     .forEach { file ->
                         if (file.delete()) {

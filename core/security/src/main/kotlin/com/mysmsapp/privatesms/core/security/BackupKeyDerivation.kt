@@ -23,13 +23,18 @@ enum class KdfFallbackPolicy {
 class LowMemoryKdfFallbackRequiredException(
     val requestedMemoryKiB: Int,
     val recommendedRetryMemoryKiB: Int = Argon2idConfig.MIN_MEMORY_KIB,
-    message: String = "Argon2id key derivation failed for $requestedMemoryKiB KiB; explicit user consent is required for 16 MiB Argon2id retry or one-time PBKDF2 fallback",
+    message: String =
+        "Argon2id key derivation failed for $requestedMemoryKiB KiB; " +
+            "explicit user consent is required for 16 MiB Argon2id retry or one-time PBKDF2 fallback",
     cause: Throwable? = null,
 ) : GeneralSecurityException(message, cause)
 
-enum class Slot1KdfAlgorithm(val id: Byte) {
+enum class Slot1KdfAlgorithm(
+    val id: Byte,
+) {
     ARGON2ID_V13(1),
-    PBKDF2_HMAC_SHA256(2);
+    PBKDF2_HMAC_SHA256(2),
+    ;
 
     companion object {
         fun fromId(id: Byte): Slot1KdfAlgorithm =
@@ -38,8 +43,11 @@ enum class Slot1KdfAlgorithm(val id: Byte) {
     }
 }
 
-enum class Slot2KdfAlgorithm(val id: Byte) {
-    HKDF_SHA256(1);
+enum class Slot2KdfAlgorithm(
+    val id: Byte,
+) {
+    HKDF_SHA256(1),
+    ;
 
     companion object {
         fun fromId(id: Byte): Slot2KdfAlgorithm =
@@ -56,17 +64,17 @@ data class Argon2idConfig(
     fun validateOrThrow() {
         if (memoryKiB !in MIN_MEMORY_KIB..MAX_MEMORY_KIB) {
             throw GeneralSecurityException(
-                "Argon2id memoryKiB=$memoryKiB outside allowed range [$MIN_MEMORY_KIB..$MAX_MEMORY_KIB]"
+                "Argon2id memoryKiB=$memoryKiB outside allowed range [$MIN_MEMORY_KIB..$MAX_MEMORY_KIB]",
             )
         }
         if (iterations !in MIN_ITERATIONS..MAX_ITERATIONS) {
             throw GeneralSecurityException(
-                "Argon2id iterations=$iterations outside allowed range [$MIN_ITERATIONS..$MAX_ITERATIONS]"
+                "Argon2id iterations=$iterations outside allowed range [$MIN_ITERATIONS..$MAX_ITERATIONS]",
             )
         }
         if (parallelism !in MIN_PARALLELISM..MAX_PARALLELISM) {
             throw GeneralSecurityException(
-                "Argon2id parallelism=$parallelism outside allowed range [$MIN_PARALLELISM..$MAX_PARALLELISM]"
+                "Argon2id parallelism=$parallelism outside allowed range [$MIN_PARALLELISM..$MAX_PARALLELISM]",
             )
         }
     }
@@ -76,8 +84,8 @@ data class Argon2idConfig(
         const val DEFAULT_ITERATIONS = 3
         const val DEFAULT_PARALLELISM = 2
 
-        const val MIN_MEMORY_KIB = 16_384     // 16 MiB minimum anti-downgrade floor
-        const val MAX_MEMORY_KIB = 262_144    // 256 MiB ceiling to prevent OOM DoS on restore
+        const val MIN_MEMORY_KIB = 16_384 // 16 MiB minimum anti-downgrade floor
+        const val MAX_MEMORY_KIB = 262_144 // 256 MiB ceiling to prevent OOM DoS on restore
         const val MIN_ITERATIONS = 2
         const val MAX_ITERATIONS = 16
         const val MIN_PARALLELISM = 1
@@ -103,13 +111,13 @@ data class Slot1KdfSpec(
             Slot1KdfAlgorithm.PBKDF2_HMAC_SHA256 -> {
                 if (memoryKiB != 0 || parallelism != 1) {
                     throw GeneralSecurityException(
-                        "Invalid PBKDF2 header parameters: memoryKiB=$memoryKiB, parallelism=$parallelism"
+                        "Invalid PBKDF2 header parameters: memoryKiB=$memoryKiB, parallelism=$parallelism",
                     )
                 }
                 if (iterations !in BackupKeyDerivation.PBKDF2_MIN_ITERATIONS..BackupKeyDerivation.PBKDF2_MAX_ITERATIONS) {
                     throw GeneralSecurityException(
                         "PBKDF2 iterations=$iterations outside allowed range " +
-                            "[${BackupKeyDerivation.PBKDF2_MIN_ITERATIONS}..${BackupKeyDerivation.PBKDF2_MAX_ITERATIONS}]"
+                            "[${BackupKeyDerivation.PBKDF2_MIN_ITERATIONS}..${BackupKeyDerivation.PBKDF2_MAX_ITERATIONS}]",
                     )
                 }
             }
@@ -130,7 +138,12 @@ class DerivedSlot1Kek(
 }
 
 fun interface Argon2idEngine {
-    fun derive(passwordUtf8: ByteArray, salt: ByteArray, config: Argon2idConfig, outputLength: Int): ByteArray
+    fun derive(
+        passwordUtf8: ByteArray,
+        salt: ByteArray,
+        config: Argon2idConfig,
+        outputLength: Int,
+    ): ByteArray
 }
 
 object Argon2KtNativeEngine : Argon2idEngine {
@@ -141,16 +154,17 @@ object Argon2KtNativeEngine : Argon2idEngine {
         outputLength: Int,
     ): ByteArray {
         val argon2Kt = Argon2Kt()
-        val result = argon2Kt.hash(
-            mode = Argon2Mode.ARGON2_ID,
-            password = passwordUtf8,
-            salt = salt,
-            tCostInIterations = config.iterations,
-            mCostInKibibyte = config.memoryKiB,
-            parallelism = config.parallelism,
-            hashLengthInBytes = outputLength,
-            version = Argon2Version.V13,
-        )
+        val result =
+            argon2Kt.hash(
+                mode = Argon2Mode.ARGON2_ID,
+                password = passwordUtf8,
+                salt = salt,
+                tCostInIterations = config.iterations,
+                mCostInKibibyte = config.memoryKiB,
+                parallelism = config.parallelism,
+                hashLengthInBytes = outputLength,
+                version = Argon2Version.V13,
+            )
         return try {
             result.rawHashAsByteArray()
         } finally {
@@ -168,12 +182,14 @@ object BouncyCastleArgon2Engine : Argon2idEngine {
         outputLength: Int,
     ): ByteArray {
         val saltCopy = salt.copyOf()
-        val builder = Argon2Parameters.Builder(Argon2Parameters.ARGON2_id)
-            .withVersion(Argon2Parameters.ARGON2_VERSION_13)
-            .withSalt(saltCopy)
-            .withMemoryAsKB(config.memoryKiB)
-            .withIterations(config.iterations)
-            .withParallelism(config.parallelism)
+        val builder =
+            Argon2Parameters
+                .Builder(Argon2Parameters.ARGON2_id)
+                .withVersion(Argon2Parameters.ARGON2_VERSION_13)
+                .withSalt(saltCopy)
+                .withMemoryAsKB(config.memoryKiB)
+                .withIterations(config.iterations)
+                .withParallelism(config.parallelism)
         val params = builder.build()
         val derived = ByteArray(outputLength)
         return try {
@@ -235,12 +251,13 @@ class BackupKeyDerivation(
                 val kek = nativeArgon2Engine.derive(passwordUtf8, salt, argon2Config, KEK_LENGTH_BYTES)
                 return DerivedSlot1Kek(
                     kekBytes = kek,
-                    kdfSpec = Slot1KdfSpec(
-                        algorithm = Slot1KdfAlgorithm.ARGON2ID_V13,
-                        memoryKiB = argon2Config.memoryKiB,
-                        iterations = argon2Config.iterations,
-                        parallelism = argon2Config.parallelism,
-                    ),
+                    kdfSpec =
+                        Slot1KdfSpec(
+                            algorithm = Slot1KdfAlgorithm.ARGON2ID_V13,
+                            memoryKiB = argon2Config.memoryKiB,
+                            iterations = argon2Config.iterations,
+                            parallelism = argon2Config.parallelism,
+                        ),
                     backendUsed = DerivedSlot1Kek.Backend.ARGON2KT_NATIVE,
                 )
             } catch (_: LinkageError) {
@@ -252,21 +269,23 @@ class BackupKeyDerivation(
             }
 
             // Tier 2: Pure-JVM BouncyCastle Argon2BytesGenerator (RFC 9106 byte-identical to Argon2Kt)
-            val jvmFailure: Throwable = try {
-                val kek = jvmArgon2Engine.derive(passwordUtf8, salt, argon2Config, KEK_LENGTH_BYTES)
-                return DerivedSlot1Kek(
-                    kekBytes = kek,
-                    kdfSpec = Slot1KdfSpec(
-                        algorithm = Slot1KdfAlgorithm.ARGON2ID_V13,
-                        memoryKiB = argon2Config.memoryKiB,
-                        iterations = argon2Config.iterations,
-                        parallelism = argon2Config.parallelism,
-                    ),
-                    backendUsed = DerivedSlot1Kek.Backend.BOUNCYCASTLE_ARGON2ID,
-                )
-            } catch (t: Throwable) {
-                t
-            }
+            val jvmFailure: Throwable =
+                try {
+                    val kek = jvmArgon2Engine.derive(passwordUtf8, salt, argon2Config, KEK_LENGTH_BYTES)
+                    return DerivedSlot1Kek(
+                        kekBytes = kek,
+                        kdfSpec =
+                            Slot1KdfSpec(
+                                algorithm = Slot1KdfAlgorithm.ARGON2ID_V13,
+                                memoryKiB = argon2Config.memoryKiB,
+                                iterations = argon2Config.iterations,
+                                parallelism = argon2Config.parallelism,
+                            ),
+                        backendUsed = DerivedSlot1Kek.Backend.BOUNCYCASTLE_ARGON2ID,
+                    )
+                } catch (t: Throwable) {
+                    t
+                }
 
             // Tier 3: Never silently downgrade to PBKDF2 unless user explicitly consented for this backup.
             if (kdfFallbackPolicy != KdfFallbackPolicy.USER_CONSENTED_PBKDF2_ONCE) {
@@ -280,12 +299,13 @@ class BackupKeyDerivation(
             val kek = derivePbkdf2HmacSha256(passphrase, salt, pbkdf2Iterations)
             return DerivedSlot1Kek(
                 kekBytes = kek,
-                kdfSpec = Slot1KdfSpec(
-                    algorithm = Slot1KdfAlgorithm.PBKDF2_HMAC_SHA256,
-                    memoryKiB = 0,
-                    iterations = pbkdf2Iterations,
-                    parallelism = 1,
-                ),
+                kdfSpec =
+                    Slot1KdfSpec(
+                        algorithm = Slot1KdfAlgorithm.PBKDF2_HMAC_SHA256,
+                        memoryKiB = 0,
+                        iterations = pbkdf2Iterations,
+                        parallelism = 1,
+                    ),
                 backendUsed = DerivedSlot1Kek.Backend.PBKDF2_HMAC_SHA256,
             )
         } finally {
@@ -303,11 +323,12 @@ class BackupKeyDerivation(
 
         return when (spec.algorithm) {
             Slot1KdfAlgorithm.ARGON2ID_V13 -> {
-                val config = Argon2idConfig(
-                    memoryKiB = spec.memoryKiB,
-                    iterations = spec.iterations,
-                    parallelism = spec.parallelism,
-                )
+                val config =
+                    Argon2idConfig(
+                        memoryKiB = spec.memoryKiB,
+                        iterations = spec.iterations,
+                        parallelism = spec.parallelism,
+                    )
                 val passwordUtf8 = SecretMemory.charArrayToUtf8Bytes(passphrase)
                 try {
                     try {
@@ -362,8 +383,9 @@ class BackupKeyDerivation(
         return try {
             val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
             val secretKey = factory.generateSecret(pbeSpec)
-            val encoded = secretKey.encoded
-                ?: throw GeneralSecurityException("PBKDF2WithHmacSHA256 returned null key bytes")
+            val encoded =
+                secretKey.encoded
+                    ?: throw GeneralSecurityException("PBKDF2WithHmacSHA256 returned null key bytes")
             if (encoded.size != KEK_LENGTH_BYTES) {
                 SecretMemory.zeroize(encoded)
                 throw GeneralSecurityException("Unexpected PBKDF2 key length: ${encoded.size}")
@@ -379,7 +401,10 @@ class BackupKeyDerivation(
         }
     }
 
-    private fun validatePassphraseAndSalt(passphrase: CharArray, salt: ByteArray) {
+    private fun validatePassphraseAndSalt(
+        passphrase: CharArray,
+        salt: ByteArray,
+    ) {
         if (passphrase.isEmpty()) {
             throw GeneralSecurityException("Backup passphrase must not be empty")
         }
@@ -390,7 +415,8 @@ class BackupKeyDerivation(
 
     private fun buildSlot2HkdfInfo(backupId: UUID): ByteArray {
         val prefix = SLOT2_HKDF_DOMAIN_PREFIX.toByteArray(StandardCharsets.UTF_8)
-        return ByteBuffer.allocate(prefix.size + 16)
+        return ByteBuffer
+            .allocate(prefix.size + 16)
             .put(prefix)
             .putLong(backupId.mostSignificantBits)
             .putLong(backupId.leastSignificantBits)

@@ -1,6 +1,5 @@
 package com.mysmsapp.privatesms.feature.reminders
 
-import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -108,58 +107,62 @@ data class RemindersUiState(
     val needsAttentionMessages: List<NeedsAttentionMessageCardUiModel> = emptyList(),
 ) {
     companion object {
-        fun previewMockupState(): RemindersUiState = RemindersUiState(
-            isLoading = false,
-            canScheduleExactAlarms = false,
-            isDirectBootReady = true,
-            armedDirectBootCount = 2,
-            activeReminders = listOf(
-                ReminderCardUiModel(
-                    reminderId = "aaaaaaaa-1111-4222-8333-bbbbbbbbbbbb",
-                    reminderType = ReminderType.TRAVEL,
-                    title = "Shatabdi Express 12009 · Mumbai Central",
-                    subtitle = "IRCTC · PNR 8421904412 · Coach C4 Seat 21",
-                    scheduleSummary = "Today, 5:45 AM · Hydrated after Direct Boot alert",
-                    hydratedFromDirectBoot = true,
-                ),
-                ReminderCardUiModel(
-                    reminderId = "cccccccc-2222-4333-8444-dddddddddddd",
-                    reminderType = ReminderType.BILL,
-                    title = "BESCOM Electricity Bill · ₹1,840",
-                    subtitle = "Due tomorrow · Auto-extracted locally",
-                    scheduleSummary = "Tomorrow, 9:00 AM · Approximate window (±10 min)",
-                    hydratedFromDirectBoot = false,
-                ),
-            ),
-            needsAttentionMessages = listOf(
-                NeedsAttentionMessageCardUiModel(
-                    scheduleUuid = "11111111-2222-4333-8444-555555555555",
-                    recipientTitle = "Maa (+91 98201 44120)",
-                    simBadgeLabel = "Airtel SIM 1",
-                    scheduleSubtitle = "Today, 6:00 AM · Hindi (3 SMS parts)",
-                    segments = listOf(
-                        SegmentStatusRowUiModel(
-                            partNumber = 1,
-                            totalParts = 3,
-                            state = ScheduledMessagePartState.SENT,
-                            statusDetail = "Sent at 6:00 AM",
+        fun previewMockupState(): RemindersUiState =
+            RemindersUiState(
+                isLoading = false,
+                canScheduleExactAlarms = false,
+                isDirectBootReady = true,
+                armedDirectBootCount = 2,
+                activeReminders =
+                    listOf(
+                        ReminderCardUiModel(
+                            reminderId = "aaaaaaaa-1111-4222-8333-bbbbbbbbbbbb",
+                            reminderType = ReminderType.TRAVEL,
+                            title = "Shatabdi Express 12009 · Mumbai Central",
+                            subtitle = "IRCTC · PNR 8421904412 · Coach C4 Seat 21",
+                            scheduleSummary = "Today, 5:45 AM · Hydrated after Direct Boot alert",
+                            hydratedFromDirectBoot = true,
                         ),
-                        SegmentStatusRowUiModel(
-                            partNumber = 2,
-                            totalParts = 3,
-                            state = ScheduledMessagePartState.SENT,
-                            statusDetail = "Sent at 6:00 AM",
-                        ),
-                        SegmentStatusRowUiModel(
-                            partNumber = 3,
-                            totalParts = 3,
-                            state = ScheduledMessagePartState.FAILED,
-                            statusDetail = "Failed (No mobile service)",
+                        ReminderCardUiModel(
+                            reminderId = "cccccccc-2222-4333-8444-dddddddddddd",
+                            reminderType = ReminderType.BILL,
+                            title = "BESCOM Electricity Bill · ₹1,840",
+                            subtitle = "Due tomorrow · Auto-extracted locally",
+                            scheduleSummary = "Tomorrow, 9:00 AM · Approximate window (±10 min)",
+                            hydratedFromDirectBoot = false,
                         ),
                     ),
-                ),
-            ),
-        )
+                needsAttentionMessages =
+                    listOf(
+                        NeedsAttentionMessageCardUiModel(
+                            scheduleUuid = "11111111-2222-4333-8444-555555555555",
+                            recipientTitle = "Maa (+91 98201 44120)",
+                            simBadgeLabel = "Airtel SIM 1",
+                            scheduleSubtitle = "Today, 6:00 AM · Hindi (3 SMS parts)",
+                            segments =
+                                listOf(
+                                    SegmentStatusRowUiModel(
+                                        partNumber = 1,
+                                        totalParts = 3,
+                                        state = ScheduledMessagePartState.SENT,
+                                        statusDetail = "Sent at 6:00 AM",
+                                    ),
+                                    SegmentStatusRowUiModel(
+                                        partNumber = 2,
+                                        totalParts = 3,
+                                        state = ScheduledMessagePartState.SENT,
+                                        statusDetail = "Sent at 6:00 AM",
+                                    ),
+                                    SegmentStatusRowUiModel(
+                                        partNumber = 3,
+                                        totalParts = 3,
+                                        state = ScheduledMessagePartState.FAILED,
+                                        statusDetail = "Failed (No mobile service)",
+                                    ),
+                                ),
+                        ),
+                    ),
+            )
     }
 }
 
@@ -233,90 +236,97 @@ fun RemindersScreen(
                         )
                     },
                     text = { Text("New Reminder") },
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("reminders_new_reminder_fab"),
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("reminders_new_reminder_fab"),
                 )
             },
             topBar = {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
                 Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    if (onBackClick != null) {
-                        IconButton(
-                            onClick = onBackClick,
-                            modifier = Modifier
-                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                .testTag("reminders_back_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
-                    Text(
-                        text = "Reminders",
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontSize = 18.sp,
-                            lineHeight = 24.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        maxLines = 1,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .padding(start = if (onBackClick == null) 4.dp else 0.dp)
-                            .semantics { heading() },
-                    )
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    TextButton(
-                        onClick = onOpenSchedulerClick,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("reminders_open_scheduler_button")
-                            .semantics {
-                                contentDescription = "Open Scheduled Messages queue"
-                            },
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
+                        if (onBackClick != null) {
+                            IconButton(
+                                onClick = onBackClick,
+                                modifier =
+                                    Modifier
+                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                        .testTag("reminders_back_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
                         Text(
-                            text = "Scheduled SMS",
+                            text = "Reminders",
+                            style =
+                                MaterialTheme.typography.titleLarge.copy(
+                                    fontSize = 18.sp,
+                                    lineHeight = 24.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
                             maxLines = 1,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primaryContainer,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier =
+                                Modifier
+                                    .padding(start = if (onBackClick == null) 4.dp else 0.dp)
+                                    .semantics { heading() },
                         )
                     }
-                    OfflinePrivateBadge()
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        TextButton(
+                            onClick = onOpenSchedulerClick,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("reminders_open_scheduler_button")
+                                    .semantics {
+                                        contentDescription = "Open Scheduled Messages queue"
+                                    },
+                        ) {
+                            Text(
+                                text = "Scheduled SMS",
+                                maxLines = 1,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                            )
+                        }
+                        OfflinePrivateBadge()
+                    }
                 }
-            }
-        },
-        bottomBar = {
-            if (showBottomNavBar) {
-                MySmsBottomNavBar(
-                    selectedTab = PrimaryBottomNavTab.REMINDERS,
-                    onSelectTab = onSelectBottomTab,
-                )
-            }
-        },
-    ) { innerPadding ->
+            },
+            bottomBar = {
+                if (showBottomNavBar) {
+                    MySmsBottomNavBar(
+                        selectedTab = PrimaryBottomNavTab.REMINDERS,
+                        onSelectTab = onSelectBottomTab,
+                    )
+                }
+            },
+        ) { innerPadding ->
             LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
                 contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 84.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
@@ -340,9 +350,10 @@ fun RemindersScreen(
                             text = "Scheduled SMS needs attention (${state.needsAttentionMessages.size})",
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .padding(horizontal = 2.dp)
-                                .semantics { heading() },
+                            modifier =
+                                Modifier
+                                    .padding(horizontal = 2.dp)
+                                    .semantics { heading() },
                         )
                     }
                     items(
@@ -363,9 +374,10 @@ fun RemindersScreen(
                             text = "RBI AutoPay Notices (${state.autoPayNotices.size})",
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .padding(horizontal = 2.dp)
-                                .semantics { heading() },
+                            modifier =
+                                Modifier
+                                    .padding(horizontal = 2.dp)
+                                    .semantics { heading() },
                         )
                     }
                     items(
@@ -382,13 +394,15 @@ fun RemindersScreen(
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                border = BorderStroke(
-                                    width = 1.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag(RemindersTestTags.CAPABILITY_NOTICE),
+                                border =
+                                    BorderStroke(
+                                        width = 1.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                                    ),
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .testTag(RemindersTestTags.CAPABILITY_NOTICE),
                             ) {
                                 Row(
                                     modifier = Modifier.padding(12.dp),
@@ -402,7 +416,9 @@ fun RemindersScreen(
                                         modifier = Modifier.size(18.dp),
                                     )
                                     Text(
-                                        text = "Only RBI AutoPay pre-debit notices are auto-extracted in this release. You can add manual Direct Boot reminders anytime with New Reminder.",
+                                        text =
+                                            "Only RBI AutoPay pre-debit notices are auto-extracted in this release. " +
+                                                "You can add manual Direct Boot reminders anytime with New Reminder.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -418,9 +434,10 @@ fun RemindersScreen(
                             text = "Upcoming & unlocked cards (${state.activeReminders.size})",
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .padding(horizontal = 2.dp)
-                                .semantics { heading() },
+                            modifier =
+                                Modifier
+                                    .padding(horizontal = 2.dp)
+                                    .semantics { heading() },
                         )
                     }
                     items(
@@ -441,15 +458,17 @@ fun RemindersScreen(
                 ) {
                     item(key = "empty_reminders_card") {
                         Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag(RemindersTestTags.EMPTY_STATE),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .testTag(RemindersTestTags.EMPTY_STATE),
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                            ),
+                            border =
+                                BorderStroke(
+                                    width = 1.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                ),
                         ) {
                             Column(
                                 modifier = Modifier.padding(18.dp),
@@ -461,7 +480,9 @@ fun RemindersScreen(
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Text(
-                                    text = "No RBI AutoPay notices yet. Tap New Reminder to add a Direct Boot reminder, or bank 24-hour AutoPay pre-debit notices will appear here automatically.",
+                                    text =
+                                        "No RBI AutoPay notices yet. Tap New Reminder to add a Direct Boot reminder, " +
+                                            "or bank 24-hour AutoPay pre-debit notices will appear here automatically.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -490,38 +511,44 @@ private fun AutoPayNoticeCard(
     onOpenSourceSms: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val (badgeBg, badgeFg, badgeLabel) = when (item.state) {
-        ReminderLifecycleState.ACTIVE -> Triple(
-            MaterialTheme.colorScheme.tertiaryContainer,
-            MaterialTheme.colorScheme.onTertiaryContainer,
-            "Upcoming 24h Notice",
-        )
-        ReminderLifecycleState.COMPLETED -> Triple(
-            MaterialTheme.colorScheme.secondaryContainer,
-            MaterialTheme.colorScheme.onSecondaryContainer,
-            "Settled via RRN",
-        )
-        ReminderLifecycleState.EXPIRED -> Triple(
-            MaterialTheme.colorScheme.surfaceContainer,
-            MaterialTheme.colorScheme.onSurfaceVariant,
-            "Expired (48h Opt-Out)",
-        )
-        ReminderLifecycleState.DISMISSED -> Triple(
-            MaterialTheme.colorScheme.surfaceContainer,
-            MaterialTheme.colorScheme.onSurfaceVariant,
-            "Dismissed",
-        )
-    }
+    val (badgeBg, badgeFg, badgeLabel) =
+        when (item.state) {
+            ReminderLifecycleState.ACTIVE ->
+                Triple(
+                    MaterialTheme.colorScheme.tertiaryContainer,
+                    MaterialTheme.colorScheme.onTertiaryContainer,
+                    "Upcoming 24h Notice",
+                )
+            ReminderLifecycleState.COMPLETED ->
+                Triple(
+                    MaterialTheme.colorScheme.secondaryContainer,
+                    MaterialTheme.colorScheme.onSecondaryContainer,
+                    "Settled via RRN",
+                )
+            ReminderLifecycleState.EXPIRED ->
+                Triple(
+                    MaterialTheme.colorScheme.surfaceContainer,
+                    MaterialTheme.colorScheme.onSurfaceVariant,
+                    "Expired (48h Opt-Out)",
+                )
+            ReminderLifecycleState.DISMISSED ->
+                Triple(
+                    MaterialTheme.colorScheme.surfaceContainer,
+                    MaterialTheme.colorScheme.onSurfaceVariant,
+                    "Dismissed",
+                )
+        }
 
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clickable(onClick = onOpenSourceSms)
-            .testTag("autopay_notice_${item.reminderId}"),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable(onClick = onOpenSourceSms)
+                .testTag("autopay_notice_${item.reminderId}"),
     ) {
         Row(
             modifier = Modifier.padding(14.dp),
@@ -570,7 +597,9 @@ private fun AutoPayNoticeCard(
     }
 }
 
-private enum class NewReminderTimePreset(val label: String) {
+private enum class NewReminderTimePreset(
+    val label: String,
+) {
     IN_ONE_HOUR("In 1 hour"),
     TONIGHT_8_PM("Tonight, 8:00 PM"),
     TOMORROW_9_AM("Tomorrow, 9:00 AM"),
@@ -588,57 +617,70 @@ private fun CreateReminderBottomSheet(
     var customDayOffset by remember { mutableIntStateOf(1) }
     var customHour by remember { mutableIntStateOf(9) }
 
-    val triggerMillis = remember(selectedPreset, customDayOffset, customHour) {
-        val nowMillis = System.currentTimeMillis()
-        val zone = ZoneId.systemDefault()
-        val nowZoned = Instant.ofEpochMilli(nowMillis).atZone(zone)
-        when (selectedPreset) {
-            NewReminderTimePreset.IN_ONE_HOUR -> nowMillis + 3_600_000L
-            NewReminderTimePreset.TONIGHT_8_PM -> {
-                val tonight = nowZoned.toLocalDate().atTime(20, 0).atZone(zone)
-                if (tonight.toInstant().toEpochMilli() > nowMillis + 60_000L) {
-                    tonight.toInstant().toEpochMilli()
-                } else {
-                    tonight.plusDays(1).toInstant().toEpochMilli()
+    val triggerMillis =
+        remember(selectedPreset, customDayOffset, customHour) {
+            val nowMillis = System.currentTimeMillis()
+            val zone = ZoneId.systemDefault()
+            val nowZoned = Instant.ofEpochMilli(nowMillis).atZone(zone)
+            when (selectedPreset) {
+                NewReminderTimePreset.IN_ONE_HOUR -> nowMillis + 3_600_000L
+                NewReminderTimePreset.TONIGHT_8_PM -> {
+                    val tonight = nowZoned.toLocalDate().atTime(20, 0).atZone(zone)
+                    if (tonight.toInstant().toEpochMilli() > nowMillis + 60_000L) {
+                        tonight.toInstant().toEpochMilli()
+                    } else {
+                        tonight.plusDays(1).toInstant().toEpochMilli()
+                    }
+                }
+                NewReminderTimePreset.TOMORROW_9_AM ->
+                    nowZoned
+                        .toLocalDate()
+                        .plusDays(1)
+                        .atTime(9, 0)
+                        .atZone(zone)
+                        .toInstant()
+                        .toEpochMilli()
+                NewReminderTimePreset.CUSTOM -> {
+                    val candidate =
+                        nowZoned
+                            .toLocalDate()
+                            .plusDays(customDayOffset.toLong().coerceAtLeast(0L))
+                            .atTime(customHour.coerceIn(0, 23), 0)
+                            .atZone(zone)
+                            .toInstant()
+                            .toEpochMilli()
+                    candidate.coerceAtLeast(nowMillis + 300_000L)
                 }
             }
-            NewReminderTimePreset.TOMORROW_9_AM ->
-                nowZoned.toLocalDate().plusDays(1).atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
-            NewReminderTimePreset.CUSTOM -> {
-                val candidate = nowZoned.toLocalDate()
-                    .plusDays(customDayOffset.toLong().coerceAtLeast(0L))
-                    .atTime(customHour.coerceIn(0, 23), 0)
-                    .atZone(zone)
-                    .toInstant()
-                    .toEpochMilli()
-                candidate.coerceAtLeast(nowMillis + 300_000L)
-            }
         }
-    }
-    val formattedTrigger = remember(triggerMillis) {
-        val formatter = DateTimeFormatter.ofPattern("EEE, MMM d · h:mm a", Locale.US)
-        Instant.ofEpochMilli(triggerMillis).atZone(ZoneId.systemDefault()).format(formatter)
-    }
+    val formattedTrigger =
+        remember(triggerMillis) {
+            val formatter = DateTimeFormatter.ofPattern("EEE, MMM d · h:mm a", Locale.US)
+            Instant.ofEpochMilli(triggerMillis).atZone(ZoneId.systemDefault()).format(formatter)
+        }
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.45f))
-            .clickable(onClick = onDismiss),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.45f))
+                .clickable(onClick = onDismiss),
         contentAlignment = Alignment.BottomCenter,
     ) {
         Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(enabled = false, onClick = {})
-                .testTag("new_reminder_sheet"),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = false, onClick = {})
+                    .testTag("new_reminder_sheet"),
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLowest,
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Row(
@@ -654,9 +696,10 @@ private fun CreateReminderBottomSheet(
                     )
                     IconButton(
                         onClick = onDismiss,
-                        modifier = Modifier
-                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .testTag("new_reminder_close_button"),
+                        modifier =
+                            Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("new_reminder_close_button"),
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Close,
@@ -671,15 +714,17 @@ private fun CreateReminderBottomSheet(
                     label = { Text("Reminder title") },
                     placeholder = { Text("e.g. Pay electricity bill") },
                     singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("new_reminder_title_input"),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("new_reminder_title_input"),
                 )
 
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     listOf(
@@ -692,17 +737,19 @@ private fun CreateReminderBottomSheet(
                             selected = selectedType == type,
                             onClick = { selectedType = type },
                             label = { Text(label) },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("new_reminder_type_${type.name}"),
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("new_reminder_type_${type.name}"),
                         )
                     }
                 }
 
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     NewReminderTimePreset.entries.forEach { preset ->
@@ -710,9 +757,10 @@ private fun CreateReminderBottomSheet(
                             selected = selectedPreset == preset,
                             onClick = { selectedPreset = preset },
                             label = { Text(preset.label) },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("new_reminder_preset_${preset.name}"),
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("new_reminder_preset_${preset.name}"),
                         )
                     }
                 }
@@ -752,10 +800,11 @@ private fun CreateReminderBottomSheet(
                     onClick = { onSave(titleInput.trim(), selectedType, triggerMillis) },
                     enabled = titleInput.isNotBlank(),
                     shape = CircleShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("new_reminder_save_button"),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("new_reminder_save_button"),
                 ) {
                     Text("Save Reminder")
                 }
@@ -771,15 +820,17 @@ private fun ReminderDetailCard(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("reminder_card_${item.reminderId}"),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag("reminder_card_${item.reminderId}"),
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(
-            width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-        ),
+        border =
+            BorderStroke(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+            ),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -790,19 +841,21 @@ private fun ReminderDetailCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.Top,
             ) {
-                val icon = when (item.reminderType) {
-                    ReminderType.TRAVEL -> Icons.Outlined.Train
-                    ReminderType.BILL -> Icons.Outlined.ReceiptLong
-                    ReminderType.APPOINTMENT -> Icons.Outlined.EventAvailable
-                    ReminderType.CUSTOM -> Icons.Outlined.Schedule
-                }
+                val icon =
+                    when (item.reminderType) {
+                        ReminderType.TRAVEL -> Icons.Outlined.Train
+                        ReminderType.BILL -> Icons.Outlined.ReceiptLong
+                        ReminderType.APPOINTMENT -> Icons.Outlined.EventAvailable
+                        ReminderType.CUSTOM -> Icons.Outlined.Schedule
+                    }
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier
-                        .padding(top = 2.dp)
-                        .size(22.dp),
+                    modifier =
+                        Modifier
+                            .padding(top = 2.dp)
+                            .size(22.dp),
                 )
                 Column(
                     modifier = Modifier.weight(1f),
@@ -842,13 +895,14 @@ private fun ReminderDetailCard(
 
             OutlinedButton(
                 onClick = onMarkDoneClick,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("reminder_mark_done_${item.reminderId}")
-                    .semantics {
-                        contentDescription = "Mark ${item.title} completed"
-                    },
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("reminder_mark_done_${item.reminderId}")
+                        .semantics {
+                            contentDescription = "Mark ${item.title} completed"
+                        },
                 shape = CircleShape,
             ) {
                 Text(

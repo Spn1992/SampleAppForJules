@@ -32,7 +32,6 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class TelephonyThreadRepositoryMmsUnionTest {
-
     private lateinit var context: Context
     private lateinit var smsProvider: UnionFakeSmsProvider
     private lateinit var mmsProvider: UnionFakeMmsProvider
@@ -49,190 +48,208 @@ class TelephonyThreadRepositoryMmsUnionTest {
         mmsProvider.reset()
         refreshCalledCount = 0
 
-        val onboardingStore = object : OnboardingStateStore {
-            override val completionState: StateFlow<OnboardingCompletionState> =
-                MutableStateFlow(OnboardingCompletionState.Completed)
+        val onboardingStore =
+            object : OnboardingStateStore {
+                override val completionState: StateFlow<OnboardingCompletionState> =
+                    MutableStateFlow(OnboardingCompletionState.Completed)
 
-            override suspend fun markOnboardingCompleted() {
-                // No-op in test
-            }
+                override suspend fun markOnboardingCompleted() {
+                    // No-op in test
+                }
 
-            override suspend fun resetOnboarding() {
-                // No-op in test
+                override suspend fun resetOnboarding() {
+                    // No-op in test
+                }
             }
-        }
-        val roleController = object : SmsRoleController {
-            override val packageName: String = context.packageName
-            override val sdkInt: Int = 34
-            override fun isSmsRoleAvailable(): Boolean = true
-            override fun isSmsRoleHeld(): Boolean = true
-            override fun isNotificationsPermissionGranted(): Boolean = true
-            override fun createRequestSmsRoleIntent(): android.content.Intent = android.content.Intent()
-            override fun createAppInfoSettingsIntent(): android.content.Intent = android.content.Intent()
-        }
+        val roleController =
+            object : SmsRoleController {
+                override val packageName: String = context.packageName
+                override val sdkInt: Int = 34
+
+                override fun isSmsRoleAvailable(): Boolean = true
+
+                override fun isSmsRoleHeld(): Boolean = true
+
+                override fun isNotificationsPermissionGranted(): Boolean = true
+
+                override fun createRequestSmsRoleIntent(): android.content.Intent = android.content.Intent()
+
+                override fun createAppInfoSettingsIntent(): android.content.Intent = android.content.Intent()
+            }
         val accessGuard = TelephonyAccessGuard(onboardingStore, roleController)
-        val sorter = object : BackgroundInboxSorter {
-            override val sortingState: StateFlow<InboxSortingState> =
-                MutableStateFlow(InboxSortingState.UpToDate(0))
+        val sorter =
+            object : BackgroundInboxSorter {
+                override val sortingState: StateFlow<InboxSortingState> =
+                    MutableStateFlow(InboxSortingState.UpToDate(0))
 
-            override fun syncAuthorizationState() {
-                // No-op in test
-            }
+                override fun syncAuthorizationState() {
+                    // No-op in test
+                }
 
-            override fun startInitialSortIfAuthorized() {
-                // No-op in test
-            }
+                override fun startInitialSortIfAuthorized() {
+                    // No-op in test
+                }
 
-            override fun refreshInboxIfAuthorized() {
-                refreshCalledCount += 1
+                override fun refreshInboxIfAuthorized() {
+                    refreshCalledCount += 1
+                }
             }
+        repository =
+            AndroidTelephonyThreadRepository(
+                context = context,
+                accessGuard = accessGuard,
+                backgroundInboxSorter = sorter,
+                ioDispatcher = Dispatchers.Unconfined,
+            )
+    }
+
+    @Test
+    fun `loadMessagesForThread merges SMS and MMS rows chronologically with parts and captions`() =
+        runBlocking {
+            // SMS at t = 1_730_000_100_000 ms
+            smsProvider.addSms(
+                id = 1L,
+                threadId = 42L,
+                address = "+919876543210",
+                body = "Sending you the receipt now",
+                dateMs = 1_730_000_100_000L,
+                type = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                read = 0,
+            )
+
+            // Inbound MMS at t = 1_730_000_200 seconds (normalized to 1_730_000_200_000 ms)
+            mmsProvider.addMms(
+                id = 10L,
+                threadId = 42L,
+                dateSeconds = 1_730_000_200L,
+                msgBox = Telephony.Mms.MESSAGE_BOX_INBOX,
+                msgType = 132, // RETRIEVE_CONF
+                read = 0,
+                status = 0,
+                subId = 1,
+                fromAddress = "+919876543210",
+                parts =
+                    listOf(
+                        FakeMmsPart(partId = 100L, seq = 0, contentType = "application/smil", text = "<smil/>"),
+                        FakeMmsPart(partId = 101L, seq = 1, contentType = "text/plain", text = "Here is the receipt from lunch today"),
+                        FakeMmsPart(partId = 102L, seq = 2, contentType = "image/jpeg", filename = "receipt.jpg"),
+                        FakeMmsPart(partId = 103L, seq = 3, contentType = "audio/mpeg", filename = "note.mp3"),
+                        FakeMmsPart(partId = 104L, seq = 4, contentType = "video/mp4", filename = "clip.mp4"),
+                        FakeMmsPart(partId = 105L, seq = 5, contentType = "text/x-vcard", filename = "priya.vcf"),
+                    ),
+            )
+
+            // Outbound SMS at t = 1_730_000_300_000 ms
+            smsProvider.addSms(
+                id = 2L,
+                threadId = 42L,
+                address = "+919876543210",
+                body = "Got it, thanks!",
+                dateMs = 1_730_000_300_000L,
+                type = Telephony.Sms.MESSAGE_TYPE_SENT,
+                read = 1,
+            )
+
+            val records = repository.loadMessagesForThread(threadId = 42L, fallbackAddress = "+919876543210")
+
+            assertEquals(3, records.size)
+            assertEquals("sms:1", records[0].stableMessageId)
+            assertEquals("mms:10", records[1].stableMessageId)
+            assertEquals("sms:2", records[2].stableMessageId)
+
+            val mms = records[1]
+            assertTrue(mms.isMms)
+            assertEquals(1_730_000_200_000L, mms.timestampEpochMs)
+            assertEquals("Here is the receipt from lunch today", mms.body)
+            assertEquals(MmsDownloadState.DOWNLOADED, mms.mmsDownloadState)
+            assertEquals(4, mms.mmsParts.size) // smil + text/plain excluded from attachment parts
+            assertTrue(mms.mmsParts[0].isImage)
+            assertTrue(mms.mmsParts[1].isAudio)
+            assertTrue(mms.mmsParts[2].isVideo)
+            assertTrue(mms.mmsParts[3].isVCard)
         }
-        repository = AndroidTelephonyThreadRepository(
-            context = context,
-            accessGuard = accessGuard,
-            backgroundInboxSorter = sorter,
-            ioDispatcher = Dispatchers.Unconfined,
-        )
-    }
 
     @Test
-    fun `loadMessagesForThread merges SMS and MMS rows chronologically with parts and captions`() = runBlocking {
-        // SMS at t = 1_730_000_100_000 ms
-        smsProvider.addSms(
-            id = 1L,
-            threadId = 42L,
-            address = "+919876543210",
-            body = "Sending you the receipt now",
-            dateMs = 1_730_000_100_000L,
-            type = Telephony.Sms.MESSAGE_TYPE_INBOX,
-            read = 0,
-        )
+    fun `markThreadAsRead marks both unread SMS and unread MMS rows as READ=1`() =
+        runBlocking {
+            smsProvider.addSms(
+                id = 1L,
+                threadId = 42L,
+                address = "+919876543210",
+                body = "Unread SMS",
+                dateMs = 1_730_000_100_000L,
+                type = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                read = 0,
+            )
+            mmsProvider.addMms(
+                id = 10L,
+                threadId = 42L,
+                dateSeconds = 1_730_000_200L,
+                msgBox = Telephony.Mms.MESSAGE_BOX_INBOX,
+                msgType = 132,
+                read = 0,
+                status = 0,
+                subId = 1,
+                fromAddress = "+919876543210",
+                parts = emptyList(),
+            )
 
-        // Inbound MMS at t = 1_730_000_200 seconds (normalized to 1_730_000_200_000 ms)
-        mmsProvider.addMms(
-            id = 10L,
-            threadId = 42L,
-            dateSeconds = 1_730_000_200L,
-            msgBox = Telephony.Mms.MESSAGE_BOX_INBOX,
-            msgType = 132, // RETRIEVE_CONF
-            read = 0,
-            status = 0,
-            subId = 1,
-            fromAddress = "+919876543210",
-            parts = listOf(
-                FakeMmsPart(partId = 100L, seq = 0, contentType = "application/smil", text = "<smil/>"),
-                FakeMmsPart(partId = 101L, seq = 1, contentType = "text/plain", text = "Here is the receipt from lunch today"),
-                FakeMmsPart(partId = 102L, seq = 2, contentType = "image/jpeg", filename = "receipt.jpg"),
-                FakeMmsPart(partId = 103L, seq = 3, contentType = "audio/mpeg", filename = "note.mp3"),
-                FakeMmsPart(partId = 104L, seq = 4, contentType = "video/mp4", filename = "clip.mp4"),
-                FakeMmsPart(partId = 105L, seq = 5, contentType = "text/x-vcard", filename = "priya.vcf"),
-            ),
-        )
+            val updated = repository.markThreadAsRead(threadId = 42L, fallbackAddress = "+919876543210")
 
-        // Outbound SMS at t = 1_730_000_300_000 ms
-        smsProvider.addSms(
-            id = 2L,
-            threadId = 42L,
-            address = "+919876543210",
-            body = "Got it, thanks!",
-            dateMs = 1_730_000_300_000L,
-            type = Telephony.Sms.MESSAGE_TYPE_SENT,
-            read = 1,
-        )
-
-        val records = repository.loadMessagesForThread(threadId = 42L, fallbackAddress = "+919876543210")
-
-        assertEquals(3, records.size)
-        assertEquals("sms:1", records[0].stableMessageId)
-        assertEquals("mms:10", records[1].stableMessageId)
-        assertEquals("sms:2", records[2].stableMessageId)
-
-        val mms = records[1]
-        assertTrue(mms.isMms)
-        assertEquals(1_730_000_200_000L, mms.timestampEpochMs)
-        assertEquals("Here is the receipt from lunch today", mms.body)
-        assertEquals(MmsDownloadState.DOWNLOADED, mms.mmsDownloadState)
-        assertEquals(4, mms.mmsParts.size) // smil + text/plain excluded from attachment parts
-        assertTrue(mms.mmsParts[0].isImage)
-        assertTrue(mms.mmsParts[1].isAudio)
-        assertTrue(mms.mmsParts[2].isVideo)
-        assertTrue(mms.mmsParts[3].isVCard)
-    }
-
-    @Test
-    fun `markThreadAsRead marks both unread SMS and unread MMS rows as READ=1`() = runBlocking {
-        smsProvider.addSms(
-            id = 1L,
-            threadId = 42L,
-            address = "+919876543210",
-            body = "Unread SMS",
-            dateMs = 1_730_000_100_000L,
-            type = Telephony.Sms.MESSAGE_TYPE_INBOX,
-            read = 0,
-        )
-        mmsProvider.addMms(
-            id = 10L,
-            threadId = 42L,
-            dateSeconds = 1_730_000_200L,
-            msgBox = Telephony.Mms.MESSAGE_BOX_INBOX,
-            msgType = 132,
-            read = 0,
-            status = 0,
-            subId = 1,
-            fromAddress = "+919876543210",
-            parts = emptyList(),
-        )
-
-        val updated = repository.markThreadAsRead(threadId = 42L, fallbackAddress = "+919876543210")
-
-        assertEquals(2, updated)
-        assertEquals(1, smsProvider.readFlagFor(1L))
-        assertEquals(1, mmsProvider.readFlagFor(10L))
-        assertTrue(refreshCalledCount >= 1)
-    }
-
-    @Test
-    fun `findPendingMmsNotificationForThread returns metadata for failed NOTIFICATION_IND`() = runBlocking {
-        mmsProvider.addMms(
-            id = 25L,
-            threadId = 42L,
-            dateSeconds = 1_730_000_250L,
-            msgBox = Telephony.Mms.MESSAGE_BOX_INBOX,
-            msgType = 130, // NOTIFICATION_IND
-            read = 0,
-            status = 130, // TRANSIENT_FAILURE
-            subId = 2,
-            fromAddress = "+919876543210",
-            contentLocation = "http://mms.carrier.local/dl/25",
-            transactionId = "TXN-25",
-            messageSize = 319_488L,
-            parts = emptyList(),
-        )
-
-        val pending = repository.findPendingMmsNotificationForThread(
-            threadId = 42L,
-            fallbackAddress = "+919876543210",
-        )
-
-        assertNotNull(pending)
-        assertEquals(25L, pending!!.mmsId)
-        assertEquals("http://mms.carrier.local/dl/25", pending.contentLocation)
-        assertEquals("TXN-25", pending.transactionId)
-        assertEquals(2, pending.subscriptionId)
-        assertEquals(319_488L, pending.messageSizeBytes)
-    }
-
-    @Test
-    fun `observeSmsChanges emits when Telephony Mms CONTENT_URI notifies`() = runBlocking {
-        val emission = async(Dispatchers.Unconfined) {
-            withTimeout(3_000L) {
-                repository.observeSmsChanges().first()
-            }
+            assertEquals(2, updated)
+            assertEquals(1, smsProvider.readFlagFor(1L))
+            assertEquals(1, mmsProvider.readFlagFor(10L))
+            assertTrue(refreshCalledCount >= 1)
         }
-        context.contentResolver.notifyChange(Telephony.Mms.CONTENT_URI, null)
-        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-        emission.await()
-    }
+
+    @Test
+    fun `findPendingMmsNotificationForThread returns metadata for failed NOTIFICATION_IND`() =
+        runBlocking {
+            mmsProvider.addMms(
+                id = 25L,
+                threadId = 42L,
+                dateSeconds = 1_730_000_250L,
+                msgBox = Telephony.Mms.MESSAGE_BOX_INBOX,
+                msgType = 130, // NOTIFICATION_IND
+                read = 0,
+                status = 130, // TRANSIENT_FAILURE
+                subId = 2,
+                fromAddress = "+919876543210",
+                contentLocation = "http://mms.carrier.local/dl/25",
+                transactionId = "TXN-25",
+                messageSize = 319_488L,
+                parts = emptyList(),
+            )
+
+            val pending =
+                repository.findPendingMmsNotificationForThread(
+                    threadId = 42L,
+                    fallbackAddress = "+919876543210",
+                )
+
+            assertNotNull(pending)
+            assertEquals(25L, pending!!.mmsId)
+            assertEquals("http://mms.carrier.local/dl/25", pending.contentLocation)
+            assertEquals("TXN-25", pending.transactionId)
+            assertEquals(2, pending.subscriptionId)
+            assertEquals(319_488L, pending.messageSizeBytes)
+        }
+
+    @Test
+    fun `observeSmsChanges emits when Telephony Mms CONTENT_URI notifies`() =
+        runBlocking {
+            val emission =
+                async(Dispatchers.Unconfined) {
+                    withTimeout(3_000L) {
+                        repository.observeSmsChanges().first()
+                    }
+                }
+            context.contentResolver.notifyChange(Telephony.Mms.CONTENT_URI, null)
+            org.robolectric.Shadows
+                .shadowOf(android.os.Looper.getMainLooper())
+                .idle()
+            emission.await()
+        }
 
     data class FakeMmsPart(
         val partId: Long,
@@ -282,17 +299,18 @@ class TelephonyThreadRepositoryMmsUnionTest {
             selectionArgs: Array<out String>?,
             sortOrder: String?,
         ): Cursor {
-            val cols = arrayOf(
-                Telephony.Sms._ID,
-                Telephony.Sms.THREAD_ID,
-                Telephony.Sms.ADDRESS,
-                Telephony.Sms.BODY,
-                Telephony.Sms.DATE,
-                Telephony.Sms.DATE_SENT,
-                Telephony.Sms.TYPE,
-                Telephony.Sms.SUBSCRIPTION_ID,
-                Telephony.Sms.READ,
-            )
+            val cols =
+                arrayOf(
+                    Telephony.Sms._ID,
+                    Telephony.Sms.THREAD_ID,
+                    Telephony.Sms.ADDRESS,
+                    Telephony.Sms.BODY,
+                    Telephony.Sms.DATE,
+                    Telephony.Sms.DATE_SENT,
+                    Telephony.Sms.TYPE,
+                    Telephony.Sms.SUBSCRIPTION_ID,
+                    Telephony.Sms.READ,
+                )
             val cursor = MatrixCursor(cols)
             for (r in rows) {
                 cursor.addRow(arrayOf(r.id, r.threadId, r.address, r.body, r.dateMs, r.dateMs, r.type, 1, r.read))
@@ -319,8 +337,17 @@ class TelephonyThreadRepositoryMmsUnionTest {
         }
 
         override fun getType(uri: Uri): String? = null
-        override fun insert(uri: Uri, values: ContentValues?): Uri? = null
-        override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+
+        override fun insert(
+            uri: Uri,
+            values: ContentValues?,
+        ): Uri? = null
+
+        override fun delete(
+            uri: Uri,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+        ): Int = 0
     }
 
     class UnionFakeMmsProvider : ContentProvider() {
@@ -361,21 +388,22 @@ class TelephonyThreadRepositoryMmsUnionTest {
             messageSize: Long = 0L,
             parts: List<FakeMmsPart>,
         ) {
-            rows += MmsRow(
-                id = id,
-                threadId = threadId,
-                dateSeconds = dateSeconds,
-                msgBox = msgBox,
-                msgType = msgType,
-                read = read,
-                status = status,
-                subId = subId,
-                fromAddress = fromAddress,
-                contentLocation = contentLocation,
-                transactionId = transactionId,
-                messageSize = messageSize,
-                parts = parts,
-            )
+            rows +=
+                MmsRow(
+                    id = id,
+                    threadId = threadId,
+                    dateSeconds = dateSeconds,
+                    msgBox = msgBox,
+                    msgType = msgType,
+                    read = read,
+                    status = status,
+                    subId = subId,
+                    fromAddress = fromAddress,
+                    contentLocation = contentLocation,
+                    transactionId = transactionId,
+                    messageSize = messageSize,
+                    parts = parts,
+                )
         }
 
         fun readFlagFor(id: Long): Int = rows.first { it.id == id }.read
@@ -400,40 +428,42 @@ class TelephonyThreadRepositoryMmsUnionTest {
             }
             if (segments.size == 2 && segments[1] == "part") {
                 val mmsId = segments[0].toLongOrNull()
-                val cursor = MatrixCursor(
-                    arrayOf(
-                        BaseColumns._ID,
-                        Telephony.Mms.Part.SEQ,
-                        Telephony.Mms.Part.CONTENT_TYPE,
-                        Telephony.Mms.Part.TEXT,
-                        Telephony.Mms.Part.NAME,
-                        Telephony.Mms.Part.FILENAME,
-                        Telephony.Mms.Part.CONTENT_LOCATION,
-                    ),
-                )
+                val cursor =
+                    MatrixCursor(
+                        arrayOf(
+                            BaseColumns._ID,
+                            Telephony.Mms.Part.SEQ,
+                            Telephony.Mms.Part.CONTENT_TYPE,
+                            Telephony.Mms.Part.TEXT,
+                            Telephony.Mms.Part.NAME,
+                            Telephony.Mms.Part.FILENAME,
+                            Telephony.Mms.Part.CONTENT_LOCATION,
+                        ),
+                    )
                 rows.firstOrNull { it.id == mmsId }?.parts?.forEach { p ->
                     cursor.addRow(arrayOf(p.partId, p.seq, p.contentType, p.text, p.filename, p.filename, p.filename))
                 }
                 return cursor
             }
 
-            val cursor = MatrixCursor(
-                arrayOf(
-                    BaseColumns._ID,
-                    Telephony.Mms.THREAD_ID,
-                    Telephony.Mms.DATE,
-                    Telephony.Mms.DATE_SENT,
-                    Telephony.Mms.READ,
-                    Telephony.Mms.MESSAGE_BOX,
-                    Telephony.Mms.MESSAGE_TYPE,
-                    Telephony.Mms.SUBJECT,
-                    Telephony.Mms.MESSAGE_SIZE,
-                    Telephony.Mms.STATUS,
-                    Telephony.Mms.SUBSCRIPTION_ID,
-                    Telephony.Mms.CONTENT_LOCATION,
-                    Telephony.Mms.TRANSACTION_ID,
-                ),
-            )
+            val cursor =
+                MatrixCursor(
+                    arrayOf(
+                        BaseColumns._ID,
+                        Telephony.Mms.THREAD_ID,
+                        Telephony.Mms.DATE,
+                        Telephony.Mms.DATE_SENT,
+                        Telephony.Mms.READ,
+                        Telephony.Mms.MESSAGE_BOX,
+                        Telephony.Mms.MESSAGE_TYPE,
+                        Telephony.Mms.SUBJECT,
+                        Telephony.Mms.MESSAGE_SIZE,
+                        Telephony.Mms.STATUS,
+                        Telephony.Mms.SUBSCRIPTION_ID,
+                        Telephony.Mms.CONTENT_LOCATION,
+                        Telephony.Mms.TRANSACTION_ID,
+                    ),
+                )
             for (r in rows) {
                 cursor.addRow(
                     arrayOf(
@@ -467,11 +497,12 @@ class TelephonyThreadRepositoryMmsUnionTest {
             val tid = selectionArgs?.firstOrNull()?.toLongOrNull()
             var count = 0
             for (r in rows) {
-                val matches = if (idFromUri != null) {
-                    r.id == idFromUri
-                } else {
-                    (tid == null || r.threadId == tid) && r.read == 0
-                }
+                val matches =
+                    if (idFromUri != null) {
+                        r.id == idFromUri
+                    } else {
+                        (tid == null || r.threadId == tid) && r.read == 0
+                    }
                 if (matches) {
                     r.read = newRead
                     count += 1
@@ -481,7 +512,16 @@ class TelephonyThreadRepositoryMmsUnionTest {
         }
 
         override fun getType(uri: Uri): String? = null
-        override fun insert(uri: Uri, values: ContentValues?): Uri? = null
-        override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+
+        override fun insert(
+            uri: Uri,
+            values: ContentValues?,
+        ): Uri? = null
+
+        override fun delete(
+            uri: Uri,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+        ): Int = 0
     }
 }

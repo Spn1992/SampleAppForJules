@@ -41,7 +41,9 @@ import kotlinx.coroutines.launch
 @InstallIn(SingletonComponent::class)
 interface NotificationActionEntryPoint {
     fun outboundSmsCustodyHandler(): OutboundSmsCustodyHandler
+
     fun telephonyThreadRepository(): TelephonyThreadRepository
+
     fun smsNotificationDispatcher(): SmsNotificationDispatcher
 }
 
@@ -55,10 +57,11 @@ private object NotificationActionDependencyResolver {
     fun resolve(context: Context): ResolvedNotificationActionDependencies {
         val appContext = context.applicationContext ?: context
         if (appContext is GeneratedComponentManagerHolder) {
-            val ep = EntryPointAccessors.fromApplication(
-                appContext,
-                NotificationActionEntryPoint::class.java,
-            )
+            val ep =
+                EntryPointAccessors.fromApplication(
+                    appContext,
+                    NotificationActionEntryPoint::class.java,
+                )
             return ResolvedNotificationActionDependencies(
                 outboundSmsHandler = ep.outboundSmsCustodyHandler(),
                 threadRepository = ep.telephonyThreadRepository(),
@@ -70,27 +73,30 @@ private object NotificationActionDependencyResolver {
         val guard = TelephonyAccessGuard(onboardingStore, roleController)
         val counter = ContentResolverTelephonyInboxCounter(appContext, guard)
         val threadLoader = ContentResolverTelephonyInboxThreadLoader(appContext, guard)
-        val sorter: BackgroundInboxSorter = DefaultBackgroundInboxSorter(
-            onboardingStateStore = onboardingStore,
-            smsRoleController = roleController,
-            accessGuard = guard,
-            inboxCounter = counter,
-            threadLoader = threadLoader,
-        )
+        val sorter: BackgroundInboxSorter =
+            DefaultBackgroundInboxSorter(
+                onboardingStateStore = onboardingStore,
+                smsRoleController = roleController,
+                accessGuard = guard,
+                inboxCounter = counter,
+                threadLoader = threadLoader,
+            )
         val notifications = AndroidSmsNotificationDispatcher(appContext)
         val transport = AndroidSmsTransportGateway(appContext)
         return ResolvedNotificationActionDependencies(
-            outboundSmsHandler = OutboundSmsCustodyHandler(
-                context = appContext,
-                smsTransportGateway = transport,
-                notificationDispatcher = notifications,
-                backgroundInboxSorter = sorter,
-            ),
-            threadRepository = AndroidTelephonyThreadRepository(
-                context = appContext,
-                accessGuard = guard,
-                backgroundInboxSorter = sorter,
-            ),
+            outboundSmsHandler =
+                OutboundSmsCustodyHandler(
+                    context = appContext,
+                    smsTransportGateway = transport,
+                    notificationDispatcher = notifications,
+                    backgroundInboxSorter = sorter,
+                ),
+            threadRepository =
+                AndroidTelephonyThreadRepository(
+                    context = appContext,
+                    accessGuard = guard,
+                    backgroundInboxSorter = sorter,
+                ),
             notificationDispatcher = notifications,
         )
     }
@@ -106,7 +112,6 @@ class NotificationActionReceiver(
     private val notificationDispatcherOverride: SmsNotificationDispatcher? = null,
     private val asyncDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : BroadcastReceiver() {
-
     constructor() : this(
         outboundSmsHandlerOverride = null,
         threadRepositoryOverride = null,
@@ -120,7 +125,10 @@ class NotificationActionReceiver(
     internal var lastAsyncJob: Job? = null
         private set
 
-    override fun onReceive(context: Context, intent: Intent?) {
+    override fun onReceive(
+        context: Context,
+        intent: Intent?,
+    ) {
         val action = intent?.action ?: return
         when (action) {
             NotificationActionContract.ACTION_REPLY -> handleReply(context, intent)
@@ -129,97 +137,117 @@ class NotificationActionReceiver(
         }
     }
 
-    private fun handleReply(context: Context, intent: Intent) {
-        val replyText = RemoteInput.getResultsFromIntent(intent)
-            ?.getCharSequence(NotificationActionContract.KEY_TEXT_REPLY)
-            ?.toString()
-            ?.trim()
-            .orEmpty()
+    private fun handleReply(
+        context: Context,
+        intent: Intent,
+    ) {
+        val replyText =
+            RemoteInput
+                .getResultsFromIntent(intent)
+                ?.getCharSequence(NotificationActionContract.KEY_TEXT_REPLY)
+                ?.toString()
+                ?.trim()
+                .orEmpty()
         val sender = intent.getStringExtra(NotificationActionContract.EXTRA_SENDER)?.trim().orEmpty()
         val notificationId = intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1)
         if (replyText.isEmpty() || sender.isEmpty()) {
             if (notificationId > 0) {
-                val dispatcher = notificationDispatcherOverride
-                    ?: NotificationActionDependencyResolver.resolve(context).notificationDispatcher
+                val dispatcher =
+                    notificationDispatcherOverride
+                        ?: NotificationActionDependencyResolver.resolve(context).notificationDispatcher
                 dispatcher.cancelThreadNotification(notificationId)
             }
             return
         }
 
         val threadId = intent.getLongExtra(NotificationActionContract.EXTRA_THREAD_ID, -1L)
-        val subId = intent.getIntExtra(
-            NotificationActionContract.EXTRA_SUB_ID,
-            SubscriptionManager.INVALID_SUBSCRIPTION_ID,
-        )
+        val subId =
+            intent.getIntExtra(
+                NotificationActionContract.EXTRA_SUB_ID,
+                SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+            )
 
-        val resolved = if (outboundSmsHandlerOverride != null && notificationDispatcherOverride != null) {
-            null
-        } else {
-            NotificationActionDependencyResolver.resolve(context)
-        }
+        val resolved =
+            if (outboundSmsHandlerOverride != null && notificationDispatcherOverride != null) {
+                null
+            } else {
+                NotificationActionDependencyResolver.resolve(context)
+            }
         val outboundHandler = outboundSmsHandlerOverride ?: resolved!!.outboundSmsHandler
         val dispatcher = notificationDispatcherOverride ?: resolved!!.notificationDispatcher
         val pendingResult = goAsync()
 
-        lastAsyncJob = receiverScope.launch {
-            try {
-                val result = outboundHandler.sendAndPersistSms(
-                    recipients = listOf(sender),
-                    body = replyText,
-                    subId = subId,
-                )
-                if (notificationId > 0) {
-                    if (result is OutboundSmsResult.Sent) {
-                        dispatcher.appendInlineReply(
-                            notificationId = notificationId,
-                            sender = sender,
-                            replyText = replyText,
-                            threadId = threadId.takeIf { it > 0L },
+        lastAsyncJob =
+            receiverScope.launch {
+                try {
+                    val result =
+                        outboundHandler.sendAndPersistSms(
+                            recipients = listOf(sender),
+                            body = replyText,
                             subId = subId,
                         )
-                    } else {
-                        dispatcher.cancelThreadNotification(notificationId)
+                    if (notificationId > 0) {
+                        if (result is OutboundSmsResult.Sent) {
+                            dispatcher.appendInlineReply(
+                                notificationId = notificationId,
+                                sender = sender,
+                                replyText = replyText,
+                                threadId = threadId.takeIf { it > 0L },
+                                subId = subId,
+                            )
+                        } else {
+                            dispatcher.cancelThreadNotification(notificationId)
+                        }
                     }
+                } finally {
+                    pendingResult?.finish()
                 }
-            } finally {
-                pendingResult?.finish()
             }
-        }
     }
 
-    private fun handleMarkAsRead(context: Context, intent: Intent) {
+    private fun handleMarkAsRead(
+        context: Context,
+        intent: Intent,
+    ) {
         val threadId = intent.getLongExtra(NotificationActionContract.EXTRA_THREAD_ID, -1L)
         val sender = intent.getStringExtra(NotificationActionContract.EXTRA_SENDER)?.trim().orEmpty()
         val notificationId = intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1)
 
-        val resolved = if (threadRepositoryOverride != null && notificationDispatcherOverride != null) {
-            null
-        } else {
-            NotificationActionDependencyResolver.resolve(context)
-        }
+        val resolved =
+            if (threadRepositoryOverride != null && notificationDispatcherOverride != null) {
+                null
+            } else {
+                NotificationActionDependencyResolver.resolve(context)
+            }
         val threadRepo = threadRepositoryOverride ?: resolved!!.threadRepository
         val dispatcher = notificationDispatcherOverride ?: resolved!!.notificationDispatcher
         val pendingResult = goAsync()
 
-        lastAsyncJob = receiverScope.launch {
-            try {
-                threadRepo.markThreadAsRead(
-                    threadId = threadId,
-                    fallbackAddress = sender.ifBlank { null },
-                )
-                if (notificationId > 0) {
-                    dispatcher.cancelThreadNotification(notificationId)
+        lastAsyncJob =
+            receiverScope.launch {
+                try {
+                    threadRepo.markThreadAsRead(
+                        threadId = threadId,
+                        fallbackAddress = sender.ifBlank { null },
+                    )
+                    if (notificationId > 0) {
+                        dispatcher.cancelThreadNotification(notificationId)
+                    }
+                } finally {
+                    pendingResult?.finish()
                 }
-            } finally {
-                pendingResult?.finish()
             }
-        }
     }
 
-    private fun handleCopyOtp(context: Context, intent: Intent) {
-        val verificationCode = intent.getStringExtra(NotificationActionContract.EXTRA_OTP_CODE)
-            ?.trim()
-            .orEmpty()
+    private fun handleCopyOtp(
+        context: Context,
+        intent: Intent,
+    ) {
+        val verificationCode =
+            intent
+                .getStringExtra(NotificationActionContract.EXTRA_OTP_CODE)
+                ?.trim()
+                .orEmpty()
         if (verificationCode.isEmpty()) return
 
         copySensitiveCodeToClipboard(context = context, code = verificationCode)
@@ -228,37 +256,43 @@ class NotificationActionReceiver(
         val sender = intent.getStringExtra(NotificationActionContract.EXTRA_SENDER)?.trim().orEmpty()
         val notificationId = intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1)
 
-        val resolved = if (threadRepositoryOverride != null && notificationDispatcherOverride != null) {
-            null
-        } else {
-            NotificationActionDependencyResolver.resolve(context)
-        }
+        val resolved =
+            if (threadRepositoryOverride != null && notificationDispatcherOverride != null) {
+                null
+            } else {
+                NotificationActionDependencyResolver.resolve(context)
+            }
         val threadRepo = threadRepositoryOverride ?: resolved!!.threadRepository
         val dispatcher = notificationDispatcherOverride ?: resolved!!.notificationDispatcher
         val pendingResult = goAsync()
 
-        lastAsyncJob = receiverScope.launch {
-            try {
-                threadRepo.markThreadAsRead(
-                    threadId = threadId,
-                    fallbackAddress = sender.ifBlank { null },
-                )
-                if (notificationId > 0) {
-                    dispatcher.cancelThreadNotification(notificationId)
+        lastAsyncJob =
+            receiverScope.launch {
+                try {
+                    threadRepo.markThreadAsRead(
+                        threadId = threadId,
+                        fallbackAddress = sender.ifBlank { null },
+                    )
+                    if (notificationId > 0) {
+                        dispatcher.cancelThreadNotification(notificationId)
+                    }
+                } finally {
+                    pendingResult?.finish()
                 }
-            } finally {
-                pendingResult?.finish()
             }
-        }
     }
 
-    private fun copySensitiveCodeToClipboard(context: Context, code: String) {
+    private fun copySensitiveCodeToClipboard(
+        context: Context,
+        code: String,
+    ) {
         val clipboardManager = context.getSystemService(ClipboardManager::class.java) ?: return
         val clip = ClipData.newPlainText(OTP_CLIP_LABEL, code)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            clip.description.extras = PersistableBundle().apply {
-                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-            }
+            clip.description.extras =
+                PersistableBundle().apply {
+                    putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                }
         }
         clipboardManager.setPrimaryClip(clip)
     }

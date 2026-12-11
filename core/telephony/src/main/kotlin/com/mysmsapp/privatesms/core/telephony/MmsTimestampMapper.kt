@@ -20,8 +20,7 @@ data class NormalizedMessageTimestamps(
  * Reads and normalizes `Telephony.Mms.DATE` from a `content://mms` [Cursor].
  * Returns [EpochMillis.ZERO] when the column is absent or `NULL`.
  */
-fun Cursor.readMmsDate(columnName: String = Telephony.Mms.DATE): EpochMillis =
-    EpochMillis.fromMmsProvider(readLongOrZero(columnName))
+fun Cursor.readMmsDate(columnName: String = Telephony.Mms.DATE): EpochMillis = EpochMillis.fromMmsProvider(readLongOrZero(columnName))
 
 /**
  * Reads and normalizes `Telephony.Mms.DATE_SENT` from a `content://mms` [Cursor].
@@ -33,16 +32,16 @@ fun Cursor.readMmsDateSent(columnName: String = Telephony.Mms.DATE_SENT): EpochM
 /**
  * Reads both `Telephony.Mms.DATE` and `Telephony.Mms.DATE_SENT` as normalized [EpochMillis].
  */
-fun Cursor.readMmsTimestamps(): NormalizedMessageTimestamps = NormalizedMessageTimestamps(
-    date = readMmsDate(),
-    dateSent = readMmsDateSent(),
-)
+fun Cursor.readMmsTimestamps(): NormalizedMessageTimestamps =
+    NormalizedMessageTimestamps(
+        date = readMmsDate(),
+        dateSent = readMmsDateSent(),
+    )
 
 /**
  * Reads `Telephony.Sms.DATE` from a `content://sms` [Cursor] as [EpochMillis] without scaling.
  */
-fun Cursor.readSmsDate(columnName: String = Telephony.Sms.DATE): EpochMillis =
-    EpochMillis.fromSmsProvider(readLongOrZero(columnName))
+fun Cursor.readSmsDate(columnName: String = Telephony.Sms.DATE): EpochMillis = EpochMillis.fromSmsProvider(readLongOrZero(columnName))
 
 /**
  * Reads `Telephony.Sms.DATE_SENT` from a `content://sms` [Cursor] as [EpochMillis] without scaling.
@@ -53,10 +52,11 @@ fun Cursor.readSmsDateSent(columnName: String = Telephony.Sms.DATE_SENT): EpochM
 /**
  * Reads both `Telephony.Sms.DATE` and `Telephony.Sms.DATE_SENT` as [EpochMillis].
  */
-fun Cursor.readSmsTimestamps(): NormalizedMessageTimestamps = NormalizedMessageTimestamps(
-    date = readSmsDate(),
-    dateSent = readSmsDateSent(),
-)
+fun Cursor.readSmsTimestamps(): NormalizedMessageTimestamps =
+    NormalizedMessageTimestamps(
+        date = readSmsDate(),
+        dateSent = readSmsDateSent(),
+    )
 
 /**
  * Writes [date] into [Telephony.Mms.DATE] divided by `1000L` (whole epoch seconds) so values
@@ -103,12 +103,12 @@ private fun Cursor.readLongOrZero(columnName: String): Long {
  * [Telephony.Mms.CONTENT_URI] provider.
  */
 object MmsTimestampStore {
-
-    private val TIMESTAMP_PROJECTION = arrayOf(
-        BaseColumns._ID,
-        Telephony.Mms.DATE,
-        Telephony.Mms.DATE_SENT,
-    )
+    private val TIMESTAMP_PROJECTION =
+        arrayOf(
+            BaseColumns._ID,
+            Telephony.Mms.DATE,
+            Telephony.Mms.DATE_SENT,
+        )
 
     /**
      * Queries a single MMS row by [mmsId] from `content://mms/<id>` and normalizes its timestamps.
@@ -139,18 +139,19 @@ object MmsTimestampStore {
         threadId: Long? = null,
         messageId: String? = null,
         transactionId: String? = null,
-    ): ContentValues = ContentValues().apply {
-        putMmsDate(date)
-        putMmsDateSent(dateSent)
-        put(Telephony.Mms.MESSAGE_BOX, messageBox)
-        if (threadId != null) {
-            put(Telephony.Mms.THREAD_ID, threadId)
+    ): ContentValues =
+        ContentValues().apply {
+            putMmsDate(date)
+            putMmsDateSent(dateSent)
+            put(Telephony.Mms.MESSAGE_BOX, messageBox)
+            if (threadId != null) {
+                put(Telephony.Mms.THREAD_ID, threadId)
+            }
+            if (messageId != null) {
+                put(Telephony.Mms.MESSAGE_ID, messageId)
+            }
+            if (transactionId != null) {
+                put(Telephony.Mms.TRANSACTION_ID, transactionId)
+            }
         }
-        if (messageId != null) {
-            put(Telephony.Mms.MESSAGE_ID, messageId)
-        }
-        if (transactionId != null) {
-            put(Telephony.Mms.TRANSACTION_ID, transactionId)
-        }
-    }
 }

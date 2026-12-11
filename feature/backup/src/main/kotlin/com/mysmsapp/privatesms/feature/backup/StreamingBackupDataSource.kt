@@ -48,9 +48,13 @@ interface StreamingBackupDataSource {
     val settings: Map<String, String> get() = emptyMap()
 
     fun smsMessages(): Sequence<SmsMessageRecord>
+
     fun mmsMessages(): Sequence<MmsMessageBackupSource> = emptySequence()
+
     fun senderRules(): Sequence<SenderRuleRecord> = emptySequence()
+
     fun reminders(): Sequence<ReminderRecord> = emptySequence()
+
     fun financeTransactions(): Sequence<FinanceTransactionRecord> = emptySequence()
 
     companion object {
@@ -62,6 +66,7 @@ interface StreamingBackupDataSource {
                 override val settings: Map<String, String> = payload.settings
 
                 override fun smsMessages(): Sequence<SmsMessageRecord> = payload.messages.asSequence()
+
                 override fun mmsMessages(): Sequence<MmsMessageBackupSource> =
                     payload.mmsMessages.asSequence().map { mms ->
                         MmsMessageBackupSource(
@@ -70,15 +75,16 @@ interface StreamingBackupDataSource {
                             messageId = mms.messageId,
                             subject = mms.subject,
                             addresses = mms.addresses,
-                            parts = mms.parts.map { part ->
-                                MmsPartBackupSource(
-                                    seq = part.seq,
-                                    contentType = part.contentType,
-                                    fileName = part.fileName,
-                                    inlineText = part.inlineText,
-                                    openBinaryStream = null,
-                                )
-                            },
+                            parts =
+                                mms.parts.map { part ->
+                                    MmsPartBackupSource(
+                                        seq = part.seq,
+                                        contentType = part.contentType,
+                                        fileName = part.fileName,
+                                        inlineText = part.inlineText,
+                                        openBinaryStream = null,
+                                    )
+                                },
                             simSlot = mms.simSlot,
                             isStarred = mms.isStarred,
                             category = mms.category,
@@ -88,9 +94,10 @@ interface StreamingBackupDataSource {
                     }
 
                 override fun senderRules(): Sequence<SenderRuleRecord> = payload.senderRules.asSequence()
+
                 override fun reminders(): Sequence<ReminderRecord> = payload.reminders.asSequence()
-                override fun financeTransactions(): Sequence<FinanceTransactionRecord> =
-                    payload.financeTransactions.asSequence()
+
+                override fun financeTransactions(): Sequence<FinanceTransactionRecord> = payload.financeTransactions.asSequence()
             }
     }
 }

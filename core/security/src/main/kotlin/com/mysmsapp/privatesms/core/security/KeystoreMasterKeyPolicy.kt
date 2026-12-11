@@ -30,29 +30,31 @@ object KeystoreMasterKeyPolicy {
         val invalidatedByBiometricEnrollment: Boolean,
     )
 
-    fun describePolicy(alias: String): KeyPolicyDescriptor = KeyPolicyDescriptor(
-        alias = alias,
-        keySizeBits = 256,
-        blockMode = KeyProperties.BLOCK_MODE_GCM,
-        encryptionPadding = KeyProperties.ENCRYPTION_PADDING_NONE,
-        userAuthenticationRequired = false,
-        invalidatedByBiometricEnrollment = false,
-    )
+    fun describePolicy(alias: String): KeyPolicyDescriptor =
+        KeyPolicyDescriptor(
+            alias = alias,
+            keySizeBits = 256,
+            blockMode = KeyProperties.BLOCK_MODE_GCM,
+            encryptionPadding = KeyProperties.ENCRYPTION_PADDING_NONE,
+            userAuthenticationRequired = false,
+            invalidatedByBiometricEnrollment = false,
+        )
 
     fun buildKeyGenParameterSpec(
         alias: String,
         preferStrongBox: Boolean = false,
     ): KeyGenParameterSpec {
         val policy = describePolicy(alias)
-        val builder = KeyGenParameterSpec.Builder(
-            policy.alias,
-            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-        )
-            .setKeySize(policy.keySizeBits)
-            .setBlockModes(policy.blockMode)
-            .setEncryptionPaddings(policy.encryptionPadding)
-            .setUserAuthenticationRequired(false)
-            .setRandomizedEncryptionRequired(true)
+        val builder =
+            KeyGenParameterSpec
+                .Builder(
+                    policy.alias,
+                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+                ).setKeySize(policy.keySizeBits)
+                .setBlockModes(policy.blockMode)
+                .setEncryptionPaddings(policy.encryptionPadding)
+                .setUserAuthenticationRequired(false)
+                .setRandomizedEncryptionRequired(true)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             builder.setInvalidatedByBiometricEnrollment(false)
@@ -69,8 +71,15 @@ object KeystoreMasterKeyPolicy {
  * is used on device while JVM/Robolectric tests can run deterministically without hardware Keystore.
  */
 interface MasterKeyWrapper {
-    fun wrap(plaintextKey: ByteArray, associatedData: ByteArray): ByteArray
-    fun unwrap(wrappedBlob: ByteArray, associatedData: ByteArray): ByteArray
+    fun wrap(
+        plaintextKey: ByteArray,
+        associatedData: ByteArray,
+    ): ByteArray
+
+    fun unwrap(
+        wrappedBlob: ByteArray,
+        associatedData: ByteArray,
+    ): ByteArray
 }
 
 class AndroidKeystoreMasterKeyWrapper(
@@ -99,7 +108,10 @@ class AndroidKeystoreMasterKeyWrapper(
         }
     }
 
-    override fun wrap(plaintextKey: ByteArray, associatedData: ByteArray): ByteArray {
+    override fun wrap(
+        plaintextKey: ByteArray,
+        associatedData: ByteArray,
+    ): ByteArray {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
         cipher.updateAAD(associatedData)
@@ -108,7 +120,10 @@ class AndroidKeystoreMasterKeyWrapper(
         return byteArrayOf(iv.size.toByte()) + iv + ciphertext
     }
 
-    override fun unwrap(wrappedBlob: ByteArray, associatedData: ByteArray): ByteArray {
+    override fun unwrap(
+        wrappedBlob: ByteArray,
+        associatedData: ByteArray,
+    ): ByteArray {
         require(wrappedBlob.size > 13) { "Corrupted wrapped key blob." }
         val ivLength = wrappedBlob[0].toInt() and 0xFF
         val iv = wrappedBlob.copyOfRange(1, 1 + ivLength)
@@ -129,7 +144,10 @@ class EphemeralAesGcmKeyWrapper(
     private val secretKey: SecretKey = javax.crypto.spec.SecretKeySpec(rawKeyBytes, "AES")
     private val secureRandom = SecureRandom()
 
-    override fun wrap(plaintextKey: ByteArray, associatedData: ByteArray): ByteArray {
+    override fun wrap(
+        plaintextKey: ByteArray,
+        associatedData: ByteArray,
+    ): ByteArray {
         val iv = ByteArray(12).also { secureRandom.nextBytes(it) }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, secretKey, GCMParameterSpec(128, iv))
@@ -138,7 +156,10 @@ class EphemeralAesGcmKeyWrapper(
         return byteArrayOf(iv.size.toByte()) + iv + ciphertext
     }
 
-    override fun unwrap(wrappedBlob: ByteArray, associatedData: ByteArray): ByteArray {
+    override fun unwrap(
+        wrappedBlob: ByteArray,
+        associatedData: ByteArray,
+    ): ByteArray {
         require(wrappedBlob.size > 13) { "Corrupted wrapped key blob." }
         val ivLength = wrappedBlob[0].toInt() and 0xFF
         val iv = wrappedBlob.copyOfRange(1, 1 + ivLength)

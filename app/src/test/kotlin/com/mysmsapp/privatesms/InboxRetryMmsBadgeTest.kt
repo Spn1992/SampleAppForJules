@@ -36,38 +36,40 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h844dp-xxhdpi")
 class InboxRetryMmsBadgeTest {
-
     @get:Rule(order = 0)
-    val registerComponentActivityRule = object : TestWatcher() {
-        override fun starting(description: Description?) {
-            val context = ApplicationProvider.getApplicationContext<Context>()
-            val info = ActivityInfo().apply {
-                name = ComponentActivity::class.java.name
-                packageName = context.packageName
+    val registerComponentActivityRule =
+        object : TestWatcher() {
+            override fun starting(description: Description?) {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val info =
+                    ActivityInfo().apply {
+                        name = ComponentActivity::class.java.name
+                        packageName = context.packageName
+                    }
+                shadowOf(context.packageManager).addOrUpdateActivity(info)
             }
-            shadowOf(context.packageManager).addOrUpdateActivity(info)
         }
-    }
 
     @get:Rule(order = 1)
     val composeRule = createComposeRule()
 
     @Test
     fun `Retry MMS badge has at least 48dp touch target, triggers retry callback, and transitions to Downloading`() {
-        val thread = InboxThreadSummary(
-            threadKey = "thread:42",
-            threadId = 42L,
-            senderAddress = "+919876543210",
-            displayTitle = "Priya Sharma",
-            avatarInitials = "PS",
-            snippet = "MMS download failed · Tap Retry MMS",
-            timestampEpochMs = 1_730_000_160_000L,
-            formattedTimestamp = "2:15 PM",
-            category = SmsCategory.PERSONAL,
-            unreadCount = 1,
-            isMms = true,
-            mmsDownloadState = MmsDownloadState.RETRYABLE_FAILURE,
-        )
+        val thread =
+            InboxThreadSummary(
+                threadKey = "thread:42",
+                threadId = 42L,
+                senderAddress = "+919876543210",
+                displayTitle = "Priya Sharma",
+                avatarInitials = "PS",
+                snippet = "MMS download failed · Tap Retry MMS",
+                timestampEpochMs = 1_730_000_160_000L,
+                formattedTimestamp = "2:15 PM",
+                category = SmsCategory.PERSONAL,
+                unreadCount = 1,
+                isMms = true,
+                mmsDownloadState = MmsDownloadState.RETRYABLE_FAILURE,
+            )
 
         var retryClickCount = 0
         var retrying by mutableStateOf(false)

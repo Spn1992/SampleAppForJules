@@ -340,11 +340,12 @@ internal class BoundedWspReader(
             if (valueLen == 0) {
                 return MmsEncodedText("", MmsCharset.MIB_UTF_8)
             }
-            val sub = readBoundedSlice(
-                byteCount = valueLen,
-                capBytes = limits.maxStringBytes,
-                capReason = MmsDecodeFailureReason.STRING_EXCEEDS_MAX_BYTES,
-            )
+            val sub =
+                readBoundedSlice(
+                    byteCount = valueLen,
+                    capBytes = limits.maxStringBytes,
+                    capReason = MmsDecodeFailureReason.STRING_EXCEEDS_MAX_BYTES,
+                )
             if (!sub.hasRemaining) {
                 return MmsEncodedText("", MmsCharset.MIB_UTF_8)
             }
@@ -409,7 +410,9 @@ internal class BoundedWspReader(
 /**
  * Clean-room binary writer for `WAP-230-WSP` and `WAP-209` MMS PDUs.
  */
-internal class WspByteWriter(initialCapacity: Int = 256) {
+internal class WspByteWriter(
+    initialCapacity: Int = 256,
+) {
     private val out = ByteArrayOutputStream(initialCapacity)
 
     val size: Int

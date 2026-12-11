@@ -23,15 +23,16 @@ object FlagSecureWindowController {
         return alreadySet
     }
 
-    fun releaseFlagSecure(window: Window, wasPreviouslySet: Boolean) {
+    fun releaseFlagSecure(
+        window: Window,
+        wasPreviouslySet: Boolean,
+    ) {
         if (!wasPreviouslySet) {
             window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }
 
-    fun isFlagSecureActive(window: Window): Boolean {
-        return (window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
-    }
+    fun isFlagSecureActive(window: Window): Boolean = (window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
 }
 
 @Composable
@@ -39,11 +40,12 @@ fun FlagSecureScreenEffect(enabled: Boolean = true) {
     val context = LocalContext.current
     DisposableEffect(context, enabled) {
         val window = context.findActivity()?.window
-        val wasSet = if (enabled && window != null) {
-            FlagSecureWindowController.acquireFlagSecure(window)
-        } else {
-            false
-        }
+        val wasSet =
+            if (enabled && window != null) {
+                FlagSecureWindowController.acquireFlagSecure(window)
+            } else {
+                false
+            }
         onDispose {
             if (enabled && window != null) {
                 FlagSecureWindowController.releaseFlagSecure(window, wasSet)
@@ -52,8 +54,9 @@ fun FlagSecureScreenEffect(enabled: Boolean = true) {
     }
 }
 
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
-}
+private tailrec fun Context.findActivity(): Activity? =
+    when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext.findActivity()
+        else -> null
+    }
