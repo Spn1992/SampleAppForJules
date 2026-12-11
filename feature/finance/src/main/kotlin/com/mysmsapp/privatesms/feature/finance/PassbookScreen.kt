@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -54,8 +55,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -65,7 +69,9 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.designsystem.component.SelectableOptionChip
 import com.mysmsapp.privatesms.core.designsystem.theme.TabularDisplayStyle
+import kotlin.math.roundToInt
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.AccountMaskValidator
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
@@ -249,10 +255,19 @@ private fun PassbookHeader(
                 isLockEnabled -> "Finance lock enabled. Authenticate to disable."
                 else -> "Enable Finance Passbook lock"
             }
+            val lockStateDescription = when {
+                isLocked -> "Locked"
+                isLockEnabled -> "Unlocked, lock enabled"
+                else -> "Unlocked"
+            }
             IconButton(
                 onClick = onHeaderLockClick,
                 modifier = Modifier
                     .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .semantics {
+                        contentDescription = lockContentDescription
+                        stateDescription = lockStateDescription
+                    }
                     .testTag("toggle_finance_lock")
             ) {
                 Box(
@@ -270,7 +285,7 @@ private fun PassbookHeader(
                 ) {
                     Icon(
                         imageVector = if (isLocked) Icons.Filled.Lock else Icons.Outlined.LockOpen,
-                        contentDescription = lockContentDescription,
+                        contentDescription = null,
                         tint = if (isLocked || isLockEnabled) {
                             MaterialTheme.colorScheme.primary
                         } else {
@@ -468,6 +483,18 @@ private fun NetSpendHeroCard(
             )
 
             if (netSpendPaise > 0L && !hideBalances) {
+                val visibleBuckets = buckets.filter { it.shareFraction > 0.005f || it.amountPaise > 0L }
+                    .ifEmpty { buckets }
+                val breakdownDescription = buildString {
+                    append("Spend breakdown: ")
+                    append(
+                        visibleBuckets.joinToString(", ") { bucket ->
+                            val percent = (bucket.shareFraction * 100f).roundToInt()
+                            val formattedAmount = InrCurrencyFormatter.formatRupeesFromPaise(bucket.amountPaise)
+                            "${bucket.label} $percent% ($formattedAmount)"
+                        }
+                    )
+                }
                 Spacer(modifier = Modifier.height(4.dp))
                 Row(
                     modifier = Modifier
@@ -475,6 +502,9 @@ private fun NetSpendHeroCard(
                         .height(7.dp)
                         .clip(RoundedCornerShape(50))
                         .background(MaterialTheme.colorScheme.surfaceContainer)
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = breakdownDescription
+                        }
                         .testTag("spend_breakdown_bar")
                 ) {
                     buckets.forEach { bucket ->
@@ -716,7 +746,11 @@ private fun UpcomingAutoPayBanner(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onRowClick(notice) }
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = "Inspect upcoming AutoPay mandate",
+                            onClick = { onRowClick(notice) },
+                        )
                         .testTag("mandate_row_${notice.sourceSmsId}"),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Top
@@ -829,7 +863,11 @@ private fun ActivityTransactionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(
+                role = Role.Button,
+                onClickLabel = "Inspect transaction details",
+                onClick = onClick,
+            )
             .padding(horizontal = 16.dp, vertical = 12.dp)
             .testTag("txn_row_${txn.sourceSmsId}"),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1051,25 +1089,18 @@ private fun TransactionDetailOverlay(
                 )
 
                 FlowRow(
+                    modifier = Modifier.selectableGroup(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     FinancialTransactionState.entries.forEach { option ->
                         val isSelected = option == selectedState
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
-                            modifier = Modifier
-                                .clickable { selectedState = option }
-                                .testTag("state_chip_${option.name}")
-                        ) {
-                            Text(
-                                text = option.displayLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                        }
+                        SelectableOptionChip(
+                            label = option.displayLabel,
+                            selected = isSelected,
+                            onClick = { selectedState = option },
+                            modifier = Modifier.testTag("state_chip_${option.name}")
+                        )
                     }
                 }
 

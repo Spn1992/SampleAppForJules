@@ -103,6 +103,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.mysmsapp.privatesms.core.database.LegacyDatabaseImporter
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsBottomNavBar
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheet
@@ -295,6 +296,11 @@ class MainActivity : FragmentActivity() {
     lateinit var telephonyThreadRepository: Lazy<TelephonyThreadRepository>
 
     private val pendingComposeDraft = MutableStateFlow<ComposeDraftPayload?>(null)
+    private data class ConversationDeepLinkPayload(
+        val senderAddress: String,
+        val threadId: Long,
+    )
+
     private val pendingConversationDeepLink = MutableStateFlow<ConversationDeepLinkPayload?>(null)
 
     private val newIntentListener = Consumer<Intent> { incoming ->
@@ -369,6 +375,20 @@ class MainActivity : FragmentActivity() {
                                 body = draft.body,
                             ),
                         )
+                    }
+
+                    LaunchedEffect(conversationDeepLink) {
+                        val target = conversationDeepLink ?: return@LaunchedEffect
+                        pendingConversationDeepLink.value = null
+                        clearConversationDeepLinkExtras(intent)
+                        navController.navigate(
+                            AppRoutes.conversationRoute(
+                                senderAddress = target.senderAddress,
+                                threadId = target.threadId,
+                            ),
+                        ) {
+                            launchSingleTop = true
+                        }
                     }
 
                     Box(modifier = Modifier.fillMaxSize()) {
@@ -1366,9 +1386,9 @@ private fun MainWorkspaceShell(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surface,
         bottomBar = {
-            PrimaryBottomNavigation(
-                currentTab = activeSection,
-                onSelectTab = onSelectSection,
+            MySmsBottomNavBar(
+                selectedTab = activeSection.toBottomNavTab(),
+                onSelectTab = { onSelectSection(it.toPrimarySectionTab()) },
             )
         },
     ) { innerPadding ->
@@ -2057,90 +2077,18 @@ internal fun OfflineSearchTab(
     }
 }
 
-@Composable
-internal fun PrimaryBottomNavigation(
-    currentTab: PrimarySectionTab,
-    onSelectTab: (PrimarySectionTab) -> Unit,
-) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        shadowElevation = 2.dp,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceAround,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BottomNavPill(
-                tab = PrimarySectionTab.MESSAGES,
-                icon = Icons.Outlined.Sms,
-                selected = currentTab == PrimarySectionTab.MESSAGES,
-                onClick = { onSelectTab(PrimarySectionTab.MESSAGES) },
-            )
-            BottomNavPill(
-                tab = PrimarySectionTab.REMINDERS,
-                icon = Icons.Outlined.NotificationsActive,
-                selected = currentTab == PrimarySectionTab.REMINDERS,
-                onClick = { onSelectTab(PrimarySectionTab.REMINDERS) },
-            )
-            BottomNavPill(
-                tab = PrimarySectionTab.FINANCE,
-                icon = if (currentTab == PrimarySectionTab.FINANCE) {
-                    Icons.Filled.AccountBalanceWallet
-                } else {
-                    Icons.Outlined.AccountBalanceWallet
-                },
-                selected = currentTab == PrimarySectionTab.FINANCE,
-                onClick = { onSelectTab(PrimarySectionTab.FINANCE) },
-            )
-            BottomNavPill(
-                tab = PrimarySectionTab.SEARCH,
-                icon = Icons.Outlined.Search,
-                selected = currentTab == PrimarySectionTab.SEARCH,
-                onClick = { onSelectTab(PrimarySectionTab.SEARCH) },
-            )
-        }
-    }
+private fun PrimarySectionTab.toBottomNavTab(): PrimaryBottomNavTab = when (this) {
+    PrimarySectionTab.MESSAGES -> PrimaryBottomNavTab.MESSAGES
+    PrimarySectionTab.REMINDERS -> PrimaryBottomNavTab.REMINDERS
+    PrimarySectionTab.FINANCE -> PrimaryBottomNavTab.FINANCE
+    PrimarySectionTab.SEARCH -> PrimaryBottomNavTab.SEARCH
 }
 
-@Composable
-private fun BottomNavPill(
-    tab: PrimarySectionTab,
-    icon: ImageVector,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val bgColor = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
-    val fgColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-
-    Column(
-        modifier = Modifier
-            .sizeIn(minWidth = 64.dp, minHeight = 48.dp)
-            .background(bgColor, RoundedCornerShape(50))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 6.dp)
-            .testTag("nav_tab_${tab.name}"),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = tab.label,
-            tint = fgColor,
-            modifier = Modifier.size(22.dp),
-        )
-        Text(
-            text = tab.label,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            ),
-            color = fgColor,
-        )
-    }
+private fun PrimaryBottomNavTab.toPrimarySectionTab(): PrimarySectionTab = when (this) {
+    PrimaryBottomNavTab.MESSAGES -> PrimarySectionTab.MESSAGES
+    PrimaryBottomNavTab.REMINDERS -> PrimarySectionTab.REMINDERS
+    PrimaryBottomNavTab.FINANCE -> PrimarySectionTab.FINANCE
+    PrimaryBottomNavTab.SEARCH -> PrimarySectionTab.SEARCH
 }
 
 @Composable
