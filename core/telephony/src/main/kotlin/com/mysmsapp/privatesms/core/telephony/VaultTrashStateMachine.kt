@@ -459,10 +459,13 @@ class VaultTrashStateMachine(
                     )
                 }
             }
+        } catch (e: VaultTrashTransitionException) {
+            // Abort BEFORE any TelephonyProvider delete! Clean up any staged ciphertext files.
+            newlyEncryptedPaths.forEach { attachmentCrypto.deleteCiphertextAttachment(it) }
+            throw e
         } catch (t: Throwable) {
             // Abort BEFORE any TelephonyProvider delete! Clean up any staged ciphertext files.
             newlyEncryptedPaths.forEach { attachmentCrypto.deleteCiphertextAttachment(it) }
-            if (t is VaultTrashTransitionException) throw t
             throw VaultTrashTransitionException(
                 "Aborted provider delete because local SQLCipher or Tink encryption failed.",
                 t,
@@ -565,8 +568,9 @@ class VaultTrashStateMachine(
                             )
                         attachmentCrypto.decryptAndVerifyAttachment(encryptedMeta, outputStream)
                     }
+                } catch (e: VaultTrashTransitionException) {
+                    throw e
                 } catch (t: Throwable) {
-                    if (t is VaultTrashTransitionException) throw t
                     throw VaultTrashTransitionException(
                         "Failed to re-materialize MMS ${meta.messageMetaId} into TelephonyProvider.",
                         t,

@@ -186,10 +186,13 @@ class TinkStreamingAttachmentCrypto(
                 plaintextByteSize = totalPlaintextBytes,
                 associatedData = associatedData,
             )
+        } catch (e: AttachmentCryptoException) {
+            stagingFile.delete()
+            finalFile.delete()
+            throw e
         } catch (t: Throwable) {
             stagingFile.delete()
             finalFile.delete()
-            if (t is AttachmentCryptoException) throw t
             throw AttachmentCryptoException("Attachment encryption or flush failed; aborting transition.", t)
         }
     }

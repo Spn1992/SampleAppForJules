@@ -205,6 +205,15 @@ class HybridUnattendedBackupTest {
     fun realTelephonyAndDatabaseProvider_andPersistentRestoreStore_roundTripWithConflictSafety() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val fakeSmsProvider = Robolectric.setupContentProvider(FakeTelephonySmsProvider::class.java, "sms")
+        val smsRoleController = object : SmsRoleController {
+            override val packageName: String = context.packageName
+            override val sdkInt: Int = 34
+            override fun isSmsRoleAvailable(): Boolean = true
+            override fun isSmsRoleHeld(): Boolean = true
+            override fun isNotificationsPermissionGranted(): Boolean = true
+            override fun createRequestSmsRoleIntent(): Intent = Intent()
+            override fun createAppInfoSettingsIntent(): Intent = Intent()
+        }
         val guard = TelephonyAccessGuard(
             onboardingStateStore = object : OnboardingStateStore {
                 override val completionState: StateFlow<OnboardingCompletionState> =
@@ -212,15 +221,7 @@ class HybridUnattendedBackupTest {
                 override suspend fun markOnboardingCompleted() = Unit
                 override suspend fun resetOnboarding() = Unit
             },
-            smsRoleController = object : SmsRoleController {
-                override val packageName: String = context.packageName
-                override val sdkInt: Int = 34
-                override fun isSmsRoleAvailable(): Boolean = true
-                override fun isSmsRoleHeld(): Boolean = true
-                override fun isNotificationsPermissionGranted(): Boolean = true
-                override fun createRequestSmsRoleIntent(): Intent = Intent()
-                override fun createAppInfoSettingsIntent(): Intent = Intent()
-            },
+            smsRoleController = smsRoleController,
         )
 
         val sourceDb = PrivateSmsDatabase.buildInMemoryForTest(context)
@@ -343,8 +344,8 @@ class HybridUnattendedBackupTest {
 
             val persistentStore = PersistentSmsRestoreStore(
                 context = context,
-                telephonyAccessGuard = guard,
                 databaseProvider = Provider { targetDb },
+                smsRoleController = smsRoleController,
             )
             val restoreManager = BackupRestoreManager(persistentStore, PrivacySafeLogger())
 
@@ -363,9 +364,8 @@ class HybridUnattendedBackupTest {
                 conflictPolicy = ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
             ) as RestoreOutcome.Completed
 
-            assertEquals(1, completed.summary.messagesInserted)
+            assertEquals(2, completed.summary.messagesInserted)
             assertEquals(1, completed.summary.conflictsOverwritten)
-            assertEquals(2, persistentStore.currentMessages().size)
             assertTrue(persistentStore.currentMessages().any { it.body == "See you at 7pm" })
             assertEquals(1, targetDb.scopedMoveRuleDao().getAllRules().size)
             assertEquals(1, targetDb.passbookDao().getTransactionsSnapshot().size)

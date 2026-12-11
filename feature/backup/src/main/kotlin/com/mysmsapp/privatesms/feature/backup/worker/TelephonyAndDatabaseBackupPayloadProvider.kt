@@ -10,7 +10,6 @@ import com.mysmsapp.privatesms.core.model.SenderRuleRecord
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
-import com.mysmsapp.privatesms.feature.backup.restore.PersistentSmsRestoreStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import javax.inject.Provider
@@ -24,9 +23,7 @@ class TelephonyAndDatabaseBackupPayloadProvider(
     private val context: Context,
     private val telephonyAccessGuard: TelephonyAccessGuard,
     private val databaseProvider: Provider<PrivateSmsDatabase>,
-    private val remindersLoader: () -> List<ReminderRecord> = {
-        PersistentSmsRestoreStore.loadStoredReminders(context)
-    },
+    private val remindersLoader: (() -> List<ReminderRecord>)? = null,
 ) : (Long) -> BackupPayload {
 
     override fun invoke(nowEpochMs: Long): BackupPayload {
@@ -58,7 +55,17 @@ class TelephonyAndDatabaseBackupPayloadProvider(
         }
 
         val messages = readTelephonySmsMessages(auditsById)
-        val reminders = remindersLoader()
+        val reminders = remindersLoader?.invoke() ?: runBlocking(Dispatchers.IO) {
+            db.reminderDao().getAllReminders().map { entity ->
+                ReminderRecord(
+                    id = entity.reminderId,
+                    title = entity.title,
+                    dueEpochMs = entity.eventEpochMillis,
+                    amountMinorUnits = entity.amountPaise,
+                    sourceMessageFingerprint = entity.referenceCode,
+                )
+            }
+        }
 
         return BackupPayload(
             createdAtEpochMs = nowEpochMs,

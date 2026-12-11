@@ -439,6 +439,15 @@ class BackupSettingsViewModel(
                         )
                     }
                 }
+                is RestoreOutcome.RoleRequired -> {
+                    clearPendingConflictCredential()
+                    _uiState.update {
+                        it.copy(
+                            pendingRestoreConfirmation = null,
+                            statusMessage = outcome.reason,
+                        )
+                    }
+                }
             }
         } catch (e: Exception) {
             clearPendingConflictCredential()
@@ -466,18 +475,40 @@ class BackupSettingsViewModel(
             ConflictResolutionPolicy.KEEP_EXISTING
         }
         try {
-            val outcome = restoreManager.restoreFromArchiveBytes(
-                archiveBytes = pending.archiveBytes,
-                credential = credential,
-                conflictPolicy = policy,
-            )
-            if (outcome is RestoreOutcome.Completed) {
-                _uiState.update {
-                    it.copy(
-                        pendingRestoreConfirmation = null,
-                        lastRestoreSummary = outcome.summary,
-                        statusMessage = "Restored ${outcome.summary.messagesInserted} messages (${outcome.summary.duplicatesSkipped} duplicates skipped)",
-                    )
+            when (
+                val outcome = restoreManager.restoreFromArchiveBytes(
+                    archiveBytes = pending.archiveBytes,
+                    credential = credential,
+                    conflictPolicy = policy,
+                )
+            ) {
+                is RestoreOutcome.Completed -> {
+                    _uiState.update {
+                        it.copy(
+                            pendingRestoreConfirmation = null,
+                            lastRestoreSummary = outcome.summary,
+                            statusMessage = "Restored ${outcome.summary.messagesInserted} messages (${outcome.summary.duplicatesSkipped} duplicates skipped)",
+                        )
+                    }
+                }
+                is RestoreOutcome.RoleRequired -> {
+                    _uiState.update {
+                        it.copy(
+                            pendingRestoreConfirmation = null,
+                            statusMessage = outcome.reason,
+                        )
+                    }
+                }
+                is RestoreOutcome.ConfirmationRequired -> {
+                    _uiState.update {
+                        it.copy(
+                            pendingRestoreConfirmation = PendingRestoreConfirmation(
+                                archiveBytes = pending.archiveBytes,
+                                conflictingMessageCount = outcome.conflictingMessageCount,
+                                totalArchiveMessages = outcome.totalArchiveMessages,
+                            ),
+                        )
+                    }
                 }
             }
         } catch (e: Exception) {

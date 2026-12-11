@@ -6,7 +6,7 @@ import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.security.HybridBackupPublicKeyStore
-import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
+import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthTokenStore
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
@@ -103,13 +103,13 @@ object BackupModule {
     @Singleton
     fun provideSmsRestoreStore(
         @ApplicationContext context: Context,
-        telephonyAccessGuard: TelephonyAccessGuard,
         databaseProvider: Provider<PrivateSmsDatabase>,
+        smsRoleController: SmsRoleController,
         logger: PrivacySafeLogger,
     ): SmsRestoreStore = PersistentSmsRestoreStore(
         context = context,
-        telephonyAccessGuard = telephonyAccessGuard,
         databaseProvider = databaseProvider,
+        smsRoleController = smsRoleController,
         logger = logger,
     )
 

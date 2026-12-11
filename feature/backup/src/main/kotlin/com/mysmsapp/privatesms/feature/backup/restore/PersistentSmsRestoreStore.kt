@@ -5,48 +5,52 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
 import android.provider.Telephony
+import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
 import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
 import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
 import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.ReminderRecord
+import com.mysmsapp.privatesms.core.model.ReminderStatus
+import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SenderRuleRecord
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.model.TransactionDirection
-import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
+import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.Locale
+import javax.inject.Inject
 import javax.inject.Provider
+import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 
 /**
- * Persistent [SmsRestoreStore] backed by Android's `Telephony.Sms` ContentProvider (guarded by
- * [TelephonyAccessGuard]) and the encrypted SQLCipher [PrivateSmsDatabase].
- *
- * Inserts missing SMS rows, updates explicitly confirmed conflict rows by `providerMessageId`,
- * upserts scoped sender rules, and persists Passbook finance entries with duplicate protection.
+ * Production [SmsRestoreStore] that persists merged SMS rows into [Telephony.Sms] when the app
+ * holds the default SMS role, and persists classification audits, reminders, sender rules, and
+ * finance passbook records into the SQLCipher-encrypted [PrivateSmsDatabase].
  */
-class PersistentSmsRestoreStore(
-    private val context: Context,
-    private val telephonyAccessGuard: TelephonyAccessGuard,
+@Singleton
+class PersistentSmsRestoreStore @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val databaseProvider: Provider<PrivateSmsDatabase>,
+    private val smsRoleController: SmsRoleController,
     private val logger: PrivacySafeLogger = PrivacySafeLogger(),
 ) : SmsRestoreStore {
 
+    override fun canWriteSmsToDevice(): Boolean = smsRoleController.isSmsRoleHeld()
+
     override fun currentMessages(): List<SmsMessageRecord> {
-        if (!telephonyAccessGuard.canReadHistoricalTelephony()) {
-            return emptyList()
-        }
         return try {
             readTelephonySmsMessages()
         } catch (_: SecurityException) {
@@ -55,57 +59,100 @@ class PersistentSmsRestoreStore(
     }
 
     override fun replaceAllMessages(messages: List<SmsMessageRecord>) {
-        if (!telephonyAccessGuard.canReadHistoricalTelephony()) {
+        mergeSmsBatch(messages, ConflictResolutionPolicy.KEEP_EXISTING)
+    }
+
+    override fun mergeSmsBatch(
+        batch: List<SmsMessageRecord>,
+        conflictPolicy: ConflictResolutionPolicy,
+    ): SmsBatchMergeStats {
+        if (!smsRoleController.isSmsRoleHeld()) {
             logger.warn(event = "restore_sms_skipped_not_default_role")
-            return
+            return SmsBatchMergeStats()
         }
 
         val existing = currentMessages()
-        val existingFingerprints = existing
-            .map { MessageDeduplicator.messageFingerprint(it) }
-            .toMutableSet()
-        val existingByProviderId = existing
-            .mapNotNull { record -> record.providerMessageId?.let { it to record } }
-            .toMap()
+        val existingByFingerprint = existing
+            .associateBy { MessageDeduplicator.messageFingerprint(it) }
+            .toMutableMap()
+        val existingBySlot = existing
+            .associateBy { MessageDeduplicator.slotIdentityKey(it) }
+            .toMutableMap()
 
-        var inserted = 0
-        var updated = 0
+        var insertedCount = 0
+        var duplicatesSkipped = 0
+        var conflictsPreserved = 0
+        var conflictsOverwritten = 0
+        val metadataLinksToPersist = mutableListOf<Pair<Long, SmsMessageRecord>>()
 
-        for (record in messages) {
-            val fp = MessageDeduplicator.messageFingerprint(record)
-            if (fp in existingFingerprints) {
+        for (incoming in batch) {
+            val fp = MessageDeduplicator.messageFingerprint(incoming)
+            val exactExisting = existingByFingerprint[fp]
+            if (exactExisting != null) {
+                duplicatesSkipped++
+                val existingLocalId = exactExisting.providerMessageId
+                if (existingLocalId != null && hasRestorableClassificationMetadata(incoming)) {
+                    metadataLinksToPersist += existingLocalId to incoming
+                }
                 continue
             }
 
-            val values = toSmsContentValues(record)
-            val providerId = record.providerMessageId
-            if (providerId != null && providerId in existingByProviderId) {
-                val updateUri = ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, providerId)
-                val rowsUpdated = runCatching {
-                    context.contentResolver.update(updateUri, values, null, null)
-                }.getOrDefault(0)
-                if (rowsUpdated > 0) {
-                    updated++
-                    existingFingerprints.add(fp)
-                    continue
+            val slotKey = MessageDeduplicator.slotIdentityKey(incoming)
+            val conflictingExisting = existingBySlot[slotKey]
+            if (conflictingExisting != null) {
+                if (conflictPolicy == ConflictResolutionPolicy.OVERWRITE_CONFIRMED) {
+                    val insertedUri = runCatching {
+                        context.contentResolver.insert(Telephony.Sms.CONTENT_URI, toSmsContentValues(incoming))
+                    }.getOrNull()
+                    if (insertedUri != null) {
+                        insertedCount++
+                        conflictsOverwritten++
+                        val newLocalId = parseInsertedId(insertedUri)
+                        val persisted = incoming.copy(providerMessageId = newLocalId)
+                        existingByFingerprint[fp] = persisted
+                        existingBySlot[slotKey] = persisted
+                        if (newLocalId != null && hasRestorableClassificationMetadata(incoming)) {
+                            metadataLinksToPersist += newLocalId to incoming
+                        }
+                    }
+                } else {
+                    conflictsPreserved++
                 }
+                continue
             }
 
             val insertedUri = runCatching {
-                context.contentResolver.insert(Telephony.Sms.CONTENT_URI, values)
+                context.contentResolver.insert(Telephony.Sms.CONTENT_URI, toSmsContentValues(incoming))
             }.getOrNull()
             if (insertedUri != null) {
-                inserted++
-                existingFingerprints.add(fp)
+                insertedCount++
+                val newLocalId = parseInsertedId(insertedUri)
+                val persisted = incoming.copy(providerMessageId = newLocalId)
+                existingByFingerprint[fp] = persisted
+                existingBySlot[slotKey] = persisted
+                if (newLocalId != null && hasRestorableClassificationMetadata(incoming)) {
+                    metadataLinksToPersist += newLocalId to incoming
+                }
             }
+        }
+
+        if (metadataLinksToPersist.isNotEmpty()) {
+            persistClassificationMetadata(metadataLinksToPersist)
         }
 
         logger.info(
             event = "restore_telephony_persisted",
             attributes = mapOf(
-                "insertedCount" to inserted.toString(),
-                "rotatedCount" to updated.toString(),
+                "insertedCount" to insertedCount.toString(),
+                "duplicatesSkipped" to duplicatesSkipped.toString(),
             ),
+        )
+
+        return SmsBatchMergeStats(
+            inserted = insertedCount,
+            duplicatesSkipped = duplicatesSkipped,
+            conflictsPreserved = conflictsPreserved,
+            conflictsOverwritten = conflictsOverwritten,
         )
     }
 
@@ -157,11 +204,57 @@ class PersistentSmsRestoreStore(
         }
     }
 
-    override fun currentReminders(): List<ReminderRecord> = loadStoredReminders(context)
+    override fun currentReminders(): List<ReminderRecord> {
+        val db = databaseProvider.get()
+        return runBlocking(Dispatchers.IO) {
+            db.reminderDao().getAllReminders().map { entity ->
+                ReminderRecord(
+                    id = entity.reminderId,
+                    title = entity.title,
+                    dueEpochMs = entity.eventEpochMillis,
+                    amountMinorUnits = entity.amountPaise,
+                    sourceMessageFingerprint = entity.referenceCode,
+                )
+            }
+        }
+    }
 
     override fun replaceReminders(reminders: List<ReminderRecord>) {
-        val prefs = context.getSharedPreferences(REMINDERS_PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().putString(KEY_REMINDERS_JSON, json.encodeToString(reminders)).apply()
+        val db = databaseProvider.get()
+        runBlocking(Dispatchers.IO) {
+            val dao = db.reminderDao()
+            val existingById = dao.getAllReminders().associateBy { it.reminderId }
+            val entities = reminders.map { record ->
+                val existing = existingById[record.id]
+                if (existing != null) {
+                    existing.copy(
+                        title = record.title,
+                        eventEpochMillis = record.dueEpochMs,
+                        amountPaise = record.amountMinorUnits,
+                        referenceCode = record.sourceMessageFingerprint ?: existing.referenceCode,
+                        updatedAtEpochMillis = maxOf(existing.updatedAtEpochMillis, record.dueEpochMs),
+                    )
+                } else {
+                    ReminderEntity(
+                        reminderId = record.id,
+                        sourceMessageId = null,
+                        reminderType = ReminderType.BILL.name,
+                        title = record.title,
+                        providerName = null,
+                        eventEpochMillis = record.dueEpochMs,
+                        amountPaise = record.amountMinorUnits,
+                        referenceCode = record.sourceMessageFingerprint,
+                        status = ReminderStatus.ACTIVE.name,
+                        recurrenceRule = null,
+                        createdAtEpochMillis = record.dueEpochMs,
+                        updatedAtEpochMillis = record.dueEpochMs,
+                    )
+                }
+            }
+            if (entities.isNotEmpty()) {
+                dao.upsertAll(entities)
+            }
+        }
     }
 
     override fun currentFinanceTransactions(): List<FinanceTransactionRecord> {
@@ -177,6 +270,9 @@ class PersistentSmsRestoreStore(
                     maskedAccountLast4 = entity.last4,
                     timestampEpochMs = entity.occurredAtEpochMillis,
                     sourceMessageFingerprint = entity.sourceSmsId,
+                    merchantOrPayee = entity.merchantDisplayName.ifBlank { entity.merchantRaw }.ifBlank { null },
+                    availableBalancePaise = entity.reportedBalanceAfterPaise,
+                    referenceId = entity.rrn ?: entity.umnOrMandateRef,
                 )
             }
         }
@@ -195,6 +291,8 @@ class PersistentSmsRestoreStore(
                     .padStart(4, '0')
                 val sourceId = tx.sourceMessageFingerprint.ifBlank { tx.id }
                 val normalizedInst = tx.institution.trim().ifBlank { "UNKNOWN" }
+                val resolvedMerchant = tx.merchantOrPayee?.trim()?.ifBlank { null } ?: normalizedInst
+                val resolvedRef = tx.referenceId?.trim()?.ifBlank { null }
                 parentSmsMeta += SmsMessageMetaEntity(
                     smsId = sourceId,
                     senderAddress = normalizedInst,
@@ -220,10 +318,10 @@ class PersistentSmsRestoreStore(
                     supersededByTransactionId = null,
                     matchedMandateId = null,
                     umnOrMandateRef = null,
-                    rrn = null,
-                    merchantRaw = normalizedInst,
-                    merchantNormalized = normalizedInst.lowercase(Locale.ROOT),
-                    merchantDisplayName = normalizedInst,
+                    rrn = resolvedRef,
+                    merchantRaw = resolvedMerchant,
+                    merchantNormalized = resolvedMerchant.lowercase(Locale.ROOT),
+                    merchantDisplayName = resolvedMerchant,
                     amountPaise = tx.amountMinorUnits,
                     maxMandateCapPaise = null,
                     scheduledDebitEpochMillis = null,
@@ -234,7 +332,7 @@ class PersistentSmsRestoreStore(
                     } else {
                         TransactionDirection.DEBIT
                     },
-                    reportedBalanceAfterPaise = null,
+                    reportedBalanceAfterPaise = tx.availableBalancePaise,
                     availableLimitAfterPaise = null,
                     confidence = 1.0f,
                     userOverridden = false,
@@ -250,6 +348,85 @@ class PersistentSmsRestoreStore(
             }
         }
     }
+
+    private fun hasRestorableClassificationMetadata(record: SmsMessageRecord): Boolean {
+        val trimmedCategory = record.category.trim()
+        val hasNonDefaultCategory = trimmedCategory.isNotEmpty() &&
+            !trimmedCategory.equals("Personal", ignoreCase = true)
+        return hasNonDefaultCategory || record.labels.any { it.isNotBlank() }
+    }
+
+    private fun persistClassificationMetadata(links: List<Pair<Long, SmsMessageRecord>>) {
+        val db = databaseProvider.get()
+        runBlocking(Dispatchers.IO) {
+            val dao = db.classificationAuditDao()
+            val audits = links.map { (localId, record) ->
+                val messageIdKey = localId.toString()
+                val existing = dao.getByMessageId(messageIdKey)
+                val existingLabels = existing?.labelsCsv
+                    ?.split(",")
+                    ?.map { it.trim() }
+                    ?.filter { it.isNotEmpty() }
+                    .orEmpty()
+                val incomingLabels = record.labels
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                val mergedLabelsCsv = (existingLabels + incomingLabels)
+                    .distinct()
+                    .sorted()
+                    .joinToString(",")
+                val incomingCategory = resolveRestoredCategory(record.category)
+                val mergedCategory = if (
+                    existing != null &&
+                    !existing.category.equals(SmsCategory.PERSONAL.name, ignoreCase = true)
+                ) {
+                    existing.category
+                } else {
+                    incomingCategory
+                }
+
+                if (existing != null) {
+                    existing.copy(
+                        category = mergedCategory,
+                        labelsCsv = mergedLabelsCsv,
+                        visibleInAllMessages = true,
+                    )
+                } else {
+                    ClassificationAuditEntity(
+                        messageId = messageIdKey,
+                        category = mergedCategory,
+                        customFolderName = null,
+                        labelsCsv = mergedLabelsCsv,
+                        transactionScore = 0.0,
+                        promotionScore = 0.0,
+                        confidence = 1.0,
+                        traiSuffix = "NONE",
+                        traiPriorWeight = 0.0,
+                        winningRuleId = RESTORE_RULE_ID,
+                        rulePackVersion = RESTORE_RULE_ID,
+                        normalizedTemplateHash = "",
+                        phishingFlagged = false,
+                        passbookEligible = false,
+                        visibleInAllMessages = true,
+                        evaluatedAtEpochMs = record.timestampEpochMs,
+                    )
+                }
+            }
+            if (audits.isNotEmpty()) {
+                dao.upsertAll(audits)
+            }
+        }
+    }
+
+    private fun resolveRestoredCategory(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return SmsCategory.PERSONAL.name
+        val matched = SmsCategory.entries.firstOrNull { it.name.equals(trimmed, ignoreCase = true) }
+        return matched?.name ?: trimmed
+    }
+
+    private fun parseInsertedId(uri: android.net.Uri): Long? =
+        runCatching { ContentUris.parseId(uri) }.getOrNull()?.takeIf { it >= 0L }
 
     private fun readTelephonySmsMessages(): List<SmsMessageRecord> {
         val cursor = try {
@@ -287,9 +464,12 @@ class PersistentSmsRestoreStore(
                 val isIncoming = messageType != Telephony.Sms.MESSAGE_TYPE_SENT &&
                     messageType != Telephony.Sms.MESSAGE_TYPE_OUTBOX &&
                     messageType != Telephony.Sms.MESSAGE_TYPE_QUEUED &&
-                    messageType != Telephony.Sms.MESSAGE_TYPE_FAILED
+                    messageType != Telephony.Sms.MESSAGE_TYPE_FAILED &&
+                    messageType != Telephony.Sms.MESSAGE_TYPE_DRAFT
                 val subId = c.getIntOrDefault(Telephony.Sms.SUBSCRIPTION_ID, 1)
                 val locked = c.getIntOrDefault(Telephony.Sms.LOCKED, 0) != 0
+                val isRead = c.getIntOrDefault(Telephony.Sms.READ, 1) != 0
+                val isSeen = c.getIntOrDefault(Telephony.Sms.SEEN, 1) != 0
 
                 results += SmsMessageRecord(
                     address = address,
@@ -299,6 +479,9 @@ class PersistentSmsRestoreStore(
                     simSlot = if (subId >= 0) subId else 1,
                     isStarred = locked,
                     providerMessageId = id,
+                    smsType = messageType,
+                    isRead = isRead,
+                    isSeen = isSeen,
                 )
             }
         }
@@ -310,12 +493,9 @@ class PersistentSmsRestoreStore(
         put(Telephony.Sms.BODY, record.body)
         put(Telephony.Sms.DATE, record.timestampEpochMs)
         put(Telephony.Sms.DATE_SENT, record.timestampEpochMs)
-        put(
-            Telephony.Sms.TYPE,
-            if (record.isIncoming) Telephony.Sms.MESSAGE_TYPE_INBOX else Telephony.Sms.MESSAGE_TYPE_SENT,
-        )
-        put(Telephony.Sms.READ, 1)
-        put(Telephony.Sms.SEEN, 1)
+        put(Telephony.Sms.TYPE, MessageDeduplicator.resolvedMessageType(record))
+        put(Telephony.Sms.READ, if (record.isRead) 1 else 0)
+        put(Telephony.Sms.SEEN, if (record.isSeen) 1 else 0)
         put(Telephony.Sms.LOCKED, if (record.isStarred) 1 else 0)
         put(Telephony.Sms.SUBSCRIPTION_ID, record.simSlot)
     }
@@ -326,9 +506,7 @@ class PersistentSmsRestoreStore(
     }
 
     companion object {
-        private const val REMINDERS_PREFS_NAME = "privatesms_backup_reminders_store"
-        private const val KEY_REMINDERS_JSON = "restored_reminders_json"
-        private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        private const val RESTORE_RULE_ID = "backup_restore_v1"
 
         private val SMS_PROJECTION = arrayOf(
             Telephony.Sms._ID,
@@ -337,15 +515,11 @@ class PersistentSmsRestoreStore(
             Telephony.Sms.DATE,
             Telephony.Sms.DATE_SENT,
             Telephony.Sms.TYPE,
+            Telephony.Sms.READ,
+            Telephony.Sms.SEEN,
             Telephony.Sms.SUBSCRIPTION_ID,
             Telephony.Sms.LOCKED,
         )
-
-        fun loadStoredReminders(context: Context): List<ReminderRecord> {
-            val prefs = context.getSharedPreferences(REMINDERS_PREFS_NAME, Context.MODE_PRIVATE)
-            val raw = prefs.getString(KEY_REMINDERS_JSON, null) ?: return emptyList()
-            return runCatching { json.decodeFromString<List<ReminderRecord>>(raw) }.getOrDefault(emptyList())
-        }
 
         private fun Cursor.getStringOrEmpty(column: String): String {
             val idx = getColumnIndex(column)
