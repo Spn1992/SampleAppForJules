@@ -1,6 +1,8 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -53,11 +55,20 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -67,18 +78,131 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheet
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.ScheduleFrequency
+import com.mysmsapp.privatesms.core.security.AndroidXVaultBiometricAuthenticator
+import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
+import com.mysmsapp.privatesms.core.security.SecretMemory
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
+import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
+import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupFolderManager
+import kotlin.math.ceil
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun BackupSettingsRoute(
     viewModel: BackupSettingsViewModel,
     onNavigateBack: () -> Unit = {},
+    authSessionManager: VaultAuthSessionManager = remember { VaultAuthSessionManager() },
+    biometricAuthenticator: VaultBiometricAuthenticator = remember { AndroidXVaultBiometricAuthenticator() },
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context: Context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+
+    var showRecoveryPinSheet by remember { mutableStateOf(false) }
+    var recoveryAuthError by remember { mutableStateOf<String?>(null) }
+    var isVerifyingPin by remember { mutableStateOf(false) }
+    val isPinConfigured by authSessionManager.isPinConfigured.collectAsState()
+    val throttledUntilMillis by authSessionManager.throttledUntilMillis.collectAsState()
+    var remainingThrottleSeconds by remember { mutableLongStateOf(0L) }
+
+    // Clear any displayed recovery key immediately when backgrounding or leaving the screen.
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                showRecoveryPinSheet = false
+                recoveryAuthError = null
+                viewModel.onDismissRecoveryKeyDialog()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.onDismissRecoveryKeyDialog()
+        }
+    }
+
+    LaunchedEffect(throttledUntilMillis, authSessionManager) {
+        while (true) {
+            val remainingMs = authSessionManager.remainingThrottleMillis()
+            remainingThrottleSeconds = if (remainingMs > 0L) {
+                ceil(remainingMs / 1000.0).toLong()
+            } else {
+                0L
+            }
+            if (remainingMs <= 0L) break
+            delay(250L)
+        }
+    }
+
+    fun launchRecoveryKeyAuth() {
+        val activity = context.findHostActivity()
+        if (activity == null) {
+            if (isPinConfigured) {
+                recoveryAuthError = "Biometrics unavailable on this device. Use your Vault PIN."
+                showRecoveryPinSheet = true
+            } else {
+                recoveryAuthError = "Biometric or device credential verification is required to view the recovery key."
+            }
+            return
+        }
+        biometricAuthenticator.authenticate(
+            activity = activity,
+            request = VaultBiometricPromptRequest(
+                title = "View recovery key",
+                subtitle = "Authenticate to view your 256-bit backup recovery key",
+                negativeButtonText = "Use Vault PIN",
+                allowDeviceCredentialFallback = true,
+            ),
+            onResult = { result ->
+                when (result) {
+                    VaultBiometricAuthResult.Succeeded -> {
+                        authSessionManager.unlockWithBiometricSuccess()
+                        showRecoveryPinSheet = false
+                        recoveryAuthError = null
+                        viewModel.onRecoveryKeyAuthenticated()
+                    }
+
+                    VaultBiometricAuthResult.Unavailable -> {
+                        if (isPinConfigured) {
+                            recoveryAuthError = "Biometrics unavailable. Enter your Vault PIN to continue."
+                            showRecoveryPinSheet = true
+                        } else {
+                            recoveryAuthError = "Biometric or device lock verification is unavailable."
+                        }
+                    }
+
+                    VaultBiometricAuthResult.Cancelled -> {
+                        if (isPinConfigured) {
+                            recoveryAuthError = "Biometric verification cancelled. Enter your Vault PIN to continue."
+                            showRecoveryPinSheet = true
+                        }
+                    }
+
+                    is VaultBiometricAuthResult.Failed -> {
+                        if (isPinConfigured) {
+                            recoveryAuthError = "Biometric verification failed. Enter your Vault PIN to continue."
+                            showRecoveryPinSheet = true
+                        }
+                    }
+                }
+            },
+        )
+    }
 
     val openDocumentTreeLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
@@ -104,33 +228,97 @@ fun BackupSettingsRoute(
         }
     }
 
-    BackupSettingsScreen(
-        state = state,
-        onNavigateBack = onNavigateBack,
-        onBackUpNow = viewModel::onTriggerBackupNow,
-        onChangeSafFolder = {
-            val initialUri = state.safFolder?.treeUri?.let(Uri::parse)
-            openDocumentTreeLauncher.launch(initialUri)
-        },
-        onToggleDriveSync = viewModel::onToggleDriveSync,
-        onSelectDriveScope = viewModel::onRequestDriveScopeMode,
-        onConfirmAppDataKeystoreWarning = viewModel::onConfirmAppDataKeystoreLockIn,
-        onDismissAppDataKeystoreWarning = viewModel::onDismissAppDataKeystoreWarning,
-        onReconnectDriveOAuth = viewModel::onReconnectDriveOAuth,
-        onClickSchedule = { viewModel.onOpenScheduleDialog(true) },
-        onDismissScheduleDialog = { viewModel.onOpenScheduleDialog(false) },
-        onUpdateSchedule = viewModel::onUpdateSchedule,
-        onClickRetention = { viewModel.onOpenRetentionDialog(true) },
-        onDismissRetentionDialog = { viewModel.onOpenRetentionDialog(false) },
-        onUpdateRetention = viewModel::onUpdateRetention,
-        onClickRecoveryKey = { viewModel.onOpenRecoveryKeyDialog(true) },
-        onDismissRecoveryKeyDialog = { viewModel.onOpenRecoveryKeyDialog(false) },
-        onClickRestoreFile = {
-            openBackupDocumentLauncher.launch(arrayOf("application/octet-stream", "*/*"))
-        },
-        onConfirmRestoreConflict = viewModel::onResolveRestoreConflict,
-        onCancelRestoreConflict = viewModel::onCancelPendingRestore,
-    )
+    Box(modifier = Modifier.fillMaxSize()) {
+        BackupSettingsScreen(
+            state = state,
+            onNavigateBack = onNavigateBack,
+            onBackUpNow = viewModel::onTriggerBackupNow,
+            onChangeSafFolder = {
+                val initialUri = state.safFolder?.treeUri?.let(Uri::parse)
+                openDocumentTreeLauncher.launch(initialUri)
+            },
+            onToggleDriveSync = viewModel::onToggleDriveSync,
+            onSelectDriveScope = viewModel::onRequestDriveScopeMode,
+            onConfirmAppDataKeystoreWarning = viewModel::onConfirmAppDataKeystoreLockIn,
+            onDismissAppDataKeystoreWarning = viewModel::onDismissAppDataKeystoreWarning,
+            onReconnectDriveOAuth = viewModel::onReconnectDriveOAuth,
+            onClickSchedule = { viewModel.onOpenScheduleDialog(true) },
+            onDismissScheduleDialog = { viewModel.onOpenScheduleDialog(false) },
+            onUpdateSchedule = viewModel::onUpdateSchedule,
+            onClickRetention = { viewModel.onOpenRetentionDialog(true) },
+            onDismissRetentionDialog = { viewModel.onOpenRetentionDialog(false) },
+            onUpdateRetention = viewModel::onUpdateRetention,
+            onClickRecoveryKey = ::launchRecoveryKeyAuth,
+            onDismissRecoveryKeyDialog = viewModel::onDismissRecoveryKeyDialog,
+            onClickRestoreFile = {
+                openBackupDocumentLauncher.launch(arrayOf("application/octet-stream", "*/*"))
+            },
+            onConfirmRestoreConflict = viewModel::onResolveRestoreConflict,
+            onCancelRestoreConflict = viewModel::onCancelPendingRestore,
+        )
+
+        if (showRecoveryPinSheet) {
+            FlagSecureScreenEffect(enabled = true)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .testTag("recovery_key_pin_gate_overlay"),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                SharedVaultPinSheet(
+                    isPinConfigured = true,
+                    remainingThrottleSeconds = remainingThrottleSeconds,
+                    errorMessage = recoveryAuthError,
+                    isBusy = isVerifyingPin,
+                    onClose = {
+                        showRecoveryPinSheet = false
+                        recoveryAuthError = null
+                    },
+                    onRequestBiometricUnlock = ::launchRecoveryKeyAuth,
+                    onRequestDeviceLockRecovery = ::launchRecoveryKeyAuth,
+                    onSubmitPinForUnlock = { pin ->
+                        if (isVerifyingPin) {
+                            SecretMemory.zeroize(pin)
+                        } else {
+                            isVerifyingPin = true
+                            scope.launch {
+                                try {
+                                    val matched = withContext(Dispatchers.Default) {
+                                        authSessionManager.unlockWithPin(pin)
+                                    }
+                                    if (matched) {
+                                        showRecoveryPinSheet = false
+                                        recoveryAuthError = null
+                                        viewModel.onRecoveryKeyAuthenticated()
+                                    } else {
+                                        val remMs = authSessionManager.remainingThrottleMillis()
+                                        remainingThrottleSeconds = if (remMs > 0L) {
+                                            ceil(remMs / 1000.0).toLong()
+                                        } else {
+                                            0L
+                                        }
+                                        recoveryAuthError = "Incorrect Vault PIN. Try again."
+                                    }
+                                } finally {
+                                    SecretMemory.zeroize(pin)
+                                    isVerifyingPin = false
+                                }
+                            }
+                        }
+                    },
+                    onConfigureNewPin = { pin -> SecretMemory.zeroize(pin) },
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                )
+            }
+        }
+    }
+}
+
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHostActivity()
+    else -> null
 }
 
 @Composable
@@ -249,9 +437,11 @@ fun BackupSettingsScreen(
         )
     }
 
-    if (state.showRecoveryKeyDialog) {
+    if (state.showRecoveryKeyDialog && state.printableRecoveryKey.isNotEmpty()) {
+        FlagSecureScreenEffect(enabled = true)
         AlertDialog(
             onDismissRequest = onDismissRecoveryKeyDialog,
+            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
             title = { Text("Printable recovery key") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

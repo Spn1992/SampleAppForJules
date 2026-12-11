@@ -24,6 +24,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -32,6 +35,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -44,6 +48,7 @@ import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.feature.reminders.RemindersScreen
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import com.mysmsapp.privatesms.intelligence.extractors.SamplePassbookCorpus
@@ -51,6 +56,7 @@ import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -87,8 +93,13 @@ class PassbookComposeUiAndScreenshotTest {
     private fun createSeededViewModel(
         messages: List<PassbookSmsRecord> = SamplePassbookCorpus.fifteenSmsBenchmarkCorpus(),
         referenceTimeMillis: Long = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS,
+        authSessionManager: VaultAuthSessionManager = VaultAuthSessionManager(pbkdf2Iterations = 10_000),
     ): PassbookViewModel {
-        val vm = PassbookViewModel(repository = repository, engine = engine)
+        val vm = PassbookViewModel(
+            repository = repository,
+            engine = engine,
+            vaultAuthSessionManager = authSessionManager,
+        )
         runBlocking {
             vm.ingestMessages(
                 messages = messages,
@@ -116,7 +127,9 @@ class PassbookComposeUiAndScreenshotTest {
                     PassbookScreen(
                         state = uiState,
                         onToggleHideBalances = viewModel::toggleHideBalances,
-                        onToggleFinanceLock = viewModel::toggleFinanceLock,
+                        onHeaderLockClick = viewModel::enableFinanceLock,
+                        onUnlockWithBiometrics = {},
+                        onUnlockWithPin = {},
                         onSelectTransaction = viewModel::selectTransaction,
                         onApplyOverride = viewModel::applyTransactionOverride,
                         onOpenSourceSms = { navigatedSmsId = it },
@@ -221,7 +234,9 @@ class PassbookComposeUiAndScreenshotTest {
                     PassbookScreen(
                         state = uiState,
                         onToggleHideBalances = viewModel::toggleHideBalances,
-                        onToggleFinanceLock = viewModel::toggleFinanceLock,
+                        onHeaderLockClick = viewModel::enableFinanceLock,
+                        onUnlockWithBiometrics = {},
+                        onUnlockWithPin = {},
                         onSelectTransaction = viewModel::selectTransaction,
                         onApplyOverride = viewModel::applyTransactionOverride,
                         onOpenSourceSms = {},
@@ -234,6 +249,124 @@ class PassbookComposeUiAndScreenshotTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("₹12,499").assertIsDisplayed()
         composeRule.saveScreenshot("/tmp/passbook_active_24h_notice.png")
+    }
+
+    @Test
+    fun `locked Passbook renders Stitch-aligned gate, requires auth to unlock or disable, and relocks on session lock`() {
+        val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+            configureVaultPin("4829".toCharArray())
+            setFinanceLockEnabled(true)
+            lockSession()
+        }
+        val viewModel = createSeededViewModel(authSessionManager = authSession)
+
+        var biometricSucceeds = false
+        var pinPromptRequested = false
+
+        composeRule.setContent {
+            MySmsTheme {
+                val uiState by viewModel.uiState.collectAsState()
+                var feedback by remember { mutableStateOf<String?>(null) }
+                Column(
+                    modifier = Modifier
+                        .width(390.dp)
+                        .height(844.dp)
+                        .background(MaterialTheme.colorScheme.surface)
+                ) {
+                    PassbookScreen(
+                        state = uiState,
+                        onToggleHideBalances = viewModel::toggleHideBalances,
+                        onHeaderLockClick = {
+                            if (uiState.isFinanceLocked) {
+                                if (biometricSucceeds) {
+                                    authSession.unlockWithBiometricSuccess()
+                                    feedback = null
+                                } else {
+                                    feedback = "Biometric verification cancelled. Try again or use your Vault PIN."
+                                }
+                            } else if (uiState.isFinanceLockEnabled) {
+                                if (biometricSucceeds) {
+                                    viewModel.disableFinanceLockAfterAuth()
+                                    feedback = null
+                                } else {
+                                    feedback = "Authenticate before disabling Finance Passbook lock."
+                                }
+                            } else {
+                                viewModel.enableFinanceLock()
+                            }
+                        },
+                        onUnlockWithBiometrics = {
+                            if (biometricSucceeds) {
+                                authSession.unlockWithBiometricSuccess()
+                                feedback = null
+                            } else {
+                                feedback = "Biometric verification cancelled. Try again or use your Vault PIN."
+                            }
+                        },
+                        onUnlockWithPin = { pinPromptRequested = true },
+                        onSelectTransaction = viewModel::selectTransaction,
+                        onApplyOverride = viewModel::applyTransactionOverride,
+                        onOpenSourceSms = {},
+                        authFeedbackMessage = feedback,
+                        modifier = Modifier.weight(1f)
+                    )
+                    PreviewBottomBar(activeTab = "Finance")
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Cold start with financeLockEnabled=true starts locked and hides balances/transactions
+        assertTrue(viewModel.uiState.value.isFinanceLocked)
+        composeRule.onNodeWithTag("locked_passbook_card").assertIsDisplayed()
+        composeRule.onNodeWithText("Passbook Locked").assertIsDisplayed()
+        composeRule.onNodeWithTag("passbook_unlock_biometrics_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("passbook_unlock_pin_btn").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("₹12,499").fetchSemanticsNodes().size)
+
+        // Capture locked Passbook gate screenshot matching approved Stitch mockup
+        composeRule.saveScreenshot("/tmp/passbook_locked_gate.png")
+
+        // Cancelled biometric keeps Passbook locked and surfaces feedback
+        composeRule.onNodeWithTag("passbook_unlock_biometrics_btn").performClick()
+        composeRule.waitForIdle()
+        assertTrue(viewModel.uiState.value.isFinanceLocked)
+        composeRule.onNodeWithTag("passbook_auth_feedback").assertIsDisplayed()
+
+        // Tapping Use Vault PIN triggers PIN sheet callback
+        composeRule.onNodeWithTag("passbook_unlock_pin_btn").performClick()
+        composeRule.waitForIdle()
+        assertTrue(pinPromptRequested)
+
+        // Successful biometric unlock reveals balances and transactions
+        biometricSucceeds = true
+        composeRule.onNodeWithTag("passbook_unlock_biometrics_btn").performClick()
+        composeRule.waitForIdle()
+        assertFalse(viewModel.uiState.value.isFinanceLocked)
+        composeRule.onNodeWithText("₹12,499").assertIsDisplayed()
+
+        // Header lock click with cancelled auth does NOT disable finance lock
+        biometricSucceeds = false
+        composeRule.onNodeWithTag("toggle_finance_lock").performClick()
+        composeRule.waitForIdle()
+        assertTrue(viewModel.uiState.value.isFinanceLockEnabled)
+
+        // MainActivity.onStop() calls authSession.lockSession() -> Passbook immediately relocks
+        authSession.lockSession()
+        composeRule.waitForIdle()
+        assertTrue(viewModel.uiState.value.isFinanceLocked)
+        assertEquals(0, composeRule.onAllNodesWithText("₹12,499").fetchSemanticsNodes().size)
+
+        // Unlock via PIN, then authenticate header click to disable finance lock
+        assertTrue(authSession.unlockWithPin("4829".toCharArray()))
+        composeRule.waitForIdle()
+        assertFalse(viewModel.uiState.value.isFinanceLocked)
+
+        biometricSucceeds = true
+        composeRule.onNodeWithTag("toggle_finance_lock").performClick()
+        composeRule.waitForIdle()
+        assertFalse(viewModel.uiState.value.isFinanceLockEnabled)
+        assertFalse(viewModel.uiState.value.isFinanceLocked)
     }
 
     @Test

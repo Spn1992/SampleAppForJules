@@ -7,7 +7,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Telephony
-import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.fragment.app.FragmentActivity
@@ -67,6 +66,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -103,6 +103,7 @@ import com.mysmsapp.privatesms.core.database.LegacyDatabaseImporter
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
+import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheet
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.ComposeDraftPayload
@@ -132,6 +133,9 @@ import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ReconcileReason
 import com.mysmsapp.privatesms.domain.GetBootstrapMetadataUseCase
+import com.mysmsapp.privatesms.feature.applock.AppLockGateOverlay
+import com.mysmsapp.privatesms.feature.applock.AppLockRoute
+import com.mysmsapp.privatesms.feature.applock.ApplockDestination
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsRoute
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
 import com.mysmsapp.privatesms.feature.compose.ComposeDestination
@@ -162,7 +166,9 @@ import com.mysmsapp.privatesms.feature.settings.VaultPinSheet
 import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import kotlin.math.ceil
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emitAll
@@ -184,6 +190,7 @@ object AppRoutes {
     const val REMINDERS = RemindersDestination.ROUTE
     const val SCHEDULER = SchedulerDestination.ROUTE
     const val SETTINGS = "settings"
+    const val APP_LOCK = ApplockDestination.ROUTE
     const val VAULT_AND_RECYCLE_BIN = "vault_and_recycle_bin"
     const val BACKUP = "backup"
 
@@ -309,7 +316,11 @@ class MainActivity : FragmentActivity() {
                     ) {}
                 } else {
                     val navController = rememberNavController()
+                    val passbookViewModel: PassbookViewModel = hiltViewModel()
                     val capabilities = IntelligenceCapabilityFlags.ReleaseDefault
+                    val authSessionManager = remember { vaultAuthSessionManager.get() }
+                    val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsStateWithLifecycle()
+                    val isAppUnlocked by authSessionManager.isAppUnlocked.collectAsStateWithLifecycle()
                     val preLockScope = rememberCoroutineScope()
                     var pendingVaultLockAction by remember { mutableStateOf<PendingVaultLockAction?>(null) }
                     var preLockPinError by remember { mutableStateOf<String?>(null) }
@@ -353,7 +364,6 @@ class MainActivity : FragmentActivity() {
 
                         composable(AppRoutes.INBOX) {
                             val context = LocalContext.current
-                            val passbookViewModel: PassbookViewModel = hiltViewModel()
                             val passbookState by passbookViewModel.uiState.collectAsStateWithLifecycle()
                             val sortState by backgroundInboxSorter.sortingState.collectAsStateWithLifecycle()
                             val threads by backgroundInboxSorter.threads.collectAsStateWithLifecycle()
@@ -379,15 +389,79 @@ class MainActivity : FragmentActivity() {
                                 }
                             }
 
-                            DisposableEffect(activeSection) {
-                                if (activeSection == PrimarySectionTab.FINANCE) {
-                                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                                } else {
-                                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                            FlagSecureScreenEffect(enabled = activeSection == PrimarySectionTab.FINANCE)
+
+                            val isPinConfigured by authSessionManager.isPinConfigured.collectAsStateWithLifecycle()
+                            val throttledUntilMillis by authSessionManager.throttledUntilMillis.collectAsStateWithLifecycle()
+                            var passbookAuthMode by remember { mutableStateOf<PassbookAuthMode?>(null) }
+                            var passbookAuthFeedback by remember { mutableStateOf<String?>(null) }
+                            var passbookPinError by remember { mutableStateOf<String?>(null) }
+                            var isVerifyingPassbookPin by remember { mutableStateOf(false) }
+                            var passbookThrottleSeconds by remember { mutableLongStateOf(0L) }
+
+                            LaunchedEffect(throttledUntilMillis, authSessionManager) {
+                                while (true) {
+                                    val remainingMs = authSessionManager.remainingThrottleMillis()
+                                    passbookThrottleSeconds = if (remainingMs > 0L) {
+                                        ceil(remainingMs / 1000.0).toLong()
+                                    } else {
+                                        0L
+                                    }
+                                    if (remainingMs <= 0L) break
+                                    delay(250L)
                                 }
-                                onDispose {
-                                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                            }
+
+                            fun launchPassbookBiometric(mode: PassbookAuthMode) {
+                                val title = when (mode) {
+                                    PassbookAuthMode.UNLOCK -> "Unlock Finance Passbook"
+                                    PassbookAuthMode.DISABLE_LOCK -> "Disable Finance Passbook Lock"
                                 }
+                                val subtitle = when (mode) {
+                                    PassbookAuthMode.UNLOCK -> "Verify your identity to view balances and transactions"
+                                    PassbookAuthMode.DISABLE_LOCK -> "Verify your identity to turn off Passbook lock"
+                                }
+                                vaultBiometricAuthenticator.authenticate(
+                                    activity = this@MainActivity,
+                                    request = VaultBiometricPromptRequest(
+                                        title = title,
+                                        subtitle = subtitle,
+                                        negativeButtonText = if (isPinConfigured) "Use Vault PIN" else "Cancel",
+                                        allowDeviceCredentialFallback = true,
+                                    ),
+                                    onResult = { result ->
+                                        when (result) {
+                                            VaultBiometricAuthResult.Succeeded -> {
+                                                authSessionManager.unlockWithBiometricSuccess()
+                                                if (mode == PassbookAuthMode.DISABLE_LOCK) {
+                                                    passbookViewModel.disableFinanceLockAfterAuth()
+                                                }
+                                                passbookAuthMode = null
+                                                passbookAuthFeedback = null
+                                                passbookPinError = null
+                                            }
+
+                                            VaultBiometricAuthResult.Cancelled -> {
+                                                passbookAuthFeedback =
+                                                    "Biometric verification cancelled. Try again or use your Vault PIN."
+                                            }
+
+                                            VaultBiometricAuthResult.Unavailable -> {
+                                                if (isPinConfigured) {
+                                                    passbookPinError = "Biometrics unavailable. Enter your Vault PIN."
+                                                    passbookAuthMode = mode
+                                                } else {
+                                                    passbookAuthFeedback = "Biometrics unavailable on this device."
+                                                }
+                                            }
+
+                                            is VaultBiometricAuthResult.Failed -> {
+                                                passbookAuthFeedback =
+                                                    "Biometric verification failed. Try again or use your Vault PIN."
+                                            }
+                                        }
+                                    },
+                                )
                             }
 
                             LifecycleResumeEffect(onboardingState) {
@@ -492,7 +566,27 @@ class MainActivity : FragmentActivity() {
                                 },
                                 capabilities = capabilities,
                                 onToggleHideBalances = passbookViewModel::toggleHideBalances,
-                                onToggleFinanceLock = passbookViewModel::toggleFinanceLock,
+                                onHeaderLockClick = {
+                                    when {
+                                        passbookState.isFinanceLocked -> launchPassbookBiometric(PassbookAuthMode.UNLOCK)
+                                        passbookState.isFinanceLockEnabled -> launchPassbookBiometric(PassbookAuthMode.DISABLE_LOCK)
+                                        else -> {
+                                            passbookAuthFeedback = null
+                                            passbookViewModel.enableFinanceLock()
+                                        }
+                                    }
+                                },
+                                onUnlockWithBiometrics = { launchPassbookBiometric(PassbookAuthMode.UNLOCK) },
+                                onUnlockWithPin = {
+                                    if (isPinConfigured) {
+                                        passbookPinError = null
+                                        passbookAuthMode = PassbookAuthMode.UNLOCK
+                                    } else {
+                                        passbookAuthFeedback =
+                                            "No Vault PIN configured yet. Use Biometrics or set a Vault PIN in Settings."
+                                    }
+                                },
+                                passbookAuthFeedbackMessage = passbookAuthFeedback,
                                 onSelectTransaction = passbookViewModel::selectTransaction,
                                 onApplyOverride = passbookViewModel::applyTransactionOverride,
                                 onHighlightSms = passbookViewModel::highlightSourceSms,
@@ -576,17 +670,81 @@ class MainActivity : FragmentActivity() {
                                             threads = selectedThreads,
                                             moveToTrash = true,
                                         )
-                                        withContext(Dispatchers.Main) {
-                                            inboxStatusBanner = if (count > 0) {
-                                                "Moved $count message(s) to Recycle Bin (30-day recovery)."
-                                            } else {
-                                                "Moved ${selectedThreads.size} conversation(s) to Recycle Bin."
+                                            withContext(Dispatchers.Main) {
+                                                inboxStatusBanner = if (count > 0) {
+                                                    "Moved $count message(s) to Recycle Bin (30-day recovery)."
+                                                } else {
+                                                    "Moved ${selectedThreads.size} conversation(s) to Recycle Bin."
+                                                }
                                             }
                                         }
+                                    },
+                                )
+
+                                val activePassbookAuthMode = passbookAuthMode
+                                if (activePassbookAuthMode != null) {
+                                    FlagSecureScreenEffect(enabled = true)
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(Color.Black.copy(alpha = 0.45f))
+                                            .testTag("passbook_vault_pin_gate_overlay"),
+                                        contentAlignment = Alignment.BottomCenter,
+                                    ) {
+                                        SharedVaultPinSheet(
+                                            isPinConfigured = true,
+                                            remainingThrottleSeconds = passbookThrottleSeconds,
+                                            errorMessage = passbookPinError,
+                                            isBusy = isVerifyingPassbookPin,
+                                            onClose = {
+                                                passbookAuthMode = null
+                                                passbookPinError = null
+                                            },
+                                            onRequestBiometricUnlock = {
+                                                launchPassbookBiometric(activePassbookAuthMode)
+                                            },
+                                            onRequestDeviceLockRecovery = {
+                                                launchPassbookBiometric(activePassbookAuthMode)
+                                            },
+                                            onSubmitPinForUnlock = { pin ->
+                                                if (isVerifyingPassbookPin) {
+                                                    SecretMemory.zeroize(pin)
+                                                } else {
+                                                    isVerifyingPassbookPin = true
+                                                    resumeScope.launch {
+                                                        try {
+                                                            val matched = withContext(Dispatchers.Default) {
+                                                                authSessionManager.unlockWithPin(pin)
+                                                            }
+                                                            if (matched) {
+                                                                if (activePassbookAuthMode == PassbookAuthMode.DISABLE_LOCK) {
+                                                                    passbookViewModel.disableFinanceLockAfterAuth()
+                                                                }
+                                                                passbookAuthMode = null
+                                                                passbookPinError = null
+                                                                passbookAuthFeedback = null
+                                                            } else {
+                                                                val remMs = authSessionManager.remainingThrottleMillis()
+                                                                passbookThrottleSeconds = if (remMs > 0L) {
+                                                                    ceil(remMs / 1000.0).toLong()
+                                                                } else {
+                                                                    0L
+                                                                }
+                                                                passbookPinError = "Incorrect Vault PIN. Try again."
+                                                            }
+                                                        } finally {
+                                                            SecretMemory.zeroize(pin)
+                                                            isVerifyingPassbookPin = false
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            onConfigureNewPin = { pin -> SecretMemory.zeroize(pin) },
+                                            modifier = Modifier.verticalScroll(rememberScrollState()),
+                                        )
                                     }
-                                },
-                            )
-                        }
+                                }
+                            }
 
                         composable(
                             route = ComposeDestination.ROUTE_PATTERN,
@@ -740,6 +898,15 @@ class MainActivity : FragmentActivity() {
                                     navController.navigate(AppRoutes.VAULT_AND_RECYCLE_BIN)
                                 },
                                 onOpenBackupClick = { navController.navigate(AppRoutes.BACKUP) },
+                                onOpenAppLockClick = { navController.navigate(AppRoutes.APP_LOCK) },
+                            )
+                        }
+
+                        composable(AppRoutes.APP_LOCK) {
+                            AppLockRoute(
+                                authSessionManager = authSessionManager,
+                                biometricAuthenticator = vaultBiometricAuthenticator,
+                                onBackClick = { navController.popBackStack() },
                             )
                         }
 
@@ -834,6 +1001,8 @@ class MainActivity : FragmentActivity() {
                             BackupSettingsRoute(
                                 viewModel = vm,
                                 onNavigateBack = { navController.popBackStack() },
+                                authSessionManager = authSessionManager,
+                                biometricAuthenticator = vaultBiometricAuthenticator,
                             )
                         }
                     }
@@ -922,6 +1091,14 @@ class MainActivity : FragmentActivity() {
                             },
                         )
                     }
+
+                    if (isAppLockEnabled && !isAppUnlocked) {
+                        AppLockGateOverlay(
+                            authSessionManager = authSessionManager,
+                            biometricAuthenticator = vaultBiometricAuthenticator,
+                            appName = bootstrapMetadata.appName,
+                        )
+                    }
                     }
                 }
             }
@@ -1008,6 +1185,11 @@ class MainActivity : FragmentActivity() {
     }
 }
 
+private enum class PassbookAuthMode {
+    UNLOCK,
+    DISABLE_LOCK,
+}
+
 private sealed interface PendingVaultLockAction {
     data class Threads(
         val threads: List<InboxThreadSummary>,
@@ -1071,7 +1253,10 @@ private fun MainWorkspaceShell(
     onSelectSection: (PrimarySectionTab) -> Unit,
     passbookState: PassbookUiState,
     onToggleHideBalances: () -> Unit,
-    onToggleFinanceLock: () -> Unit,
+    onHeaderLockClick: () -> Unit,
+    onUnlockWithBiometrics: () -> Unit,
+    onUnlockWithPin: () -> Unit,
+    passbookAuthFeedbackMessage: String? = null,
     onSelectTransaction: (String?) -> Unit,
     onApplyOverride: (String, FinancialTransactionState, String?) -> Unit,
     onHighlightSms: (String?) -> Unit,
@@ -1164,13 +1349,16 @@ private fun MainWorkspaceShell(
                 PrimarySectionTab.FINANCE -> PassbookScreen(
                     state = passbookState,
                     onToggleHideBalances = onToggleHideBalances,
-                    onToggleFinanceLock = onToggleFinanceLock,
+                    onHeaderLockClick = onHeaderLockClick,
+                    onUnlockWithBiometrics = onUnlockWithBiometrics,
+                    onUnlockWithPin = onUnlockWithPin,
                     onSelectTransaction = onSelectTransaction,
                     onApplyOverride = onApplyOverride,
                     onOpenSourceSms = { smsId ->
                         onHighlightSms(smsId)
                         onSelectSection(PrimarySectionTab.MESSAGES)
                     },
+                    authFeedbackMessage = passbookAuthFeedbackMessage,
                 )
 
                 PrimarySectionTab.REMINDERS -> RemindersRoute(

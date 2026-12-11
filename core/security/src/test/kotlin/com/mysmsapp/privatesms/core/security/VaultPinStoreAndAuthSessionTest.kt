@@ -198,4 +198,74 @@ class VaultPinStoreAndAuthSessionTest {
             ),
         )
     }
+
+    @Test
+    fun `financeLockEnabled and appLockEnabled persist across restarts and lockSession relocks all surfaces`() {
+        val wrappingKey = testWrappingKey()
+        var now = 20_000_000L
+
+        val store1 = KeystoreVaultPinStore(
+            noBackupDir = tempDir,
+            wrappingKeyProvider = { wrappingKey },
+        )
+        val session1 = VaultAuthSessionManager(
+            pinStore = store1,
+            clockMillis = { now },
+            pbkdf2Iterations = 10_000,
+        )
+        assertFalse(session1.isFinanceLockEnabled.value)
+        assertFalse(session1.isAppLockEnabled.value)
+
+        session1.configureVaultPin("5678".toCharArray())
+        session1.setFinanceLockEnabled(true)
+        session1.setAppLockEnabled(true)
+        assertTrue(session1.isFinanceLockEnabled.value)
+        assertTrue(session1.isAppLockEnabled.value)
+
+        // Simulate cold restart with brand-new store and session manager
+        val session2 = VaultAuthSessionManager(
+            pinStore = KeystoreVaultPinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }),
+            clockMillis = { now },
+            pbkdf2Iterations = 10_000,
+        )
+        assertTrue(session2.isFinanceLockEnabled.value)
+        assertTrue(session2.isAppLockEnabled.value)
+        assertFalse(session2.isUnlocked.value)
+        assertFalse(session2.isFinanceUnlocked.value)
+        assertFalse(session2.isAppUnlocked.value)
+
+        // Unlocking with PIN unlocks Vault, Finance Passbook, and App Lock
+        assertTrue(session2.unlockWithPin("5678".toCharArray()))
+        assertTrue(session2.isUnlocked.value)
+        assertTrue(session2.isFinanceUnlocked.value)
+        assertTrue(session2.isAppUnlocked.value)
+
+        // lockFinanceSession() locks Finance while keeping preference enabled
+        session2.lockFinanceSession()
+        assertFalse(session2.isFinanceUnlocked.value)
+        assertTrue(session2.isFinanceLockEnabled.value)
+
+        // Re-unlock via biometrics then lockSession() (e.g. MainActivity.onStop()) locks all surfaces
+        session2.unlockWithBiometricSuccess()
+        assertTrue(session2.isFinanceUnlocked.value)
+        assertTrue(session2.isAppUnlocked.value)
+
+        session2.lockSession()
+        assertFalse(session2.isUnlocked.value)
+        assertFalse(session2.isFinanceUnlocked.value)
+        assertFalse(session2.isAppUnlocked.value)
+        assertTrue(session2.isFinanceLockEnabled.value)
+        assertTrue(session2.isAppLockEnabled.value)
+
+        // Disabling persists across restart
+        session2.setFinanceLockEnabled(false)
+        session2.setAppLockEnabled(false)
+        val session3 = VaultAuthSessionManager(
+            pinStore = KeystoreVaultPinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }),
+            clockMillis = { now },
+            pbkdf2Iterations = 10_000,
+        )
+        assertFalse(session3.isFinanceLockEnabled.value)
+        assertFalse(session3.isAppLockEnabled.value)
+    }
 }

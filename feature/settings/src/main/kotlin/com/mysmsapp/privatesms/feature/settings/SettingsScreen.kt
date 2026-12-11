@@ -57,6 +57,7 @@ object SettingsTestTags {
     const val SETTINGS_OPEN_APP_INFO_BUTTON = "settings_open_app_info_button"
     const val SETTINGS_RETRY_ROLE_BUTTON = "settings_retry_role_button"
     const val SETTINGS_OPEN_BACKUP_BUTTON = "settings_open_backup_button"
+    const val SETTINGS_OPEN_APP_LOCK_BUTTON = "settings_open_app_lock_button"
 }
 
 /**
@@ -131,6 +132,7 @@ fun SettingsRoute(
     onBackClick: (() -> Unit)?,
     onOpenVaultAndRecycleBinClick: (() -> Unit)? = null,
     onOpenBackupClick: (() -> Unit)? = null,
+    onOpenAppLockClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -177,6 +179,7 @@ fun SettingsRoute(
         onSelectOemSkin = viewModel::onSelectOemSkin,
         onOpenVaultAndRecycleBinClick = onOpenVaultAndRecycleBinClick,
         onOpenBackupClick = onOpenBackupClick,
+        onOpenAppLockClick = onOpenAppLockClick,
         modifier = modifier,
     )
 }
@@ -192,6 +195,7 @@ fun SettingsScreen(
     onSelectOemSkin: (OemSkin) -> Unit,
     onOpenVaultAndRecycleBinClick: (() -> Unit)? = null,
     onOpenBackupClick: (() -> Unit)? = null,
+    onOpenAppLockClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Scaffold(
@@ -377,6 +381,48 @@ fun SettingsScreen(
                                 text = "I enabled it, try again",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (onOpenAppLockClick != null) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "App Lock",
+                            modifier = Modifier.semantics { heading() },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Require biometric or Vault PIN verification on launch and automatically lock when leaving the app.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Button(
+                            onClick = onOpenAppLockClick,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag(SettingsTestTags.SETTINGS_OPEN_APP_LOCK_BUTTON),
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                        ) {
+                            Text(
+                                text = "Configure App Lock",
+                                style = MaterialTheme.typography.labelLarge,
                             )
                         }
                     }
