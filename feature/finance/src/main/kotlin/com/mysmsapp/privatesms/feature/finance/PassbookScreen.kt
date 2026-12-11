@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -953,6 +954,7 @@ private fun TransactionDetailOverlay(
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.45f))
             .clickable(onClick = onDismiss)
+            .imePadding()
             .padding(16.dp),
         contentAlignment = Alignment.BottomCenter
     ) {
