@@ -59,8 +59,9 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
 
-    // Strictly keep HTTP client dependencies inside :feature:backup for the standard flavor only.
+    // Strictly keep HTTP client and Google OAuth dependencies inside :feature:backup for the standard flavor only.
     standardImplementation(libs.okhttp)
+    standardImplementation(libs.play.services.auth)
 
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.core.ktx)

@@ -15,6 +15,9 @@ import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import com.mysmsapp.privatesms.intelligence.rules.SmsTemplateNormalizer
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import java.util.UUID
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 data class EvaluatedSmsMessage(
     val sms: IncomingSms,
@@ -31,13 +34,14 @@ class ScopedInboxRepository(
     val diagnosticLogger: DiagnosticLogger = PrivacySafeLogger(),
     private val scorer: JointSmsScorer = JointSmsScorer(diagnosticLogger = diagnosticLogger),
     private val passbookLedgerEngine: PassbookLedgerEngine = PassbookLedgerEngine(scorer = scorer),
-    private val passbookRepository: OfflinePassbookRepository = OfflinePassbookRepository(database.passbookDao())
+    private val passbookRepository: OfflinePassbookRepository = OfflinePassbookRepository(database.passbookDao()),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
 
     suspend fun evaluateAndPersistBatch(
         messages: List<IncomingSms>,
         nowEpochMs: Long = System.currentTimeMillis()
-    ): List<EvaluatedSmsMessage> {
+    ): List<EvaluatedSmsMessage> = withContext(ioDispatcher) {
         val rules = database.scopedMoveRuleDao().getAllRules().map { it.toModel() }
         val overrides = database.singleMessageOverrideDao()
             .getAllOverrides()
@@ -83,7 +87,7 @@ class ScopedInboxRepository(
             }
         }
 
-        return decisions.map { (sms, decision) ->
+        decisions.map { (sms, decision) ->
             EvaluatedSmsMessage(
                 sms = sms,
                 decision = decision,
@@ -105,7 +109,7 @@ class ScopedInboxRepository(
         customFolderName: String? = null,
         existingRuleIdToUpdate: String? = null,
         nowEpochMs: Long = System.currentTimeMillis()
-    ): ScopedMoveRule? {
+    ): ScopedMoveRule? = withContext(ioDispatcher) {
         if (scope == RuleScope.JUST_THIS_MESSAGE) {
             database.singleMessageOverrideDao().upsertOverride(
                 SingleMessageOverrideEntity.fromModel(
@@ -117,7 +121,7 @@ class ScopedInboxRepository(
                     )
                 )
             )
-            return null
+            return@withContext null
         }
 
         // Compute content-derived template hash and intent labels without existing user overrides
@@ -143,18 +147,21 @@ class ScopedInboxRepository(
         database.scopedMoveRuleDao().upsertRule(ScopedMoveRuleEntity.fromModel(rule))
         // Clear any single-message override so the scoped rule cleanly governs this message too
         database.singleMessageOverrideDao().deleteByMessageId(anchorSms.messageId)
-        return rule
+        rule
     }
 
-    suspend fun deleteScopedRule(ruleId: String) {
+    suspend fun deleteScopedRule(ruleId: String) = withContext(ioDispatcher) {
         database.scopedMoveRuleDao().deleteRuleById(ruleId)
     }
 
-    suspend fun getAllScopedRules(): List<ScopedMoveRule> =
+    suspend fun getAllScopedRules(): List<ScopedMoveRule> = withContext(ioDispatcher) {
         database.scopedMoveRuleDao().getAllRules().map { it.toModel() }
+    }
 
     suspend fun getAllPassbookTransactions(): List<com.mysmsapp.privatesms.core.model.FinancialTransaction> =
-        database.passbookDao().getTransactionsSnapshot().map { it.toDomain() }
+        withContext(ioDispatcher) {
+            database.passbookDao().getTransactionsSnapshot().map { it.toDomain() }
+        }
 
     /**
      * Constraint 3: Every message stays reachable in `All Messages` regardless of category scoring
