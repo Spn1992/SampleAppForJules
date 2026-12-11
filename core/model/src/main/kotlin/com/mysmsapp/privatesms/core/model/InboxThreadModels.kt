@@ -42,6 +42,7 @@ data class InboxThreadSummary(
     val senderAddress: String,
     val displayTitle: String,
     val avatarInitials: String,
+    val contactPhotoUri: String? = null,
     val snippet: String,
     val isMms: Boolean,
     val mmsDownloadState: MmsDownloadState = if (isMms) MmsDownloadState.DOWNLOADED else MmsDownloadState.NOT_APPLICABLE,
