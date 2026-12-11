@@ -51,6 +51,7 @@ import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.min
+import kotlin.time.Duration.Companion.minutes
 
 class StreamingV2RoundTripHeapTest {
 
@@ -64,7 +65,7 @@ class StreamingV2RoundTripHeapTest {
     @Test
     fun `100,000 SMS and 260 MiB MMS round-trip completes backup, SAF verification, and batched restore under -Xmx256m`(
         @TempDir tempDir: File,
-    ) = runTest {
+    ) = runTest(timeout = 5.minutes) {
         val maxHeapBytes = Runtime.getRuntime().maxMemory()
         assertTrue(
             maxHeapBytes <= 268_435_456L,
