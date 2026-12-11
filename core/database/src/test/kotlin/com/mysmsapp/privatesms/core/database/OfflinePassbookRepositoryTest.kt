@@ -230,4 +230,118 @@ class OfflinePassbookRepositoryTest {
         assertEquals(listOf("fts-1"), repository.searchMessagesFts("1,450.00").map { it.smsId })
         assertEquals(2, repository.searchMessagesFts("Transactions").size)
     }
+
+    @Test
+    fun `pruneMissingTelephonyIds deletes missing SMS and MMS rows across sms_message_meta, transactions, accounts, and reminders`() = runTest {
+        val financialSms = PassbookSmsRecord(
+            smsId = "sms:101",
+            senderAddress = "AD-HDFCBK-T",
+            body = "Pre-debit notice: INR 1,499.00 will be debited on 15 Nov 2026 from HDFC Bank A/c XX1234",
+            timestampEpochMillis = 1_763_100_000_000L,
+            category = "TRANSACTIONS",
+        )
+        val personalSms = PassbookSmsRecord(
+            smsId = "sms:102",
+            senderAddress = "+919876543210",
+            body = "See you at dinner tonight!",
+            timestampEpochMillis = 1_763_100_050_000L,
+            category = "PERSONAL",
+        )
+        val mmsRow = PassbookSmsRecord(
+            smsId = "mms:201",
+            senderAddress = "+919800001111",
+            body = "MMS photo · Receipt",
+            timestampEpochMillis = 1_763_100_060_000L,
+            category = "PERSONAL",
+        )
+        val account = FinancialAccountRef(
+            accountId = "bank_hdfc_1234",
+            institution = "HDFC Bank",
+            displayName = "HDFC Bank ··1234",
+            accountKind = AccountKind.BANK_ACCOUNT,
+            last4 = "1234",
+            reportedBalancePaise = 4_085_100L,
+            availableCreditLimitPaise = null,
+            lastSmsTimestampMillis = 1_763_100_000_000L,
+            lastSmsId = "sms:101",
+        )
+        val txn = FinancialTransaction(
+            id = "txn_sms_101",
+            sourceSmsId = "sms:101",
+            accountId = "bank_hdfc_1234",
+            institution = "HDFC Bank",
+            accountKind = AccountKind.BANK_ACCOUNT,
+            last4 = "1234",
+            state = FinancialTransactionState.UPCOMING_MANDATE,
+            mandateStatus = MandateLifecycleStatus.OPEN,
+            umnOrMandateRef = "UMN5544",
+            merchantRaw = "Annual Gym Plan",
+            merchantNormalized = "annualgymplan",
+            merchantDisplayName = "Annual Gym Plan",
+            amountPaise = 149_900L,
+            scheduledDebitEpochMillis = 1_763_186_400_000L,
+            occurredAtEpochMillis = 1_763_100_000_000L,
+            paymentRail = PaymentRail.UPI_AUTOPAY,
+            direction = TransactionDirection.NOTICE,
+        )
+        val reminder = SmartReminderItem(
+            reminderId = "rem_txn_sms_101",
+            sourceSmsId = "sms:101",
+            linkedTransactionId = "txn_sms_101",
+            title = "Annual Gym Plan AutoPay",
+            provider = "HDFC Bank ··1234",
+            amountPaise = 149_900L,
+            dueAtEpochMillis = 1_763_186_400_000L,
+            umnOrMandateRef = "UMN5544",
+            accountLast4 = "1234",
+            state = ReminderLifecycleState.ACTIVE,
+        )
+        val summary = MonthlyPassbookSummary(
+            monthLabel = "Nov 2026",
+            netSpendPaise = 0L,
+            settledExpenseCount = 0,
+            excludedInternalTransferPaise = 0L,
+            excludedMandateCapPaise = 0L,
+            expiredOptOutMandatePaise = 0L,
+            supersededNoticeCount = 0,
+            expiredNoticeCount = 0,
+            accounts = listOf(account),
+            openUpcomingMandates = listOf(txn),
+            expiredMandates = emptyList(),
+            mandateRegistrations = emptyList(),
+            settledActivity = emptyList(),
+            allTransactions = listOf(txn),
+            syncedReminders = listOf(reminder),
+            spendChartBuckets = emptyList(),
+        )
+
+        repository.persistComputedLedger(
+            messages = listOf(financialSms, personalSms, mmsRow),
+            summary = summary,
+            nowMillis = 1_763_100_000_000L,
+        )
+
+        // Filtered financial snapshot returns only TRANSACTIONS messages
+        val financialOnly = repository.getFinancialMessagesSnapshot()
+        assertEquals(listOf("sms:101"), financialOnly.map { it.smsId })
+
+        // Simulate external deletion of sms:101 (financial) and mms:201 (MMS), keeping sms:102
+        val observedChunks = mutableListOf<List<String>>()
+        val result = repository.pruneMissingTelephonyIds(pageSize = 2) { chunk ->
+            observedChunks += chunk
+            chunk.filter { it == "sms:102" }.toSet()
+        }
+
+        assertEquals(2, result.prunedMessageCount)
+        assertEquals(1, result.prunedFinancialCount)
+        assertEquals(setOf("sms:101", "mms:201"), result.prunedIds)
+        assertEquals(2, observedChunks.size)
+
+        // Verify sms:101 & mms:201 are gone from sms_message_meta and derived tables
+        val remainingMessages = repository.getAllMessagesSnapshot()
+        assertEquals(listOf("sms:102"), remainingMessages.map { it.smsId })
+        assertEquals(0, database.passbookDao().getTransactionsSnapshot().size)
+        assertEquals(0, database.passbookDao().getAccountsSnapshot().size)
+        assertEquals(0, database.passbookDao().getRemindersSnapshot().size)
+    }
 }

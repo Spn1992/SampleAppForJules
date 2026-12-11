@@ -204,7 +204,7 @@ class LivePipelineAcceptanceTest {
             composeRule.onNodeWithText("Bill").assertIsDisplayed()
 
             // Explicit tap on Copy -> sets sensitive clipboard flag (API 33+)
-            composeRule.onNodeWithTag(InboxTestTags.otpCopyButton("sms_1")).performClick()
+            composeRule.onNodeWithTag(InboxTestTags.otpCopyButton("sms:1")).performClick()
             composeRule.waitUntil(timeoutMillis = 3_000L) { clipboard.primaryClip != null }
             val clip = clipboard.primaryClip!!
             assertEquals("482910", clip.getItemAt(0).text.toString())
