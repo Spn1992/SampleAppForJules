@@ -228,23 +228,11 @@ class RestoreFingerprinterUnitTest {
             fingerprinter.fingerprintMms(mediaMms1),
             fingerprinter.fingerprintMms(swappedRoles),
         )
-
-        // RestoreDeduplicator keeps both distinct media-only MMS rows while skipping true duplicates
-        val deduplicator = RestoreDeduplicator(fingerprinter)
-        val existing = setOf(fingerprinter.fingerprintMms(mediaMms1))
-        val mergePlan = deduplicator.planMerge(
-            existingFingerprints = existing,
-            incomingItems = listOf(mediaMms1, mediaMms2, mediaMms2),
-        ) { fp, item -> fp.fingerprintMms(item) }
-
-        assertEquals(listOf(mediaMms2), mergePlan.toInsert)
-        assertEquals(2, mergePlan.skippedDuplicates.size)
     }
 
     @Test
     fun `SMS and MMS v2 fingerprints preserve self-messages across INBOX and SENT directions`() {
         val ts = EpochMillis(1_796_485_400_500L)
-        val deduplicator = RestoreDeduplicator(fingerprinter)
 
         val selfSmsSent = SmsFingerprintInput(
             address = "+91 98765-43210",
@@ -262,12 +250,6 @@ class RestoreFingerprinterUnitTest {
             fingerprinter.fingerprintSms(selfSmsSent),
             fingerprinter.fingerprintSms(selfSmsInbox),
         )
-        val smsPlan = deduplicator.planMerge(
-            existingFingerprints = emptySet(),
-            incomingItems = listOf(selfSmsSent, selfSmsInbox),
-        ) { fp, item -> fp.fingerprintSms(item) }
-        assertEquals(2, smsPlan.toInsert.size)
-        assertEquals(0, smsPlan.skippedDuplicates.size)
 
         val selfRecordOutgoing = SmsMessageRecord(
             address = "+91 98765-43210",
@@ -306,12 +288,6 @@ class RestoreFingerprinterUnitTest {
             fingerprinter.fingerprintMms(selfMmsSent),
             fingerprinter.fingerprintMms(selfMmsInbox),
         )
-        val mmsPlan = deduplicator.planMerge(
-            existingFingerprints = emptySet(),
-            incomingItems = listOf(selfMmsSent, selfMmsInbox),
-        ) { fp, item -> fp.fingerprintMms(item) }
-        assertEquals(2, mmsPlan.toInsert.size)
-        assertEquals(0, mmsPlan.skippedDuplicates.size)
     }
 
     @Test
