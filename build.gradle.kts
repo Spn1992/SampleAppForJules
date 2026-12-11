@@ -30,7 +30,23 @@ plugins {
     alias(libs.plugins.hilt) apply false
     alias(libs.plugins.roborazzi) apply false
     alias(libs.plugins.detekt)
+    alias(libs.plugins.spotless)
     alias(libs.plugins.licensee) apply false
+}
+
+spotless {
+    kotlin {
+        target("**/*.kt")
+        targetExclude("**/build/**")
+        ktlint(libs.versions.ktlint.get())
+            .setEditorConfigPath(rootProject.file(".editorconfig"))
+    }
+    kotlinGradle {
+        target("**/*.kts")
+        targetExclude("**/build/**")
+        ktlint(libs.versions.ktlint.get())
+            .setEditorConfigPath(rootProject.file(".editorconfig"))
+    }
 }
 
 detekt {
@@ -742,6 +758,7 @@ tasks.named("check") {
         verifyOfflineManifestNoInternet,
         verifyArchitectureBoundaries,
         tasks.named("detekt"),
+        tasks.named("spotlessCheck"),
         ":app:licensee",
         generateReleaseCycloneDxSbom,
     )

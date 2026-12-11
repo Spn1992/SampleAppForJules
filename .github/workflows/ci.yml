@@ -151,7 +151,7 @@ jobs:
             test \
             --max-workers=2
 
-      - name: Run release Android Lint, Detekt, license reports, and runtime CVE scan (osv-scanner)
+      - name: Run release Android Lint, Detekt, Spotless, license reports, and runtime CVE scan (osv-scanner)
         run: |
           ./gradlew \
             --dependency-verification=strict \
@@ -159,6 +159,7 @@ jobs:
             lintStandardRelease \
             lintOfflineRelease \
             detekt \
+            spotlessCheck \
             :app:licensee \
             generateReleaseCycloneDxSbom \
             --max-workers=2
