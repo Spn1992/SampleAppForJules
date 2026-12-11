@@ -213,9 +213,6 @@ class MainActivity : FragmentActivity() {
     lateinit var directBootScheduleCoordinator: DirectBootScheduleCoordinator
 
     @Inject
-    lateinit var encryptedDatabase: dagger.Lazy<PrivateSmsDatabase>
-
-    @Inject
     lateinit var vaultAuthSessionManager: VaultAuthSessionManager
 
     @Inject
@@ -592,24 +589,22 @@ class MainActivity : FragmentActivity() {
                                     vaultDeps.authSessionManager.lockSession()
                                 }
                             }
-                            PrivateSmsTheme {
-                                VaultAndRecycleBinStatefulRoute(
-                                    stateMachine = vaultDeps.stateMachine,
-                                    dao = vaultDeps.db.vaultTrashDao(),
-                                    authSessionManager = vaultDeps.authSessionManager,
-                                    roleController = vaultDeps.roleController,
-                                    biometricAuthenticator = vaultBiometricAuthenticator,
-                                    onNavigateUpFromHub = { navController.popBackStack() },
-                                    onLaunchSystemDefaultSmsPicker = {
-                                        runCatching {
-                                            startActivity(vaultDeps.roleController.createSwitchDefaultSmsAppSettingsIntent())
-                                        }
-                                    },
-                                    onRequestEncryptedSafBackup = {
-                                        navController.navigate(AppRoutes.BACKUP)
-                                    },
-                                )
-                            }
+                            VaultAndRecycleBinStatefulRoute(
+                                stateMachine = vaultDeps.stateMachine,
+                                dao = vaultDeps.db.vaultTrashDao(),
+                                authSessionManager = vaultDeps.authSessionManager,
+                                roleController = vaultDeps.roleController,
+                                biometricAuthenticator = vaultBiometricAuthenticator,
+                                onNavigateUpFromHub = { navController.popBackStack() },
+                                onLaunchSystemDefaultSmsPicker = {
+                                    runCatching {
+                                        startActivity(vaultDeps.roleController.createSwitchDefaultSmsAppSettingsIntent())
+                                    }
+                                },
+                                onRequestEncryptedSafBackup = {
+                                    navController.navigate(AppRoutes.BACKUP)
+                                },
+                            )
                         }
 
                         composable(AppRoutes.BACKUP) {
