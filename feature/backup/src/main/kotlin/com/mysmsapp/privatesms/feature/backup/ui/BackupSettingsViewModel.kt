@@ -261,6 +261,14 @@ class BackupSettingsViewModel(
                         )
                     }
                 }
+                is RestoreOutcome.RoleRequired -> {
+                    _uiState.update {
+                        it.copy(
+                            pendingRestoreConfirmation = null,
+                            statusMessage = outcome.reason,
+                        )
+                    }
+                }
             }
         } catch (e: Exception) {
             _uiState.update {
@@ -302,6 +310,14 @@ class BackupSettingsViewModel(
                         )
                     }
                 }
+                is RestoreOutcome.RoleRequired -> {
+                    _uiState.update {
+                        it.copy(
+                            pendingRestoreConfirmation = null,
+                            statusMessage = outcome.reason,
+                        )
+                    }
+                }
             }
         } catch (e: Exception) {
             _uiState.update {
@@ -332,13 +348,36 @@ class BackupSettingsViewModel(
             )
             else -> return
         }
-        if (outcome is RestoreOutcome.Completed) {
-            _uiState.update {
-                it.copy(
-                    pendingRestoreConfirmation = null,
-                    lastRestoreSummary = outcome.summary,
-                    statusMessage = "Restored ${outcome.summary.messagesInserted} messages (${outcome.summary.duplicatesSkipped} duplicates skipped)",
-                )
+        when (outcome) {
+            is RestoreOutcome.Completed -> {
+                _uiState.update {
+                    it.copy(
+                        pendingRestoreConfirmation = null,
+                        lastRestoreSummary = outcome.summary,
+                        statusMessage = "Restored ${outcome.summary.messagesInserted} messages (${outcome.summary.duplicatesSkipped} duplicates skipped)",
+                    )
+                }
+            }
+            is RestoreOutcome.RoleRequired -> {
+                _uiState.update {
+                    it.copy(
+                        pendingRestoreConfirmation = null,
+                        statusMessage = outcome.reason,
+                    )
+                }
+            }
+            is RestoreOutcome.ConfirmationRequired -> {
+                _uiState.update {
+                    it.copy(
+                        pendingRestoreConfirmation = PendingRestoreConfirmation(
+                            archiveBytes = pending.archiveBytes,
+                            sourceStore = pending.sourceStore,
+                            credential = credential,
+                            conflictingMessageCount = outcome.conflictingMessageCount,
+                            totalArchiveMessages = outcome.totalArchiveMessages,
+                        ),
+                    )
+                }
             }
         }
     }

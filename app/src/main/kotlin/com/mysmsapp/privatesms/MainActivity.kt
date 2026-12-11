@@ -8,9 +8,9 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Telephony
 import android.view.WindowManager
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -105,6 +105,7 @@ import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.security.AndroidKeystoreMasterKeyWrapper
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.telephony.AndroidTelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
@@ -188,7 +189,7 @@ enum class PrimarySectionTab(val label: String) {
 }
 
 @AndroidEntryPoint
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     @Inject
     lateinit var getBootstrapMetadataUseCase: GetBootstrapMetadataUseCase
@@ -210,6 +211,12 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var directBootScheduleCoordinator: DirectBootScheduleCoordinator
+
+    @Inject
+    lateinit var vaultAuthSessionManager: VaultAuthSessionManager
+
+    @Inject
+    lateinit var vaultBiometricAuthenticator: VaultBiometricAuthenticator
 
     private val pendingComposeDraft = MutableStateFlow<ComposeDraftPayload?>(null)
 
@@ -558,6 +565,50 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
+                        composable(AppRoutes.VAULT_AND_RECYCLE_BIN) {
+                            val vaultDeps = remember {
+                                val db = encryptedDatabase.get()
+                                val keyWrapper = AndroidKeystoreMasterKeyWrapper()
+                                val attachmentCrypto = TinkStreamingAttachmentCrypto(applicationContext.filesDir, keyWrapper)
+                                val providerGateway = AndroidTelephonyProviderGateway(applicationContext)
+                                val stateMachine = VaultTrashStateMachine(
+                                    dao = db.vaultTrashDao(),
+                                    providerGateway = providerGateway,
+                                    attachmentCrypto = attachmentCrypto,
+                                )
+                                val roleController = DefaultSmsRoleController(applicationContext)
+                                VaultRouteDependencies(
+                                    db = db,
+                                    stateMachine = stateMachine,
+                                    authSessionManager = vaultAuthSessionManager,
+                                    roleController = roleController,
+                                )
+                            }
+                            DisposableEffect(vaultDeps) {
+                                onDispose {
+                                    vaultDeps.authSessionManager.lockSession()
+                                }
+                            }
+                            MySmsTheme {
+                                VaultAndRecycleBinStatefulRoute(
+                                    stateMachine = vaultDeps.stateMachine,
+                                    dao = vaultDeps.db.vaultTrashDao(),
+                                    authSessionManager = vaultDeps.authSessionManager,
+                                    roleController = vaultDeps.roleController,
+                                    biometricAuthenticator = vaultBiometricAuthenticator,
+                                    onNavigateUpFromHub = { navController.popBackStack() },
+                                    onLaunchSystemDefaultSmsPicker = {
+                                        runCatching {
+                                            startActivity(vaultDeps.roleController.createSwitchDefaultSmsAppSettingsIntent())
+                                        }
+                                    },
+                                    onRequestEncryptedSafBackup = {
+                                        navController.navigate(AppRoutes.BACKUP)
+                                    },
+                                )
+                            }
+                        }
+
                         composable(AppRoutes.BACKUP) {
                             val vm: BackupSettingsViewModel = hiltViewModel()
                             BackupSettingsRoute(
@@ -569,6 +620,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onStop() {
+        vaultAuthSessionManager.lockSession()
+        super.onStop()
     }
 
     override fun onDestroy() {
