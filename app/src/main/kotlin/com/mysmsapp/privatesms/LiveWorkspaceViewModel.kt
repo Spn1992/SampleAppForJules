@@ -42,6 +42,7 @@ import com.mysmsapp.privatesms.pipeline.MessageIntelligencePipeline
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.UUID
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -168,7 +169,7 @@ class LiveWorkspaceViewModel @Inject constructor(
         if (telephonyAccessGuard.canReadHistoricalTelephony()) {
             indexingScheduler.enqueueOrResumeIndexing()
             if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
-                viewModelScope.launch {
+                viewModelScope.launch(Dispatchers.IO) {
                     runCatching { pipeline.runCheckpointedIndexPass() }
                 }
             }

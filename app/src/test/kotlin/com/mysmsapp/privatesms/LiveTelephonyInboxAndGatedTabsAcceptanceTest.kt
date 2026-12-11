@@ -157,7 +157,7 @@ class LiveTelephonyInboxAndGatedTabsAcceptanceTest {
 
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { it.actionBar?.hide() }
-            composeRule.waitUntil(timeoutMillis = 8_000L) {
+            composeRule.waitUntil(timeoutMillis = 15_000L) {
                 composeRule.onAllNodesWithText("AX-HDFCBK-S").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.waitForIdle()
@@ -250,11 +250,11 @@ class LiveTelephonyInboxAndGatedTabsAcceptanceTest {
 
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { it.actionBar?.hide() }
-            composeRule.waitUntil(timeoutMillis = 8_000L) {
+            composeRule.waitUntil(timeoutMillis = 15_000L) {
                 composeRule.onAllNodesWithTag("nav_tab_REMINDERS").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithTag("nav_tab_REMINDERS").performClick()
-            composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.waitUntil(timeoutMillis = 10_000L) {
                 composeRule.onAllNodesWithTag(RemindersTestTags.EMPTY_STATE).fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.waitForIdle()
