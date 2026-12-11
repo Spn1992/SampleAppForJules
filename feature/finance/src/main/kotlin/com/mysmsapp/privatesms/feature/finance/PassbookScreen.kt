@@ -65,6 +65,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.TabularDisplayStyle
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.AccountMaskValidator
@@ -373,16 +375,11 @@ private fun LockedPassbookCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Button(
+                val accentForeground = LocalPrivateSmsExtendedColors.current.accentForeground
+                PrivateSmsPrimaryButton(
                     onClick = onUnlockWithBiometrics,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 48.dp)
                         .testTag("passbook_unlock_biometrics_btn")
                 ) {
                     Icon(
@@ -400,10 +397,10 @@ private fun LockedPassbookCard(
                 OutlinedButton(
                     onClick = onUnlockWithPin,
                     shape = CircleShape,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primaryContainer),
+                    border = BorderStroke(1.dp, accentForeground),
                     colors = ButtonDefaults.outlinedButtonColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                        contentColor = MaterialTheme.colorScheme.primaryContainer
+                        contentColor = accentForeground
                     ),
                     modifier = Modifier
                         .fillMaxWidth()

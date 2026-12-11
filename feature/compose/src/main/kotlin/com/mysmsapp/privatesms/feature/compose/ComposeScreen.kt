@@ -87,6 +87,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
@@ -1073,18 +1074,12 @@ fun ComposeScreen(
                         Text("Schedule")
                     }
 
-                    Button(
+                    PrivateSmsPrimaryButton(
                         onClick = onSendClick,
                         enabled = uiState.canSend,
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 48.dp)
                             .testTag(ComposeTestTags.SEND_BUTTON),
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
                     ) {
                         Text(if (uiState.isMmsMode) "Send MMS" else "Send SMS")
                     }
@@ -1241,17 +1236,11 @@ private fun ScheduleSendBottomSheet(
 
             Spacer(modifier = Modifier.height(2.dp))
 
-            Button(
+            PrivateSmsPrimaryButton(
                 onClick = onConfirmScheduleClick,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp)
                     .testTag(ComposeTestTags.CONFIRM_SCHEDULE_BUTTON),
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                ),
             ) {
                 Text(if (isEditing) "Update schedule" else "Confirm schedule")
             }
