@@ -2,14 +2,10 @@ package com.mysmsapp.privatesms.feature.backup
 
 import dagger.Binds
 import dagger.Module
-import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
-import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
-import okhttp3.ConnectionSpec
-import okhttp3.OkHttpClient
 
 @Singleton
 class StandardBackupTransportPolicy @Inject constructor() : BackupTransportPolicy {
@@ -25,18 +21,4 @@ abstract class StandardBackupTransportModule {
     @Binds
     @Singleton
     abstract fun bindBackupTransportPolicy(impl: StandardBackupTransportPolicy): BackupTransportPolicy
-
-    companion object {
-        @Provides
-        @Singleton
-        @DriveBackupHttpClient
-        fun provideDriveBackupHttpClient(): OkHttpClient =
-            OkHttpClient.Builder()
-                // HTTPS TLS only; cleartext traffic strictly forbidden (SPEC Section 5.3)
-                .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))
-                .connectTimeout(30, TimeUnit.SECONDS)
-                .readTimeout(60, TimeUnit.SECONDS)
-                .writeTimeout(60, TimeUnit.SECONDS)
-                .build()
-    }
 }
