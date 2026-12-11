@@ -33,6 +33,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -111,8 +112,12 @@ import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
+import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
+import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
+import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.OnboardingCompletionState
@@ -151,6 +156,7 @@ import com.mysmsapp.privatesms.feature.settings.LostDefaultSmsBanner
 import com.mysmsapp.privatesms.feature.settings.SettingsRoute
 import com.mysmsapp.privatesms.feature.settings.SettingsViewModel
 import com.mysmsapp.privatesms.feature.settings.VaultAndRecycleBinStatefulRoute
+import com.mysmsapp.privatesms.feature.settings.VaultPinSheet
 import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -293,6 +299,10 @@ class MainActivity : FragmentActivity() {
                     val passbookViewModel: PassbookViewModel = hiltViewModel()
                     val passbookState by passbookViewModel.uiState.collectAsStateWithLifecycle()
                     val capabilities = IntelligenceCapabilityFlags.ReleaseDefault
+                    val preLockScope = rememberCoroutineScope()
+                    var pendingVaultLockAction by remember { mutableStateOf<PendingVaultLockAction?>(null) }
+                    var preLockPinError by remember { mutableStateOf<String?>(null) }
+                    var isConfiguringPreLockPin by remember { mutableStateOf(false) }
                     val startDestination = remember {
                         if (onboardingState == OnboardingCompletionState.Completed) {
                             AppRoutes.INBOX
@@ -313,6 +323,7 @@ class MainActivity : FragmentActivity() {
                         )
                     }
 
+                    Box(modifier = Modifier.fillMaxSize()) {
                     NavHost(
                         navController = navController,
                         startDestination = startDestination,
@@ -482,16 +493,30 @@ class MainActivity : FragmentActivity() {
                                     navController.navigate(AppRoutes.conversationRoute(sender))
                                 },
                                 onLockThreadsToVault = { selectedThreads ->
-                                    resumeScope.launch(Dispatchers.IO) {
-                                        val count = transitionThreadsInVaultTrash(
+                                    if (!vaultAuthSessionManager.get().isPinConfigured.value) {
+                                        preLockPinError = null
+                                        pendingVaultLockAction = PendingVaultLockAction.Threads(
                                             threads = selectedThreads,
-                                            moveToTrash = false,
+                                            onLocked = { count ->
+                                                inboxStatusBanner = if (count > 0) {
+                                                    "Locked $count message(s) into Private Vault."
+                                                } else {
+                                                    "Locked ${selectedThreads.size} conversation(s) to Private Vault."
+                                                }
+                                            },
                                         )
-                                        withContext(Dispatchers.Main) {
-                                            inboxStatusBanner = if (count > 0) {
-                                                "Locked $count message(s) into Private Vault."
-                                            } else {
-                                                "Locked ${selectedThreads.size} conversation(s) to Private Vault."
+                                    } else {
+                                        resumeScope.launch(Dispatchers.IO) {
+                                            val count = transitionThreadsInVaultTrash(
+                                                threads = selectedThreads,
+                                                moveToTrash = false,
+                                            )
+                                            withContext(Dispatchers.Main) {
+                                                inboxStatusBanner = if (count > 0) {
+                                                    "Locked $count message(s) into Private Vault."
+                                                } else {
+                                                    "Locked ${selectedThreads.size} conversation(s) to Private Vault."
+                                                }
                                             }
                                         }
                                     }
@@ -616,13 +641,21 @@ class MainActivity : FragmentActivity() {
                                 },
                                 onDismissSimPermissionRationale = conversationViewModel::dismissSimPermissionRationale,
                                 onLockConversationToVault = {
-                                    conversationScope.launch(Dispatchers.IO) {
-                                        transitionSenderInVaultTrash(
+                                    if (!vaultAuthSessionManager.get().isPinConfigured.value) {
+                                        preLockPinError = null
+                                        pendingVaultLockAction = PendingVaultLockAction.Conversation(
                                             senderAddress = senderAddress,
-                                            moveToTrash = false,
+                                            onLocked = { navController.popBackStack() },
                                         )
-                                        withContext(Dispatchers.Main) {
-                                            navController.popBackStack()
+                                    } else {
+                                        conversationScope.launch(Dispatchers.IO) {
+                                            transitionSenderInVaultTrash(
+                                                senderAddress = senderAddress,
+                                                moveToTrash = false,
+                                            )
+                                            withContext(Dispatchers.Main) {
+                                                navController.popBackStack()
+                                            }
                                         }
                                     }
                                 },
@@ -729,6 +762,92 @@ class MainActivity : FragmentActivity() {
                             )
                         }
                     }
+
+                    val activePendingLock = pendingVaultLockAction
+                    if (activePendingLock != null) {
+                        PreLockVaultPinGateOverlay(
+                            errorMessage = preLockPinError,
+                            isBusy = isConfiguringPreLockPin,
+                            onDismiss = {
+                                pendingVaultLockAction = null
+                                preLockPinError = null
+                            },
+                            onRequestBiometricUnlock = {
+                                vaultBiometricAuthenticator.authenticate(
+                                    activity = this@MainActivity,
+                                    request = VaultBiometricPromptRequest(
+                                        title = "Unlock Private Vault",
+                                        subtitle = "Verify your identity before setting a Vault PIN",
+                                        negativeButtonText = "Cancel",
+                                        allowDeviceCredentialFallback = true,
+                                    ),
+                                    onResult = { result ->
+                                        if (result == VaultBiometricAuthResult.Succeeded) {
+                                            vaultAuthSessionManager.get().unlockWithBiometricSuccess()
+                                            preLockPinError = null
+                                        }
+                                    },
+                                )
+                            },
+                            onConfirmNewPin = { pin ->
+                                if (isConfiguringPreLockPin) {
+                                    SecretMemory.zeroize(pin)
+                                } else {
+                                    isConfiguringPreLockPin = true
+                                    preLockScope.launch {
+                                        try {
+                                            val configured = withContext(Dispatchers.Default) {
+                                                val dao = privateSmsDatabase.get().vaultTrashDao()
+                                                val hasLegacyVaultItems =
+                                                    dao.getMessagesByState(MessageStorageState.VAULT_OWNED).isNotEmpty() ||
+                                                        dao.getMessagesByState(MessageStorageState.TRASH_OWNED).any {
+                                                            it.originBeforeTrash == MessageStorageState.VAULT_OWNED
+                                                        }
+                                                runCatching {
+                                                    vaultAuthSessionManager.get().configureVaultPin(
+                                                        pin = pin,
+                                                        hasExistingVaultItems = hasLegacyVaultItems,
+                                                    )
+                                                }
+                                            }
+                                            if (configured.isSuccess) {
+                                                pendingVaultLockAction = null
+                                                preLockPinError = null
+                                                when (activePendingLock) {
+                                                    is PendingVaultLockAction.Threads -> {
+                                                        val count = withContext(Dispatchers.IO) {
+                                                            transitionThreadsInVaultTrash(
+                                                                threads = activePendingLock.threads,
+                                                                moveToTrash = false,
+                                                            )
+                                                        }
+                                                        activePendingLock.onLocked(count)
+                                                    }
+
+                                                    is PendingVaultLockAction.Conversation -> {
+                                                        withContext(Dispatchers.IO) {
+                                                            transitionSenderInVaultTrash(
+                                                                senderAddress = activePendingLock.senderAddress,
+                                                                moveToTrash = false,
+                                                            )
+                                                        }
+                                                        activePendingLock.onLocked()
+                                                    }
+                                                }
+                                            } else {
+                                                preLockPinError =
+                                                    "Authenticate with biometrics or device lock before setting a Vault PIN for existing private items."
+                                            }
+                                        } finally {
+                                            SecretMemory.zeroize(pin)
+                                            isConfiguringPreLockPin = false
+                                        }
+                                    }
+                                }
+                            },
+                        )
+                    }
+                    }
                 }
             }
         }
@@ -811,6 +930,49 @@ class MainActivity : FragmentActivity() {
         target?.removeExtra(ComposeDestination.EXTRA_OPEN_COMPOSE)
         target?.removeExtra(ComposeDestination.EXTRA_RECIPIENTS)
         target?.removeExtra(ComposeDestination.EXTRA_BODY)
+    }
+}
+
+private sealed interface PendingVaultLockAction {
+    data class Threads(
+        val threads: List<InboxThreadSummary>,
+        val onLocked: (Int) -> Unit,
+    ) : PendingVaultLockAction
+
+    data class Conversation(
+        val senderAddress: String,
+        val onLocked: () -> Unit,
+    ) : PendingVaultLockAction
+}
+
+@Composable
+internal fun PreLockVaultPinGateOverlay(
+    errorMessage: String?,
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onRequestBiometricUnlock: () -> Unit,
+    onConfirmNewPin: (CharArray) -> Unit,
+) {
+    FlagSecureScreenEffect(enabled = true)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.45f))
+            .testTag("pre_lock_vault_pin_gate_overlay"),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        VaultPinSheet(
+            isPinConfigured = false,
+            remainingThrottleSeconds = 0L,
+            errorMessage = errorMessage,
+            isBusy = isBusy,
+            onClose = onDismiss,
+            onRequestBiometricUnlock = onRequestBiometricUnlock,
+            onRequestDeviceLockRecovery = onRequestBiometricUnlock,
+            onSubmitPinForUnlock = { pin -> SecretMemory.zeroize(pin) },
+            onConfigureNewPin = onConfirmNewPin,
+            modifier = Modifier.verticalScroll(rememberScrollState()),
+        )
     }
 }
 
