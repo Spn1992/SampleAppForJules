@@ -3,12 +3,13 @@ package com.mysmsapp.privatesms.feature.finance
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
+import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.UserTransactionOverride
-import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -31,11 +32,29 @@ data class PassbookUiState(
     val hideBalances: Boolean = false,
     val isFinanceLockEnabled: Boolean = false,
     val isFinanceLocked: Boolean = false,
+    val selectedAccountId: String? = null,
     val selectedTransactionId: String? = null,
     val highlightedSmsId: String? = null,
     val referenceTimeMillis: Long = System.currentTimeMillis(),
     val userOverrides: Map<String, UserTransactionOverride> = emptyMap(),
 ) {
+    val selectedAccount: FinancialAccountRef?
+        get() = summary.accounts.firstOrNull { it.accountId == selectedAccountId }
+
+    val filteredSettledActivity: List<FinancialTransaction>
+        get() = if (selectedAccountId == null) {
+            summary.settledActivity
+        } else {
+            summary.settledActivity.filter { it.accountId == selectedAccountId }
+        }
+
+    val filteredMandateCaps: List<FinancialTransaction>
+        get() = if (selectedAccountId == null) {
+            summary.mandateRegistrations
+        } else {
+            summary.mandateRegistrations.filter { it.accountId == selectedAccountId }
+        }
+
     val selectedTransaction: FinancialTransaction?
         get() = summary.allTransactions.firstOrNull { it.id == selectedTransactionId }
 
@@ -84,7 +103,7 @@ class PassbookViewModel(
     initialReferenceTimeMillis: Long? = null,
     private val engine: PassbookLedgerEngine = PassbookLedgerEngine(),
     private val repository: OfflinePassbookRepository? = null,
-    private val vaultAuthSessionManager: VaultAuthSessionManager = VaultAuthSessionManager(),
+    private val financeAuthSessionManager: FinanceAuthSessionManager = FinanceAuthSessionManager(),
     private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
 
@@ -92,13 +111,13 @@ class PassbookViewModel(
     constructor(
         repository: OfflinePassbookRepository,
         engine: PassbookLedgerEngine,
-        vaultAuthSessionManager: VaultAuthSessionManager,
+        financeAuthSessionManager: FinanceAuthSessionManager,
     ) : this(
         initialMessages = emptyList(),
         initialReferenceTimeMillis = null,
         engine = engine,
         repository = repository,
-        vaultAuthSessionManager = vaultAuthSessionManager,
+        financeAuthSessionManager = financeAuthSessionManager,
         defaultDispatcher = Dispatchers.Default,
     )
 
@@ -114,8 +133,8 @@ class PassbookViewModel(
 
     private val _uiState: MutableStateFlow<PassbookUiState> = MutableStateFlow(
         run {
-            val initialLockEnabled = vaultAuthSessionManager.isFinanceLockEnabled.value
-            val initialLocked = initialLockEnabled && !vaultAuthSessionManager.isFinanceUnlocked.value
+            val initialLockEnabled = financeAuthSessionManager.isFinanceLockEnabled.value
+            val initialLocked = initialLockEnabled && !financeAuthSessionManager.isFinanceUnlocked.value
             val effectiveRefTime = initialReferenceTimeMillis
                 ?: initialMessages.maxOfOrNull { it.timestampEpochMillis }
                 ?: System.currentTimeMillis()
@@ -145,8 +164,8 @@ class PassbookViewModel(
     init {
         viewModelScope.launch {
             combine(
-                vaultAuthSessionManager.isFinanceLockEnabled,
-                vaultAuthSessionManager.isFinanceUnlocked,
+                financeAuthSessionManager.isFinanceLockEnabled,
+                financeAuthSessionManager.isFinanceUnlocked,
             ) { lockEnabled, unlocked ->
                 lockEnabled to (lockEnabled && !unlocked)
             }.collect { (lockEnabled, locked) ->
@@ -191,9 +210,13 @@ class PassbookViewModel(
                         )
                     }
                     _uiState.update { current ->
+                        val stillValidAccountId = current.selectedAccountId?.takeIf { selectedId ->
+                            summary.accounts.any { it.accountId == selectedId }
+                        }
                         current.copy(
                             messages = inputs.messages,
                             summary = summary,
+                            selectedAccountId = stillValidAccountId,
                             referenceTimeMillis = effectiveRefTime,
                             userOverrides = inputs.overrides,
                         )
@@ -226,16 +249,29 @@ class PassbookViewModel(
         _uiState.update { it.copy(hideBalances = !it.hideBalances) }
     }
 
+    fun toggleAccountFilter(accountId: String) {
+        _uiState.update { current ->
+            val next = if (current.selectedAccountId == accountId) null else accountId
+            current.copy(selectedAccountId = next)
+        }
+    }
+
     fun enableFinanceLock() {
-        vaultAuthSessionManager.setFinanceLockEnabled(true)
+        financeAuthSessionManager.setFinanceLockEnabled(enabled = true, unlockCurrentSession = false)
+    }
+
+    fun enableFinanceLockAfterAuth() {
+        financeAuthSessionManager.setFinanceLockEnabled(enabled = true, unlockCurrentSession = true)
     }
 
     fun disableFinanceLockAfterAuth() {
-        vaultAuthSessionManager.setFinanceLockEnabled(false)
+        financeAuthSessionManager.setFinanceLockEnabled(enabled = false)
     }
 
     fun lockFinanceIfEnabled() {
-        vaultAuthSessionManager.lockFinanceSession()
+        if (financeAuthSessionManager.isFinanceLockEnabled.value) {
+            financeAuthSessionManager.lockSession()
+        }
     }
 
     fun selectTransaction(transactionId: String?) {
