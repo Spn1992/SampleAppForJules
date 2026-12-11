@@ -62,6 +62,7 @@ dependencies {
     // Strictly keep HTTP client dependencies inside :feature:backup for the standard flavor only.
     standardImplementation(libs.okhttp)
 
+    testImplementation(project(":core:notifications"))
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.core.ktx)
     testImplementation(libs.androidx.test.ext.junit)

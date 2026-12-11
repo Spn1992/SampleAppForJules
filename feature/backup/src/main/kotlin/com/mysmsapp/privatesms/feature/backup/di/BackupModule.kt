@@ -6,6 +6,7 @@ import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.BackupCredentialStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClientFactory
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
@@ -99,11 +100,13 @@ object BackupModule {
         databaseProvider: Provider<PrivateSmsDatabase>,
         smsRoleController: SmsRoleController,
         logger: PrivacySafeLogger,
+        scheduleCoordinatorProvider: Provider<DirectBootScheduleCoordinator>,
     ): SmsRestoreStore = PersistentSmsRestoreStore(
         context = context,
         databaseProvider = databaseProvider,
         smsRoleController = smsRoleController,
         logger = logger,
+        scheduleCoordinatorProvider = scheduleCoordinatorProvider,
     )
 
     @Provides
