@@ -30,7 +30,7 @@ tink = "1.24.0"
 argon2kt = "1.6.0"
 bouncycastle = "1.87"
 litert = "2.4.1"
-biometric = "1.1.0"
+biometric = "1.4.0"
 okhttp = "4.12.0"
 javaxInject = "1"
 
