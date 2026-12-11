@@ -1,9 +1,13 @@
 package com.mysmsapp.privatesms.core.telephony.di
 
+import android.content.Context
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
+import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.AndroidInstallSourceDetector
 import com.mysmsapp.privatesms.core.telephony.AndroidOutboundSmsSenderGateway
 import com.mysmsapp.privatesms.core.telephony.AndroidSmsManagerMmsDownloadGateway
 import com.mysmsapp.privatesms.core.telephony.AndroidSmsRoleController
+import com.mysmsapp.privatesms.core.telephony.AndroidTelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.AndroidTelephonyThreadSyncManager
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ContentResolverTelephonyInboxCounter
@@ -11,6 +15,7 @@ import com.mysmsapp.privatesms.core.telephony.ContentResolverTelephonyInboxThrea
 import com.mysmsapp.privatesms.core.telephony.ContentResolverTelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.DataStoreOnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.DefaultBackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.InstallSourceDetector
 import com.mysmsapp.privatesms.core.telephony.MmsDownloadGateway
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
@@ -19,7 +24,10 @@ import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyInboxCounter
 import com.mysmsapp.privatesms.core.telephony.TelephonyInboxThreadLoader
 import com.mysmsapp.privatesms.core.telephony.InboundTelephonyProviderGateway
+import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
+import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadSyncManager
+import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import com.mysmsapp.privatesms.core.telephony.WorkManagerSchedulerGateway
 import com.mysmsapp.privatesms.core.telephony.WorkSchedulerGateway
 import com.mysmsapp.privatesms.core.telephony.custody.AndroidSmsTransportGateway
@@ -38,7 +46,9 @@ import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSmsManagerGateway
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
 import dagger.Binds
 import dagger.Module
+import dagger.Provides
 import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
 
@@ -153,4 +163,42 @@ abstract class TelephonyModule {
     abstract fun bindMobileDataAvailabilityChecker(
         impl: SystemMobileDataAvailabilityChecker,
     ): MobileDataAvailabilityChecker
+
+    companion object {
+        @Provides
+        @Singleton
+        fun provideTelephonyProviderGateway(
+            @ApplicationContext context: Context,
+        ): TelephonyProviderGateway = AndroidTelephonyProviderGateway(context)
+
+        @Provides
+        @Singleton
+        fun provideVaultTrashStateMachine(
+            dao: VaultTrashDao,
+            providerGateway: TelephonyProviderGateway,
+            attachmentCrypto: TinkStreamingAttachmentCrypto,
+        ): VaultTrashStateMachine = VaultTrashStateMachine(
+            dao = dao,
+            providerGateway = providerGateway,
+            attachmentCrypto = attachmentCrypto,
+        )
+
+        @Provides
+        @Singleton
+        fun provideTelephonySyncReconciler(
+            dao: VaultTrashDao,
+            providerGateway: TelephonyProviderGateway,
+            stateMachine: VaultTrashStateMachine,
+        ): TelephonySyncReconciler = TelephonySyncReconciler(
+            dao = dao,
+            providerGateway = providerGateway,
+            stateMachine = stateMachine,
+        )
+
+        @Provides
+        @Singleton
+        fun provideDefaultSmsRoleController(
+            @ApplicationContext context: Context,
+        ): DefaultSmsRoleController = DefaultSmsRoleController(context)
+    }
 }
