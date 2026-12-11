@@ -28,6 +28,8 @@ import com.mysmsapp.privatesms.core.telephony.custody.AndroidSmsTransportGateway
 import com.mysmsapp.privatesms.core.telephony.custody.MobileDataAvailabilityChecker
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
 import com.mysmsapp.privatesms.core.telephony.custody.SystemMobileDataAvailabilityChecker
+import com.mysmsapp.privatesms.core.telephony.mms.AndroidMmsAttachmentUriLoader
+import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.AndroidMmsCarrierConfigResolver
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.AndroidMmsProviderPersistenceAdapter
@@ -115,6 +117,12 @@ abstract class TelephonyModule {
     abstract fun bindMmsTransportCoordinator(
         impl: DefaultMmsTransportCoordinator,
     ): MmsTransportCoordinator
+
+    @Binds
+    @Singleton
+    abstract fun bindMmsAttachmentUriLoader(
+        impl: AndroidMmsAttachmentUriLoader,
+    ): MmsAttachmentUriLoader
 
     @Binds
     @Singleton
