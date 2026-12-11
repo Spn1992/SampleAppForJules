@@ -750,7 +750,7 @@ class OutboundSmsCustodyHandler(
             }
         }
 
-        backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
+        providerStore.refreshInboxIfAuthorized()
 
         return if (failedUris.isEmpty() && dispatchedUris.isNotEmpty()) {
             OutboundSmsResult.Sent(dispatchedUris)

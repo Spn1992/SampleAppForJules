@@ -336,6 +336,8 @@ class MainActivity : FragmentActivity() {
                         )
                     }
 
+                    val passbookViewModel: PassbookViewModel = hiltViewModel()
+
                     Box(modifier = Modifier.fillMaxSize()) {
                     NavHost(
                         navController = navController,
@@ -355,7 +357,6 @@ class MainActivity : FragmentActivity() {
 
                         composable(AppRoutes.INBOX) {
                             val context = LocalContext.current
-                            val passbookViewModel: PassbookViewModel = hiltViewModel()
                             val passbookState by passbookViewModel.uiState.collectAsStateWithLifecycle()
                             val sortState by backgroundInboxSorter.sortingState.collectAsStateWithLifecycle()
                             val threads by backgroundInboxSorter.threads.collectAsStateWithLifecycle()
@@ -468,6 +469,8 @@ class MainActivity : FragmentActivity() {
                                     null
                                 }
                                 onDispose {
+                                    disposed = true
+                                    syncRegistrationJob?.cancel()
                                     observerHandler.removeCallbacks(debouncedRefresh)
                                     if (sorterObserver != null) {
                                         runCatching {

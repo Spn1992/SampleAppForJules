@@ -116,7 +116,7 @@ class TelephonySmsProviderStore @Inject constructor(
     }
 
     fun refreshInboxIfAuthorized() {
-        backgroundInboxSorter.refreshInboxIfAuthorized()
+        backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
     }
 
     private fun updateSmsRowType(
