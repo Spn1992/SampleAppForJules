@@ -540,6 +540,7 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
     abstract fun singleMessageOverrideDao(): SingleMessageOverrideDao
     abstract fun classificationAuditDao(): ClassificationAuditDao
     abstract fun vaultTrashDao(): VaultTrashDao
+    abstract fun reminderDao(): ReminderDao
     abstract fun reminderScheduleDao(): ReminderScheduleDao
     abstract fun scheduledMessageLedgerDao(): ScheduledMessageLedgerDao
 
@@ -604,6 +605,10 @@ object DatabaseModule {
         databaseName = DatabaseMigrations.DATABASE_NAME,
         migrations = DatabaseMigrations.allMigrations,
     )
+
+    @Provides
+    fun provideReminderDao(database: PrivateSmsDatabase): ReminderDao =
+        database.reminderDao()
 
     @Provides
     fun provideReminderScheduleDao(database: PrivateSmsDatabase): ReminderScheduleDao =

@@ -159,8 +159,38 @@ class PrivateSmsDatabaseMigrationTest {
             assertEquals(2, loaded!!.orderedParts.size)
             assertEquals(req0, loaded.orderedParts[0].requestCode)
             assertEquals(req1, loaded.orderedParts[1].requestCode)
+
+            // Verify ReminderDao CRUD survives database reopen
+            migratedDb.reminderDao().upsert(
+                ReminderEntity(
+                    reminderId = "rem-dao-reopen-1",
+                    reminderType = ReminderType.BILL.name,
+                    title = "Pay BESCOM Electricity Bill",
+                    eventEpochMillis = 1_765_030_000_000L,
+                    amountPaise = 245_000L,
+                    referenceCode = "fp-bescom-1",
+                    status = ReminderStatus.ACTIVE.name,
+                    createdAtEpochMillis = 1_765_000_000_000L,
+                    updatedAtEpochMillis = 1_765_000_000_000L,
+                ),
+            )
         } finally {
             migratedDb.close()
+        }
+
+        val reopenedDb = Room.databaseBuilder(context, PrivateSmsDatabase::class.java, dbName)
+            .addMigrations(*DatabaseMigrations.allMigrations)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val allReminders = reopenedDb.reminderDao().getAllReminders()
+            val persisted = allReminders.firstOrNull { it.reminderId == "rem-dao-reopen-1" }
+            assertNotNull(persisted)
+            assertEquals("Pay BESCOM Electricity Bill", persisted!!.title)
+            assertEquals(245_000L, persisted.amountPaise)
+            assertEquals("fp-bescom-1", persisted.referenceCode)
+        } finally {
+            reopenedDb.close()
             context.deleteDatabase(dbName)
         }
     }

@@ -52,6 +52,8 @@ interface SmsRestoreStore {
 
     fun isSmsStoreEmpty(): Boolean = currentMessages().isEmpty()
 
+    fun canWriteSmsToDevice(): Boolean = true
+
     fun hasSmsConflict(record: SmsMessageRecord): Boolean {
         val fp = MessageDeduplicator.messageFingerprint(record)
         val existing = currentMessages()
@@ -228,22 +230,39 @@ sealed interface RestoreOutcome {
         val totalArchiveMessages: Int,
         val verifiedPayloadSha256: String,
     ) : RestoreOutcome
+    data class RoleRequired(
+        val reason: String = DEFAULT_ROLE_REQUIRED_MESSAGE,
+    ) : RestoreOutcome
+
+    companion object {
+        const val DEFAULT_ROLE_REQUIRED_MESSAGE: String =
+            "Default SMS app role (ROLE_SMS) is required to restore messages. " +
+                "Set MySMSApp as your default SMS app and retry."
+    }
 }
 
 object MessageDeduplicator {
     private val addressNormalizer = SenderAddressNormalizer()
     private val fingerprinter = RestoreFingerprinter(addressNormalizer)
 
+    fun resolvedMessageType(record: SmsMessageRecord): Int {
+        val explicit = record.smsType
+        if (explicit != null && explicit > 0) {
+            return explicit
+        }
+        return if (record.isIncoming) {
+            Telephony.Sms.MESSAGE_TYPE_INBOX
+        } else {
+            Telephony.Sms.MESSAGE_TYPE_SENT
+        }
+    }
+
     /**
      * Computes deterministic canonical SMS restore fingerprint (`restore-fingerprint:v2:sms`)
      * from normalized address, millisecond EpochMillis timestamp, SMS direction/type, and Unicode NFC body text.
      */
     fun messageFingerprint(record: SmsMessageRecord): String {
-        val messageType = if (record.isIncoming) {
-            Telephony.Sms.MESSAGE_TYPE_INBOX
-        } else {
-            Telephony.Sms.MESSAGE_TYPE_SENT
-        }
+        val messageType = resolvedMessageType(record)
         return messageFingerprint(
             address = record.address,
             timestampEpochMs = record.timestampEpochMs,
@@ -288,17 +307,8 @@ object MessageDeduplicator {
     }
 
     fun slotIdentityKey(record: SmsMessageRecord): String {
-        val providerId = record.providerMessageId
-        return if (providerId != null) {
-            "provider:$providerId"
-        } else {
-            val messageType = if (record.isIncoming) {
-                Telephony.Sms.MESSAGE_TYPE_INBOX
-            } else {
-                Telephony.Sms.MESSAGE_TYPE_SENT
-            }
-            "slot:${normalizeAddress(record.address)}|${record.timestampEpochMs}|$messageType"
-        }
+        val messageType = resolvedMessageType(record)
+        return "slot:${normalizeAddress(record.address)}|${record.timestampEpochMs}|$messageType"
     }
 
     fun normalizeAddress(rawAddress: String): String = addressNormalizer.normalize(rawAddress)
@@ -322,6 +332,11 @@ class BackupRestoreManager(
         conflictPolicy: ConflictResolutionPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
         expectedPlaintextSha256Hex: String? = null,
     ): RestoreOutcome {
+        if (!store.canWriteSmsToDevice()) {
+            logger.warn(event = "restore_blocked_not_default_role")
+            return RestoreOutcome.RoleRequired()
+        }
+
         val staged = openArchiveStream().use { encryptedStream ->
             PsmsbakArchiveCodec.decryptToStagingFile(
                 inputStream = encryptedStream,

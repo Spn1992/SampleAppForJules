@@ -25,7 +25,7 @@
 
 ## 2. Implemented & Target Schema Overview
 - **Implemented in `:core:database`**:
-  - `PrivateSmsDatabase` (`version = 3`, migrated explicitly via `DatabaseMigrations.MIGRATION_1_2` and `DatabaseMigrations.MIGRATION_2_3` without `fallbackToDestructiveMigration`): `app_metadata`, `scoped_move_rules`, `single_message_overrides`, `classification_audit_records`, Vault/Trash/FTS tables (`message_meta`, `archived_sms_envelope`, `archived_mms_pdu`, `archived_mms_addr`, `archived_mms_part`, `suppression_tombstone`, `vaulted_thread_rule`, `message_search_fts`), and Direct Boot/Scheduler tables (`reminders`, `reminder_schedules`, `scheduled_messages`, `scheduled_message_parts`).
+  - `PrivateSmsDatabase` (`version = 3`, migrated explicitly via `DatabaseMigrations.MIGRATION_1_2` and `DatabaseMigrations.MIGRATION_2_3` without `fallbackToDestructiveMigration`): `app_metadata`, `scoped_move_rules`, `single_message_overrides`, `classification_audit_records`, Vault/Trash/FTS tables (`message_meta`, `archived_sms_envelope`, `archived_mms_pdu`, `archived_mms_addr`, `archived_mms_part`, `suppression_tombstone`, `vaulted_thread_rule`, `message_search_fts`), and Direct Boot/Scheduler tables (`reminders` accessed via `ReminderDao` and `ReminderScheduleDao`, `reminder_schedules`, `scheduled_messages`, `scheduled_message_parts`).
   - `PassbookDatabase` (`version = 2`, migrated explicitly via `PassbookDatabaseMigrations.MIGRATION_1_2`): `sms_message_meta`, `financial_accounts`, `financial_transactions`, `user_transaction_overrides`, and `smart_reminders`.
 - **Designed Schema for All 25 Domain Entities (`SPEC.md` Section 6)**: Defined below with primary keys, foreign keys, indexes, normalized `EpochMillis` timestamps, validation constraints, and retention policies.
 

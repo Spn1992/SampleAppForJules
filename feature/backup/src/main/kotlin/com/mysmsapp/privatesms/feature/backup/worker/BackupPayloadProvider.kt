@@ -64,6 +64,15 @@ class DeviceBackupPayloadProvider @Inject constructor(
                     updatedAtEpochMs = entity.updatedAtEpochMs,
                 )
             }
+            val reminders = privateDb.reminderDao().getAllReminders().map { entity ->
+                ReminderRecord(
+                    id = entity.reminderId,
+                    title = entity.title,
+                    dueEpochMs = entity.eventEpochMillis,
+                    amountMinorUnits = entity.amountPaise,
+                    sourceMessageFingerprint = entity.referenceCode,
+                )
+            }
             val audits = privateDb.classificationAuditDao()
                 .getAllReachableInAllMessages()
                 .associateBy { it.messageId }
@@ -78,15 +87,9 @@ class DeviceBackupPayloadProvider @Inject constructor(
                     maskedAccountLast4 = entity.last4,
                     timestampEpochMs = entity.occurredAtEpochMillis,
                     sourceMessageFingerprint = entity.sourceSmsId,
-                )
-            }
-            val reminders = passbookDao.getRemindersSnapshot().map { entity ->
-                ReminderRecord(
-                    id = entity.reminderId,
-                    title = entity.title,
-                    dueEpochMs = entity.dueAtEpochMillis,
-                    amountMinorUnits = entity.amountPaise,
-                    sourceMessageFingerprint = entity.sourceSmsId,
+                    merchantOrPayee = entity.merchantDisplayName.ifBlank { entity.merchantRaw }.ifBlank { null },
+                    availableBalancePaise = entity.reportedBalanceAfterPaise,
+                    referenceId = entity.rrn ?: entity.umnOrMandateRef,
                 )
             }
             val overrides = passbookDao.getOverridesSnapshot().map { entity ->
@@ -171,9 +174,12 @@ class DeviceBackupPayloadProvider @Inject constructor(
                 val isIncoming = messageType != Telephony.Sms.MESSAGE_TYPE_SENT &&
                     messageType != Telephony.Sms.MESSAGE_TYPE_OUTBOX &&
                     messageType != Telephony.Sms.MESSAGE_TYPE_QUEUED &&
-                    messageType != Telephony.Sms.MESSAGE_TYPE_FAILED
+                    messageType != Telephony.Sms.MESSAGE_TYPE_FAILED &&
+                    messageType != Telephony.Sms.MESSAGE_TYPE_DRAFT
                 val subId = c.getIntOrDefault(Telephony.Sms.SUBSCRIPTION_ID, 1)
                 val locked = c.getIntOrDefault(Telephony.Sms.LOCKED, 0) != 0
+                val isRead = c.getIntOrDefault(Telephony.Sms.READ, 1) != 0
+                val isSeen = c.getIntOrDefault(Telephony.Sms.SEEN, 1) != 0
 
                 results += SmsMessageRecord(
                     address = address,
@@ -183,6 +189,9 @@ class DeviceBackupPayloadProvider @Inject constructor(
                     simSlot = if (subId >= 0) subId else 1,
                     isStarred = locked,
                     providerMessageId = id,
+                    smsType = messageType,
+                    isRead = isRead,
+                    isSeen = isSeen,
                 )
             }
         }
@@ -197,6 +206,8 @@ class DeviceBackupPayloadProvider @Inject constructor(
             Telephony.Sms.DATE,
             Telephony.Sms.DATE_SENT,
             Telephony.Sms.TYPE,
+            Telephony.Sms.READ,
+            Telephony.Sms.SEEN,
             Telephony.Sms.SUBSCRIPTION_ID,
             Telephony.Sms.LOCKED,
         )
