@@ -10,6 +10,9 @@ android {
         getByName("main") {
             resources.srcDir("src/main/assets")
         }
+        named("testRelease") {
+            kotlin.srcDir("src/debug/kotlin")
+        }
     }
 }
 

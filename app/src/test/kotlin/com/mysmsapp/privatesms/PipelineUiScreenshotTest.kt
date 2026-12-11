@@ -1,8 +1,11 @@
 package com.mysmsapp.privatesms
 
+import android.content.Context
+import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
@@ -13,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.GeneralSmartReminder
@@ -36,8 +40,10 @@ import java.io.File
 import java.io.FileOutputStream
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -46,7 +52,19 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
 class PipelineUiScreenshotTest {
 
-    @get:Rule
+    @get:Rule(order = 0)
+    val registerComponentActivityRule = object : ExternalResource() {
+        override fun before() {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val componentActivityInfo = ActivityInfo().apply {
+                name = ComponentActivity::class.java.name
+                packageName = context.packageName
+            }
+            shadowOf(context.packageManager).addOrUpdateActivity(componentActivityInfo)
+        }
+    }
+
+    @get:Rule(order = 1)
     val composeRule = createComposeRule()
 
     @Test
