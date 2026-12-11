@@ -16,6 +16,8 @@ permissions:
 jobs:
   build-and-verify:
     runs-on: ubuntu-latest
+    outputs:
+      signing_mode: ${{ steps.signing.outputs.signing_mode }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -51,6 +53,7 @@ jobs:
           "$RUNNER_TEMP/security-bin/gitleaks" git --log-opts="HEAD" --verbose --redact .
 
       - name: Provision release signing keystore
+        id: signing
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           SECRET_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
@@ -58,15 +61,18 @@ jobs:
           SECRET_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
           KEYSTORE_PATH="$RUNNER_TEMP/privatesms-ci-release.jks"
-          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
-            printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$SECRET_STORE_PASSWORD" ] && [ -n "$SECRET_KEY_ALIAS" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_PATH"
+            chmod 600 "$KEYSTORE_PATH"
             STORE_PASS="$SECRET_STORE_PASSWORD"
             KEY_ALIAS="$SECRET_KEY_ALIAS"
             KEY_PASS="$SECRET_KEY_PASSWORD"
+            SIGNING_MODE="production"
           else
             STORE_PASS="ci-ephemeral-store-pass-2026"
             KEY_ALIAS="privatesms_ci_upload"
             KEY_PASS="$STORE_PASS"
+            SIGNING_MODE="ephemeral"
             keytool -genkeypair \
               -keystore "$KEYSTORE_PATH" \
               -storetype PKCS12 \
@@ -78,6 +84,7 @@ jobs:
               -validity 3650 \
               -dname "CN=MySMSApp CI Verification, O=MySMSApp, C=IN"
           fi
+          echo "signing_mode=$SIGNING_MODE" >> "$GITHUB_OUTPUT"
           {
             echo "ORG_GRADLE_PROJECT_RELEASE_STORE_FILE=$KEYSTORE_PATH"
             echo "ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD=$STORE_PASS"
@@ -172,6 +179,25 @@ jobs:
       - name: Self-test CI restricted-settings adb orchestration script
         run: ./scripts/ci/verify_restricted_onboarding.sh --self-test
 
+      - name: Generate CI APK SHA256SUMS.txt
+        run: |
+          CHECKSUM_DIR="$RUNNER_TEMP/ci-checksums"
+          rm -rf "$CHECKSUM_DIR"
+          mkdir -p "$CHECKSUM_DIR"
+          cp app/build/outputs/apk/standard/debug/app-standard-debug.apk "$CHECKSUM_DIR/app-standard-debug.apk"
+          cp app/build/outputs/apk/offline/debug/app-offline-debug.apk "$CHECKSUM_DIR/app-offline-debug.apk"
+          cp app/build/outputs/apk/standard/release/app-standard-release.apk "$CHECKSUM_DIR/app-standard-release.apk"
+          cp app/build/outputs/apk/offline/release/app-offline-release.apk "$CHECKSUM_DIR/app-offline-release.apk"
+          (
+            cd "$CHECKSUM_DIR"
+            sha256sum \
+              app-standard-debug.apk \
+              app-offline-debug.apk \
+              app-standard-release.apk \
+              app-offline-release.apk > SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
+          )
+
       - name: Upload standard debug APK
         uses: actions/upload-artifact@v4
         with:
@@ -191,7 +217,7 @@ jobs:
       - name: Upload standard release APK
         uses: actions/upload-artifact@v4
         with:
-          name: apk-standard-release
+          name: ${{ steps.signing.outputs.signing_mode == 'production' && 'apk-standard-release' || 'apk-standard-ci-ephemeral' }}
           path: app/build/outputs/apk/standard/release/app-standard-release.apk
           if-no-files-found: error
           retention-days: 14
@@ -199,8 +225,16 @@ jobs:
       - name: Upload offline release APK
         uses: actions/upload-artifact@v4
         with:
-          name: apk-offline-release
+          name: ${{ steps.signing.outputs.signing_mode == 'production' && 'apk-offline-release' || 'apk-offline-ci-ephemeral' }}
           path: app/build/outputs/apk/offline/release/app-offline-release.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload CI APK SHA-256 checksums
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.signing.outputs.signing_mode == 'production' && 'sha256sums-release' || 'sha256sums-ci-ephemeral' }}
+          path: ${{ runner.temp }}/ci-checksums/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
 
