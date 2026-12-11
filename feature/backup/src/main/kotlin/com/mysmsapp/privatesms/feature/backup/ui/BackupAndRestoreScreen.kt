@@ -52,8 +52,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.security.KdfAlgorithm
-import com.mysmsapp.privatesms.core.security.KdfSpec
+import com.mysmsapp.privatesms.core.security.Argon2idConfig
+import com.mysmsapp.privatesms.core.security.BackupKeyDerivation
+import com.mysmsapp.privatesms.core.security.Slot1KdfAlgorithm
 import com.mysmsapp.privatesms.feature.backup.BuildConfig
 import java.text.NumberFormat
 import java.util.Locale
@@ -79,9 +80,9 @@ data class VerifiedSnapshotUiModel(
 }
 
 data class LowMemoryKdfPromptState(
-    val requestedMemoryKiB: Int = KdfSpec.DEFAULT_ARGON2_MEMORY_KIB,
-    val recommendedRetryMemoryKiB: Int = KdfSpec.MIN_ARGON2_MEMORY_KIB,
-    val pbkdf2Iterations: Int = KdfSpec.MIN_PBKDF2_ITERATIONS,
+    val requestedMemoryKiB: Int = Argon2idConfig.DEFAULT_MEMORY_KIB,
+    val recommendedRetryMemoryKiB: Int = Argon2idConfig.MIN_MEMORY_KIB,
+    val pbkdf2Iterations: Int = BackupKeyDerivation.PBKDF2_DEFAULT_ITERATIONS,
 ) {
     val requestedMemoryMiB: Int get() = requestedMemoryKiB / 1024
     val recommendedRetryMemoryMiB: Int get() = recommendedRetryMemoryKiB / 1024
@@ -92,9 +93,9 @@ data class LowMemoryKdfPromptState(
 data class BackupAndRestoreUiState(
     val folderDisplayPath: String = "SD Card / SMSBackups",
     val keepLastN: Int = 3,
-    val activeKdfAlgorithm: KdfAlgorithm = KdfAlgorithm.ARGON2ID,
-    val activeArgon2MemoryKiB: Int = KdfSpec.DEFAULT_ARGON2_MEMORY_KIB,
-    val activePbkdf2Iterations: Int = KdfSpec.MIN_PBKDF2_ITERATIONS,
+    val activeKdfAlgorithm: Slot1KdfAlgorithm = Slot1KdfAlgorithm.ARGON2ID_V13,
+    val activeArgon2MemoryKiB: Int = Argon2idConfig.DEFAULT_MEMORY_KIB,
+    val activePbkdf2Iterations: Int = BackupKeyDerivation.PBKDF2_DEFAULT_ITERATIONS,
     val verifiedSnapshots: List<VerifiedSnapshotUiModel> = emptyList(),
     val isDriveSupportedInFlavor: Boolean = BuildConfig.ALLOW_CLOUD_BACKUP,
     val isBackingUp: Boolean = false,
@@ -103,16 +104,16 @@ data class BackupAndRestoreUiState(
 ) {
     val kdfBadgeLabel: String
         get() = when (activeKdfAlgorithm) {
-            KdfAlgorithm.ARGON2ID -> "Argon2id (${activeArgon2MemoryKiB / 1024} MiB)"
-            KdfAlgorithm.PBKDF2_HMAC_SHA256 -> "PBKDF2 (${activePbkdf2Iterations / 1_000}k)"
+            Slot1KdfAlgorithm.ARGON2ID_V13 -> "Argon2id (${activeArgon2MemoryKiB / 1024} MiB)"
+            Slot1KdfAlgorithm.PBKDF2_HMAC_SHA256 -> "PBKDF2 (${activePbkdf2Iterations / 1_000}k)"
         }
 
     companion object {
         fun previewMockupState(
             showLowMemorySheet: Boolean = true,
             isDriveSupportedInFlavor: Boolean = false,
-            activeKdfAlgorithm: KdfAlgorithm = KdfAlgorithm.ARGON2ID,
-            activeArgon2MemoryKiB: Int = KdfSpec.DEFAULT_ARGON2_MEMORY_KIB,
+            activeKdfAlgorithm: Slot1KdfAlgorithm = Slot1KdfAlgorithm.ARGON2ID_V13,
+            activeArgon2MemoryKiB: Int = Argon2idConfig.DEFAULT_MEMORY_KIB,
         ): BackupAndRestoreUiState = BackupAndRestoreUiState(
             folderDisplayPath = "SD Card / SMSBackups",
             keepLastN = 3,
