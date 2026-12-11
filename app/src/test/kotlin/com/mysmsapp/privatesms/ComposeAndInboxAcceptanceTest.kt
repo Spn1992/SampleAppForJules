@@ -100,6 +100,14 @@ class ComposeAndInboxAcceptanceTest {
 
         smsProvider = Robolectric.setupContentProvider(AppFakeSmsProvider::class.java, "sms")
         mmsProvider = Robolectric.setupContentProvider(AppFakeMmsProvider::class.java, "mms")
+
+        // Application release manifests exclude compose-ui-test-manifest; register ComponentActivity
+        // with Robolectric so release unit tests can launch ActivityScenario<ComponentActivity>.
+        val componentActivityInfo = android.content.pm.ActivityInfo().apply {
+            name = ComponentActivity::class.java.name
+            packageName = context.packageName
+        }
+        shadowOf(context.packageManager).addOrUpdateActivity(componentActivityInfo)
     }
 
     @After

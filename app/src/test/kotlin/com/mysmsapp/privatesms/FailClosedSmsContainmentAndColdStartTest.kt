@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.net.Uri
@@ -50,6 +51,8 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
@@ -62,7 +65,21 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h844dp-xxhdpi")
 class FailClosedSmsContainmentAndColdStartTest {
 
-    @get:Rule
+    @get:Rule(order = 0)
+    val registerComponentActivityRule = object : TestWatcher() {
+        override fun starting(description: Description) {
+            // Application release manifests exclude compose-ui-test-manifest; register ComponentActivity
+            // with Robolectric before createAndroidComposeRule launches it.
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val componentActivityInfo = ActivityInfo().apply {
+                name = ComponentActivity::class.java.name
+                packageName = context.packageName
+            }
+            shadowOf(context.packageManager).addOrUpdateActivity(componentActivityInfo)
+        }
+    }
+
+    @get:Rule(order = 1)
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
