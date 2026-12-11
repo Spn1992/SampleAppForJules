@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Telephony
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.fragment.app.FragmentActivity
@@ -16,6 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -106,7 +108,10 @@ import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheet
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreferenceStore
+import com.mysmsapp.privatesms.core.designsystem.theme.resolveUseDarkTheme
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.ComposeDraftPayload
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
@@ -250,6 +255,9 @@ class MainActivity : FragmentActivity() {
     lateinit var onboardingStateStore: OnboardingStateStore
 
     @Inject
+    lateinit var themePreferenceStore: ThemePreferenceStore
+
+    @Inject
     lateinit var smsRoleController: SmsRoleController
 
     @Inject
@@ -294,6 +302,11 @@ class MainActivity : FragmentActivity() {
     @Inject
     lateinit var telephonyThreadRepository: Lazy<TelephonyThreadRepository>
 
+    private data class ConversationDeepLinkPayload(
+        val senderAddress: String,
+        val threadId: Long,
+    )
+
     private val pendingComposeDraft = MutableStateFlow<ComposeDraftPayload?>(null)
     private val pendingConversationDeepLink = MutableStateFlow<ConversationDeepLinkPayload?>(null)
 
@@ -327,7 +340,38 @@ class MainActivity : FragmentActivity() {
         addOnNewIntentListener(newIntentListener)
 
         setContent {
-            MySmsTheme {
+            val themeState by themePreferenceStore.themeState.collectAsStateWithLifecycle()
+            val systemDark = isSystemInDarkTheme()
+            val useDark = resolveUseDarkTheme(
+                themePreference = themeState.themePreference,
+                systemDark = systemDark,
+            )
+
+            LaunchedEffect(useDark) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (useDark) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(
+                            android.graphics.Color.TRANSPARENT,
+                            android.graphics.Color.TRANSPARENT,
+                        )
+                    },
+                    navigationBarStyle = if (useDark) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(
+                            android.graphics.Color.TRANSPARENT,
+                            android.graphics.Color.TRANSPARENT,
+                        )
+                    },
+                )
+            }
+
+            MySmsTheme(
+                themePreference = themeState.themePreference,
+                dynamicColor = themeState.dynamicColor,
+            ) {
                 val onboardingState by onboardingStateStore.completionState.collectAsStateWithLifecycle()
                 val composeDraft by pendingComposeDraft.collectAsStateWithLifecycle()
                 val conversationDeepLink by pendingConversationDeepLink.collectAsStateWithLifecycle()
@@ -369,6 +413,20 @@ class MainActivity : FragmentActivity() {
                                 body = draft.body,
                             ),
                         )
+                    }
+
+                    LaunchedEffect(conversationDeepLink) {
+                        val target = conversationDeepLink ?: return@LaunchedEffect
+                        pendingConversationDeepLink.value = null
+                        clearConversationDeepLinkExtras(intent)
+                        navController.navigate(
+                            AppRoutes.conversationRoute(
+                                senderAddress = target.senderAddress,
+                                threadId = target.threadId,
+                            ),
+                        ) {
+                            launchSingleTop = true
+                        }
                     }
 
                     Box(modifier = Modifier.fillMaxSize()) {
@@ -1512,7 +1570,7 @@ fun InboxHomeScreen(
             if (isSelectionMode) {
                 Surface(
                     color = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag(InboxTestTags.SELECTION_TOP_BAR),
@@ -1538,13 +1596,13 @@ fun InboxHomeScreen(
                                 Icon(
                                     imageVector = Icons.Filled.Close,
                                     contentDescription = "Close selection",
-                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                 )
                             }
                             Text(
                                 text = "${selectedThreadKeys.size} selected",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onPrimary,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.testTag(InboxTestTags.SELECTION_COUNT_TEXT),
                             )
                         }
@@ -1565,13 +1623,13 @@ fun InboxHomeScreen(
                                 Icon(
                                     imageVector = Icons.Filled.Lock,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Text(
                                     text = "Lock to Vault",
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.padding(start = 4.dp),
                                 )
                             }
@@ -1588,13 +1646,13 @@ fun InboxHomeScreen(
                                 Icon(
                                     imageVector = Icons.Outlined.Delete,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Text(
                                     text = "Move to Trash",
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.padding(start = 4.dp),
                                 )
                             }
@@ -1658,7 +1716,7 @@ fun InboxHomeScreen(
                     .testTag(InboxTestTags.NEW_MESSAGE_FAB),
                 shape = CircleShape,
                 containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 icon = {
                     Icon(
                         imageVector = Icons.Filled.Edit,
@@ -2213,7 +2271,7 @@ private fun InboxSortingStatusCard(
                     imageVector = Icons.Filled.VerifiedUser,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.primaryContainer,
+                    tint = MaterialTheme.colorScheme.primary,
                 )
                 val statusText = when (sortingState) {
                     InboxSortingState.BlockedUntilOnboardingComplete ->
@@ -2291,7 +2349,7 @@ internal fun InboxThreadRow(
                 Icon(
                     imageVector = Icons.Filled.Check,
                     contentDescription = "Selected",
-                    tint = MaterialTheme.colorScheme.onPrimary,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.size(22.dp),
                 )
             } else {
@@ -2333,7 +2391,7 @@ internal fun InboxThreadRow(
                             modifier = Modifier
                                 .size(8.dp)
                                 .background(
-                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    color = MaterialTheme.colorScheme.primary,
                                     shape = CircleShape,
                                 )
                                 .semantics { contentDescription = "Unread" },
@@ -2346,7 +2404,7 @@ internal fun InboxThreadRow(
                                 fontWeight = if (thread.isUnread) FontWeight.SemiBold else FontWeight.Normal,
                             ),
                             color = if (thread.isUnread) {
-                                MaterialTheme.colorScheme.primaryContainer
+                                MaterialTheme.colorScheme.primary
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
@@ -2367,7 +2425,7 @@ internal fun InboxThreadRow(
                         modifier = Modifier
                             .padding(top = 2.dp)
                             .size(16.dp),
-                        tint = MaterialTheme.colorScheme.primaryContainer,
+                        tint = MaterialTheme.colorScheme.primary,
                     )
                 }
                 Text(
@@ -2401,15 +2459,16 @@ internal fun InboxThreadRow(
                         InboxThreadBadge(
                             text = "OTP",
                             backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                             bold = true,
                         )
                     }
                     if (thread.hasAutoPayNotice) {
+                        val extended = LocalPrivateSmsExtendedColors.current
                         InboxThreadBadge(
                             text = "AutoPay",
-                            backgroundColor = Color(0xFFFFDCC3),
-                            contentColor = Color(0xFF6E3900),
+                            backgroundColor = extended.autoPayBadgeContainer,
+                            contentColor = extended.onAutoPayBadgeContainer,
                             bold = true,
                         )
                     }
@@ -2519,7 +2578,7 @@ private fun InboxEmptyThreadsCard(
                         Text(
                             text = "View All Messages",
                             style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
                     }
                 }
@@ -2531,10 +2590,11 @@ private fun InboxEmptyThreadsCard(
 @Composable
 private fun avatarPaletteFor(index: Int): Pair<Color, Color> {
     val scheme = MaterialTheme.colorScheme
+    val extended = LocalPrivateSmsExtendedColors.current
     return when (index % 4) {
-        0 -> scheme.secondaryContainer to scheme.primary
-        1 -> Color(0xFFABF0E3) to Color(0xFF00201C)
+        0 -> scheme.secondaryContainer to scheme.onSecondaryContainer
+        1 -> extended.avatarTealContainer to extended.onAvatarTealContainer
         2 -> scheme.surfaceContainerHigh to scheme.onSurfaceVariant
-        else -> Color(0xFFFFDBD0) to Color(0xFF370E02)
+        else -> extended.avatarCoralContainer to extended.onAvatarCoralContainer
     }
 }

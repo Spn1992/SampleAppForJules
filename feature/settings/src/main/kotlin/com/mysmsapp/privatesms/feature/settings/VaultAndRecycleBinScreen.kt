@@ -409,7 +409,7 @@ private fun DefaultSmsOffboardingCard(
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = extended.primaryContainerSolid,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        contentColor = extended.onPrimaryContainerSolid,
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
