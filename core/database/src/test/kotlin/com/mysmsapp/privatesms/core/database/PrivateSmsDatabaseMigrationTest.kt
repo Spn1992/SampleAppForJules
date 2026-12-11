@@ -408,4 +408,113 @@ class PrivateSmsDatabaseMigrationTest {
             context.deleteDatabase(v3DbName)
         }
     }
+
+    @Test
+    fun `MIGRATION_4_5 creates thread_triage_state without losing existing rows and persists flags across reopen`() = runTest {
+        assertFalse(DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION)
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val v4DbName = "migration_v4_to_v5_test.db"
+        context.deleteDatabase(v4DbName)
+
+        val factory = FrameworkSQLiteOpenHelperFactory()
+        val helper = factory.create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(v4DbName)
+                .callback(
+                    object : SupportSQLiteOpenHelper.Callback(4) {
+                        override fun onCreate(db: SupportSQLiteDatabase) {
+                            DatabaseMigrations.MIGRATION_1_2.migrate(db)
+                            DatabaseMigrations.MIGRATION_2_3.migrate(db)
+                            DatabaseMigrations.MIGRATION_3_4.migrate(db)
+                            db.execSQL(
+                                """
+                                INSERT INTO `app_metadata` (
+                                    `metadata_key`, `metadata_value`, `created_at_epoch_millis`, `updated_at_epoch_millis`
+                                ) VALUES (
+                                    'preserved_v4_key', 'preserved_v4_value', 1765000000000, 1765000000000
+                                )
+                                """.trimIndent(),
+                            )
+                        }
+
+                        override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                    },
+                )
+                .build(),
+        )
+        helper.writableDatabase.close()
+        helper.close()
+
+        val migratedDb = Room.databaseBuilder(context, PrivateSmsDatabase::class.java, v4DbName)
+            .addMigrations(*DatabaseMigrations.allMigrations)
+            .allowMainThreadQueries()
+            .setQueryExecutor(Runnable::run)
+            .setTransactionExecutor(Runnable::run)
+            .build()
+        try {
+            val preserved = migratedDb.appMetadataDao().getByKey("preserved_v4_key")
+            assertNotNull(preserved)
+            assertEquals("preserved_v4_value", preserved!!.metadataValue)
+
+            val triageDao = migratedDb.threadTriageStateDao()
+            triageDao.upsert(
+                ThreadTriageStateEntity(
+                    threadKey = "42",
+                    isPinned = true,
+                    pinnedAtMillis = 1_765_100_000_000L,
+                    isStarred = true,
+                    isArchived = false,
+                    updatedAtMillis = 1_765_100_000_000L,
+                ),
+            )
+            triageDao.upsert(
+                ThreadTriageStateEntity(
+                    threadKey = "99",
+                    isPinned = false,
+                    pinnedAtMillis = 0L,
+                    isStarred = false,
+                    isArchived = true,
+                    updatedAtMillis = 1_765_100_005_000L,
+                ),
+            )
+        } finally {
+            migratedDb.close()
+        }
+
+        // Reopen database and verify triage flags survived process/DB restart
+        val reopenedDb = Room.databaseBuilder(context, PrivateSmsDatabase::class.java, v4DbName)
+            .addMigrations(*DatabaseMigrations.allMigrations)
+            .allowMainThreadQueries()
+            .setQueryExecutor(Runnable::run)
+            .setTransactionExecutor(Runnable::run)
+            .build()
+        try {
+            val thread42 = reopenedDb.threadTriageStateDao().getByThreadKey("42")
+            assertNotNull(thread42)
+            assertTrue(thread42!!.isPinned)
+            assertEquals(1_765_100_000_000L, thread42.pinnedAtMillis)
+            assertTrue(thread42.isStarred)
+            assertFalse(thread42.isArchived)
+
+            val thread99 = reopenedDb.threadTriageStateDao().getByThreadKey("99")
+            assertNotNull(thread99)
+            assertFalse(thread99!!.isPinned)
+            assertTrue(thread99.isArchived)
+
+            // Verify SwipeGesturePreferencesStore persistence via AppMetadataDao
+            val prefsStore = SwipeGesturePreferencesStore(reopenedDb.appMetadataDao())
+            val defaults = prefsStore.getPreferences()
+            assertEquals(com.mysmsapp.privatesms.core.model.InboxSwipeAction.MARK_READ_UNREAD, defaults.leftSwipeAction)
+            assertEquals(com.mysmsapp.privatesms.core.model.InboxSwipeAction.MOVE_TO, defaults.rightSwipeAction)
+
+            prefsStore.setLeftSwipeAction(com.mysmsapp.privatesms.core.model.InboxSwipeAction.ARCHIVE)
+            prefsStore.setRightSwipeAction(com.mysmsapp.privatesms.core.model.InboxSwipeAction.STAR)
+            val updatedPrefs = prefsStore.getPreferences()
+            assertEquals(com.mysmsapp.privatesms.core.model.InboxSwipeAction.ARCHIVE, updatedPrefs.leftSwipeAction)
+            assertEquals(com.mysmsapp.privatesms.core.model.InboxSwipeAction.STAR, updatedPrefs.rightSwipeAction)
+        } finally {
+            reopenedDb.close()
+            context.deleteDatabase(v4DbName)
+        }
+    }
 }

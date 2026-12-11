@@ -11,6 +11,33 @@ enum class InboxFilterTab(val label: String) {
     TRANSACTIONS("Transactions"),
     PROMOTIONS("Promotions"),
     STARRED("Starred"),
+    ARCHIVED("Archived"),
+}
+
+/**
+ * Configurable swipe gesture actions supported on `InboxThreadRow`.
+ * Persisted in `AppMetadataDao` so users can match Microsoft SMS Organizer or Google Messages habits.
+ */
+enum class InboxSwipeAction(val label: String) {
+    MARK_READ_UNREAD("Mark read / unread"),
+    ARCHIVE("Archive"),
+    MOVE_TO("Move to"),
+    STAR("Star"),
+    MOVE_TO_TRASH("Move to Trash"),
+    ;
+
+    val requiresDefaultSmsRole: Boolean
+        get() = this == MARK_READ_UNREAD || this == MOVE_TO_TRASH
+
+    companion object {
+        val DEFAULT_LEFT: InboxSwipeAction = MARK_READ_UNREAD
+        val DEFAULT_RIGHT: InboxSwipeAction = MOVE_TO
+
+        fun fromStorageName(raw: String?, defaultValue: InboxSwipeAction): InboxSwipeAction {
+            if (raw.isNullOrBlank()) return defaultValue
+            return entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) } ?: defaultValue
+        }
+    }
 }
 
 /**
@@ -53,15 +80,22 @@ data class InboxThreadSummary(
     val category: SmsCategory = SmsCategory.PERSONAL,
     val isStarred: Boolean = false,
     val hasAutoPayNotice: Boolean = false,
+    val isPinned: Boolean = false,
+    val pinnedAtMillis: Long = 0L,
+    val isArchived: Boolean = false,
 ) {
     val isUnread: Boolean
         get() = unreadCount > 0
 
     fun matchesFilter(tab: InboxFilterTab): Boolean = when (tab) {
         InboxFilterTab.ALL_MESSAGES -> true
-        InboxFilterTab.PERSONAL -> category == SmsCategory.PERSONAL || category == SmsCategory.GENERAL
-        InboxFilterTab.TRANSACTIONS -> category == SmsCategory.TRANSACTIONS
-        InboxFilterTab.PROMOTIONS -> category == SmsCategory.PROMOTIONS
-        InboxFilterTab.STARRED -> isStarred
+        InboxFilterTab.PERSONAL -> !isArchived && (category == SmsCategory.PERSONAL || category == SmsCategory.GENERAL)
+        InboxFilterTab.TRANSACTIONS -> !isArchived && category == SmsCategory.TRANSACTIONS
+        InboxFilterTab.PROMOTIONS -> !isArchived && category == SmsCategory.PROMOTIONS
+        InboxFilterTab.STARRED -> !isArchived && isStarred
+        InboxFilterTab.ARCHIVED -> isArchived
     }
+
+    fun matchesFilter(tab: InboxFilterTab, unreadOnly: Boolean): Boolean =
+        matchesFilter(tab) && (!unreadOnly || isUnread)
 }

@@ -5,6 +5,8 @@ import android.database.Cursor
 import android.net.Uri
 import android.provider.BaseColumns
 import android.provider.Telephony
+import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
+import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
@@ -234,6 +236,8 @@ interface TelephonyInboxThreadLoader {
     suspend fun loadThreadsReadOnly(
         onBatchProgress: (processed: Int, total: Int) -> Unit = { _, _ -> },
     ): List<InboxThreadSummary>
+
+    fun invalidateCache() {}
 }
 
 object EmptyTelephonyInboxThreadLoader : TelephonyInboxThreadLoader {
@@ -251,6 +255,7 @@ class ContentResolverTelephonyInboxThreadLoader(
     private val batchIngestor: TelephonySmsBatchIngestor = NoOpTelephonySmsBatchIngestor,
     private val batchSize: Int = DEFAULT_BATCH_SIZE,
     private val watermarkStore: TelephonySyncWatermarkStore = InMemoryTelephonySyncWatermarkStore(),
+    private val threadTriageStateDao: ThreadTriageStateDao? = null,
 ) : TelephonyInboxThreadLoader {
 
     @Inject
@@ -259,6 +264,7 @@ class ContentResolverTelephonyInboxThreadLoader(
         accessGuard: TelephonyAccessGuard,
         batchIngestor: TelephonySmsBatchIngestor,
         watermarkStore: TelephonySyncWatermarkStore,
+        threadTriageStateDao: ThreadTriageStateDao,
     ) : this(
         context = context,
         accessGuard = accessGuard,
@@ -267,10 +273,18 @@ class ContentResolverTelephonyInboxThreadLoader(
         batchIngestor = batchIngestor,
         batchSize = DEFAULT_BATCH_SIZE,
         watermarkStore = watermarkStore,
+        threadTriageStateDao = threadTriageStateDao,
     )
 
     private val threadCacheLock = Any()
     private val threadAccumulators = LinkedHashMap<String, ThreadAccumulator>()
+
+    override fun invalidateCache() {
+        synchronized(threadCacheLock) {
+            threadAccumulators.clear()
+        }
+        watermarkStore.reset()
+    }
 
     override suspend fun loadThreadsReadOnly(
         onBatchProgress: (processed: Int, total: Int) -> Unit,
@@ -342,7 +356,13 @@ class ContentResolverTelephonyInboxThreadLoader(
 
         batchIngestor.finalizePassbookSnapshot()
 
-        snapshotSortedThreads(nowMs)
+        refreshUnreadCountsFromProvider()
+
+        val triageByThreadKey = runCatching {
+            threadTriageStateDao?.getAll()?.associateBy { it.threadKey }.orEmpty()
+        }.getOrDefault(emptyMap())
+
+        snapshotSortedThreads(nowMs, triageByThreadKey)
     }
 
     private suspend fun processPage(
@@ -415,11 +435,84 @@ class ContentResolverTelephonyInboxThreadLoader(
         }
     }
 
-    private fun snapshotSortedThreads(nowMs: Long): List<InboxThreadSummary> {
-        val snapshot = synchronized(threadCacheLock) {
-            threadAccumulators.values.mapNotNull { it.toSummary(nowMs) }
+    private fun refreshUnreadCountsFromProvider() {
+        val hasCachedThreads = synchronized(threadCacheLock) { threadAccumulators.isNotEmpty() }
+        if (!hasCachedThreads || !accessGuard.canReadHistoricalTelephony()) {
+            return
         }
-        return snapshot.sortedByDescending { it.timestampEpochMs }
+        val unreadByKey = HashMap<String, Int>()
+        var queriedAny = false
+
+        runCatching {
+            context.contentResolver.query(
+                Telephony.Sms.CONTENT_URI,
+                arrayOf(Telephony.Sms.THREAD_ID, Telephony.Sms.ADDRESS, Telephony.Sms.READ),
+                "${Telephony.Sms.READ} = 0",
+                null,
+                null,
+            )?.use { cursor ->
+                queriedAny = true
+                while (cursor.moveToNext()) {
+                    if (cursor.getIntOrDefault(Telephony.Sms.READ, 1) != 0) continue
+                    val tid = cursor.getLongOrDefault(Telephony.Sms.THREAD_ID, 0L)
+                    val addr = cursor.getStringOrEmpty(Telephony.Sms.ADDRESS).trim()
+                    val key = if (tid > 0L) {
+                        "thread:$tid"
+                    } else {
+                        "sender:${normalizeSenderForGrouping(addr)}"
+                    }
+                    unreadByKey[key] = (unreadByKey[key] ?: 0) + 1
+                }
+            }
+        }
+
+        runCatching {
+            context.contentResolver.query(
+                Telephony.Mms.CONTENT_URI,
+                arrayOf(BaseColumns._ID, Telephony.Mms.THREAD_ID, Telephony.Mms.READ),
+                "${Telephony.Mms.READ} = 0",
+                null,
+                null,
+            )?.use { cursor ->
+                queriedAny = true
+                while (cursor.moveToNext()) {
+                    if (cursor.getIntOrDefault(Telephony.Mms.READ, 1) != 0) continue
+                    val tid = cursor.getLongOrDefault(Telephony.Mms.THREAD_ID, 0L)
+                    val key = if (tid > 0L) {
+                        "thread:$tid"
+                    } else {
+                        val mmsId = cursor.getLongOrDefault(BaseColumns._ID, 0L)
+                        val sender = if (mmsId > 0L) queryMmsSenderAddress(mmsId) else ""
+                        "sender:${normalizeSenderForGrouping(sender)}"
+                    }
+                    unreadByKey[key] = (unreadByKey[key] ?: 0) + 1
+                }
+            }
+        }
+
+        if (!queriedAny) return
+        synchronized(threadCacheLock) {
+            for ((key, acc) in threadAccumulators) {
+                acc.setUnreadCount(unreadByKey[key] ?: 0)
+            }
+        }
+    }
+
+    private fun snapshotSortedThreads(
+        nowMs: Long,
+        triageByThreadKey: Map<String, ThreadTriageStateEntity> = emptyMap(),
+    ): List<InboxThreadSummary> {
+        val snapshot = synchronized(threadCacheLock) {
+            threadAccumulators.values.mapNotNull { acc ->
+                val triage = triageByThreadKey[acc.threadKey]
+                acc.toSummary(nowMs = nowMs, triage = triage)
+            }
+        }
+        return snapshot.sortedWith(
+            compareByDescending<InboxThreadSummary> { it.isPinned }
+                .thenByDescending { if (it.isPinned) it.pinnedAtMillis else 0L }
+                .thenByDescending { it.timestampEpochMs },
+        )
     }
 
     private suspend fun streamSmsPages(
@@ -886,13 +979,17 @@ class ContentResolverTelephonyInboxThreadLoader(
     }
 
     private class ThreadAccumulator(
-        private val threadKey: String,
+        val threadKey: String,
     ) {
         private var latestMessage: RawProviderMessage? = null
         private var latestDecision: ClassificationDecision? = null
         private var unreadCount: Int = 0
         private var otpDetected: Boolean = false
         private var hasAutoPay: Boolean = false
+
+        fun setUnreadCount(count: Int) {
+            unreadCount = count.coerceAtLeast(0)
+        }
 
         fun merge(msg: RawProviderMessage, decision: ClassificationDecision?) {
             if (!msg.isRead) {
@@ -922,7 +1019,10 @@ class ContentResolverTelephonyInboxThreadLoader(
             }
         }
 
-        fun toSummary(nowMs: Long): InboxThreadSummary? {
+        fun toSummary(
+            nowMs: Long,
+            triage: ThreadTriageStateEntity? = null,
+        ): InboxThreadSummary? {
             val latest = latestMessage ?: return null
             val senderTitle = latest.sender.ifBlank { "Unknown sender" }
             val resolvedCategory = latestDecision?.category
@@ -942,7 +1042,11 @@ class ContentResolverTelephonyInboxThreadLoader(
                 simBadgeLabel = SubscriptionIdExtractor.formatSimBadgeLabel(latest.subId),
                 isOtp = otpDetected,
                 category = resolvedCategory,
+                isStarred = triage?.isStarred == true,
                 hasAutoPayNotice = hasAutoPay,
+                isPinned = triage?.isPinned == true,
+                pinnedAtMillis = if (triage?.isPinned == true) triage.pinnedAtMillis else 0L,
+                isArchived = triage?.isArchived == true,
             )
         }
     }
@@ -1219,6 +1323,9 @@ interface BackgroundInboxSorter {
     fun syncAuthorizationState()
     fun startInitialSortIfAuthorized()
     fun refreshInboxIfAuthorized() {}
+    fun invalidateAndRefreshIfAuthorized() {
+        refreshInboxIfAuthorized()
+    }
     fun requestDebouncedRefreshIfAuthorized() {
         refreshInboxIfAuthorized()
     }
@@ -1323,6 +1430,11 @@ class DefaultBackgroundInboxSorter(
                 refreshInboxIfAuthorized()
             }
         }
+    }
+
+    override fun invalidateAndRefreshIfAuthorized() {
+        threadLoader.invalidateCache()
+        refreshInboxIfAuthorized()
     }
 
     override fun refreshInboxIfAuthorized() {

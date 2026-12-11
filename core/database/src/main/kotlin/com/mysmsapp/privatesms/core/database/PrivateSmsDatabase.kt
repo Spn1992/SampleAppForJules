@@ -668,7 +668,41 @@ object DatabaseMigrations {
         }
     }
 
-    val allMigrations: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+    /**
+     * Non-destructive v4 -> v5 migration adding the encrypted `thread_triage_state` table for
+     * per-thread pin, star, and archive metadata without mutating or deleting TelephonyProvider rows.
+     */
+    val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `thread_triage_state` (
+                    `thread_key` TEXT NOT NULL,
+                    `is_pinned` INTEGER NOT NULL,
+                    `pinned_at_millis` INTEGER NOT NULL,
+                    `is_starred` INTEGER NOT NULL,
+                    `is_archived` INTEGER NOT NULL,
+                    `updated_at_millis` INTEGER NOT NULL,
+                    PRIMARY KEY(`thread_key`)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_thread_triage_state_is_pinned` ON `thread_triage_state` (`is_pinned`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_thread_triage_state_is_starred` ON `thread_triage_state` (`is_starred`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_thread_triage_state_is_archived` ON `thread_triage_state` (`is_archived`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_thread_triage_state_updated_at_millis` ON `thread_triage_state` (`updated_at_millis`)",
+            )
+        }
+    }
+
+    val allMigrations: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
 }
 
 @Database(
@@ -694,8 +728,9 @@ object DatabaseMigrations {
         ReminderScheduleEntity::class,
         ScheduledMessageEntity::class,
         ScheduledMessagePartEntity::class,
+        ThreadTriageStateEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
@@ -709,6 +744,7 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
     abstract fun reminderDao(): ReminderDao
     abstract fun reminderScheduleDao(): ReminderScheduleDao
     abstract fun scheduledMessageLedgerDao(): ScheduledMessageLedgerDao
+    abstract fun threadTriageStateDao(): ThreadTriageStateDao
 
     companion object {
         const val DATABASE_NAME = DatabaseMigrations.DATABASE_NAME
@@ -795,6 +831,10 @@ object DatabaseModule {
 
     @Provides
     fun providePassbookDao(database: PrivateSmsDatabase): PassbookDao = database.passbookDao()
+
+    @Provides
+    fun provideThreadTriageStateDao(database: PrivateSmsDatabase): ThreadTriageStateDao =
+        database.threadTriageStateDao()
 
     @Provides
     @Singleton
