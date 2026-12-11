@@ -54,6 +54,7 @@ enum class ReconcileReason {
     TIME_OR_TIMEZONE_CHANGED,
     EXACT_ALARM_PERMISSION_CHANGED,
     WORK_MANAGER_FALLBACK,
+    BACKUP_RESTORED,
 }
 
 interface FallbackWorkScheduler {
@@ -269,6 +270,53 @@ class DirectBootScheduleCoordinator @Inject constructor(
             exactAllowed = exactAllowed,
             isUnlocked = true,
             nowEpochMillis = nowEpochMillis,
+        )
+        _armedDirectBootCount.value = runCatching { directBootIndexStore.readEntries().size }.getOrDefault(0)
+    }
+
+    /**
+     * Arms `AlarmManager` (and `FallbackWorkScheduler` when exact alarms are unavailable) for a
+     * scheduled SMS trigger immediately after persisting it in Room and the Direct Boot index.
+     */
+    fun armScheduledSmsTrigger(
+        scheduleUuid: String,
+        triggerEpochMillis: Long,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): Boolean {
+        val canonicalUuid = UUID.fromString(scheduleUuid).toString().lowercase()
+        val exactAllowed = refreshExactAlarmCapabilityState()
+        val entry = DirectBootTriggerEntry(
+            scheduleUuid = canonicalUuid,
+            triggerEpochMillis = triggerEpochMillis,
+            itemType = DirectBootItemType.SCHEDULED_SMS,
+        )
+        armSingleTrigger(
+            entry = entry,
+            exactAllowed = exactAllowed,
+            isUnlocked = userUnlockedChecker.isUserUnlocked(),
+            nowEpochMillis = nowEpochMillis,
+        )
+        _armedDirectBootCount.value = runCatching { directBootIndexStore.readEntries().size }.getOrDefault(0)
+        return exactAllowed
+    }
+
+    /**
+     * Cancels both `AlarmManager` and `FallbackWorkScheduler` entries for a scheduled SMS.
+     */
+    fun cancelScheduledSmsTrigger(scheduleUuid: String) {
+        val canonicalUuid = runCatching {
+            UUID.fromString(scheduleUuid).toString().lowercase()
+        }.getOrNull() ?: return
+        val alarmManager = context.getSystemService(AlarmManager::class.java)
+        val pendingIntent = AlarmTriggerIntentFactory.createAlarmPendingIntent(
+            context = context,
+            itemType = DirectBootItemType.SCHEDULED_SMS,
+            scheduleUuid = canonicalUuid,
+        )
+        runCatching { alarmManager?.cancel(pendingIntent) }
+        runCatching { pendingIntent.cancel() }
+        fallbackWorkScheduler.cancelInexactFallbackWork(
+            "${DirectBootItemType.SCHEDULED_SMS.name}:$canonicalUuid",
         )
         _armedDirectBootCount.value = runCatching { directBootIndexStore.readEntries().size }.getOrDefault(0)
     }

@@ -140,6 +140,17 @@
             </intent-filter>
         </receiver>
 
+        <!-- Non-exported notification quick-action receiver (Reply, Mark as read, Copy OTP) -->
+        <receiver
+            android:name="com.mysmsapp.privatesms.core.telephony.notifications.NotificationActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.mysmsapp.privatesms.action.NOTIFICATION_REPLY" />
+                <action android:name="com.mysmsapp.privatesms.action.NOTIFICATION_MARK_AS_READ" />
+                <action android:name="com.mysmsapp.privatesms.action.NOTIFICATION_COPY_OTP" />
+            </intent-filter>
+        </receiver>
+
         <!-- Disable default WorkManagerInitializer so PrivateSmsApplication provides BackupWorkerFactory -->
         <provider
             android:name="androidx.startup.InitializationProvider"

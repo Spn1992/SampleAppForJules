@@ -3,10 +3,12 @@ package com.mysmsapp.privatesms.feature.reminders
 import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
 import com.mysmsapp.privatesms.core.database.ReminderWithSchedules
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts
+import com.mysmsapp.privatesms.core.database.SmartReminderEntity
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageCardUiModel
 import com.mysmsapp.privatesms.core.designsystem.component.SegmentStatusRowUiModel
 import com.mysmsapp.privatesms.core.model.ReminderStatus
@@ -34,6 +36,7 @@ import kotlinx.coroutines.launch
 class RemindersViewModel @Inject constructor(
     private val reminderDao: ReminderScheduleDao,
     private val ledgerDao: ScheduledMessageLedgerDao,
+    private val passbookDao: PassbookDao,
     private val coordinator: DirectBootScheduleCoordinator,
     private val radioDispatcher: ScheduledSmsRadioDispatcher,
     private val exactAlarmCapability: ExactAlarmCapability,
@@ -47,12 +50,14 @@ class RemindersViewModel @Inject constructor(
     val uiState: StateFlow<RemindersUiState> = combine(
         reminderDao.observeAllRemindersWithSchedules(),
         ledgerDao.observeAllWithParts(),
+        passbookDao.observeReminders(),
         coordinator.canScheduleExactAlarms,
         coordinator.armedDirectBootCount,
-    ) { reminders, messages, canExact, armedCount ->
+    ) { reminders, messages, autoPayEntities, canExact, armedCount ->
         buildUiState(
             reminders = reminders,
             messages = messages,
+            autoPayEntities = autoPayEntities,
             canScheduleExactAlarms = canExact,
             armedDirectBootCount = armedCount,
         )
@@ -68,6 +73,25 @@ class RemindersViewModel @Inject constructor(
     fun onForegroundResume() {
         viewModelScope.launch {
             coordinator.reconcileAll(ReconcileReason.FOREGROUND_RESUME)
+        }
+    }
+
+    fun onCreateReminder(
+        title: String,
+        reminderType: ReminderType,
+        triggerEpochMillis: Long,
+        providerName: String? = null,
+    ) {
+        val trimmedTitle = title.trim()
+        if (trimmedTitle.isEmpty()) return
+        viewModelScope.launch {
+            coordinator.scheduleReminder(
+                reminderType = reminderType,
+                title = trimmedTitle,
+                providerName = providerName?.trim()?.takeIf { it.isNotBlank() },
+                eventEpochMillis = triggerEpochMillis,
+                triggerEpochMillis = triggerEpochMillis,
+            )
         }
     }
 
@@ -94,6 +118,7 @@ class RemindersViewModel @Inject constructor(
     private fun buildUiState(
         reminders: List<ReminderWithSchedules>,
         messages: List<ScheduledMessageWithParts>,
+        autoPayEntities: List<SmartReminderEntity>,
         canScheduleExactAlarms: Boolean,
         armedDirectBootCount: Int,
     ): RemindersUiState {
@@ -180,6 +205,7 @@ class RemindersViewModel @Inject constructor(
             canScheduleExactAlarms = canScheduleExactAlarms,
             isDirectBootReady = true,
             armedDirectBootCount = armedDirectBootCount,
+            autoPayNotices = autoPayEntities.map { it.toDomain() },
             activeReminders = activeCards,
             needsAttentionMessages = attentionSms,
         )

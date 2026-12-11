@@ -47,6 +47,28 @@ object MmsUris {
         }
 
     /**
+     * Returns `content://mms/addr` for batched per-page sender lookups across API 26+.
+     */
+    fun allAddrUri(): Uri =
+        Telephony.Mms.CONTENT_URI
+            .buildUpon()
+            .appendPath(PATH_ADDR)
+            .build()
+
+    /**
+     * Returns `content://mms/part` for batched per-page part lookups across API 26+.
+     */
+    fun allPartUri(): Uri =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            Telephony.Mms.Part.CONTENT_URI
+        } else {
+            Telephony.Mms.CONTENT_URI
+                .buildUpon()
+                .appendPath(PATH_PART)
+                .build()
+        }
+
+    /**
      * Returns `content://mms/part/<partId>` across API 26+.
      */
     fun singlePartUri(partId: Long): Uri =

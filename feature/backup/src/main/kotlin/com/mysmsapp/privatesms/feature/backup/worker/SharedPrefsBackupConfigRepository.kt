@@ -11,7 +11,7 @@ import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.security.BackupCredentialStore
 import com.mysmsapp.privatesms.core.security.BackupCredentialsSnapshot
 import com.mysmsapp.privatesms.core.security.KeystoreBackupCredentialStore
-import com.mysmsapp.privatesms.core.security.RecoveryKeyGenerator
+import com.mysmsapp.privatesms.core.security.RecoveryKey
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -60,7 +60,7 @@ class SharedPrefsBackupConfigRepository(
     override fun getPassphraseChars(): CharArray = synchronized(secretLock) {
         migrateLegacySecretsIfNeeded()
         credentialStore.getPassphraseChars()?.let { return it }
-        val generated = RecoveryKeyGenerator.generatePrintableRecoveryKey().toCharArray()
+        val generated = RecoveryKey.generate().printableCode.toCharArray()
         credentialStore.setPassphraseChars(generated)
         generated
     }
@@ -73,7 +73,7 @@ class SharedPrefsBackupConfigRepository(
     override fun getPrintableRecoveryKey(): String = synchronized(secretLock) {
         migrateLegacySecretsIfNeeded()
         credentialStore.getPrintableRecoveryKey()?.let { return it }
-        val generated = RecoveryKeyGenerator.generatePrintableRecoveryKey()
+        val generated = RecoveryKey.generate().printableCode
         credentialStore.setPrintableRecoveryKey(generated)
         generated
     }
@@ -83,9 +83,13 @@ class SharedPrefsBackupConfigRepository(
         credentialStore.getDriveAccessToken()
     }
 
-    fun updateDriveAccessToken(token: String?) = synchronized(secretLock) {
+    override fun updateDriveAccessToken(token: String?) = synchronized(secretLock) {
         migrateLegacySecretsIfNeeded()
         credentialStore.setDriveAccessToken(token)
+    }
+
+    override fun consumeCredentialRecoveryNotice(): Boolean = synchronized(secretLock) {
+        credentialStore.consumeCredentialRecoverySignal()
     }
 
     private fun migrateLegacySecretsIfNeeded() {
