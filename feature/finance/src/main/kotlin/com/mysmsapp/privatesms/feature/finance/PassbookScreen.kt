@@ -14,17 +14,20 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Sms
@@ -50,9 +53,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -72,10 +79,13 @@ import com.mysmsapp.privatesms.core.model.SpendBreakdownBucket
 fun PassbookScreen(
     state: PassbookUiState,
     onToggleHideBalances: () -> Unit,
-    onToggleFinanceLock: () -> Unit,
+    onHeaderLockClick: () -> Unit,
+    onUnlockWithBiometrics: () -> Unit,
+    onUnlockWithPin: () -> Unit,
     onSelectTransaction: (String?) -> Unit,
     onApplyOverride: (String, FinancialTransactionState, String?) -> Unit,
     onOpenSourceSms: (String) -> Unit,
+    authFeedbackMessage: String? = null,
     modifier: Modifier = Modifier
 ) {
     val summary = state.summary
@@ -86,25 +96,69 @@ fun PassbookScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 16.dp)
-        ) {
-            PassbookHeader(
-                hideBalances = hideBalances,
-                isLocked = state.isFinanceLocked,
-                onToggleHideBalances = onToggleHideBalances,
-                onToggleFinanceLock = onToggleFinanceLock
-            )
-
-            if (state.isFinanceLocked) {
-                LockedPassbookCard(
-                    onUnlock = onToggleFinanceLock,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 24.dp)
+        if (state.isFinanceLocked) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 16.dp)
+            ) {
+                PassbookHeader(
+                    hideBalances = hideBalances,
+                    isLocked = true,
+                    isLockEnabled = state.isFinanceLockEnabled,
+                    onToggleHideBalances = onToggleHideBalances,
+                    onHeaderLockClick = onHeaderLockClick
                 )
-            } else {
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .padding(horizontal = 16.dp, vertical = 48.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    LockedPassbookCard(
+                        authFeedbackMessage = authFeedbackMessage,
+                        onUnlockWithBiometrics = onUnlockWithBiometrics,
+                        onUnlockWithPin = onUnlockWithPin,
+                    )
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 16.dp)
+            ) {
+                PassbookHeader(
+                    hideBalances = hideBalances,
+                    isLocked = false,
+                    isLockEnabled = state.isFinanceLockEnabled,
+                    onToggleHideBalances = onToggleHideBalances,
+                    onHeaderLockClick = onHeaderLockClick
+                )
+
+                if (!authFeedbackMessage.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .testTag("passbook_auth_feedback")
+                    ) {
+                        Text(
+                            text = authFeedbackMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+
                 Column(
                     modifier = Modifier.padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -141,7 +195,7 @@ fun PassbookScreen(
         }
 
         val selectedTxn = state.selectedTransaction
-        if (selectedTxn != null) {
+        if (selectedTxn != null && !state.isFinanceLocked) {
             TransactionDetailOverlay(
                 transaction = selectedTxn,
                 sourceSms = state.selectedSourceSms,
@@ -162,8 +216,9 @@ fun PassbookScreen(
 private fun PassbookHeader(
     hideBalances: Boolean,
     isLocked: Boolean,
+    isLockEnabled: Boolean,
     onToggleHideBalances: () -> Unit,
-    onToggleFinanceLock: () -> Unit
+    onHeaderLockClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
@@ -185,21 +240,51 @@ private fun PassbookHeader(
             )
         }
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            val lockContentDescription = when {
+                isLocked -> "Passbook locked. Authenticate to unlock."
+                isLockEnabled -> "Finance lock enabled. Authenticate to disable."
+                else -> "Enable Finance Passbook lock"
+            }
             IconButton(
-                onClick = onToggleFinanceLock,
-                modifier = Modifier.testTag("toggle_finance_lock")
+                onClick = onHeaderLockClick,
+                modifier = Modifier
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .testTag("toggle_finance_lock")
             ) {
-                Icon(
-                    imageVector = if (isLocked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
-                    contentDescription = "On-device privacy lock",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isLocked || isLockEnabled) {
+                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                            } else {
+                                Color.Transparent
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isLocked) Icons.Filled.Lock else Icons.Outlined.LockOpen,
+                        contentDescription = lockContentDescription,
+                        tint = if (isLocked || isLockEnabled) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
             IconButton(
                 onClick = onToggleHideBalances,
-                modifier = Modifier.testTag("toggle_hide_balances")
+                modifier = Modifier
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .testTag("toggle_hide_balances")
             ) {
                 Icon(
                     imageVector = if (hideBalances) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
@@ -214,42 +299,132 @@ private fun PassbookHeader(
 
 @Composable
 private fun LockedPassbookCard(
-    onUnlock: () -> Unit,
+    authFeedbackMessage: String?,
+    onUnlockWithBiometrics: () -> Unit,
+    onUnlockWithPin: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-        modifier = modifier.fillMaxWidth()
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("locked_passbook_card")
     ) {
         Column(
             modifier = Modifier.padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Icon(
-                imageVector = Icons.Outlined.Lock,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(32.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.secondaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Lock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
             Text(
                 text = "Passbook Locked",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center
             )
+
             Text(
-                text = "Balances and transactions stay encrypted on-device with SQLCipher.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                text = "Balances and transactions stay encrypted on-device with SQLCipher. Authenticate to view your passbook.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
             )
-            Button(
-                onClick = onUnlock,
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-            ) {
-                Text("Unlock Passbook")
+
+            if (!authFeedbackMessage.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .testTag("passbook_auth_feedback")
+                ) {
+                    Text(
+                        text = authFeedbackMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
             }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Button(
+                    onClick = onUnlockWithBiometrics,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("passbook_unlock_biometrics_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Fingerprint,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Unlock with Biometrics",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onUnlockWithPin,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primaryContainer),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        contentColor = MaterialTheme.colorScheme.primaryContainer
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("passbook_unlock_pin_btn")
+                ) {
+                    Text(
+                        text = "Use Vault PIN",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Text(
+                text = "Auto-locks when you leave the app · Screenshots blocked",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                textAlign = TextAlign.Center
+            )
         }
     }
 }

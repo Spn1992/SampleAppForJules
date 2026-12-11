@@ -20,6 +20,7 @@ android {
 
 dependencies {
     implementation(project(":core:database"))
+    implementation(project(":core:security"))
     implementation(project(":intelligence:extractors"))
     implementation(project(":feature:reminders"))
     implementation(project(":feature:inbox"))

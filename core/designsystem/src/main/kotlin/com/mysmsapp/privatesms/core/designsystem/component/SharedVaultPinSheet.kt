@@ -1,0 +1,461 @@
+package com.mysmsapp.privatesms.core.designsystem.component
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Backspace
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import java.util.Arrays
+
+private const val SHARED_MIN_PIN_LENGTH = 4
+private const val SHARED_MAX_PIN_LENGTH = 8
+
+enum class SharedVaultPinSheetMode {
+    ENTER,
+    CREATE,
+    CONFIRM,
+}
+
+data class SharedVaultPinSheetStrings(
+    val titleEnter: String = "Enter Vault PIN",
+    val titleCreate: String = "Create Vault PIN",
+    val titleConfirm: String = "Confirm Vault PIN",
+    val subtitleEnter: String? = null,
+    val subtitleCreate: String = "Choose a 4 to 8 digit PIN to unlock protected surfaces when biometrics are unavailable.",
+    val subtitleConfirm: String = "Re-enter your new Vault PIN to confirm.",
+    val closeContentDescription: String = "Close PIN sheet",
+    val dotsDescriptionFormat: (Int, Int) -> String = { current, total ->
+        "PIN entry: $current of $total digits entered"
+    },
+    val biometricKeyContentDescription: String = "Use biometrics",
+    val backspaceContentDescription: String = "Backspace",
+    val submitUnlock: String = "Unlock",
+    val submitContinue: String = "Continue",
+    val submitSave: String = "Save Vault PIN",
+    val forgotPinCta: String = "Forgot PIN? Verify with device lock",
+    val minLengthError: String = "Enter at least 4 digits.",
+    val mismatchError: String = "PINs do not match. Try again.",
+    val throttledFormat: (Long) -> String = { seconds ->
+        "Too many failed attempts. Try again in $seconds seconds."
+    },
+)
+
+/**
+ * Reusable Vault PIN setup and entry sheet shared across Private Vault, Finance Passbook,
+ * Backup Recovery Key, and Whole-App Lock.
+ *
+ * Entered digits are held exclusively in fixed-size [CharArray] buffers and zeroized
+ * immediately on submission, cancellation, or disposal.
+ */
+@Composable
+fun SharedVaultPinSheet(
+    isPinConfigured: Boolean,
+    remainingThrottleSeconds: Long,
+    errorMessage: String?,
+    isBusy: Boolean,
+    onClose: () -> Unit,
+    onRequestBiometricUnlock: () -> Unit,
+    onRequestDeviceLockRecovery: () -> Unit,
+    onSubmitPinForUnlock: (CharArray) -> Unit,
+    onConfigureNewPin: (CharArray) -> Unit,
+    modifier: Modifier = Modifier,
+    strings: SharedVaultPinSheetStrings = SharedVaultPinSheetStrings(),
+) {
+    val extended = LocalPrivateSmsExtendedColors.current
+    val initialMode = if (isPinConfigured) SharedVaultPinSheetMode.ENTER else SharedVaultPinSheetMode.CREATE
+    var mode by remember(isPinConfigured) { mutableStateOf(initialMode) }
+    val currentBuffer = remember { CharArray(SHARED_MAX_PIN_LENGTH) }
+    var currentLength by remember { mutableIntStateOf(0) }
+    val pendingCreateBuffer = remember { CharArray(SHARED_MAX_PIN_LENGTH) }
+    var pendingCreateLength by remember { mutableIntStateOf(0) }
+    var localError by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            Arrays.fill(currentBuffer, '\u0000')
+            Arrays.fill(pendingCreateBuffer, '\u0000')
+        }
+    }
+
+    val isThrottled = remainingThrottleSeconds > 0L
+    val dotSlotCount = maxOf(6, currentLength).coerceAtMost(SHARED_MAX_PIN_LENGTH)
+    val titleText = when (mode) {
+        SharedVaultPinSheetMode.ENTER -> strings.titleEnter
+        SharedVaultPinSheetMode.CREATE -> strings.titleCreate
+        SharedVaultPinSheetMode.CONFIRM -> strings.titleConfirm
+    }
+    val subtitleText = when (mode) {
+        SharedVaultPinSheetMode.ENTER -> strings.subtitleEnter
+        SharedVaultPinSheetMode.CREATE -> strings.subtitleCreate
+        SharedVaultPinSheetMode.CONFIRM -> strings.subtitleConfirm
+    }
+    val submitLabel = when (mode) {
+        SharedVaultPinSheetMode.ENTER -> strings.submitUnlock
+        SharedVaultPinSheetMode.CREATE -> strings.submitContinue
+        SharedVaultPinSheetMode.CONFIRM -> strings.submitSave
+    }
+
+    val throttledText = if (isThrottled) strings.throttledFormat(remainingThrottleSeconds) else null
+    val activeStatusMessage = throttledText ?: localError ?: errorMessage
+
+    fun clearCurrentBuffer() {
+        Arrays.fill(currentBuffer, '\u0000')
+        currentLength = 0
+    }
+
+    fun clearPendingCreateBuffer() {
+        Arrays.fill(pendingCreateBuffer, '\u0000')
+        pendingCreateLength = 0
+    }
+
+    fun appendDigit(digit: Char) {
+        if (isBusy || isThrottled) return
+        if (currentLength < SHARED_MAX_PIN_LENGTH) {
+            currentBuffer[currentLength] = digit
+            currentLength += 1
+            localError = null
+        }
+    }
+
+    fun backspace() {
+        if (isBusy) return
+        if (currentLength > 0) {
+            currentLength -= 1
+            currentBuffer[currentLength] = '\u0000'
+            localError = null
+        }
+    }
+
+    fun submit() {
+        if (isBusy || isThrottled) return
+        if (currentLength < SHARED_MIN_PIN_LENGTH) {
+            localError = strings.minLengthError
+            return
+        }
+        when (mode) {
+            SharedVaultPinSheetMode.ENTER -> {
+                val copy = currentBuffer.copyOf(currentLength)
+                clearCurrentBuffer()
+                onSubmitPinForUnlock(copy)
+            }
+
+            SharedVaultPinSheetMode.CREATE -> {
+                clearPendingCreateBuffer()
+                currentBuffer.copyInto(pendingCreateBuffer, endIndex = currentLength)
+                pendingCreateLength = currentLength
+                clearCurrentBuffer()
+                localError = null
+                mode = SharedVaultPinSheetMode.CONFIRM
+            }
+
+            SharedVaultPinSheetMode.CONFIRM -> {
+                val matches = currentLength == pendingCreateLength &&
+                    (0 until currentLength).all { idx -> currentBuffer[idx] == pendingCreateBuffer[idx] }
+                if (!matches) {
+                    clearCurrentBuffer()
+                    clearPendingCreateBuffer()
+                    localError = strings.mismatchError
+                    mode = SharedVaultPinSheetMode.CREATE
+                } else {
+                    val copy = currentBuffer.copyOf(currentLength)
+                    clearCurrentBuffer()
+                    clearPendingCreateBuffer()
+                    localError = null
+                    onConfigureNewPin(copy)
+                }
+            }
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+        color = extended.surfaceLowest,
+        border = BorderStroke(1.dp, extended.cardBorder),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("vault_pin_sheet"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Spacer(modifier = Modifier.size(48.dp))
+                Text(
+                    text = titleText,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { heading() },
+                )
+                IconButton(
+                    onClick = {
+                        clearCurrentBuffer()
+                        clearPendingCreateBuffer()
+                        onClose()
+                    },
+                    modifier = Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .testTag("close_vault_pin_sheet_btn"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = strings.closeContentDescription,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            if (subtitleText != null) {
+                Text(
+                    text = subtitleText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                )
+            } else {
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+
+            val dotsDescription = strings.dotsDescriptionFormat(currentLength, dotSlotCount)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .padding(vertical = 10.dp)
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = dotsDescription
+                        liveRegion = LiveRegionMode.Polite
+                    }
+                    .testTag("vault_pin_dots"),
+            ) {
+                for (index in 0 until dotSlotCount) {
+                    val filled = index < currentLength
+                    Box(
+                        modifier = Modifier
+                            .size(14.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (filled) extended.primaryContainerSolid else Color.Transparent,
+                            )
+                            .border(
+                                width = if (filled) 0.dp else 2.dp,
+                                color = if (filled) Color.Transparent else MaterialTheme.colorScheme.outlineVariant,
+                                shape = CircleShape,
+                            ),
+                    )
+                }
+            }
+
+            if (!activeStatusMessage.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .testTag("vault_pin_status_message"),
+                ) {
+                    Text(
+                        text = activeStatusMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            } else {
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .widthIn(max = 280.dp)
+                    .fillMaxWidth(),
+            ) {
+                val digitRows = listOf(
+                    listOf('1', '2', '3'),
+                    listOf('4', '5', '6'),
+                    listOf('7', '8', '9'),
+                )
+                digitRows.forEach { rowDigits ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        rowDigits.forEach { digit ->
+                            SharedPinKeypadDigitButton(
+                                digit = digit,
+                                enabled = !isBusy && !isThrottled,
+                                onClick = { appendDigit(digit) },
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        onClick = onRequestBiometricUnlock,
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .size(56.dp)
+                            .testTag("vault_pin_key_biometric"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Fingerprint,
+                            contentDescription = strings.biometricKeyContentDescription,
+                            tint = extended.primaryContainerSolid,
+                        )
+                    }
+                    SharedPinKeypadDigitButton(
+                        digit = '0',
+                        enabled = !isBusy && !isThrottled,
+                        onClick = { appendDigit('0') },
+                    )
+                    IconButton(
+                        onClick = { backspace() },
+                        enabled = !isBusy && currentLength > 0,
+                        modifier = Modifier
+                            .size(56.dp)
+                            .testTag("vault_pin_key_backspace"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.Backspace,
+                            contentDescription = strings.backspaceContentDescription,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Button(
+                onClick = { submit() },
+                enabled = !isBusy && !isThrottled && currentLength >= SHARED_MIN_PIN_LENGTH,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = extended.primaryContainerSolid,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("vault_pin_submit_btn"),
+            ) {
+                Text(
+                    text = submitLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+
+            if (mode == SharedVaultPinSheetMode.ENTER) {
+                Spacer(modifier = Modifier.height(6.dp))
+                TextButton(
+                    onClick = onRequestDeviceLockRecovery,
+                    enabled = !isBusy,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("vault_pin_forgot_btn"),
+                ) {
+                    Text(
+                        text = strings.forgotPinCta,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = extended.primaryContainerSolid,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SharedPinKeypadDigitButton(
+    digit: Char,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val extended = LocalPrivateSmsExtendedColors.current
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        shape = CircleShape,
+        contentPadding = PaddingValues(0.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = extended.surfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ),
+        modifier = Modifier
+            .size(56.dp)
+            .testTag("vault_pin_key_$digit"),
+    ) {
+        Text(
+            text = digit.toString(),
+            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+        )
+    }
+}

@@ -384,8 +384,23 @@ class BackupSettingsViewModel(
         _uiState.update { it.copy(showRetentionDialog = show) }
     }
 
-    fun onOpenRecoveryKeyDialog(show: Boolean) {
-        _uiState.update { it.copy(showRecoveryKeyDialog = show) }
+    fun onRecoveryKeyAuthenticated() {
+        val key = configRepository.getPrintableRecoveryKey()
+        _uiState.update {
+            it.copy(
+                printableRecoveryKey = key,
+                showRecoveryKeyDialog = true,
+            )
+        }
+    }
+
+    fun onDismissRecoveryKeyDialog() {
+        _uiState.update {
+            it.copy(
+                showRecoveryKeyDialog = false,
+                printableRecoveryKey = "",
+            )
+        }
     }
 
     fun onRestoreArchiveUriSelected(
