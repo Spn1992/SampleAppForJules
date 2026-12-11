@@ -5,6 +5,12 @@ plugins {
 
 android {
     namespace = "com.mysmsapp.privatesms.intelligence.extractors"
+
+    sourceSets {
+        named("testRelease") {
+            kotlin.srcDir("src/debug/kotlin")
+        }
+    }
 }
 
 dependencies {
