@@ -439,7 +439,7 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         }
 
         composeRule.setContent {
-            PrivateSmsTheme(darkTheme = false) {
+            MySmsTheme(darkTheme = false) {
                 Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                     VaultAndRecycleBinStatefulRoute(
                         stateMachine = stateMachine,
