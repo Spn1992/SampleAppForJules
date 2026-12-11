@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.telephony.SmsManager
+import android.telephony.SubscriptionManager
 import androidx.core.content.ContextCompat
 import com.mysmsapp.privatesms.core.database.ScheduledMessageEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
@@ -21,6 +22,8 @@ import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
+import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -274,6 +277,9 @@ class ScheduledSmsRadioDispatcher @Inject constructor(
     private val notificationHelper: ScheduleNotificationHelper,
     private val exactAlarmCapability: ExactAlarmCapability,
     private val smsRadioTransport: SmsRadioTransport,
+    private val providerStore: TelephonySmsProviderStore,
+    private val smsRoleController: SmsRoleController,
+    private val coordinatorProvider: Provider<DirectBootScheduleCoordinator>,
 ) {
     suspend fun scheduleMessage(
         scheduleUuid: String = UUID.randomUUID().toString(),
@@ -289,6 +295,8 @@ class ScheduledSmsRadioDispatcher @Inject constructor(
         val canonicalUuid = UUID.fromString(scheduleUuid).toString().lowercase()
         val exactGranted = exactAlarmCapability.canScheduleExactAlarms()
         val slices = SmsSegmentSplitter.split(bodyText)
+        val dao = ledgerDaoProvider.get()
+        val existing = dao.getWithParts(canonicalUuid)?.message
 
         val message = ScheduledMessageEntity(
             scheduleUuid = canonicalUuid,
@@ -302,7 +310,8 @@ class ScheduledSmsRadioDispatcher @Inject constructor(
             exactAlarmGranted = exactGranted,
             state = ScheduledMessageState.SCHEDULED.name,
             attemptCount = 0,
-            createdAtEpochMillis = nowEpochMillis,
+            providerMessageUri = existing?.providerMessageUri,
+            createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowEpochMillis,
             updatedAtEpochMillis = nowEpochMillis,
         )
 
@@ -321,8 +330,7 @@ class ScheduledSmsRadioDispatcher @Inject constructor(
             )
         }
 
-        val dao = ledgerDaoProvider.get()
-        dao.insertScheduledMessageWithParts(message, parts)
+        dao.replaceScheduledMessageWithParts(message, parts)
         directBootIndexStore.upsertEntry(
             entry = DirectBootTriggerEntry(
                 scheduleUuid = canonicalUuid,
@@ -331,12 +339,18 @@ class ScheduledSmsRadioDispatcher @Inject constructor(
             ),
             nowEpochMillis = nowEpochMillis,
         )
+        coordinatorProvider.get().armScheduledSmsTrigger(
+            scheduleUuid = canonicalUuid,
+            triggerEpochMillis = scheduledForEpochMillis,
+            nowEpochMillis = nowEpochMillis,
+        )
         return ScheduledMessageWithParts(message = message, parts = parts)
     }
 
     /**
      * Dispatches a scheduled message that has become due. Only transitions from `SCHEDULED` with
      * `QUEUED` segments — never re-sends messages already in `SENDING`, `SENT`, or `NEEDS_ATTENTION`.
+     * Gates strictly on [SmsRoleController.isSmsRoleHeld] before touching `Telephony.Sms` or radio.
      */
     suspend fun dispatchDueMessage(
         scheduleUuid: String,
@@ -356,6 +370,51 @@ class ScheduledSmsRadioDispatcher @Inject constructor(
             return false
         }
 
+        if (!smsRoleController.isSmsRoleHeld()) {
+            directBootIndexStore.removeEntry(
+                itemType = DirectBootItemType.SCHEDULED_SMS,
+                scheduleUuid = canonicalUuid,
+                nowEpochMillis = nowEpochMillis,
+            )
+            queuedParts.forEach { part ->
+                dao.updatePartRadioOutcome(
+                    scheduleUuid = canonicalUuid,
+                    partIndex = part.partIndex,
+                    state = ScheduledMessagePartState.FAILED.name,
+                    completedAtEpochMillis = nowEpochMillis,
+                    radioResultCode = SmsManager.RESULT_ERROR_GENERIC_FAILURE,
+                    failureReason = "Default SMS role required",
+                )
+            }
+            recomputeAggregateMessageState(canonicalUuid, nowEpochMillis)
+            return false
+        }
+
+        val effectiveSubId = current.message.subId ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
+        val outboxUri = current.message.providerMessageUri
+            ?.let { existingUri ->
+                val parsed = Uri.parse(existingUri)
+                providerStore.resetRowToOutbox(
+                    smsUri = parsed,
+                    subId = effectiveSubId,
+                    timestampEpochMs = nowEpochMillis,
+                )
+                parsed
+            }
+            ?: providerStore.insertOutboxRow(
+                recipient = current.message.recipientAddress,
+                body = current.message.bodyText,
+                subId = effectiveSubId,
+                timestampEpochMs = nowEpochMillis,
+            )
+        if (outboxUri != null && current.message.providerMessageUri != outboxUri.toString()) {
+            dao.updateProviderMessageUri(
+                scheduleUuid = canonicalUuid,
+                providerMessageUri = outboxUri.toString(),
+                updatedAtEpochMillis = nowEpochMillis,
+            )
+        }
+
         // Persist SENDING + DISPATCHED_TO_RADIO on disk BEFORE invoking SmsManager
         dao.markPartsDispatchedBeforeSend(
             scheduleUuid = canonicalUuid,
@@ -367,6 +426,7 @@ class ScheduledSmsRadioDispatcher @Inject constructor(
             scheduleUuid = canonicalUuid,
             nowEpochMillis = nowEpochMillis,
         )
+        providerStore.refreshInboxIfAuthorized()
 
         val partTexts = queuedParts.map { current.slicePartText(it) }
         val sentIntents = queuedParts.map { part ->
@@ -420,6 +480,9 @@ class ScheduledSmsRadioDispatcher @Inject constructor(
         scheduleUuid: String,
         nowEpochMillis: Long = System.currentTimeMillis(),
     ): Int {
+        if (!smsRoleController.isSmsRoleHeld()) {
+            return 0
+        }
         val canonicalUuid = UUID.fromString(scheduleUuid).toString().lowercase()
         val dao = ledgerDaoProvider.get()
         val current = dao.getWithParts(canonicalUuid) ?: return 0
@@ -431,12 +494,37 @@ class ScheduledSmsRadioDispatcher @Inject constructor(
             return 0
         }
 
+        val effectiveSubId = current.message.subId ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
+        val existingUri = current.message.providerMessageUri
+        if (existingUri != null) {
+            providerStore.resetRowToOutbox(
+                smsUri = Uri.parse(existingUri),
+                subId = effectiveSubId,
+                timestampEpochMs = nowEpochMillis,
+            )
+        } else {
+            val inserted = providerStore.insertOutboxRow(
+                recipient = current.message.recipientAddress,
+                body = current.message.bodyText,
+                subId = effectiveSubId,
+                timestampEpochMs = nowEpochMillis,
+            )
+            if (inserted != null) {
+                dao.updateProviderMessageUri(
+                    scheduleUuid = canonicalUuid,
+                    providerMessageUri = inserted.toString(),
+                    updatedAtEpochMillis = nowEpochMillis,
+                )
+            }
+        }
+
         // Persist SENDING + DISPATCHED_TO_RADIO strictly for FAILED part indices before radio call
         dao.markPartsDispatchedBeforeSend(
             scheduleUuid = canonicalUuid,
             partIndices = failedParts.map { it.partIndex },
             dispatchedAtEpochMillis = nowEpochMillis,
         )
+        providerStore.refreshInboxIfAuthorized()
 
         var dispatchedCount = 0
         for (part in failedParts) {
@@ -524,6 +612,7 @@ class ScheduledSmsRadioDispatcher @Inject constructor(
             scheduleUuid = canonicalUuid,
             nowEpochMillis = nowEpochMillis,
         )
+        coordinatorProvider.get().cancelScheduledSmsTrigger(canonicalUuid)
         ledgerDaoProvider.get().deleteScheduledMessage(canonicalUuid)
     }
 
@@ -557,8 +646,16 @@ class ScheduledSmsRadioDispatcher @Inject constructor(
                 state = aggregate.name,
                 updatedAtEpochMillis = nowEpochMillis,
             )
+            val providerUri = current.message.providerMessageUri?.let { Uri.parse(it) }
             when (aggregate) {
                 ScheduledMessageState.SENT -> {
+                    if (providerUri != null && smsRoleController.isSmsRoleHeld()) {
+                        providerStore.markRowSent(
+                            smsUri = providerUri,
+                            dateSentEpochMs = nowEpochMillis,
+                        )
+                        providerStore.refreshInboxIfAuthorized()
+                    }
                     notificationHelper.postScheduledSmsOutcomeAlert(
                         scheduleUuid = scheduleUuid,
                         succeeded = true,
@@ -568,6 +665,10 @@ class ScheduledSmsRadioDispatcher @Inject constructor(
                 ScheduledMessageState.NEEDS_ATTENTION,
                 ScheduledMessageState.FAILED,
                 -> {
+                    if (providerUri != null && smsRoleController.isSmsRoleHeld()) {
+                        providerStore.markRowFailed(providerUri)
+                        providerStore.refreshInboxIfAuthorized()
+                    }
                     notificationHelper.postScheduledSmsOutcomeAlert(
                         scheduleUuid = scheduleUuid,
                         succeeded = false,

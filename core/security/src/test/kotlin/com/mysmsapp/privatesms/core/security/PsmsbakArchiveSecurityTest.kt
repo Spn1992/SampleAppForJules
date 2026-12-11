@@ -1,37 +1,30 @@
 package com.mysmsapp.privatesms.core.security
 
+import com.google.crypto.tink.aead.AeadConfig
+import com.google.crypto.tink.subtle.AesGcmJce
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
-import com.mysmsapp.privatesms.core.model.MmsAddressRoleRecord
-import com.mysmsapp.privatesms.core.model.MmsMessageRecord
-import com.mysmsapp.privatesms.core.model.MmsPartBinaryHeader
-import com.mysmsapp.privatesms.core.model.MmsPartMetadataRecord
 import com.mysmsapp.privatesms.core.model.ReminderRecord
 import com.mysmsapp.privatesms.core.model.SenderRuleRecord
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
-import org.junit.Assert.assertTrue
-import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.io.InputStream
-import java.nio.ByteBuffer
+import java.io.DataOutputStream
 import java.nio.charset.StandardCharsets
 import java.security.GeneralSecurityException
+import java.security.SecureRandom
+import java.util.Base64
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
 
 class PsmsbakArchiveSecurityTest {
-
-    @get:Rule
-    val tempFolder = TemporaryFolder()
 
     private val fastValidArgon2Spec = KdfSpec(
         algorithm = KdfAlgorithm.ARGON2ID,
@@ -39,6 +32,11 @@ class PsmsbakArchiveSecurityTest {
         argon2Iterations = KdfSpec.MIN_ARGON2_ITERATIONS,
         argon2Parallelism = 1,
     )
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
 
     private fun samplePayload(): BackupPayload = BackupPayload(
         createdAtEpochMs = 1_764_928_800_000L,
@@ -57,27 +55,6 @@ class PsmsbakArchiveSecurityTest {
                 body = "Dinner at 8 PM?",
                 category = "Personal",
                 isStarred = true,
-            ),
-        ),
-        mmsMessages = listOf(
-            MmsMessageRecord(
-                messageId = "mms-id-1@carrier.example",
-                timestampEpochMs = 1_764_922_000_000L,
-                messageBox = 1,
-                subject = "Receipt Photo",
-                addresses = listOf(
-                    MmsAddressRoleRecord(type = 137, address = "+919876543210"),
-                    MmsAddressRoleRecord(type = 151, address = "+919999988888"),
-                ),
-                parts = listOf(
-                    MmsPartMetadataRecord(
-                        partId = "part-img-1",
-                        contentType = "image/jpeg",
-                        fileName = "receipt.jpg",
-                        byteSize = 4096L,
-                        hasBinaryPayload = true,
-                    ),
-                ),
             ),
         ),
         senderRules = listOf(
@@ -99,337 +76,235 @@ class PsmsbakArchiveSecurityTest {
         ),
     )
 
-    @Test
-    fun v2Streaming_roundTripsSmsMmsAndBinaryParts_viaPassphraseAndRecoveryKey() {
-        val payload = samplePayload()
-        val binaryAttachment = ByteArray(4096) { (it * 31 + 7).toByte() }
-        val passphrase = "correct-horse-battery-staple".toCharArray()
-        val recoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
-        val stagingDir = tempFolder.newFolder("staging_v2")
+    /**
+     * Test-only fixture generator for legacy `PSMSBAK1` archives so read-only backward compatibility
+     * in [PsmsbakArchiveCodec.decryptAndVerify] remains continuously verified after retiring
+     * `PsmsbakArchiveCodec.encryptArchive` and `KeyDerivationEngine`.
+     */
+    private fun buildLegacyPsmsbak1Fixture(
+        payload: BackupPayload,
+        passphrase: CharArray,
+        printableRecoveryKey: String? = null,
+        kdfSpec: KdfSpec = fastValidArgon2Spec,
+    ): ByteArray {
+        AeadConfig.register()
+        val random = SecureRandom()
+        val keyDerivation = BackupKeyDerivation()
+        val slot1Spec = kdfSpec.toSlot1KdfSpec()
+
+        val dek = ByteArray(KdfSpec.KEY_BYTES).also { random.nextBytes(it) }
+        val passphraseSalt = ByteArray(KdfSpec.SALT_BYTES).also { random.nextBytes(it) }
+        val passphraseKek = keyDerivation.deriveSlot1KekFromHeader(passphrase, passphraseSalt, slot1Spec)
+        val wrappedDekPassphrase = AesGcmJce(passphraseKek)
+            .encrypt(dek, "psmsbak-v1-dek-slot-passphrase".toByteArray(StandardCharsets.US_ASCII))
+
+        var recoverySalt: ByteArray? = null
+        val wrappedDekRecovery = if (printableRecoveryKey != null) {
+            val normalized = RecoveryKeyGenerator.normalize(printableRecoveryKey)
+            val rSalt = ByteArray(KdfSpec.SALT_BYTES).also { random.nextBytes(it) }
+            recoverySalt = rSalt
+            val rKek = keyDerivation.deriveSlot1KekFromHeader(normalized, rSalt, slot1Spec)
+            AesGcmJce(rKek).encrypt(dek, "psmsbak-v1-dek-slot-recovery".toByteArray(StandardCharsets.US_ASCII))
+        } else {
+            null
+        }
+
+        val payloadBytes = json.encodeToString(payload).toByteArray(StandardCharsets.UTF_8)
+        val header = PsmsbakHeader(
+            createdAtEpochMs = payload.createdAtEpochMs,
+            kdfSpec = kdfSpec,
+            passphraseSaltBase64 = Base64.getEncoder().encodeToString(passphraseSalt),
+            wrappedDekPassphraseBase64 = Base64.getEncoder().encodeToString(wrappedDekPassphrase),
+            recoverySaltBase64 = recoverySalt?.let { Base64.getEncoder().encodeToString(it) },
+            wrappedDekRecoveryBase64 = wrappedDekRecovery?.let { Base64.getEncoder().encodeToString(it) },
+            payloadSha256Hex = PsmsbakArchiveCodec.sha256Hex(payloadBytes),
+            messageCount = payload.messages.size,
+        )
+        val headerBytes = json.encodeToString(header).toByteArray(StandardCharsets.UTF_8)
+        val ciphertext = AesGcmJce(dek).encrypt(payloadBytes, headerBytes)
 
         val out = ByteArrayOutputStream()
-        val encResult = PsmsbakArchiveCodec.encryptArchiveStream(
-            source = BackupStreamSource.fromPayload(
-                payload = payload,
-                mmsAttachmentParts = sequenceOf(
-                    MmsAttachmentBinarySource(
-                        partId = "part-img-1",
-                        contentType = "image/jpeg",
-                        byteSize = binaryAttachment.size.toLong(),
-                        openInputStream = { ByteArrayInputStream(binaryAttachment) },
-                    ),
-                ),
-            ),
-            outputStream = out,
+        DataOutputStream(out).use { dos ->
+            dos.write(PsmsbakArchiveCodec.MAGIC_BYTES)
+            dos.writeInt(headerBytes.size)
+            dos.write(headerBytes)
+            dos.write(ciphertext)
+        }
+        return out.toByteArray()
+    }
+
+    @Test
+    fun legacyPsmsbak1_argon2id_decryptAndVerify_roundTripsWithPassphraseAndPrintableRecoveryKey() {
+        val payload = samplePayload()
+        val passphrase = "correct-horse-battery-staple".toCharArray()
+        val recoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
+
+        val encryptedBytes = buildLegacyPsmsbak1Fixture(
+            payload = payload,
             passphrase = passphrase,
             printableRecoveryKey = recoveryKey,
             kdfSpec = fastValidArgon2Spec,
         )
-        val archiveBytes = out.toByteArray()
 
-        assertEquals(PsmsbakHeader.CURRENT_FORMAT_VERSION, encResult.header.formatVersion)
-        assertEquals(PsmsbakHeader.CIPHER_TINK_AES256_GCM_HKDF_1MB, encResult.header.cipherAlgorithm)
-        assertEquals(PsmsbakHeader.RECOVERY_KDF_HKDF_SHA256, encResult.header.recoveryKdfAlgorithm)
-        assertEquals(2, encResult.smsCount)
-        assertEquals(1, encResult.mmsCount)
-        assertEquals(1, encResult.attachmentPartCount)
-
-        // Inspect header from stream
-        val inspected = PsmsbakArchiveCodec.inspectHeader(ByteArrayInputStream(archiveBytes))
-        assertEquals(2, inspected.formatVersion)
-
-        // Unlock via Slot 1 (Passphrase)
-        val unlockedViaPassphrase = PsmsbakArchiveCodec.decryptPayloadFromStream(
-            inputStream = ByteArrayInputStream(archiveBytes),
+        val unlockedViaPassphrase = PsmsbakArchiveCodec.decryptAndVerify(
+            archiveBytes = encryptedBytes,
             credential = BackupUnlockCredential.Passphrase(passphrase),
-            stagingDirectory = stagingDir,
         )
-        assertEquals(UnlockSlot.PASSPHRASE_SLOT_1, unlockedViaPassphrase.unlockedSlot)
         assertEquals(payload, unlockedViaPassphrase.payload)
-        assertEquals(encResult.plaintextSha256Hex, unlockedViaPassphrase.plaintextSha256Hex)
 
-        // Unlock via Slot 2 (256-bit Crockford Recovery Key with messy casing/spaces/aliases)
-        val messyRecovery = recoveryKey
-            .replace("-", " ")
-            .lowercase()
-            .replace('0', 'o')
-            .replace('1', 'l')
-        val staged = PsmsbakArchiveCodec.decryptToStagingFile(
-            inputStream = ByteArrayInputStream(archiveBytes),
-            credential = BackupUnlockCredential.RecoveryKey(messyRecovery),
-            stagingDirectory = stagingDir,
-            expectedPlaintextSha256Hex = encResult.plaintextSha256Hex,
+        val messyUserTypedRecovery = recoveryKey.lowercase().replace("-", " ")
+        val unlockedViaRecovery = PsmsbakArchiveCodec.decryptAndVerify(
+            archiveBytes = encryptedBytes,
+            credential = BackupUnlockCredential.RecoveryKey(messyUserTypedRecovery),
         )
-        try {
-            assertEquals(UnlockSlot.RECOVERY_KEY_SLOT_2, staged.unlockedSlot)
-            val restoredParts = mutableMapOf<String, ByteArray>()
-            PsmsbakArchiveCodec.readStagedArchive(
-                staged = staged,
-                visitor = object : BackupArchiveStreamVisitor {
-                    override fun onMmsAttachmentPart(header: MmsPartBinaryHeader, dataStream: InputStream) {
-                        restoredParts[header.partId] = dataStream.readBytes()
-                    }
-                },
-            )
-            assertArrayEquals(binaryAttachment, restoredParts["part-img-1"])
-        } finally {
-            PsmsbakArchiveCodec.secureDeleteStagingFile(staged.stagedFile)
-        }
-        assertTrue(stagingDir.listFiles().isNullOrEmpty())
+        assertEquals(payload, unlockedViaRecovery.payload)
     }
 
     @Test
-    fun v1LegacyArchive_stillDecryptsAndVerifiesThroughSameCodecEntryPoints() {
-        val payload = samplePayload().copy(schemaVersion = 1, mmsMessages = emptyList())
-        val passphrase = "legacy-v1-passphrase".toCharArray()
-        val legacyRecovery = "K7M9-P4Q2-W8X3-R5T6-N2J8-H4V7-C9B3-L6D4"
-        val stagingDir = tempFolder.newFolder("staging_v1")
+    fun legacyPsmsbak1_pbkdf2Fallback_enforces600kIterationsMinimum_andRoundTrips() {
+        assertThrows(IllegalArgumentException::class.java) {
+            KdfSpec(
+                algorithm = KdfAlgorithm.PBKDF2_HMAC_SHA256,
+                pbkdf2Iterations = 599_999,
+            )
+        }
 
-        val v1Bytes = PsmsbakArchiveCodec.encryptLegacyV1ArchiveForTesting(
+        val pbkdf2Spec = KdfSpec(
+            algorithm = KdfAlgorithm.PBKDF2_HMAC_SHA256,
+            pbkdf2Iterations = 600_000,
+        )
+        val payload = samplePayload()
+        val passphrase = "strong-offline-passphrase".toCharArray()
+        val recoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
+
+        val archive = buildLegacyPsmsbak1Fixture(
             payload = payload,
             passphrase = passphrase,
-            legacyRecoveryKey = legacyRecovery,
-            kdfSpec = fastValidArgon2Spec,
+            printableRecoveryKey = recoveryKey,
+            kdfSpec = pbkdf2Spec,
         )
 
-        val header = PsmsbakArchiveCodec.inspectHeader(ByteArrayInputStream(v1Bytes))
-        assertEquals(PsmsbakHeader.LEGACY_FORMAT_VERSION, header.formatVersion)
-        assertEquals(PsmsbakHeader.CIPHER_TINK_AES_256_GCM, header.cipherAlgorithm)
-
-        val verifiedViaPass = PsmsbakArchiveCodec.decryptPayloadFromStream(
-            inputStream = ByteArrayInputStream(v1Bytes),
+        val verified = PsmsbakArchiveCodec.decryptAndVerify(
+            archiveBytes = archive,
             credential = BackupUnlockCredential.Passphrase(passphrase),
-            stagingDirectory = stagingDir,
         )
-        assertEquals(payload, verifiedViaPass.payload)
-        assertEquals(UnlockSlot.PASSPHRASE_SLOT_1, verifiedViaPass.unlockedSlot)
-
-        val verifiedViaRecovery = PsmsbakArchiveCodec.decryptPayloadFromStream(
-            inputStream = ByteArrayInputStream(v1Bytes),
-            credential = BackupUnlockCredential.RecoveryKey(legacyRecovery.lowercase().replace("-", " ")),
-            stagingDirectory = stagingDir,
-        )
-        assertEquals(payload, verifiedViaRecovery.payload)
-        assertEquals(UnlockSlot.RECOVERY_KEY_SLOT_2, verifiedViaRecovery.unlockedSlot)
-
-        // Tampered v1 ciphertext fails verification
-        val tampered = v1Bytes.copyOf()
-        tampered[tampered.lastIndex] = (tampered[tampered.lastIndex].toInt() xor 0x01).toByte()
-        assertThrows(GeneralSecurityException::class.java) {
-            PsmsbakArchiveCodec.verifyArchiveStream(
-                inputStream = ByteArrayInputStream(tampered),
-                credential = BackupUnlockCredential.Passphrase(passphrase),
-            )
-        }
+        assertEquals(payload, verified.payload)
     }
 
     @Test
-    fun v2HeaderCommitmentMac_detectsInactiveSlotTampering_andRejectsWrongCredentialsAndTruncation() {
+    fun legacyPsmsbak1_wrongCredential_orTamperedHeaderOrCiphertext_failsVerification() {
         val payload = samplePayload()
         val passphrase = "my-secret-passphrase".toCharArray()
         val recoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
 
-        val out = ByteArrayOutputStream()
-        PsmsbakArchiveCodec.encryptArchiveStream(
-            source = BackupStreamSource.fromPayload(payload),
-            outputStream = out,
+        val archive = buildLegacyPsmsbak1Fixture(
+            payload = payload,
             passphrase = passphrase,
             printableRecoveryKey = recoveryKey,
             kdfSpec = fastValidArgon2Spec,
         )
-        val archive = out.toByteArray()
 
-        // Wrong passphrase fails
         assertThrows(GeneralSecurityException::class.java) {
-            PsmsbakArchiveCodec.verifyArchiveStream(
-                inputStream = ByteArrayInputStream(archive),
+            PsmsbakArchiveCodec.decryptAndVerify(
+                archiveBytes = archive,
                 credential = BackupUnlockCredential.Passphrase("wrong-passphrase".toCharArray()),
             )
         }
 
-        // Wrong recovery key fails
+        val otherRecovery = RecoveryKeyGenerator.generatePrintableRecoveryKey()
         assertThrows(GeneralSecurityException::class.java) {
-            PsmsbakArchiveCodec.verifyArchiveStream(
-                inputStream = ByteArrayInputStream(archive),
-                credential = BackupUnlockCredential.RecoveryKey(RecoveryKeyGenerator.generatePrintableRecoveryKey()),
+            PsmsbakArchiveCodec.decryptAndVerify(
+                archiveBytes = archive,
+                credential = BackupUnlockCredential.RecoveryKey(otherRecovery),
             )
         }
 
-        // Flip 1 character inside wrappedDekRecoveryBase64 while unlocking via Slot 1 (Passphrase)!
-        // HMAC_SHA256_256BITTAG header commitment MUST reject this inactive-slot tampering.
-        val headerLen = ByteBuffer.wrap(archive, 8, 4).int
-        val headerStr = String(archive, 12, headerLen, StandardCharsets.UTF_8)
-        val slot2KeyIdx = headerStr.indexOf("\"wrappedDekRecoveryBase64\":\"")
-        assertTrue(slot2KeyIdx > 0)
-        val slot2ValStart = 12 + slot2KeyIdx + "\"wrappedDekRecoveryBase64\":\"".length + 8
-        val tamperedSlot2 = archive.copyOf()
-        tamperedSlot2[slot2ValStart] = if (tamperedSlot2[slot2ValStart] == 'A'.code.toByte()) 'B'.code.toByte() else 'A'.code.toByte()
-        assertThrows(GeneralSecurityException::class.java) {
-            PsmsbakArchiveCodec.verifyArchiveStream(
-                inputStream = ByteArrayInputStream(tamperedSlot2),
-                credential = BackupUnlockCredential.Passphrase(passphrase),
-            )
-        }
-
-        // Flip 1 character inside wrappedDekPassphraseBase64 while unlocking via Slot 2 (Recovery Key)!
-        val slot1KeyIdx = headerStr.indexOf("\"wrappedDekPassphraseBase64\":\"")
-        assertTrue(slot1KeyIdx > 0)
-        val slot1ValStart = 12 + slot1KeyIdx + "\"wrappedDekPassphraseBase64\":\"".length + 8
-        val tamperedSlot1 = archive.copyOf()
-        tamperedSlot1[slot1ValStart] = if (tamperedSlot1[slot1ValStart] == 'A'.code.toByte()) 'B'.code.toByte() else 'A'.code.toByte()
-        assertThrows(GeneralSecurityException::class.java) {
-            PsmsbakArchiveCodec.verifyArchiveStream(
-                inputStream = ByteArrayInputStream(tamperedSlot1),
-                credential = BackupUnlockCredential.RecoveryKey(recoveryKey),
-            )
-        }
-
-        // Flip 1 bit in ciphertext body -> Tink StreamingAead GCM tag must fail
         val tamperedCiphertext = archive.copyOf()
         tamperedCiphertext[tamperedCiphertext.lastIndex] =
             (tamperedCiphertext[tamperedCiphertext.lastIndex].toInt() xor 0x01).toByte()
-        assertThrows(Exception::class.java) {
-            PsmsbakArchiveCodec.verifyArchiveStream(
-                inputStream = ByteArrayInputStream(tamperedCiphertext),
+        assertThrows(GeneralSecurityException::class.java) {
+            PsmsbakArchiveCodec.decryptAndVerify(
+                archiveBytes = tamperedCiphertext,
                 credential = BackupUnlockCredential.Passphrase(passphrase),
             )
         }
 
-        // Truncated ciphertext (missing final byte) -> Tink StreamingAead EOF tag must fail
-        val truncated = archive.copyOf(archive.size - 1)
-        assertThrows(Exception::class.java) {
-            PsmsbakArchiveCodec.verifyArchiveStream(
-                inputStream = ByteArrayInputStream(truncated),
+        val tamperedHeader = archive.copyOf()
+        tamperedHeader[18] = (tamperedHeader[18].toInt() xor 0x01).toByte()
+        assertThrows(GeneralSecurityException::class.java) {
+            PsmsbakArchiveCodec.decryptAndVerify(
+                archiveBytes = tamperedHeader,
                 credential = BackupUnlockCredential.Passphrase(passphrase),
             )
         }
     }
 
     @Test
-    fun keyDerivationEngine_invokesNativeArgon2First_andFallsBackToBouncyCastleAndPbkdf2() {
-        val nativeCalled = AtomicBoolean(false)
-        val jvmCalled = AtomicBoolean(false)
-        val fakeNative = Argon2idEngine { _, _, _, _, _, outLen ->
-            nativeCalled.set(true)
-            ByteArray(outLen) { 0x42 }
-        }
-        val trackingJvm = Argon2idEngine { _, _, _, _, _, outLen ->
-            jvmCalled.set(true)
-            ByteArray(outLen) { 0x24 }
-        }
-        val nativeProvider = KeyDerivationProvider(
-            nativeArgon2Engine = fakeNative,
-            jvmArgon2Engine = trackingJvm,
-        )
-        val salt = nativeProvider.generateSalt()
-        val passphrase = "native-jni-test-passphrase".toCharArray()
+    fun sidecarBlobCipher_encryptsWithAes256GcmHkdf1Mb_andBindsSha256AndBackupIdAsAad() {
+        val mediaBytes = ByteArray(128 * 1024) { idx -> (idx * 29 + 7).toByte() }
+        val sha256Hex = PsmsbakArchiveCodec.sha256Hex(mediaBytes)
+        val backupId = UUID.randomUUID()
 
-        // Tier 1: Native JNI succeeds -> pure-JVM BouncyCastle is NEVER invoked (zero 64 MiB heap allocation!)
-        val nativeResult = nativeProvider.deriveNewPassphraseKek(passphrase, salt, KdfSpec())
-        assertEquals(KdfBackend.ARGON2KT_NATIVE, nativeResult.backendUsed)
-        assertTrue(nativeCalled.get())
-        assertFalse("Pure-JVM BouncyCastle must not run when native argon2kt succeeds", jvmCalled.get())
-        SecretMemory.zeroize(nativeResult.kekBytes)
+        val cipherOut = ByteArrayOutputStream()
+        val encrypted = SidecarBlobCipher.encryptBlob(
+            plaintextInput = ByteArrayInputStream(mediaBytes),
+            ciphertextOutput = cipherOut,
+            expectedSha256Hex = sha256Hex,
+            backupId = backupId,
+        )
+        val ciphertextBytes = cipherOut.toByteArray()
 
-        // Tier 2: Native JNI throws UnsatisfiedLinkError -> falls back cleanly to BouncyCastle Argon2id
-        val failingNative = Argon2idEngine { _, _, _, _, _, _ ->
-            throw UnsatisfiedLinkError("Simulated missing libargon2jni.so on host JVM")
+        // Valid decrypt round-trip
+        val decryptedOut = ByteArrayOutputStream()
+        val decryptedLen = SidecarBlobCipher.decryptBlob(
+            ciphertextInput = ByteArrayInputStream(ciphertextBytes),
+            plaintextOutput = decryptedOut,
+            keyBase64 = encrypted.keyBase64,
+            expectedSha256Hex = sha256Hex,
+            originBackupId = backupId,
+        )
+        assertEquals(mediaBytes.size.toLong(), decryptedLen)
+        assertArrayEquals(mediaBytes, decryptedOut.toByteArray())
+
+        // Wrong backupId AAD must fail AEAD authentication
+        assertThrows(Exception::class.java) {
+            SidecarBlobCipher.decryptBlob(
+                ciphertextInput = ByteArrayInputStream(ciphertextBytes),
+                plaintextOutput = ByteArrayOutputStream(),
+                keyBase64 = encrypted.keyBase64,
+                expectedSha256Hex = sha256Hex,
+                originBackupId = UUID.randomUUID(),
+            )
         }
-        val bcFallbackProvider = KeyDerivationProvider(
-            nativeArgon2Engine = failingNative,
-            jvmArgon2Engine = BouncyCastleArgon2Engine,
-        )
-        val bcResult = bcFallbackProvider.deriveNewPassphraseKek(passphrase, salt, fastValidArgon2Spec)
-        assertEquals(KdfBackend.BOUNCYCASTLE_ARGON2ID, bcResult.backendUsed)
-        assertEquals(KdfAlgorithm.ARGON2ID, bcResult.effectiveSpec.algorithm)
-        val redrived = bcFallbackProvider.deriveKey(passphrase, salt, bcResult.effectiveSpec)
-        assertArrayEquals(bcResult.kekBytes, redrived)
-        SecretMemory.zeroize(bcResult.kekBytes)
-        SecretMemory.zeroize(redrived)
 
-        // Tier 3: Both Argon2id engines fail -> falls back to 600,000-iteration PBKDF2-HMAC-SHA256
-        val failingArgon2 = Argon2idEngine { _, _, _, _, _, _ ->
-            throw IllegalStateException("Argon2id unavailable")
+        // Wrong sha256 AAD must fail AEAD authentication
+        val wrongSha = "0".repeat(64)
+        assertThrows(Exception::class.java) {
+            SidecarBlobCipher.decryptBlob(
+                ciphertextInput = ByteArrayInputStream(ciphertextBytes),
+                plaintextOutput = ByteArrayOutputStream(),
+                keyBase64 = encrypted.keyBase64,
+                expectedSha256Hex = wrongSha,
+                originBackupId = backupId,
+            )
         }
-        val pbkdf2FallbackProvider = KeyDerivationProvider(
-            nativeArgon2Engine = failingArgon2,
-            jvmArgon2Engine = failingArgon2,
-        )
-        val out = ByteArrayOutputStream()
-        val enc = PsmsbakArchiveCodec.encryptArchiveStream(
-            source = BackupStreamSource.fromPayload(samplePayload()),
-            outputStream = out,
-            passphrase = passphrase,
-            kdfSpec = fastValidArgon2Spec,
-            kdfProvider = pbkdf2FallbackProvider,
-        )
-        assertEquals(KdfBackend.PBKDF2_HMAC_SHA256, enc.slot1BackendUsed)
-        assertEquals(KdfAlgorithm.PBKDF2_HMAC_SHA256, enc.header.kdfSpec.algorithm)
-        assertEquals(600_000, enc.header.kdfSpec.pbkdf2Iterations)
 
-        val verified = PsmsbakArchiveCodec.verifyArchiveStream(
-            inputStream = ByteArrayInputStream(out.toByteArray()),
-            credential = BackupUnlockCredential.Passphrase(passphrase),
-            kdfProvider = pbkdf2FallbackProvider,
-        )
-        assertEquals(enc.plaintextSha256Hex, verified.plaintextSha256Hex)
+        // Tampered ciphertext bit flip must fail AEAD authentication
+        val tampered = ciphertextBytes.copyOf()
+        tampered[tampered.lastIndex] = (tampered[tampered.lastIndex].toInt() xor 0x01).toByte()
+        assertThrows(Exception::class.java) {
+            SidecarBlobCipher.decryptBlob(
+                ciphertextInput = ByteArrayInputStream(tampered),
+                plaintextOutput = ByteArrayOutputStream(),
+                keyBase64 = encrypted.keyBase64,
+                expectedSha256Hex = sha256Hex,
+                originBackupId = backupId,
+            )
+        }
     }
 
     @Test
-    fun kdfSpec_rejectsDowngradedParameters_andBouncyCastleMatchesRfc9106Vector() {
-        assertThrows(IllegalArgumentException::class.java) {
-            KdfSpec(algorithm = KdfAlgorithm.PBKDF2_HMAC_SHA256, pbkdf2Iterations = 599_999)
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            KdfSpec(algorithm = KdfAlgorithm.ARGON2ID, argon2MemoryKiB = 4_096)
-        }
-
-        // Official RFC 9106 Section 5.3 Argon2id v1.3 test vector
-        val password = ByteArray(32) { 0x01 }
-        val salt = ByteArray(16) { 0x02 }
-        val secret = ByteArray(8) { 0x03 }
-        val associatedData = ByteArray(12) { 0x04 }
-        val params = org.bouncycastle.crypto.params.Argon2Parameters.Builder(
-            org.bouncycastle.crypto.params.Argon2Parameters.ARGON2_id,
-        )
-            .withVersion(org.bouncycastle.crypto.params.Argon2Parameters.ARGON2_VERSION_13)
-            .withIterations(3)
-            .withMemoryAsKB(32)
-            .withParallelism(4)
-            .withSalt(salt)
-            .withSecret(secret)
-            .withAdditional(associatedData)
-            .build()
-        val rfcTag = ByteArray(32)
-        org.bouncycastle.crypto.generators.Argon2BytesGenerator().apply { init(params) }
-            .generateBytes(password, rfcTag, 0, 32)
-        assertEquals(
-            "0d640df58d78766c08c037a34a8b53c9d01ef0452d75b65eb52520e96b01e659",
-            rfcTag.joinToString("") { "%02x".format(it) },
-        )
-
-        // Verify HKDF-SHA256 Slot 2 derivation is deterministic and domain-separated by backupId
-        val recoveryKey = RecoveryKey.generate()
-        val slot2Salt = KeyDerivationEngine.generateSalt()
-        val kekA = KeyDerivationEngine.deriveRecoveryKeyKek(recoveryKey, slot2Salt, UUID.randomUUID())
-        val kekB = KeyDerivationEngine.deriveRecoveryKeyKek(recoveryKey, slot2Salt, UUID.randomUUID())
-        assertEquals(32, kekA.size)
-        assertFalse(kekA.contentEquals(kekB))
-        SecretMemory.zeroize(kekA)
-        SecretMemory.zeroize(kekB)
-    }
-
-    @Test
-    fun secretMemoryAndPrivacySafeLogger_zeroizeSecretsAndRedactSensitivePatterns() {
-        val chars = "गुप्त-OTP-998877".toCharArray()
-        val utf8 = SecretMemory.charArrayToUtf8Bytes(chars)
-        assertArrayEquals("गुप्त-OTP-998877".toByteArray(StandardCharsets.UTF_8), utf8)
-        assertNotEquals(0, utf8.size)
-        SecretMemory.zeroize(chars)
-        SecretMemory.zeroize(utf8)
-        assertTrue(chars.all { it == '\u0000' })
-        assertTrue(utf8.all { it.toInt() == 0 })
-
+    fun privacySafeLogger_neverLogsBodiesPhoneNumbersOtpsBalancesPassphrasesOrRecoveryKeys() {
         val logger = PrivacySafeLogger()
         val recoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
 

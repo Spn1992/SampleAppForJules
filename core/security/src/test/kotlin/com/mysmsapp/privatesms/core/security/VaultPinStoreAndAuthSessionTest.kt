@@ -136,6 +136,45 @@ class VaultPinStoreAndAuthSessionTest {
     }
 
     @Test
+    fun `configureVaultPin blocks unauthenticated overwrite or setup when vault items exist`() {
+        val sessionWithItems = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
+        val blockedFirstPin = "2468".toCharArray()
+        assertThrows(IllegalStateException::class.java) {
+            sessionWithItems.configureVaultPin(blockedFirstPin, hasExistingVaultItems = true)
+        }
+        assertFalse(sessionWithItems.isPinConfigured.value)
+        assertTrue(blockedFirstPin.all { it == '\u0000' })
+
+        // Once unlocked via biometric/device credential, configuring PIN succeeds
+        sessionWithItems.unlockWithBiometricSuccess()
+        sessionWithItems.configureVaultPin("2468".toCharArray(), hasExistingVaultItems = true)
+        assertTrue(sessionWithItems.isPinConfigured.value)
+
+        // Lock session -> attempting to overwrite existing PIN while locked must throw and keep old PIN hash intact
+        sessionWithItems.lockSession()
+        val overwriteAttempt = "9999".toCharArray()
+        assertThrows(IllegalStateException::class.java) {
+            sessionWithItems.configureVaultPin(overwriteAttempt)
+        }
+        assertTrue(overwriteAttempt.all { it == '\u0000' })
+        assertFalse(sessionWithItems.unlockWithPin("9999".toCharArray()))
+
+        // Advance past 2s backoff by using a fresh session or verifying original PIN on a clean manager
+        val session2 = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
+        session2.configureVaultPin("1357".toCharArray())
+        assertFalse(session2.isUnlocked.value)
+        assertThrows(IllegalStateException::class.java) {
+            session2.configureVaultPin("8642".toCharArray())
+        }
+        // Original PIN hash is untouched and still unlocks
+        assertTrue(session2.unlockWithPin("1357".toCharArray()))
+        // Now that session is unlocked, changing PIN succeeds
+        session2.configureVaultPin("8642".toCharArray())
+        session2.lockSession()
+        assertTrue(session2.unlockWithPin("8642".toCharArray()))
+    }
+
+    @Test
     fun `biometric authenticator resolves API-safe authenticator bitmasks`() {
         assertEquals(
             BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL,

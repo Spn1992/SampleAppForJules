@@ -222,6 +222,114 @@ class ConversationMoveRuleScreenTest {
     }
 
     @Test
+    fun `renders outbound Sent and Failed bubbles with Retry, dual-SIM chip, Hindi 2-segment counter, and captures Stitch screenshot`() {
+        val threadItems = listOf(
+            IncomingSms(
+                messageId = "sms:101",
+                sender = "+91 98201 44120",
+                body = "Did you reach the Pune office safely?",
+                timestampEpochMs = 1_764_920_000_000L,
+                formattedTime = "10:12 AM",
+            ),
+            IncomingSms(
+                messageId = "sms:102",
+                sender = "+91 98201 44120",
+                body = "Yes, just reached! Will share the notes shortly.",
+                timestampEpochMs = 1_764_920_060_000L,
+                formattedTime = "10:13 AM",
+            ),
+            IncomingSms(
+                messageId = "sms:103",
+                sender = "+91 98201 44120",
+                body = "Sending the gate pass code now: 482910",
+                timestampEpochMs = 1_764_920_120_000L,
+                formattedTime = "10:14 AM",
+            ),
+        )
+        val evaluated = runBlocking { repository.evaluateAndPersistBatch(threadItems) }
+        val hindi75 = "नमस्ते आरव, मीटिंग 3 बजे शुरू होगी। कृपया समय पर जुड़ें और सभी नोट्स लाएं।!"
+        assertEquals(75, hindi75.length)
+
+        var retriedUri: String? = null
+        val sims = listOf(
+            com.mysmsapp.privatesms.core.telephony.ActiveSimSlot(
+                subscriptionId = 1,
+                simSlotIndex = 0,
+                carrierName = "Airtel",
+                displayName = "Airtel",
+                isDefaultSms = true,
+            ),
+            com.mysmsapp.privatesms.core.telephony.ActiveSimSlot(
+                subscriptionId = 2,
+                simSlotIndex = 1,
+                carrierName = "Jio",
+                displayName = "Jio",
+                isDefaultSms = false,
+            ),
+        )
+        val uiState = ConversationMoveUiState(
+            threadHeader = com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser.parse("Aarav Sharma"),
+            dateLabel = "Today",
+            messages = evaluated,
+            selectedMessageId = null,
+            activeSheetMode = ActiveSheetMode.NONE,
+            outboundMetaByMessageId = mapOf(
+                "sms:102" to OutboundMessageMeta(
+                    providerUri = "content://sms/102",
+                    status = OutboundMessageStatus.SENT,
+                    simLabel = "SIM 1",
+                    subscriptionId = 1,
+                ),
+                "sms:103" to OutboundMessageMeta(
+                    providerUri = "content://sms/103",
+                    status = OutboundMessageStatus.FAILED,
+                    simLabel = "SIM 1",
+                    subscriptionId = 1,
+                ),
+            ),
+            replyDraft = hindi75,
+            availableSims = sims,
+            selectedSubscriptionId = 2,
+            hasReadPhoneStatePermission = true,
+            isSmsRoleHeld = true,
+        )
+
+        composeRule.setContent {
+            MySmsTheme {
+                Box(
+                    modifier = Modifier
+                        .width(390.dp)
+                        .height(844.dp),
+                ) {
+                    ConversationMoveRuleScreen(
+                        state = uiState,
+                        onRetryFailedMessage = { uri -> retriedUri = uri },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Verify Sent bubble, Failed bubble + Retry button, SIM 2 chip, and 75-char Hindi 2-segment UCS-2 counter
+        composeRule.onNodeWithText("10:13 AM · SIM 1 · Sent").assertIsDisplayed()
+        composeRule.onNodeWithText("Failed to send · SIM 1").assertIsDisplayed()
+        composeRule.onNodeWithText("SIM 2 · Jio").assertIsDisplayed()
+        composeRule.onNodeWithText("75 chars · 2 SMS (UCS-2)").assertIsDisplayed()
+
+        // Guardrail: never render "Delivered"
+        composeRule.onNodeWithText("Delivered", substring = true).assertDoesNotExist()
+
+        // Capture screenshot matching Stitch mockup
+        val replyBarPng = File("/tmp/conversation_reply_bar_and_bubbles.png")
+        saveRootScreenshot(replyBarPng)
+        assertTrue(replyBarPng.exists() && replyBarPng.length() > 0)
+
+        // Tap Retry button -> invokes retry callback with failed row URI
+        composeRule.onNodeWithTag("retry_sms_sms:103").performClick()
+        assertEquals("content://sms/103", retriedUri)
+    }
+
+    @Test
     fun `overflow menu displays Lock conversation to Vault and Move to Trash actions and invokes callbacks`() {
         val controller = InboxMoveRuleController(
             repository = repository,
