@@ -295,4 +295,90 @@ class StandardDriveSyncTest {
         ) as DriveUploadOutcome.Failure
         assertEquals(DriveOAuthErrorType.CLIENT_USER_MISMATCH, mismatchOutcome.errorType)
     }
+
+    @Test
+    fun pkceBrowserDriveOAuthClient_buildsMinimalScopeS256Url_validatesState_andExchangesOrRefreshesTokens() = runTest {
+        val fixedNow = 1_765_000_000_000L
+        val oauthClient = com.mysmsapp.privatesms.feature.backup.drive.PkceBrowserDriveOAuthClient(
+            logger = PrivacySafeLogger(),
+            clientId = "1234567890-testclient.apps.googleusercontent.com",
+            redirectUri = "com.mysmsapp.privatesms:/oauth2redirect",
+            tokenEndpoint = server.url("/token").toString(),
+        )
+
+        val request = oauthClient.createAuthorizationRequest(DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
+        assertTrue(request.authorizationUrl.contains("code_challenge_method=S256"))
+        assertTrue(request.authorizationUrl.contains("response_type=code"))
+        assertTrue(request.authorizationUrl.contains("drive.file"))
+        assertTrue(!request.authorizationUrl.contains("auth%2Fdrive&"))
+
+        // State mismatch rejected
+        val mismatch = oauthClient.parseRedirectUri(
+            redirectUriString = "com.mysmsapp.privatesms:/oauth2redirect?code=abc&state=wrong",
+            expectedState = request.state,
+        )
+        assertTrue(mismatch is com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectResult.Failed)
+
+        // User cancel classified cleanly
+        val cancelled = oauthClient.parseRedirectUri(
+            redirectUriString = "com.mysmsapp.privatesms:/oauth2redirect?error=access_denied&state=${request.state}",
+            expectedState = request.state,
+        )
+        assertTrue(cancelled is com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectResult.Cancelled)
+
+        // Valid redirect returns code
+        val parsed = oauthClient.parseRedirectUri(
+            redirectUriString = "com.mysmsapp.privatesms:/oauth2redirect?code=valid_code_123&state=${request.state}",
+            expectedState = request.state,
+        ) as com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectResult.AuthorizationCode
+        assertEquals("valid_code_123", parsed.code)
+
+        // Code exchange
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"access_token": "ya29.pkce_access", "refresh_token": "1//pkce_refresh", "expires_in": 3600}""",
+            ),
+        )
+        val exchanged = oauthClient.exchangeAuthorizationCode(
+            code = parsed.code,
+            codeVerifier = request.codeVerifier,
+            redirectUri = request.redirectUri,
+            nowEpochMs = fixedNow,
+        ) as com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthResult.Authorized
+        assertEquals("ya29.pkce_access", exchanged.token.accessToken)
+        assertEquals("1//pkce_refresh", exchanged.token.refreshToken)
+        assertEquals(fixedNow + 3_600_000L, exchanged.token.expiresAtEpochMs)
+
+        val exchangeReq = server.takeRequest()
+        val exchangeBody = exchangeReq.body.readUtf8()
+        assertTrue(exchangeBody.contains("grant_type=authorization_code"))
+        assertTrue(exchangeBody.contains("code=valid_code_123"))
+        assertTrue(exchangeBody.contains("code_verifier="))
+
+        // Refresh token exchange
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"access_token": "ya29.pkce_refreshed", "expires_in": 1800}""",
+            ),
+        )
+        val refreshed = oauthClient.refreshAccessToken(
+            refreshToken = "1//pkce_refresh",
+            nowEpochMs = fixedNow,
+        ) as com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthResult.Authorized
+        assertEquals("ya29.pkce_refreshed", refreshed.token.accessToken)
+        assertEquals("1//pkce_refresh", refreshed.token.refreshToken)
+        assertEquals(fixedNow + 1_800_000L, refreshed.token.expiresAtEpochMs)
+
+        // Revoked refresh token -> INVALID_GRANT
+        server.enqueue(
+            MockResponse().setResponseCode(400).setBody(
+                """{"error": "invalid_grant", "error_description": "Token has been expired or revoked."}""",
+            ),
+        )
+        val failedRefresh = oauthClient.refreshAccessToken(
+            refreshToken = "1//revoked",
+            nowEpochMs = fixedNow,
+        ) as com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthResult.Failed
+        assertEquals(DriveOAuthErrorType.INVALID_GRANT, failedRefresh.errorType)
+    }
 }

@@ -18,8 +18,11 @@ import com.mysmsapp.privatesms.feature.backup.BackupUnlockCredential as Streamin
 import com.mysmsapp.privatesms.feature.backup.NdjsonArchiveRecord
 import com.mysmsapp.privatesms.feature.backup.PartPayloadHasher
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthResult
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
+import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveOAuthClient
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.saf.SafWriteAndVerifyResult
 import java.nio.charset.StandardCharsets
@@ -33,9 +36,19 @@ interface BackupConfigRepository {
     fun getScheduleConfig(): BackupScheduleConfig
     fun updateScheduleConfig(config: BackupScheduleConfig)
     fun getPassphraseChars(): CharArray
+    fun updatePassphraseChars(passphrase: CharArray) {}
     fun getPrintableRecoveryKey(): String
     fun getDriveAccessToken(): String?
     fun updateDriveAccessToken(token: String?)
+    fun getDriveRefreshToken(): String? = null
+    fun getDriveAccessTokenExpiresAtEpochMs(): Long? = null
+    fun updateDriveOAuthTokens(
+        accessToken: String?,
+        refreshToken: String?,
+        expiresAtEpochMs: Long?,
+    ) {
+        updateDriveAccessToken(accessToken)
+    }
     fun consumeCredentialRecoveryNotice(): Boolean = false
     fun isUnmeteredWifiConnected(): Boolean
     fun isNetworkAvailable(): Boolean
@@ -65,6 +78,7 @@ class BackupOrchestrator(
     private val driveSyncClient: DriveSyncClient,
     private val logger: PrivacySafeLogger,
     private val argon2Config: Argon2idConfig = Argon2idConfig(),
+    private val driveOAuthClient: DriveOAuthClient = NoOpDriveOAuthClient,
 ) {
     /**
      * Executes a bounded-memory end-to-end encrypted `PSMSBK01` streaming backup with sidecar MMS blobs:
@@ -279,28 +293,38 @@ class BackupOrchestrator(
                 )
             }
 
-            val token = configRepository.getDriveAccessToken()
-            if (token.isNullOrBlank()) {
-                configRepository.updateDriveSyncStatus(
-                    driveStatus.copy(lastErrorType = DriveOAuthErrorType.INVALID_GRANT),
-                )
-                return BackupExecutionReport(
-                    safResult = safResult,
-                    driveMirrored = false,
-                    driveError = DriveOAuthErrorType.INVALID_GRANT,
-                    newBlobsEncrypted = newBlobsEncrypted,
-                    existingBlobsSkipped = existingBlobsSkipped,
-                    messageCount = messageCount,
-                    senderRuleCount = senderRuleCount,
-                    financeRecordCount = financeRecordCount,
-                )
+            var activeDriveStatus = driveStatus
+            val resolvedTokenResult = resolveValidDriveAccessToken(
+                driveStatus = activeDriveStatus,
+                nowEpochMs = nowEpochMs,
+            )
+            val token = when (resolvedTokenResult) {
+                is TokenResolution.Valid -> {
+                    activeDriveStatus = resolvedTokenResult.updatedStatus
+                    resolvedTokenResult.accessToken
+                }
+                is TokenResolution.Failure -> {
+                    configRepository.updateDriveSyncStatus(
+                        activeDriveStatus.copy(lastErrorType = resolvedTokenResult.errorType),
+                    )
+                    return BackupExecutionReport(
+                        safResult = safResult,
+                        driveMirrored = false,
+                        driveError = resolvedTokenResult.errorType,
+                        newBlobsEncrypted = newBlobsEncrypted,
+                        existingBlobsSkipped = existingBlobsSkipped,
+                        messageCount = messageCount,
+                        senderRuleCount = senderRuleCount,
+                        financeRecordCount = financeRecordCount,
+                    )
+                }
             }
 
             // Mirror only missing encrypted sidecar blobs to Drive blobs/ subfolder before uploading archive.
             var driveBlobsUploaded = 0
             var driveBlobsSkipped = 0
             if (referencedBlobTable.isNotEmpty()) {
-                val remoteBlobs = driveSyncClient.listRemoteBlobs(token, driveStatus.scopeMode)
+                val remoteBlobs = driveSyncClient.listRemoteBlobs(token, activeDriveStatus.scopeMode)
                 for ((sha256, ref) in referencedBlobTable) {
                     if (sha256 in remoteBlobs) {
                         driveBlobsSkipped++
@@ -308,7 +332,7 @@ class BackupOrchestrator(
                     }
                     val blobUpload = driveSyncClient.uploadEncryptedBlobStream(
                         accessToken = token,
-                        scopeMode = driveStatus.scopeMode,
+                        scopeMode = activeDriveStatus.scopeMode,
                         sha256Hex = sha256,
                         encryptedSizeBytes = ref.encryptedSizeBytes.takeIf { it > 0L } ?: -1L,
                         openBlobStream = { safStorage.openBlobStream(safConfig.treeUri, sha256) },
@@ -317,7 +341,7 @@ class BackupOrchestrator(
                         is DriveUploadOutcome.Success -> driveBlobsUploaded++
                         is DriveUploadOutcome.Failure -> {
                             configRepository.updateDriveSyncStatus(
-                                driveStatus.copy(lastErrorType = blobUpload.errorType),
+                                activeDriveStatus.copy(lastErrorType = blobUpload.errorType),
                             )
                             return BackupExecutionReport(
                                 safResult = safResult,
@@ -339,7 +363,7 @@ class BackupOrchestrator(
             return when (
                 val upload = driveSyncClient.uploadEncryptedArchiveStream(
                     accessToken = token,
-                    scopeMode = driveStatus.scopeMode,
+                    scopeMode = activeDriveStatus.scopeMode,
                     fileName = safResult.writtenEntry.name,
                     archiveSizeBytes = safResult.writtenEntry.sizeBytes,
                     openArchiveStream = {
@@ -352,17 +376,17 @@ class BackupOrchestrator(
                     val drivePruned = if (safResult.confirmedReferencedBlobShas != null) {
                         driveSyncClient.pruneUnreferencedBlobs(
                             accessToken = token,
-                            scopeMode = driveStatus.scopeMode,
+                            scopeMode = activeDriveStatus.scopeMode,
                             referencedBlobShas = safResult.confirmedReferencedBlobShas,
                         )
                     } else {
                         0
                     }
                     configRepository.updateDriveSyncStatus(
-                        driveStatus.copy(
+                        activeDriveStatus.copy(
                             lastSyncedEpochMs = nowEpochMs,
                             lastErrorType = DriveOAuthErrorType.NONE,
-                            remoteFolderId = upload.folderId ?: driveStatus.remoteFolderId,
+                            remoteFolderId = upload.folderId ?: activeDriveStatus.remoteFolderId,
                         ),
                     )
                     BackupExecutionReport(
@@ -381,7 +405,7 @@ class BackupOrchestrator(
                 }
                 is DriveUploadOutcome.Failure -> {
                     configRepository.updateDriveSyncStatus(
-                        driveStatus.copy(lastErrorType = upload.errorType),
+                        activeDriveStatus.copy(lastErrorType = upload.errorType),
                     )
                     BackupExecutionReport(
                         safResult = safResult,
@@ -400,5 +424,55 @@ class BackupOrchestrator(
         } finally {
             SecretMemory.zeroize(passphrase)
         }
+    }
+
+    private sealed interface TokenResolution {
+        data class Valid(
+            val accessToken: String,
+            val updatedStatus: DriveSyncStatus,
+        ) : TokenResolution
+
+        data class Failure(val errorType: DriveOAuthErrorType) : TokenResolution
+    }
+
+    private suspend fun resolveValidDriveAccessToken(
+        driveStatus: DriveSyncStatus,
+        nowEpochMs: Long,
+    ): TokenResolution {
+        val currentToken = configRepository.getDriveAccessToken()
+        val expiresAt = configRepository.getDriveAccessTokenExpiresAtEpochMs()
+        val isExpired = expiresAt != null && nowEpochMs >= (expiresAt - TOKEN_REFRESH_SKEW_MS)
+
+        if (!currentToken.isNullOrBlank() && !isExpired) {
+            return TokenResolution.Valid(currentToken, driveStatus)
+        }
+
+        val refreshToken = configRepository.getDriveRefreshToken()
+        if (!refreshToken.isNullOrBlank() && driveOAuthClient.isSupportedInFlavor) {
+            return when (val refreshed = driveOAuthClient.refreshAccessToken(refreshToken, nowEpochMs)) {
+                is DriveOAuthResult.Authorized -> {
+                    val token = refreshed.token
+                    configRepository.updateDriveOAuthTokens(
+                        accessToken = token.accessToken,
+                        refreshToken = token.refreshToken ?: refreshToken,
+                        expiresAtEpochMs = token.expiresAtEpochMs,
+                    )
+                    val updatedStatus = driveStatus.copy(
+                        tokenIssuedAtEpochMs = nowEpochMs,
+                        lastErrorType = DriveOAuthErrorType.NONE,
+                    )
+                    configRepository.updateDriveSyncStatus(updatedStatus)
+                    TokenResolution.Valid(token.accessToken, updatedStatus)
+                }
+                is DriveOAuthResult.Failed -> TokenResolution.Failure(refreshed.errorType)
+                is DriveOAuthResult.Cancelled -> TokenResolution.Failure(DriveOAuthErrorType.INVALID_GRANT)
+            }
+        }
+
+        return TokenResolution.Failure(DriveOAuthErrorType.INVALID_GRANT)
+    }
+
+    companion object {
+        private const val TOKEN_REFRESH_SKEW_MS: Long = 60_000L
     }
 }
