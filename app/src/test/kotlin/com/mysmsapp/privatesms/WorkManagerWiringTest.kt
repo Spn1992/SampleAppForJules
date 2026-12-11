@@ -4,10 +4,9 @@ import android.content.Context
 import android.os.Build
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
-import androidx.work.WorkManager
-import androidx.work.WorkerParameters
+import androidx.work.DelegatingWorkerFactory
 import androidx.work.testing.TestListenableWorkerBuilder
-import com.mysmsapp.privatesms.feature.backup.worker.BackupWorkerFactory
+import com.mysmsapp.privatesms.core.telephony.TrashPurgeWorker
 import com.mysmsapp.privatesms.feature.backup.worker.ScheduledBackupWorker
 import java.io.File
 import org.junit.Assert.assertNotNull
@@ -22,7 +21,7 @@ import org.robolectric.annotation.Config
 class WorkManagerWiringTest {
 
     @Test
-    fun `PrivateSmsApplication implements Configuration Provider and creates ScheduledBackupWorker via BackupWorkerFactory`() {
+    fun `PrivateSmsApplication implements Configuration Provider and creates ScheduledBackupWorker and TrashPurgeWorker via composite WorkerFactory`() {
         val app = ApplicationProvider.getApplicationContext<Context>()
         assertTrue(
             "PrivateSmsApplication must implement Configuration.Provider",
@@ -32,15 +31,21 @@ class WorkManagerWiringTest {
         val provider = app as Configuration.Provider
         val config = provider.workManagerConfiguration
         assertTrue(
-            "WorkManager Configuration must register BackupWorkerFactory",
-            config.workerFactory is BackupWorkerFactory,
+            "WorkManager Configuration must register a composite DelegatingWorkerFactory",
+            config.workerFactory is DelegatingWorkerFactory,
         )
 
-        val worker = TestListenableWorkerBuilder<ScheduledBackupWorker>(app)
+        val backupWorker = TestListenableWorkerBuilder<ScheduledBackupWorker>(app)
             .setWorkerFactory(config.workerFactory)
             .build()
-        assertNotNull(worker)
-        assertTrue(worker is ScheduledBackupWorker)
+        assertNotNull(backupWorker)
+        assertTrue(backupWorker is ScheduledBackupWorker)
+
+        val trashPurgeWorker = TestListenableWorkerBuilder<TrashPurgeWorker>(app)
+            .setWorkerFactory(config.workerFactory)
+            .build()
+        assertNotNull(trashPurgeWorker)
+        assertTrue(trashPurgeWorker is TrashPurgeWorker)
     }
 
     @Test
