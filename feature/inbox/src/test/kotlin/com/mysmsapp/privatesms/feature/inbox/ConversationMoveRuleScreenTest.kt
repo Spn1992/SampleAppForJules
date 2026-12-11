@@ -1,5 +1,7 @@
 package com.mysmsapp.privatesms.feature.inbox
 
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
@@ -13,9 +15,11 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -500,6 +504,184 @@ class ConversationMoveRuleScreenTest {
         val darkPng = File("/tmp/conversation_thread_dark.png")
         saveRootScreenshot(darkPng)
         assertTrue(darkPng.exists() && darkPng.length() > 0)
+    }
+
+    @Test
+    fun `renders per-day separators, sensitive OTP copy chip, long-press 5-action bar, starred state, Draft saved indicator, and captures screenshot`() {
+        val nowMs = System.currentTimeMillis()
+        val yesterdayMs = nowMs - 24L * 60L * 60L * 1000L
+        val threadItems = listOf(
+            IncomingSms(
+                messageId = "msg-otp-yesterday",
+                sender = "AX-HDFCBK-S",
+                body = "482916 is your OTP for HDFC NetBanking login. Valid for 10 mins. Do not share.",
+                timestampEpochMs = yesterdayMs,
+                formattedTime = "6:45 PM",
+            ),
+            IncomingSms(
+                messageId = "msg-debit-today",
+                sender = "AX-HDFCBK-S",
+                body = "HDFC Bank Credit Card XX4821 used for INR 18,450.00 at AMAZON. Avl Lmt: INR 1,42,000.",
+                timestampEpochMs = nowMs - 120_000L,
+                formattedTime = "10:14 AM",
+            ),
+            IncomingSms(
+                messageId = "msg-outbound-today",
+                sender = "AX-HDFCBK-S",
+                body = "Received, thanks!",
+                timestampEpochMs = nowMs - 60_000L,
+                formattedTime = "10:15 AM",
+            ),
+        )
+        val evaluated = runBlocking { repository.evaluateAndPersistBatch(threadItems) }
+        val sims = listOf(
+            com.mysmsapp.privatesms.core.telephony.ActiveSimSlot(
+                subscriptionId = 1,
+                simSlotIndex = 0,
+                carrierName = "Airtel",
+                displayName = "Airtel",
+                isDefaultSms = true,
+            ),
+        )
+
+        var screenState by mutableStateOf(
+            ConversationMoveUiState(
+                threadHeader = com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser.parse("AX-HDFCBK-S"),
+                dateLabel = "Today",
+                messages = evaluated,
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+                starredMessageIds = setOf("msg-debit-today"),
+                outboundMetaByMessageId = mapOf(
+                    "msg-outbound-today" to OutboundMessageMeta(
+                        providerUri = "content://sms/303",
+                        status = OutboundMessageStatus.SENT,
+                        simLabel = "SIM 1",
+                        subscriptionId = 1,
+                    ),
+                ),
+                replyDraft = "Thanks, please check my statement",
+                isDraftSaved = true,
+                availableSims = sims,
+                selectedSubscriptionId = 1,
+                hasReadPhoneStatePermission = true,
+                isSmsRoleHeld = true,
+            ),
+        )
+        val forwardedBodies = mutableListOf<String>()
+        val deletedIds = mutableListOf<String>()
+        var moveTriggered = false
+        var longPressedOutbound = false
+
+        composeRule.setContent {
+            MySmsTheme {
+                Box(
+                    modifier = Modifier
+                        .width(390.dp)
+                        .height(844.dp),
+                ) {
+                    ConversationMoveRuleScreen(
+                        state = screenState,
+                        onLongPressMessage = { id ->
+                            if (id == "msg-outbound-today") longPressedOutbound = true
+                            screenState = screenState.copy(
+                                selectedMessageId = id,
+                                activeSheetMode = ActiveSheetMode.MESSAGE_ACTIONS,
+                            )
+                        },
+                        onCopyMessage = {
+                            screenState = screenState.copy(activeSheetMode = ActiveSheetMode.NONE)
+                        },
+                        onForwardMessage = { msg ->
+                            forwardedBodies += msg.sms.body
+                            screenState = screenState.copy(activeSheetMode = ActiveSheetMode.NONE)
+                        },
+                        onToggleStarMessage = { id ->
+                            val next = if (id in screenState.starredMessageIds) {
+                                screenState.starredMessageIds - id
+                            } else {
+                                screenState.starredMessageIds + id
+                            }
+                            screenState = screenState.copy(starredMessageIds = next)
+                        },
+                        onDeleteMessage = { msg ->
+                            deletedIds += msg.sms.messageId
+                            screenState = screenState.copy(activeSheetMode = ActiveSheetMode.NONE)
+                        },
+                        onMoveSelectedMessage = {
+                            moveTriggered = true
+                            screenState = screenState.copy(activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE)
+                        },
+                        onDismissSheet = {
+                            screenState = screenState.copy(activeSheetMode = ActiveSheetMode.NONE)
+                        },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Per-day separators and Draft saved indicator are rendered
+        composeRule.onNodeWithText("Yesterday").assertIsDisplayed()
+        composeRule.onNodeWithText("Today").assertIsDisplayed()
+        val expectedDraftStatus = "Draft saved · " +
+            com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
+                .calculate("Thanks, please check my statement")
+                .formatSummary()
+        composeRule.onNodeWithText(expectedDraftStatus).assertIsDisplayed()
+
+        // 2. Inline Copy <OTP> chip copies 482916 with ClipDescription.EXTRA_IS_SENSITIVE on API 33+
+        composeRule.onNodeWithTag("copy_otp_chip_msg-otp-yesterday").assertIsDisplayed()
+        composeRule.onNodeWithText("Copy 482916").performClick()
+        composeRule.waitForIdle()
+
+        val clipboard = ApplicationProvider.getApplicationContext<Context>()
+            .getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val otpClip = clipboard.primaryClip
+        assertEquals("482916", otpClip?.getItemAt(0)?.text?.toString())
+        assertTrue(
+            "OTP clipboard copy must set EXTRA_IS_SENSITIVE on API 33+",
+            otpClip?.description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true,
+        )
+
+        // 3. Long-pressing incoming bubble opens docked 5-action bar
+        composeRule.onNodeWithTag("sms_bubble_msg-debit-today").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("message_action_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("message_action_copy").assertIsDisplayed()
+        composeRule.onNodeWithTag("message_action_forward").assertIsDisplayed()
+        composeRule.onNodeWithTag("message_action_star").assertIsDisplayed()
+        composeRule.onNodeWithTag("message_action_delete").assertIsDisplayed()
+        composeRule.onNodeWithTag("message_action_move_to").assertIsDisplayed()
+
+        // Capture verification screenshot matching the approved Stitch mockup
+        val actionBarPng = File("/tmp/conversation_message_actions_and_otp.png")
+        saveRootScreenshot(actionBarPng)
+        assertTrue(actionBarPng.exists() && actionBarPng.length() > 0)
+
+        // 4. Verify Star toggle, Copy, Forward, Delete, Move to, and outbound long-press
+        composeRule.onNodeWithTag("message_action_star").performClick()
+        composeRule.waitForIdle()
+        assertTrue("msg-debit-today" !in screenState.starredMessageIds)
+
+        composeRule.onNodeWithTag("message_action_forward").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, forwardedBodies.size)
+        assertTrue(forwardedBodies.single().contains("18,450.00"))
+
+        composeRule.onNodeWithTag("outbound_sms_bubble_msg-outbound-today").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        assertTrue(longPressedOutbound)
+        composeRule.onNodeWithTag("message_action_delete").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("msg-outbound-today"), deletedIds)
+
+        composeRule.onNodeWithTag("sms_bubble_msg-debit-today").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("message_action_move_to").performClick()
+        composeRule.waitForIdle()
+        assertTrue(moveTriggered)
     }
 
     @OptIn(ExperimentalRoborazziApi::class)

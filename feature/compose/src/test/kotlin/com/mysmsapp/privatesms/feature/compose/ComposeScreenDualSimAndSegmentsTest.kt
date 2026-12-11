@@ -20,12 +20,15 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
+import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
 import com.mysmsapp.privatesms.core.model.InboxSortingState
@@ -289,6 +292,109 @@ class ComposeScreenDualSimAndSegmentsTest {
         // Verify ViewModel can toggle schedule sheet without auto-sending
         viewModel.onOpenScheduleSheet()
         assertTrue(viewModel.uiState.value.showScheduleSheet)
+    }
+
+    @Test
+    fun `ComposeViewModel persists draft without recipient, restores on re-entry, and clears on send`() {
+        val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+        try {
+            val savedProviderDrafts = mutableMapOf<String, String>()
+            val fakeThreadRepo = object : TelephonyThreadRepository {
+                override suspend fun loadMessagesForThread(
+                    threadId: Long,
+                    fallbackAddress: String?,
+                ): List<ThreadSmsRecord> = emptyList()
+
+                override suspend fun resolveThreadId(address: String): Long? = null
+
+                override suspend fun markThreadAsRead(threadId: Long, fallbackAddress: String?): Int = 0
+
+                override suspend fun saveDraft(threadId: Long, address: String, body: String): Boolean {
+                    savedProviderDrafts[address] = body
+                    return true
+                }
+
+                override suspend fun clearDraft(threadId: Long, fallbackAddress: String?): Int {
+                    if (fallbackAddress != null) savedProviderDrafts.remove(fallbackAddress)
+                    return 1
+                }
+            }
+            val roleController = object : SmsRoleController {
+                override val packageName: String = context.packageName
+                override val sdkInt: Int = 34
+                override fun isSmsRoleAvailable(): Boolean = true
+                override fun isSmsRoleHeld(): Boolean = true
+                override fun isNotificationsPermissionGranted(): Boolean = true
+                override fun createRequestSmsRoleIntent(): android.content.Intent = android.content.Intent()
+                override fun createAppInfoSettingsIntent(): android.content.Intent = android.content.Intent()
+            }
+            val outboundHandler = OutboundSmsCustodyHandler(
+                context = context,
+                smsTransportGateway = object : SmsTransportGateway {
+                    override fun sendTextSms(subId: Int, destinationAddress: String, body: String, sentIntent: PendingIntent?) = Unit
+                    override fun downloadMultimediaMessage(subId: Int, contentLocation: String, destinationContentUri: Uri, downloadedIntent: PendingIntent?) = Unit
+                },
+                notificationDispatcher = object : SmsNotificationDispatcher {
+                    override fun ensureChannelsRegistered() = Unit
+                    override fun notifyIncomingSms(messageUri: Uri?, sender: String, body: String, subId: Int, threadId: Long?) = Unit
+                    override fun notifyIncomingMms(mmsUri: Uri?, sender: String?, subject: String?, retryableDownloadPending: Boolean, subId: Int, threadId: Long?) = Unit
+                    override fun notifyFailedMessage(messageUri: Uri?, recipient: String) = Unit
+                },
+                backgroundInboxSorter = object : BackgroundInboxSorter {
+                    override val sortingState: StateFlow<InboxSortingState> = MutableStateFlow(InboxSortingState.UpToDate(0))
+                    override fun syncAuthorizationState() = Unit
+                    override fun startInitialSortIfAuthorized() = Unit
+                },
+            )
+
+            // 1. Type body without any recipient yet and flush on pause
+            val vm1 = ComposeViewModel(
+                savedStateHandle = SavedStateHandle(),
+                smsRoleController = roleController,
+                outboundSmsCustodyHandler = outboundHandler,
+                appMetadataDao = db.appMetadataDao(),
+                telephonyThreadRepository = fakeThreadRepo,
+                ioDispatcher = Dispatchers.Unconfined,
+            )
+            vm1.onBodyChanged("Remember to pick up groceries")
+            vm1.persistDraftImmediately()
+            assertTrue(vm1.uiState.value.isDraftSaved)
+            assertTrue(savedProviderDrafts.isEmpty())
+
+            // 2. Fresh ViewModel restores unsent draft from AppMetadataDao
+            val vm2 = ComposeViewModel(
+                savedStateHandle = SavedStateHandle(),
+                smsRoleController = roleController,
+                outboundSmsCustodyHandler = outboundHandler,
+                appMetadataDao = db.appMetadataDao(),
+                telephonyThreadRepository = fakeThreadRepo,
+                ioDispatcher = Dispatchers.Unconfined,
+            )
+            assertEquals("Remember to pick up groceries", vm2.uiState.value.body)
+            assertTrue(vm2.uiState.value.isDraftSaved)
+
+            // 3. Adding a recipient flushes to TelephonyThreadRepository as well, and sending clears both
+            vm2.onRecipientsChanged("+919820144120")
+            vm2.persistDraftImmediately()
+            assertEquals("Remember to pick up groceries", savedProviderDrafts["+919820144120"])
+
+            vm2.onSendClicked()
+            assertTrue(vm2.uiState.value.sentSuccessfully)
+            assertTrue(savedProviderDrafts.isEmpty())
+
+            val vm3 = ComposeViewModel(
+                savedStateHandle = SavedStateHandle(),
+                smsRoleController = roleController,
+                outboundSmsCustodyHandler = outboundHandler,
+                appMetadataDao = db.appMetadataDao(),
+                telephonyThreadRepository = fakeThreadRepo,
+                ioDispatcher = Dispatchers.Unconfined,
+            )
+            assertEquals("", vm3.uiState.value.body)
+            assertEquals("", vm3.uiState.value.recipients)
+        } finally {
+            db.close()
+        }
     }
 
     private fun saveAllRootViewsScreenshot(outputFile: File) {

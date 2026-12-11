@@ -58,6 +58,9 @@ interface AppMetadataDao {
 
     @Upsert
     suspend fun upsert(entity: AppMetadataEntity)
+
+    @Query("DELETE FROM app_metadata WHERE metadata_key = :key")
+    suspend fun deleteByKey(key: String)
 }
 
 /**
@@ -668,7 +671,33 @@ object DatabaseMigrations {
         }
     }
 
-    val allMigrations: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+    /**
+     * Non-destructive v4 -> v5 migration adding `starred_messages` to persist user-starred
+     * message IDs across sessions (`SPEC.md` Section 4.2 & 4.4).
+     */
+    val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `starred_messages` (
+                    `message_id` TEXT NOT NULL,
+                    `starred_at_epoch_millis` INTEGER NOT NULL,
+                    PRIMARY KEY(`message_id`)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_starred_messages_starred_at_epoch_millis` ON `starred_messages` (`starred_at_epoch_millis`)",
+            )
+        }
+    }
+
+    val allMigrations: Array<Migration> = arrayOf(
+        MIGRATION_1_2,
+        MIGRATION_2_3,
+        MIGRATION_3_4,
+        MIGRATION_4_5,
+    )
 }
 
 @Database(
@@ -694,8 +723,9 @@ object DatabaseMigrations {
         ReminderScheduleEntity::class,
         ScheduledMessageEntity::class,
         ScheduledMessagePartEntity::class,
+        StarredMessageEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
@@ -709,6 +739,7 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
     abstract fun reminderDao(): ReminderDao
     abstract fun reminderScheduleDao(): ReminderScheduleDao
     abstract fun scheduledMessageLedgerDao(): ScheduledMessageLedgerDao
+    abstract fun starredMessageDao(): StarredMessageDao
 
     companion object {
         const val DATABASE_NAME = DatabaseMigrations.DATABASE_NAME
@@ -795,6 +826,10 @@ object DatabaseModule {
 
     @Provides
     fun providePassbookDao(database: PrivateSmsDatabase): PassbookDao = database.passbookDao()
+
+    @Provides
+    fun provideStarredMessageDao(database: PrivateSmsDatabase): StarredMessageDao =
+        database.starredMessageDao()
 
     @Provides
     @Singleton
