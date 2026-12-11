@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.inbox
 
+import android.telephony.SubscriptionManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,23 +26,37 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.SimCard
 import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,12 +74,31 @@ import com.mysmsapp.privatesms.core.model.PhishingBanner
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.TraiHeaderInfo
+import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
+import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
 
 enum class ActiveSheetMode {
     NONE,
     MOVE_AND_SET_RULE,
     WHY_IS_THIS_HERE
 }
+
+/**
+ * Outbound bubble states rendered in [ConversationMoveRuleScreen].
+ * Carrier delivery reports are not requested, so `DELIVERED` is never rendered.
+ */
+enum class OutboundMessageStatus {
+    SENDING,
+    SENT,
+    FAILED,
+}
+
+data class OutboundMessageMeta(
+    val providerUri: String,
+    val status: OutboundMessageStatus,
+    val simLabel: String? = null,
+    val subscriptionId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+)
 
 data class ConversationMoveUiState(
     val threadHeader: TraiHeaderInfo,
@@ -73,11 +107,30 @@ data class ConversationMoveUiState(
     val selectedMessageId: String?,
     val activeSheetMode: ActiveSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
     val selectedDestination: SmsCategory = SmsCategory.PROMOTIONS,
-    val selectedScope: RuleScope = RuleScope.SIMILAR_MESSAGES
+    val selectedScope: RuleScope = RuleScope.SIMILAR_MESSAGES,
+    val outboundMetaByMessageId: Map<String, OutboundMessageMeta> = emptyMap(),
+    val replyDraft: String = "",
+    val availableSims: List<ActiveSimSlot> = emptyList(),
+    val selectedSubscriptionId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+    val hasReadPhoneStatePermission: Boolean = false,
+    val showSimPermissionRationale: Boolean = false,
+    val isSendingReply: Boolean = false,
+    val isSmsRoleHeld: Boolean = true,
 ) {
     val selectedItem: EvaluatedSmsMessage?
         get() = messages.firstOrNull { it.sms.messageId == selectedMessageId }
             ?: messages.lastOrNull()
+
+    val selectedSim: ActiveSimSlot?
+        get() = availableSims.firstOrNull { it.subscriptionId == selectedSubscriptionId }
+            ?: availableSims.firstOrNull { it.isDefaultSms }
+            ?: availableSims.firstOrNull()
+
+    val selectedSimChipLabel: String
+        get() = selectedSim?.chipLabel ?: "Default SIM"
+
+    val canSendReply: Boolean
+        get() = isSmsRoleHeld && !isSendingReply && replyDraft.isNotBlank()
 }
 
 @Composable
@@ -93,10 +146,43 @@ fun ConversationMoveRuleScreen(
     onEditRuleFromWhySheet: () -> Unit = {},
     onDeleteActiveRule: (String) -> Unit = {},
     onDismissSheet: () -> Unit = {},
+    onReplyDraftChanged: (String) -> Unit = {},
+    onSendReply: () -> Unit = {},
+    onRetryFailedMessage: (String) -> Unit = {},
+    onSelectSim: (Int) -> Unit = {},
+    onRequestSimPermissionRationale: () -> Unit = {},
+    onConfirmSimPermissionRequest: () -> Unit = {},
+    onDismissSimPermissionRationale: () -> Unit = {},
+    onLockConversationToVault: () -> Unit = {},
+    onMoveConversationToTrash: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
     val selectedItem = state.selectedItem
+
+    if (state.showSimPermissionRationale) {
+        AlertDialog(
+            onDismissRequest = onDismissSimPermissionRationale,
+            modifier = Modifier.testTag("conversation_sim_permission_dialog"),
+            title = { Text("Choose which SIM sends your SMS") },
+            text = {
+                Text(
+                    "Allow phone state access so MySMSApp can list your active SIM cards. " +
+                        "If you decline, messages still send using your default SIM.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = onConfirmSimPermissionRequest) {
+                    Text("Allow")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissSimPermissionRationale) {
+                    Text("Use default SIM")
+                }
+            },
+        )
+    }
 
     Box(
         modifier = modifier
@@ -106,7 +192,9 @@ fun ConversationMoveRuleScreen(
         Column(modifier = Modifier.fillMaxSize()) {
             ConversationTopBar(
                 header = state.threadHeader,
-                onBackClick = onBackClick
+                onBackClick = onBackClick,
+                onLockConversationToVault = onLockConversationToVault,
+                onMoveConversationToTrash = onMoveConversationToTrash,
             )
 
             Column(
@@ -143,15 +231,36 @@ fun ConversationMoveRuleScreen(
                 }
 
                 for (item in state.messages) {
-                    val isHighlighted = state.activeSheetMode != ActiveSheetMode.NONE &&
-                        item.sms.messageId == selectedItem?.sms?.messageId
-                    IncomingSmsBubble(
-                        item = item,
-                        isHighlighted = isHighlighted,
-                        onClick = { onSelectMessage(item.sms.messageId) }
-                    )
+                    val outboundMeta = state.outboundMetaByMessageId[item.sms.messageId]
+                    if (outboundMeta != null) {
+                        OutboundSmsBubble(
+                            item = item,
+                            meta = outboundMeta,
+                            onRetryClick = { onRetryFailedMessage(outboundMeta.providerUri) },
+                        )
+                    } else {
+                        val isHighlighted = state.activeSheetMode != ActiveSheetMode.NONE &&
+                            item.sms.messageId == selectedItem?.sms?.messageId
+                        IncomingSmsBubble(
+                            item = item,
+                            isHighlighted = isHighlighted,
+                            onClick = { onSelectMessage(item.sms.messageId) }
+                        )
+                    }
                 }
             }
+
+            ConversationReplyBar(
+                draft = state.replyDraft,
+                selectedSimLabel = state.selectedSimChipLabel,
+                availableSims = state.availableSims,
+                hasReadPhoneStatePermission = state.hasReadPhoneStatePermission,
+                canSend = state.canSendReply,
+                onDraftChanged = onReplyDraftChanged,
+                onSendClick = onSendReply,
+                onSelectSim = onSelectSim,
+                onRequestSimPermissionRationale = onRequestSimPermissionRationale,
+            )
         }
 
         if (state.activeSheetMode != ActiveSheetMode.NONE && selectedItem != null) {
@@ -200,9 +309,13 @@ fun ConversationMoveRuleScreen(
 @Composable
 private fun ConversationTopBar(
     header: TraiHeaderInfo,
-    onBackClick: () -> Unit
+    onBackClick: () -> Unit,
+    onLockConversationToVault: () -> Unit,
+    onMoveConversationToTrash: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    var overflowExpanded by remember { mutableStateOf(false) }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -240,15 +353,56 @@ private fun ConversationTopBar(
             }
         }
 
-        IconButton(
-            onClick = {},
-            modifier = Modifier.size(48.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Default.MoreVert,
-                contentDescription = "More options",
-                tint = colors.onSurfaceVariant
-            )
+        Box {
+            IconButton(
+                onClick = { overflowExpanded = true },
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("conversation_overflow_menu_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.MoreVert,
+                    contentDescription = "More options",
+                    tint = colors.onSurfaceVariant
+                )
+            }
+            DropdownMenu(
+                expanded = overflowExpanded,
+                onDismissRequest = { overflowExpanded = false },
+            ) {
+                DropdownMenuItem(
+                    text = { Text("Lock conversation to Vault") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Lock,
+                            contentDescription = null,
+                        )
+                    },
+                    onClick = {
+                        overflowExpanded = false
+                        onLockConversationToVault()
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("conversation_menu_lock_to_vault"),
+                )
+                DropdownMenuItem(
+                    text = { Text("Move to Trash") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Delete,
+                            contentDescription = null,
+                        )
+                    },
+                    onClick = {
+                        overflowExpanded = false
+                        onMoveConversationToTrash()
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("conversation_menu_move_to_trash"),
+                )
+            }
         }
     }
 }
@@ -369,6 +523,263 @@ private fun IncomingSmsBubble(
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.onSurfaceVariant
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OutboundSmsBubble(
+    item: EvaluatedSmsMessage,
+    meta: OutboundMessageMeta,
+    onRetryClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val isFailed = meta.status == OutboundMessageStatus.FAILED
+    val shape = RoundedCornerShape(
+        topStart = 16.dp,
+        topEnd = 4.dp,
+        bottomEnd = 16.dp,
+        bottomStart = 16.dp,
+    )
+    val bgColor = if (isFailed) colors.errorContainer else colors.primaryContainer
+    val bodyColor = if (isFailed) colors.onErrorContainer else colors.onPrimary
+    val borderStroke = if (isFailed) BorderStroke(1.dp, colors.error) else null
+
+    Box(
+        modifier = Modifier.fillMaxWidth(),
+        contentAlignment = Alignment.CenterEnd,
+    ) {
+        Surface(
+            color = bgColor,
+            shape = shape,
+            border = borderStroke,
+            modifier = Modifier
+                .widthIn(max = if (isFailed) 328.dp else 315.dp)
+                .testTag("outbound_sms_bubble_${item.sms.messageId}"),
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = item.sms.body,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = bodyColor,
+                )
+
+                if (isFailed) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ErrorOutline,
+                                contentDescription = "Failed to send",
+                                tint = colors.error,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            val failedLabel = buildString {
+                                append("Failed to send")
+                                if (!meta.simLabel.isNullOrBlank()) {
+                                    append(" · ")
+                                    append(meta.simLabel)
+                                }
+                            }
+                            Text(
+                                text = failedLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.error,
+                            )
+                        }
+
+                        Surface(
+                            color = Color.Transparent,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, colors.error),
+                            modifier = Modifier
+                                .clickable(onClick = onRetryClick)
+                                .testTag("retry_sms_${item.sms.messageId}"),
+                        ) {
+                            Text(
+                                text = "Retry",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.error,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                } else {
+                    val statusWord = when (meta.status) {
+                        OutboundMessageStatus.SENDING -> "Sending…"
+                        OutboundMessageStatus.SENT -> "Sent"
+                        OutboundMessageStatus.FAILED -> "Failed to send"
+                    }
+                    val metaParts = buildList {
+                        if (item.sms.formattedTime.isNotBlank()) add(item.sms.formattedTime)
+                        if (!meta.simLabel.isNullOrBlank()) add(meta.simLabel)
+                        add(statusWord)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        Text(
+                            text = metaParts.joinToString(separator = " · "),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onPrimaryContainer,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConversationReplyBar(
+    draft: String,
+    selectedSimLabel: String,
+    availableSims: List<ActiveSimSlot>,
+    hasReadPhoneStatePermission: Boolean,
+    canSend: Boolean,
+    onDraftChanged: (String) -> Unit,
+    onSendClick: () -> Unit,
+    onSelectSim: (Int) -> Unit,
+    onRequestSimPermissionRationale: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    var simMenuExpanded by remember { mutableStateOf(false) }
+    val segmentMetrics = remember(draft) { SmsSegmentCounter.calculate(draft) }
+
+    Surface(
+        color = colors.surfaceContainerLowest,
+        shadowElevation = 6.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("conversation_reply_bar"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            // Metadata Row: Dual-SIM chip + live GSM-7/UCS-2 segment counter
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box {
+                    Surface(
+                        color = colors.secondaryContainer,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, colors.primary),
+                        modifier = Modifier
+                            .testTag("conversation_sim_chip")
+                            .clickable {
+                                when {
+                                    !hasReadPhoneStatePermission -> onRequestSimPermissionRationale()
+                                    availableSims.size > 1 -> simMenuExpanded = true
+                                }
+                            },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.SimCard,
+                                contentDescription = "Active SIM",
+                                tint = colors.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = selectedSimLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.primary,
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = simMenuExpanded,
+                        onDismissRequest = { simMenuExpanded = false },
+                    ) {
+                        for (sim in availableSims) {
+                            DropdownMenuItem(
+                                text = { Text(sim.chipLabel) },
+                                onClick = {
+                                    simMenuExpanded = false
+                                    onSelectSim(sim.subscriptionId)
+                                },
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = segmentMetrics.formatSummary(),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.testTag("conversation_segment_counter"),
+                )
+            }
+
+            // Input Row: multi-line SMS input + circular Send button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = onDraftChanged,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("conversation_reply_input"),
+                    placeholder = {
+                        Text(
+                            text = "Write a reply",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    },
+                    maxLines = 4,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = colors.primary,
+                        unfocusedBorderColor = colors.outlineVariant,
+                        focusedContainerColor = colors.surfaceContainerLowest,
+                        unfocusedContainerColor = colors.surfaceContainerLowest,
+                    ),
+                )
+
+                Surface(
+                    color = if (canSend) colors.primaryContainer else colors.surfaceContainerHigh,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("conversation_send_button")
+                        .clickable(enabled = canSend, onClick = onSendClick),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Send,
+                            contentDescription = "Send SMS",
+                            tint = if (canSend) colors.onPrimary else colors.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
                 }
             }
         }
