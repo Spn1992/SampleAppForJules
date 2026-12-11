@@ -1,6 +1,11 @@
 package com.mysmsapp.privatesms.core.security
 
 import com.google.crypto.tink.subtle.Hkdf
+import com.lambdapioneer.argon2kt.Argon2Kt
+import com.lambdapioneer.argon2kt.Argon2Mode
+import com.lambdapioneer.argon2kt.Argon2Version
+import org.bouncycastle.crypto.generators.Argon2BytesGenerator
+import org.bouncycastle.crypto.params.Argon2Parameters
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import java.security.GeneralSecurityException
@@ -129,19 +134,68 @@ class DerivedSlot1Kek(
     }
 }
 
-fun Argon2idEngine.derive(
-    passwordUtf8: ByteArray,
-    salt: ByteArray,
-    config: Argon2idConfig,
-    outputLength: Int,
-): ByteArray = derive(
-    passwordUtf8 = passwordUtf8,
-    salt = salt,
-    memoryKiB = config.memoryKiB,
-    iterations = config.iterations,
-    parallelism = config.parallelism,
-    outputLength = outputLength,
-)
+fun interface Argon2idEngine {
+    fun derive(passwordUtf8: ByteArray, salt: ByteArray, config: Argon2idConfig, outputLength: Int): ByteArray
+}
+
+object Argon2KtNativeEngine : Argon2idEngine {
+    override fun derive(
+        passwordUtf8: ByteArray,
+        salt: ByteArray,
+        config: Argon2idConfig,
+        outputLength: Int,
+    ): ByteArray {
+        val argon2Kt = Argon2Kt()
+        val result = argon2Kt.hash(
+            mode = Argon2Mode.ARGON2_ID,
+            password = passwordUtf8,
+            salt = salt,
+            tCostInIterations = config.iterations,
+            mCostInKibibyte = config.memoryKiB,
+            parallelism = config.parallelism,
+            hashLengthInBytes = outputLength,
+            version = Argon2Version.V13,
+        )
+        return try {
+            result.rawHashAsByteArray()
+        } finally {
+            SecretMemory.zeroize(result.rawHash)
+            SecretMemory.zeroize(result.encodedOutput)
+        }
+    }
+}
+
+object BouncyCastleArgon2Engine : Argon2idEngine {
+    override fun derive(
+        passwordUtf8: ByteArray,
+        salt: ByteArray,
+        config: Argon2idConfig,
+        outputLength: Int,
+    ): ByteArray {
+        val saltCopy = salt.copyOf()
+        val builder = Argon2Parameters.Builder(Argon2Parameters.ARGON2_id)
+            .withVersion(Argon2Parameters.ARGON2_VERSION_13)
+            .withSalt(saltCopy)
+            .withMemoryAsKB(config.memoryKiB)
+            .withIterations(config.iterations)
+            .withParallelism(config.parallelism)
+        val params = builder.build()
+        val derived = ByteArray(outputLength)
+        return try {
+            val generator = Argon2BytesGenerator()
+            generator.init(params)
+            generator.generateBytes(passwordUtf8, derived, 0, outputLength)
+            derived
+        } catch (t: Throwable) {
+            SecretMemory.zeroize(derived)
+            throw t
+        } finally {
+            params.clear()
+            builder.clear()
+            SecretMemory.zeroize(saltCopy)
+        }
+    }
+}
 
 /**
  * Derives 256-bit Key Encryption Keys (KEKs) for both backup envelope slots:

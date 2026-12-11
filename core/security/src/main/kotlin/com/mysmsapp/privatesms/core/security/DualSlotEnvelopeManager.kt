@@ -24,6 +24,10 @@ import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
+enum class UnlockSlot(val slotNumber: Int) {
+    PASSPHRASE_SLOT_1(1),
+    RECOVERY_KEY_SLOT_2(2),
+}
 class CreatedBackupEnvelope(
     val header: BackupEnvelopeHeader,
     val streamingAead: StreamingAead,
@@ -52,7 +56,7 @@ class OpenedBackupEnvelope(
  */
 @Singleton
 class DualSlotEnvelopeManager(
-    private val keyDerivation: BackupKeyDerivation,
+    private val keyDerivation: BackupKeyDerivation = BackupKeyDerivation(),
     private val secureRandom: SecureRandom = SecureRandom(),
 ) {
     @Inject
@@ -61,10 +65,6 @@ class DualSlotEnvelopeManager(
         secureRandom = SecureRandom(),
     )
 
-    constructor() : this(
-        keyDerivation = BackupKeyDerivation(),
-        secureRandom = SecureRandom(),
-    )
     init {
         TinkInitializer.ensureRegistered()
     }

@@ -135,9 +135,49 @@ class StreamingBackupEngine(
         kdfFallbackPolicy: KdfFallbackPolicy = KdfFallbackPolicy.STRICT_ARGON2ID,
         keepLastN: Int = DEFAULT_KEEP_LAST_N,
         onPlaintextBytesEncrypted: ((Long) -> Unit)? = null,
+    ): CompletedBackupSummary = createAndVerifyBackup(
+        destinationStore = destinationStore,
+        passphrase = passphrase,
+        recoveryKey = recoveryKey,
+        argon2Config = argon2Config,
+        backupId = backupId,
+        createdAtEpochMillis = createdAtEpochMillis,
+        kdfFallbackPolicy = kdfFallbackPolicy,
+        keepLastN = keepLastN,
+        onPlaintextBytesEncrypted = onPlaintextBytesEncrypted,
+    ) { plaintextSink ->
+        val buffer = ByteArray(STREAM_BUFFER_SIZE_BYTES)
+        try {
+            while (true) {
+                val read = plaintextArchiveSource.read(buffer)
+                if (read < 0) break
+                if (read == 0) continue
+                plaintextSink.write(buffer, 0, read)
+            }
+        } finally {
+            SecretMemory.zeroize(buffer)
+        }
+    }
+
+    /**
+     * Streams plaintext produced by [writePlaintext] directly through Tink `AES256_GCM_HKDF_1MB`
+     * into a staged destination, performs mandatory pre-commit decrypt + SHA-256 checksum
+     * verification, and atomically commits (with post-commit URI verification when required).
+     */
+    @Throws(IOException::class, GeneralSecurityException::class)
+    fun createAndVerifyBackup(
+        destinationStore: BackupArtifactStore,
+        passphrase: CharArray,
+        recoveryKey: RecoveryKey,
+        argon2Config: Argon2idConfig = Argon2idConfig(),
+        backupId: UUID = UUID.randomUUID(),
+        createdAtEpochMillis: Long = System.currentTimeMillis(),
+        kdfFallbackPolicy: KdfFallbackPolicy = KdfFallbackPolicy.STRICT_ARGON2ID,
+        keepLastN: Int = DEFAULT_KEEP_LAST_N,
+        onPlaintextBytesEncrypted: ((Long) -> Unit)? = null,
+        writePlaintext: (OutputStream) -> Unit,
     ): CompletedBackupSummary {
         val passphraseCopy = passphrase.copyOf()
-        val buffer = ByteArray(STREAM_BUFFER_SIZE_BYTES)
         var stagedWrite: StagedBackupWrite? = null
         var committed = false
         val versionedStore = destinationStore as? VersionedBackupArtifactStore
@@ -172,18 +212,27 @@ class StreamingBackupEngine(
                         .newEncryptingStream(nonClosingOut, createdEnvelope.associatedData)
                     var sourceCompletedCleanly = false
                     try {
-                        while (true) {
-                            val read = plaintextArchiveSource.read(buffer)
-                            if (read < 0) {
-                                sourceCompletedCleanly = true
-                                break
+                        val digestingSink = object : OutputStream() {
+                            override fun write(b: Int) {
+                                val single = byteArrayOf(b.toByte())
+                                write(single, 0, 1)
                             }
-                            if (read == 0) continue
-                            expectedDigestCalculator.update(buffer, 0, read)
-                            encryptingStream.write(buffer, 0, read)
-                            plaintextBytesEncrypted += read
-                            onPlaintextBytesEncrypted?.invoke(plaintextBytesEncrypted)
+
+                            override fun write(b: ByteArray, off: Int, len: Int) {
+                                if (len <= 0) return
+                                expectedDigestCalculator.update(b, off, len)
+                                encryptingStream.write(b, off, len)
+                                plaintextBytesEncrypted += len.toLong()
+                                onPlaintextBytesEncrypted?.invoke(plaintextBytesEncrypted)
+                            }
+
+                            override fun flush() {
+                                encryptingStream.flush()
+                            }
                         }
+                        writePlaintext(digestingSink)
+                        digestingSink.flush()
+                        sourceCompletedCleanly = true
                     } finally {
                         if (sourceCompletedCleanly) {
                             encryptingStream.close()
@@ -251,21 +300,30 @@ class StreamingBackupEngine(
                     .newEncryptingStream(nonClosingOut, createdEnvelope.associatedData)
                 var sourceCompletedCleanly = false
                 try {
-                    while (true) {
-                        val read = plaintextArchiveSource.read(buffer)
-                        if (read < 0) {
-                            sourceCompletedCleanly = true
-                            break
+                    val digestingSink = object : OutputStream() {
+                        override fun write(b: Int) {
+                            val single = byteArrayOf(b.toByte())
+                            write(single, 0, 1)
                         }
-                        if (read == 0) continue
-                        expectedDigestCalculator.update(buffer, 0, read)
-                        encryptingStream.write(buffer, 0, read)
-                        plaintextBytesEncrypted += read
-                        onPlaintextBytesEncrypted?.invoke(plaintextBytesEncrypted)
+
+                        override fun write(b: ByteArray, off: Int, len: Int) {
+                            if (len <= 0) return
+                            expectedDigestCalculator.update(b, off, len)
+                            encryptingStream.write(b, off, len)
+                            plaintextBytesEncrypted += len.toLong()
+                            onPlaintextBytesEncrypted?.invoke(plaintextBytesEncrypted)
+                        }
+
+                        override fun flush() {
+                            encryptingStream.flush()
+                        }
                     }
+                    writePlaintext(digestingSink)
+                    digestingSink.flush()
+                    sourceCompletedCleanly = true
                 } finally {
-                    // Seal Tink's final 0x01 segment tag ONLY when plaintextArchiveSource reached
-                    // clean EOF without throwing IOException.
+                    // Seal Tink's final 0x01 segment tag ONLY when plaintextArchiveSource / writePlaintext
+                    // completed cleanly without throwing IOException.
                     if (sourceCompletedCleanly) {
                         encryptingStream.close()
                     }
@@ -334,9 +392,49 @@ class StreamingBackupEngine(
             }
             throw t
         } finally {
-            SecretMemory.zeroize(buffer)
             SecretMemory.zeroize(passphraseCopy)
             SecretMemory.zeroize(passphrase)
+        }
+    }
+
+    /**
+     * Decrypts [encryptedInputStream] through Tink `StreamingAead` and invokes [reader], draining
+     * any unread trailing bytes so Tink authenticates the final EOF segment tag before returning.
+     * Suitable for read-only manifest inspection (e.g., mark-and-sweep GC); MUST NOT be used for
+     * database writes (use [restoreBackup] with staging verification for writes).
+     */
+    @Throws(IOException::class, GeneralSecurityException::class)
+    fun <T> readAuthenticatedStream(
+        encryptedInputStream: InputStream,
+        credential: BackupUnlockCredential,
+        reader: (InputStream, BackupEnvelopeHeader) -> T,
+    ): T {
+        val passphraseCopy = (credential as? BackupUnlockCredential.Passphrase)?.chars?.copyOf()
+        val recoveryKey = (credential as? BackupUnlockCredential.PrintableRecoveryKey)?.recoveryKey
+        try {
+            val header = BackupEnvelopeHeader.readFrom(encryptedInputStream)
+            val opened = unlockEnvelopeWithCopiedSecret(
+                header = header,
+                passphraseCopy = passphraseCopy,
+                recoveryKey = recoveryKey,
+            )
+            return opened.streamingAead
+                .newDecryptingStream(encryptedInputStream, opened.associatedData)
+                .use { decryptingStream ->
+                    val result = reader(decryptingStream, header)
+                    // Drain to EOF so Tink authenticates the final segment tag even if reader stopped early.
+                    val drainBuf = ByteArray(8192)
+                    try {
+                        while (decryptingStream.read(drainBuf) >= 0) {
+                            // discard
+                        }
+                    } finally {
+                        SecretMemory.zeroize(drainBuf)
+                    }
+                    result
+                }
+        } finally {
+            SecretMemory.zeroize(passphraseCopy)
         }
     }
 
@@ -538,6 +636,8 @@ class StreamingBackupEngine(
         try {
             enforceTransportPolicy(sourceStore)
 
+            // For cloud stores, cache ONLY encrypted .psmsbak ciphertext bytes so Pass 1 and Pass 2
+            // avoid double network downloads while never writing any decrypted plaintext to disk.
             if (sourceStore.storageKind == BackupStorageKind.GOOGLE_DRIVE_APPDATA) {
                 stagingDirectory.mkdirs()
                 val cacheFile = File(stagingDirectory, "$CIPHERTEXT_CACHE_PREFIX${UUID.randomUUID()}$TMP_SUFFIX")
@@ -567,6 +667,7 @@ class StreamingBackupEngine(
                 if (cached != null) FileInputStream(cached) else sourceStore.openInputStream()
             }
 
+            // Pass 1: Authenticate every 1 MiB segment + final EOF tag + SHA-256 in RAM (zero plaintext on disk).
             val pass1Header: BackupEnvelopeHeader
             val pass1UnlockedSlot: UnlockSlot
             val pass1PlaintextBytes: Long
@@ -625,6 +726,8 @@ class StreamingBackupEngine(
                 plaintextSha256Hex = pass1Sha256Hex,
             )
 
+            // Pass 2: Re-open ciphertext, verify HMAC_SHA256_256BITTAG header commitment, and stream
+            // directly into BackupArchiveRestorer inside a reversible transaction.
             return transactionRunner.runInTransaction {
                 openCiphertextStream().use { pass2CiphertextStream ->
                     val pass2Header = BackupEnvelopeHeader.readFrom(pass2CiphertextStream)
@@ -841,6 +944,7 @@ class StreamingBackupEngine(
             private const val DRAIN_BUFFER_BYTES = 65_536
         }
     }
+
     private class NonClosingOutputStream(out: OutputStream) : FilterOutputStream(out) {
         override fun write(b: ByteArray, off: Int, len: Int) {
             out.write(b, off, len)

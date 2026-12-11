@@ -29,6 +29,7 @@ import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
 import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
+import com.mysmsapp.privatesms.core.telephony.HiddenThreadSelectionKey
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import kotlin.math.ceil
 import kotlinx.coroutines.Dispatchers
@@ -85,6 +86,30 @@ fun VaultAndRecycleBinStatefulRoute(
     val biometricFailedMsg = stringResource(R.string.vault_biometric_failed)
     val invalidPinMsg = stringResource(R.string.vault_pin_error_invalid)
     val blockedOffboardingMsg = stringResource(R.string.offboarding_vault_restore_blocked)
+    val pinSetupRequiresAuthMsg = stringResource(R.string.vault_pin_setup_requires_auth)
+    val lockedPurgeRequiresUnlockMsg = stringResource(R.string.bin_locked_purge_requires_unlock)
+
+    val biometricLockedFlow = remember(authSessionManager) {
+        authSessionManager.isUnlocked.map { unlocked -> !unlocked }
+    }
+    val inventory by stateMachine.observeInventory(biometricLockedFlow).collectAsState(
+        initial = VaultTrashInventory(
+            vaultConversationCount = 0,
+            vaultMessageCount = 0,
+            vaultMmsPhotoCount = 0,
+            isVaultBiometricLocked = !isVaultUnlocked,
+            recycleBinMessageCount = 0,
+            recycleBinMmsCount = 0,
+            recycleBinLeadItemTitle = null,
+            hiddenThreads = emptyList(),
+        ),
+    )
+    val vaultEntities by dao.observeMessagesByState(MessageStorageState.VAULT_OWNED)
+        .collectAsState(initial = emptyList())
+    val trashEntities by dao.observeMessagesByState(MessageStorageState.TRASH_OWNED)
+        .collectAsState(initial = emptyList())
+    val hasExistingVaultItems = vaultEntities.isNotEmpty() ||
+        trashEntities.any { it.originBeforeTrash == MessageStorageState.VAULT_OWNED }
 
     // Auto-lock immediately when host lifecycle enters ON_STOP; re-check timeout on ON_RESUME.
     DisposableEffect(lifecycleOwner, authSessionManager) {
@@ -132,11 +157,19 @@ fun VaultAndRecycleBinStatefulRoute(
         }
     }
 
+    fun canOpenPinSheetDirectly(): Boolean =
+        isPinConfigured || !hasExistingVaultItems || authSessionManager.isUnlocked.value
+
     fun launchBiometricPrompt(allowDeviceCredentialFallback: Boolean) {
         val activity = context.findHostActivity()
         if (activity == null) {
-            authFeedbackMessage = biometricUnavailableMsg
-            showPinSheet = true
+            if (canOpenPinSheetDirectly()) {
+                authFeedbackMessage = biometricUnavailableMsg
+                showPinSheet = true
+            } else {
+                authFeedbackMessage = pinSetupRequiresAuthMsg
+                showPinSheet = false
+            }
             return
         }
         biometricAuthenticator.authenticate(
@@ -160,8 +193,13 @@ fun VaultAndRecycleBinStatefulRoute(
                     }
 
                     VaultBiometricAuthResult.Unavailable -> {
-                        authFeedbackMessage = biometricUnavailableMsg
-                        showPinSheet = true
+                        if (canOpenPinSheetDirectly()) {
+                            authFeedbackMessage = biometricUnavailableMsg
+                            showPinSheet = true
+                        } else {
+                            authFeedbackMessage = pinSetupRequiresAuthMsg
+                            showPinSheet = false
+                        }
                     }
 
                     is VaultBiometricAuthResult.Failed -> {
@@ -170,6 +208,17 @@ fun VaultAndRecycleBinStatefulRoute(
                 }
             },
         )
+    }
+
+    fun handleOpenPinSheet() {
+        if (canOpenPinSheetDirectly()) {
+            authFeedbackMessage = null
+            showPinSheet = true
+        } else {
+            authFeedbackMessage = pinSetupRequiresAuthMsg
+            showPinSheet = false
+            launchBiometricPrompt(allowDeviceCredentialFallback = true)
+        }
     }
 
     fun handleSubmitPinForUnlock(pin: CharArray) {
@@ -209,43 +258,28 @@ fun VaultAndRecycleBinStatefulRoute(
         }
         isVerifyingPin = true
         scope.launch {
-            val verifyCopy = pin.copyOf()
             try {
-                val unlocked = withContext(Dispatchers.Default) {
-                    authSessionManager.configureVaultPin(pin)
-                    authSessionManager.unlockWithPin(verifyCopy)
+                val configured = withContext(Dispatchers.Default) {
+                    runCatching {
+                        authSessionManager.configureVaultPin(
+                            pin = pin,
+                            hasExistingVaultItems = hasExistingVaultItems,
+                        )
+                    }
                 }
-                if (unlocked) {
+                if (configured.isSuccess) {
                     authFeedbackMessage = null
+                    showPinSheet = false
+                } else {
+                    authFeedbackMessage = pinSetupRequiresAuthMsg
                     showPinSheet = false
                 }
             } finally {
                 SecretMemory.zeroize(pin)
-                SecretMemory.zeroize(verifyCopy)
                 isVerifyingPin = false
             }
         }
     }
-
-    val biometricLockedFlow = remember(authSessionManager) {
-        authSessionManager.isUnlocked.map { unlocked -> !unlocked }
-    }
-    val inventory by stateMachine.observeInventory(biometricLockedFlow).collectAsState(
-        initial = VaultTrashInventory(
-            vaultConversationCount = 0,
-            vaultMessageCount = 0,
-            vaultMmsPhotoCount = 0,
-            isVaultBiometricLocked = !isVaultUnlocked,
-            recycleBinMessageCount = 0,
-            recycleBinMmsCount = 0,
-            recycleBinLeadItemTitle = null,
-            hiddenThreads = emptyList(),
-        ),
-    )
-    val vaultEntities by dao.observeMessagesByState(MessageStorageState.VAULT_OWNED)
-        .collectAsState(initial = emptyList())
-    val trashEntities by dao.observeMessagesByState(MessageStorageState.TRASH_OWNED)
-        .collectAsState(initial = emptyList())
 
     when (destination) {
         VaultSettingsDestination.HUB -> {
@@ -266,8 +300,26 @@ fun VaultAndRecycleBinStatefulRoute(
                 onEmptyRecycleBinClick = {
                     authSessionManager.onUserInteraction()
                     scope.launch {
-                        val purged = stateMachine.emptyRecycleBin()
-                        statusBanner = "Permanently purged $purged Recycle Bin items."
+                        if (authSessionManager.isUnlocked.value) {
+                            val purged = stateMachine.emptyRecycleBin()
+                            statusBanner = "Permanently purged $purged Recycle Bin items."
+                        } else {
+                            val allTrash = dao.getMessagesByState(MessageStorageState.TRASH_OWNED)
+                            val nonVaultIds = allTrash
+                                .filter { it.originBeforeTrash != MessageStorageState.VAULT_OWNED }
+                                .map { it.messageMetaId }
+                            val preservedVaultCount = allTrash.size - nonVaultIds.size
+                            val purged = if (nonVaultIds.isNotEmpty()) {
+                                stateMachine.emptyRecycleBin(specificMessageIds = nonVaultIds)
+                            } else {
+                                0
+                            }
+                            statusBanner = if (preservedVaultCount > 0) {
+                                "Permanently purged $purged standard Recycle Bin items. Unlock Private Vault to purge $preservedVaultCount private item(s)."
+                            } else {
+                                "Permanently purged $purged Recycle Bin items."
+                            }
+                        }
                     }
                 },
                 onRestoreOrBackupBeforeSwitchingClick = {
@@ -325,10 +377,7 @@ fun VaultAndRecycleBinStatefulRoute(
                 remainingThrottleSeconds = remainingThrottleSeconds,
                 authFeedbackMessage = authFeedbackMessage,
                 isVerifyingPin = isVerifyingPin,
-                onOpenPinSheet = {
-                    authFeedbackMessage = null
-                    showPinSheet = true
-                },
+                onOpenPinSheet = ::handleOpenPinSheet,
                 onClosePinSheet = {
                     showPinSheet = false
                 },
@@ -342,18 +391,40 @@ fun VaultAndRecycleBinStatefulRoute(
         }
 
         VaultSettingsDestination.RECYCLE_BIN -> {
+            val lockedVaultTrashCount = if (isVaultUnlocked) {
+                0
+            } else {
+                trashEntities.count { it.originBeforeTrash == MessageStorageState.VAULT_OWNED }
+            }
+            val visibleTrashMessages = trashEntities
+                .filter { isVaultUnlocked || it.originBeforeTrash != MessageStorageState.VAULT_OWNED }
+                .map { it.toDomainModel() }
+
             RecycleBinReviewScreen(
-                trashedMessages = trashEntities.map { it.toDomainModel() },
+                trashedMessages = visibleTrashMessages,
                 nowMillis = clockMillis(),
                 onNavigateBack = {
                     authSessionManager.onUserInteraction()
+                    showPinSheet = false
+                    authFeedbackMessage = null
                     destination = VaultSettingsDestination.HUB
                 },
                 onRestoreToInbox = { id ->
                     authSessionManager.onUserInteraction()
-                    scope.launch {
-                        stateMachine.restoreFromTrash(listOf(id), MessageStorageState.PROVIDER_BACKED)
-                        statusBanner = "Message restored to Android SMS storage."
+                    val target = trashEntities.firstOrNull { it.messageMetaId == id }
+                    val isVaultOrigin = target?.originBeforeTrash == MessageStorageState.VAULT_OWNED
+                    if (isVaultOrigin && !authSessionManager.isUnlocked.value) {
+                        authFeedbackMessage = blockedOffboardingMsg
+                        launchBiometricPrompt(allowDeviceCredentialFallback = true)
+                    } else {
+                        scope.launch {
+                            stateMachine.restoreFromTrash(
+                                messageMetaIds = listOf(id),
+                                destinationOverride = MessageStorageState.PROVIDER_BACKED,
+                                allowVaultToCleartext = isVaultOrigin && authSessionManager.isUnlocked.value,
+                            )
+                            statusBanner = "Message restored to Android SMS storage."
+                        }
                     }
                 },
                 onRestoreToVault = { id ->
@@ -366,11 +437,52 @@ fun VaultAndRecycleBinStatefulRoute(
                 onEmptyBinClick = {
                     authSessionManager.onUserInteraction()
                     scope.launch {
-                        val purged = stateMachine.emptyRecycleBin()
-                        statusBanner = "Permanently purged $purged Recycle Bin items."
-                        destination = VaultSettingsDestination.HUB
+                        if (authSessionManager.isUnlocked.value) {
+                            val purged = stateMachine.emptyRecycleBin()
+                            statusBanner = "Permanently purged $purged Recycle Bin items."
+                            destination = VaultSettingsDestination.HUB
+                        } else {
+                            val allTrash = dao.getMessagesByState(MessageStorageState.TRASH_OWNED)
+                            val nonVaultIds = allTrash
+                                .filter { it.originBeforeTrash != MessageStorageState.VAULT_OWNED }
+                                .map { it.messageMetaId }
+                            val preservedVaultCount = allTrash.size - nonVaultIds.size
+                            if (nonVaultIds.isNotEmpty()) {
+                                val purged = stateMachine.emptyRecycleBin(specificMessageIds = nonVaultIds)
+                                statusBanner = if (preservedVaultCount > 0) {
+                                    "Permanently purged $purged standard Recycle Bin items. Unlock Private Vault to purge $preservedVaultCount private item(s)."
+                                } else {
+                                    "Permanently purged $purged Recycle Bin items."
+                                }
+                                if (preservedVaultCount == 0) {
+                                    destination = VaultSettingsDestination.HUB
+                                }
+                            } else if (preservedVaultCount > 0) {
+                                authFeedbackMessage = lockedPurgeRequiresUnlockMsg
+                                launchBiometricPrompt(allowDeviceCredentialFallback = true)
+                            }
+                        }
                     }
                 },
+                isVaultUnlocked = isVaultUnlocked,
+                lockedVaultTrashCount = lockedVaultTrashCount,
+                isPinConfigured = isPinConfigured,
+                showPinSheet = showPinSheet,
+                remainingThrottleSeconds = remainingThrottleSeconds,
+                authFeedbackMessage = authFeedbackMessage,
+                isVerifyingPin = isVerifyingPin,
+                onRequestBiometricUnlock = {
+                    launchBiometricPrompt(allowDeviceCredentialFallback = true)
+                },
+                onRequestDeviceLockRecovery = {
+                    launchBiometricPrompt(allowDeviceCredentialFallback = true)
+                },
+                onOpenPinSheet = ::handleOpenPinSheet,
+                onClosePinSheet = {
+                    showPinSheet = false
+                },
+                onSubmitPinForUnlock = ::handleSubmitPinForUnlock,
+                onConfigureNewPin = ::handleConfigureNewPin,
                 modifier = modifier,
             )
         }
@@ -390,7 +502,11 @@ fun VaultAndRecycleBinStatefulRoute(
                 },
                 onRestoreSelectedAndLaunchSystemPicker = { selectedKeys ->
                     authSessionManager.onUserInteraction()
-                    val includesVaultKeys = selectedKeys.any { it.storageState == MessageStorageState.VAULT_OWNED }
+                    val selectedSummaries = inventory.hiddenThreads.filter { summary ->
+                        HiddenThreadSelectionKey(summary.threadId, summary.storageState) in selectedKeys
+                    }
+                    val includesVaultKeys = selectedKeys.any { it.storageState == MessageStorageState.VAULT_OWNED } ||
+                        selectedSummaries.any { it.hasVaultOrigin }
                     if (includesVaultKeys && !authSessionManager.isUnlocked.value) {
                         authFeedbackMessage = blockedOffboardingMsg
                         launchBiometricPrompt(allowDeviceCredentialFallback = true)
@@ -416,10 +532,7 @@ fun VaultAndRecycleBinStatefulRoute(
                 onRequestDeviceLockRecovery = {
                     launchBiometricPrompt(allowDeviceCredentialFallback = true)
                 },
-                onOpenPinSheet = {
-                    authFeedbackMessage = null
-                    showPinSheet = true
-                },
+                onOpenPinSheet = ::handleOpenPinSheet,
                 onClosePinSheet = {
                     showPinSheet = false
                 },
