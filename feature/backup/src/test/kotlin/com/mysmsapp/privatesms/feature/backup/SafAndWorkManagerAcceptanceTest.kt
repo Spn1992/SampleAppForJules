@@ -25,15 +25,10 @@ import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SafProviderType
 import com.mysmsapp.privatesms.core.model.ScheduleFrequency
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
-import com.mysmsapp.privatesms.core.security.BackupStreamSource
+import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
-import com.mysmsapp.privatesms.core.security.KdfAlgorithm
-import com.mysmsapp.privatesms.core.security.KdfSpec
-import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
-import com.mysmsapp.privatesms.core.security.RecoveryKeyGenerator
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
-import java.io.ByteArrayOutputStream
-import java.io.InputStream
+import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthTokenTracker
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
@@ -68,11 +63,10 @@ class SafAndWorkManagerAcceptanceTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
 
-    private val testArgon2Spec = KdfSpec(
-        algorithm = KdfAlgorithm.ARGON2ID,
-        argon2MemoryKiB = KdfSpec.MIN_ARGON2_MEMORY_KIB,
-        argon2Iterations = KdfSpec.MIN_ARGON2_ITERATIONS,
-        argon2Parallelism = 1,
+    private val testArgon2Config = Argon2idConfig(
+        memoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
+        iterations = Argon2idConfig.MIN_ITERATIONS,
+        parallelism = 1,
     )
 
     @Test
@@ -122,7 +116,7 @@ class SafAndWorkManagerAcceptanceTest {
 
         var simulatedEpochMs = 1_764_900_000_000L
         val passphrase = "offline-saf-passphrase".toCharArray()
-        val recoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
+        val recoveryKey = RecoveryKey.generate().printableCode
 
         val fakeConfigRepo = FakeBackupConfigRepository(
             safFolderConfig = SafFolderConfig(
@@ -144,12 +138,12 @@ class SafAndWorkManagerAcceptanceTest {
 
         val failingIfCalledDriveClient = object : DriveSyncClient {
             override val isSupportedInFlavor: Boolean = true
-            override suspend fun uploadEncryptedArchive(
+            override suspend fun uploadEncryptedArchiveStream(
                 accessToken: String,
                 scopeMode: DriveSyncScopeMode,
                 fileName: String,
                 archiveSizeBytes: Long,
-                openArchiveStream: () -> InputStream,
+                openArchiveStream: () -> java.io.InputStream,
                 keepLastN: Int,
             ): DriveUploadOutcome {
                 throw AssertionError("Drive network client must not be invoked when offline")
@@ -161,7 +155,7 @@ class SafAndWorkManagerAcceptanceTest {
             safStorage = safStorage,
             driveSyncClient = failingIfCalledDriveClient,
             logger = logger,
-            kdfSpec = testArgon2Spec,
+            argon2Config = testArgon2Config,
         )
 
         val wmConfig = Configuration.Builder()
@@ -205,16 +199,16 @@ class SafAndWorkManagerAcceptanceTest {
         val retainedArchives = safStorage.listBackups(syncthingUri)
         assertEquals(10, retainedArchives.size)
 
-        // Verify the newest archive decrypts cleanly and contains all 14 messages from Day 14.
-        val stagingDir = tempFolder.newFolder("verify_day14_staging")
-        val verified = safStorage.openBackupStream(syncthingUri, retainedArchives.first().uriString).use { stream ->
-            PsmsbakArchiveCodec.decryptPayloadFromStream(
-                inputStream = stream,
-                credential = BackupUnlockCredential.RecoveryKey(recoveryKey),
-                stagingDirectory = stagingDir,
-            )
-        }
-        assertEquals(14, verified.payload.messages.size)
+        // Verify the newest PSMSBK01 archive decrypts cleanly via recovery key and contains all 14 messages from Day 14.
+        val newestBytes = safStorage.readBackup(syncthingUri, retainedArchives.first().uriString)
+        val verifyStore = InMemorySmsRestoreStore()
+        val verifyManager = BackupRestoreManager(verifyStore, logger)
+        val verifyOutcome = verifyManager.restoreFromArchiveBytes(
+            archiveBytes = newestBytes,
+            credential = BackupUnlockCredential.RecoveryKey(recoveryKey),
+        ) as RestoreOutcome.Completed
+        assertEquals(14, verifyOutcome.summary.messagesInserted)
+        assertEquals(14, verifyStore.currentMessages().size)
 
         // Revoking SAF permission surfaces SecurityException instead of silently succeeding.
         safGateway.revokePersistablePermission(syncthingUri)
@@ -226,12 +220,12 @@ class SafAndWorkManagerAcceptanceTest {
     }
 
     @Test
-    fun secondPhoneCrossKeystoreRestore_deduplicatesAndNeverOverwritesWithoutConfirmation() {
+    fun secondPhoneCrossKeystoreRestore_deduplicatesAndNeverOverwritesWithoutConfirmation() = runTest {
         val logger = PrivacySafeLogger()
         val passphrase = "cross-keystore-passphrase".toCharArray()
-        val recoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
+        val recoveryKey = RecoveryKey.generate().printableCode
 
-        // Phone 1 (Keystore SHA-1: AA:BB:CC...) creates encrypted .psmsbak archive.
+        // Phone 1 (Keystore SHA-1: AA:BB:CC...) creates encrypted PSMSBK01 .psmsbak archive.
         val msg1 = SmsMessageRecord(
             address = "+91 98765-43210",
             timestampEpochMs = 1_764_800_000_000L,
@@ -249,20 +243,40 @@ class SafAndWorkManagerAcceptanceTest {
             labels = listOf("Banking"),
             providerMessageId = 102L,
         )
-        val archiveOut = ByteArrayOutputStream()
-        PsmsbakArchiveCodec.encryptArchiveStream(
-            source = BackupStreamSource.fromPayload(
-                BackupPayload(
-                    createdAtEpochMs = 1_764_820_000_000L,
-                    messages = listOf(msg1, msg2),
-                ),
+        val safDir = tempFolder.newFolder("phone1_saf")
+        val safUri = "content://com.android.externalstorage.documents/tree/primary%3APhone1"
+        val gateway = DirectoryBackedSafTreeGateway(safDir).apply { grantPersistablePermission(safUri) }
+        val safStorage = SafBackupStorage(gateway, logger)
+        val phone1Repo = FakeBackupConfigRepository(
+            safFolderConfig = SafFolderConfig(
+                treeUri = safUri,
+                displayPath = "Phone1",
+                providerType = SafProviderType.LOCAL_STORAGE,
+                hasPersistedReadWritePermission = true,
             ),
-            outputStream = archiveOut,
             passphrase = passphrase,
-            printableRecoveryKey = recoveryKey,
-            kdfSpec = testArgon2Spec,
+            recoveryKey = recoveryKey,
+            messages = listOf(msg1, msg2),
         )
-        val archiveBytes = archiveOut.toByteArray()
+        val phone1Orchestrator = BackupOrchestrator(
+            configRepository = phone1Repo,
+            safStorage = safStorage,
+            driveSyncClient = object : DriveSyncClient {
+                override val isSupportedInFlavor: Boolean = false
+                override suspend fun uploadEncryptedArchiveStream(
+                    accessToken: String,
+                    scopeMode: DriveSyncScopeMode,
+                    fileName: String,
+                    archiveSizeBytes: Long,
+                    openArchiveStream: () -> java.io.InputStream,
+                    keepLastN: Int,
+                ): DriveUploadOutcome = DriveUploadOutcome.Failure(DriveOAuthErrorType.NETWORK_UNAVAILABLE, "offline")
+            },
+            logger = logger,
+            argon2Config = testArgon2Config,
+        )
+        val phone1Report = phone1Orchestrator.runBackupNow(1_764_820_000_000L)
+        val archiveBytes = safStorage.readBackup(safUri, phone1Report.safResult.writtenEntry.uriString)
 
         // Phone 2 (Newly built sideloaded APK with a brand new signing keystore SHA-1: 11:22:33...)
         // Case A: Empty / partially overlapping store -> deduplicates by (address, timestamp, bodyHash).
@@ -370,12 +384,12 @@ class SafAndWorkManagerAcceptanceTest {
 
         val revokedDriveClient = object : DriveSyncClient {
             override val isSupportedInFlavor: Boolean = true
-            override suspend fun uploadEncryptedArchive(
+            override suspend fun uploadEncryptedArchiveStream(
                 accessToken: String,
                 scopeMode: DriveSyncScopeMode,
                 fileName: String,
                 archiveSizeBytes: Long,
-                openArchiveStream: () -> InputStream,
+                openArchiveStream: () -> java.io.InputStream,
                 keepLastN: Int,
             ): DriveUploadOutcome {
                 return DriveUploadOutcome.Failure(
@@ -390,7 +404,7 @@ class SafAndWorkManagerAcceptanceTest {
             safStorage = safStorage,
             driveSyncClient = revokedDriveClient,
             logger = logger,
-            kdfSpec = testArgon2Spec,
+            argon2Config = testArgon2Config,
         )
 
         val report = orchestrator.runBackupNow(issuedAt + 8 * DriveOAuthTokenTracker.MILLIS_PER_DAY)
@@ -408,13 +422,14 @@ class SafAndWorkManagerAcceptanceTest {
     }
 }
 
-internal class FakeBackupConfigRepository(
+internal open class FakeBackupConfigRepository(
     private var safFolderConfig: SafFolderConfig? = null,
     private var driveSyncStatus: DriveSyncStatus = DriveSyncStatus(),
     private var scheduleConfig: BackupScheduleConfig = BackupScheduleConfig(),
     private val passphrase: CharArray = "test-passphrase-123".toCharArray(),
-    private val recoveryKey: String = RecoveryKeyGenerator.generatePrintableRecoveryKey(),
-    private val driveAccessToken: String? = "valid-oauth-token",
+    private val recoveryKey: String = RecoveryKey.generate().printableCode,
+    private var driveAccessToken: String? = "valid-oauth-token",
+    var credentialRecoveryNotice: Boolean = false,
     var networkAvailable: Boolean = false,
     var wifiConnected: Boolean = false,
     var messages: List<SmsMessageRecord> = listOf(
@@ -443,6 +458,14 @@ internal class FakeBackupConfigRepository(
     override fun getPassphraseChars(): CharArray = passphrase.copyOf()
     override fun getPrintableRecoveryKey(): String = recoveryKey
     override fun getDriveAccessToken(): String? = driveAccessToken
+    override fun updateDriveAccessToken(token: String?) {
+        driveAccessToken = token
+    }
+    override fun consumeCredentialRecoveryNotice(): Boolean {
+        val current = credentialRecoveryNotice
+        credentialRecoveryNotice = false
+        return current
+    }
     override fun isUnmeteredWifiConnected(): Boolean = wifiConnected
     override fun isNetworkAvailable(): Boolean = networkAvailable
     override fun collectCurrentPayload(nowEpochMs: Long): BackupPayload = BackupPayload(

@@ -2,12 +2,12 @@ package com.mysmsapp.privatesms.core.security
 
 import java.io.File
 import java.nio.charset.StandardCharsets
-import java.security.GeneralSecurityException
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -69,14 +69,77 @@ class KeystoreBackupCredentialStoreTest {
         assertEquals(recoveryKey, reopened.getPrintableRecoveryKey())
         assertEquals(oauthToken, reopened.getDriveAccessToken())
 
-        // Tampering with ciphertext must fail AEAD authentication.
+        // Tampering with ciphertext must fail AEAD authentication, quarantine the file, and recover cleanly.
         val tampered = secretsFile.readBytes().also { bytes ->
             bytes[bytes.lastIndex] = (bytes.last().toInt() xor 0xFF).toByte()
         }
         secretsFile.writeBytes(tampered)
-        assertThrows(GeneralSecurityException::class.java) {
-            reopened.getPassphraseChars()
-        }
+        assertNull(reopened.getPassphraseChars())
+        assertTrue(reopened.consumeCredentialRecoverySignal())
+        assertFalse(reopened.consumeCredentialRecoverySignal())
+        assertTrue(
+            tempDir.listFiles().orEmpty().any {
+                it.name.startsWith("${KeystoreBackupCredentialStore.ENCRYPTED_SECRETS_FILE_NAME}.corrupt.")
+            },
+        )
+    }
+
+    @Test
+    fun `corrupted keyset and secrets files quarantine and recover with fresh keyset without throwing`() {
+        val wrappingKey = testWrappingKey()
+        val store = KeystoreBackupCredentialStore(
+            noBackupDir = tempDir,
+            wrappingKeyProvider = { wrappingKey },
+        )
+        store.setPassphraseChars("initial-pass".toCharArray())
+        store.setPrintableRecoveryKey("INIT-1111-2222-3333")
+
+        val keysetFile = File(tempDir, KeystoreBackupCredentialStore.WRAPPED_KEYSET_FILE_NAME)
+        val secretsFile = File(tempDir, KeystoreBackupCredentialStore.ENCRYPTED_SECRETS_FILE_NAME)
+        keysetFile.writeBytes("corrupted-keyset-bytes".toByteArray(StandardCharsets.UTF_8))
+        secretsFile.writeBytes("corrupted-secrets-bytes".toByteArray(StandardCharsets.UTF_8))
+
+        val reopened = KeystoreBackupCredentialStore(
+            noBackupDir = tempDir,
+            wrappingKeyProvider = { wrappingKey },
+        )
+        assertNull(reopened.getPrintableRecoveryKey())
+        assertTrue(reopened.consumeCredentialRecoverySignal())
+        assertTrue(
+            tempDir.listFiles().orEmpty().any {
+                it.name.startsWith("${KeystoreBackupCredentialStore.WRAPPED_KEYSET_FILE_NAME}.corrupt.")
+            },
+        )
+        assertTrue(
+            tempDir.listFiles().orEmpty().any {
+                it.name.startsWith("${KeystoreBackupCredentialStore.ENCRYPTED_SECRETS_FILE_NAME}.corrupt.")
+            },
+        )
+
+        // Fresh credentials can now be persisted and read back cleanly.
+        reopened.setPrintableRecoveryKey("FRESH-RECOVERY-KEY-9999")
+        assertEquals("FRESH-RECOVERY-KEY-9999", reopened.getPrintableRecoveryKey())
+    }
+
+    @Test
+    fun `keystore wrapping key reset recovers cleanly without uncaught security exception`() {
+        val originalKey = testWrappingKey()
+        val store = KeystoreBackupCredentialStore(
+            noBackupDir = tempDir,
+            wrappingKeyProvider = { originalKey },
+        )
+        store.setDriveAccessToken("ya29.old_token")
+
+        val resetKey = testWrappingKey()
+        val afterReset = KeystoreBackupCredentialStore(
+            noBackupDir = tempDir,
+            wrappingKeyProvider = { resetKey },
+        )
+        assertNull(afterReset.getDriveAccessToken())
+        assertTrue(afterReset.consumeCredentialRecoverySignal())
+
+        afterReset.setDriveAccessToken("ya29.reconnected_token")
+        assertEquals("ya29.reconnected_token", afterReset.getDriveAccessToken())
     }
 
     @Test

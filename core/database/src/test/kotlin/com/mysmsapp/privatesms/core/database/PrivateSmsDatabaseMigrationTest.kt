@@ -63,8 +63,8 @@ class PrivateSmsDatabaseMigrationTest {
     }
 
     @Test
-    fun `migrate 1 to 4 preserves v1 app_metadata and creates encrypted PDU journal, outbound queue, thread summaries, and compose drafts`() = runTest {
-        val journalDbName = "migration_v1_to_v4_sqlcipher_test.db"
+    fun `migrate 1 to 5 preserves v1 app_metadata and creates encrypted PDU journal, outbound queue, thread summaries, and compose drafts`() = runTest {
+        val journalDbName = "migration_v1_to_v5_sqlcipher_test.db"
 
         // 1. Create v1 database and insert pre-upgrade user metadata
         migrationHelper.createDatabase(journalDbName, 1).apply {
@@ -78,14 +78,15 @@ class PrivateSmsDatabaseMigrationTest {
             close()
         }
 
-        // 2. Run MIGRATION_1_2 + MIGRATION_2_3 + MIGRATION_3_4 and validate against exported v4 schema JSON
+        // 2. Run MIGRATION_1_2 + MIGRATION_2_3 + MIGRATION_3_4 + MIGRATION_4_5 and validate against exported v5 schema JSON
         val migratedSqliteDb: SupportSQLiteDatabase = migrationHelper.runMigrationsAndValidate(
             journalDbName,
-            4,
+            5,
             true,
             DatabaseMigrations.MIGRATION_1_2,
             DatabaseMigrations.MIGRATION_2_3,
             DatabaseMigrations.MIGRATION_3_4,
+            DatabaseMigrations.MIGRATION_4_5,
         )
         migratedSqliteDb.close()
 
@@ -506,6 +507,74 @@ class PrivateSmsDatabaseMigrationTest {
         } finally {
             reopenedDb.close()
             context.deleteDatabase(verificationDbName)
+        }
+    }
+
+    @Test
+    fun `MIGRATION_3_4 adds nullable provider_message_uri without losing existing scheduled_messages rows`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val v3DbName = "migration_v3_to_v4_test.db"
+        context.deleteDatabase(v3DbName)
+        val dbFile = context.getDatabasePath(v3DbName)
+        dbFile.parentFile?.mkdirs()
+
+        val existingUuid = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+        val factory = FrameworkSQLiteOpenHelperFactory()
+        val helper = factory.create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(v3DbName)
+                .callback(
+                    object : SupportSQLiteOpenHelper.Callback(3) {
+                        override fun onCreate(db: SupportSQLiteDatabase) {
+                            DatabaseMigrations.MIGRATION_1_2.migrate(db)
+                            DatabaseMigrations.MIGRATION_2_3.migrate(db)
+                            db.execSQL(
+                                """
+                                INSERT INTO `scheduled_messages` (
+                                    `schedule_uuid`, `conversation_id`, `recipient_address`, `recipient_display_name`,
+                                    `body_text`, `sub_id`, `sim_label`, `scheduled_for_epoch_millis`,
+                                    `exact_alarm_granted`, `state`, `attempt_count`,
+                                    `created_at_epoch_millis`, `updated_at_epoch_millis`
+                                ) VALUES (
+                                    '$existingUuid', 99, '+919820144120', 'Maa',
+                                    'Reached safely', 1, 'Airtel SIM 1', 1765090000000,
+                                    1, 'SCHEDULED', 0,
+                                    1765000000000, 1765000000000
+                                )
+                                """.trimIndent(),
+                            )
+                        }
+
+                        override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                    },
+                )
+                .build(),
+        )
+        helper.writableDatabase.close()
+        helper.close()
+
+        val migratedDb = Room.databaseBuilder(context, PrivateSmsDatabase::class.java, v3DbName)
+            .addMigrations(*DatabaseMigrations.allMigrations)
+            .allowMainThreadQueries()
+            .setQueryExecutor(Runnable::run)
+            .setTransactionExecutor(Runnable::run)
+            .build()
+        try {
+            val loaded = migratedDb.scheduledMessageLedgerDao().getWithParts(existingUuid)
+            assertNotNull(loaded)
+            assertEquals("Reached safely", loaded!!.message.bodyText)
+            assertEquals(null, loaded.message.providerMessageUri)
+
+            migratedDb.scheduledMessageLedgerDao().updateProviderMessageUri(
+                scheduleUuid = existingUuid,
+                providerMessageUri = "content://sms/42",
+                updatedAtEpochMillis = 1_765_091_000_000L,
+            )
+            val updated = migratedDb.scheduledMessageLedgerDao().getWithParts(existingUuid)
+            assertEquals("content://sms/42", updated!!.message.providerMessageUri)
+        } finally {
+            migratedDb.close()
+            context.deleteDatabase(v3DbName)
         }
     }
 }

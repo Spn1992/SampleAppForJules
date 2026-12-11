@@ -23,12 +23,14 @@ import com.mysmsapp.privatesms.core.telephony.InstallSourceDetector
 import com.mysmsapp.privatesms.core.telephony.MmsDownloadGateway
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.OutboundSmsSenderGateway
+import com.mysmsapp.privatesms.core.telephony.SharedPreferencesTelephonySyncWatermarkStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyInboxCounter
 import com.mysmsapp.privatesms.core.telephony.TelephonyInboxThreadLoader
 import com.mysmsapp.privatesms.core.telephony.InboundTelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
+import com.mysmsapp.privatesms.core.telephony.TelephonySyncWatermarkStore
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadSyncManager
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
@@ -38,6 +40,8 @@ import com.mysmsapp.privatesms.core.telephony.custody.AndroidSmsTransportGateway
 import com.mysmsapp.privatesms.core.telephony.custody.MobileDataAvailabilityChecker
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
 import com.mysmsapp.privatesms.core.telephony.custody.SystemMobileDataAvailabilityChecker
+import com.mysmsapp.privatesms.core.telephony.mms.AndroidMmsAttachmentUriLoader
+import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.AndroidMmsCarrierConfigResolver
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.AndroidMmsProviderPersistenceAdapter
@@ -54,6 +58,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.Dispatchers
 import javax.inject.Singleton
 
 @Module
@@ -83,6 +88,12 @@ abstract class TelephonyModule {
     abstract fun bindTelephonyInboxCounter(
         impl: ContentResolverTelephonyInboxCounter,
     ): TelephonyInboxCounter
+
+    @Binds
+    @Singleton
+    abstract fun bindTelephonySyncWatermarkStore(
+        impl: SharedPreferencesTelephonySyncWatermarkStore,
+    ): TelephonySyncWatermarkStore
 
     @Binds
     @Singleton
@@ -158,6 +169,12 @@ abstract class TelephonyModule {
 
     @Binds
     @Singleton
+    abstract fun bindMmsAttachmentUriLoader(
+        impl: AndroidMmsAttachmentUriLoader,
+    ): MmsAttachmentUriLoader
+
+    @Binds
+    @Singleton
     abstract fun bindSmsTransportGateway(
         impl: AndroidSmsTransportGateway,
     ): SmsTransportGateway
@@ -209,6 +226,7 @@ abstract class TelephonyModule {
             dao = dao,
             providerGateway = providerGateway,
             stateMachine = stateMachine,
+            ioDispatcher = Dispatchers.IO,
         )
 
         @Provides

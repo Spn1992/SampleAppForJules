@@ -108,7 +108,11 @@ internal object TelephonyCustodyDependencyResolver {
                 context = appContext,
                 smsTransportGateway = transport,
                 notificationDispatcher = notifications,
-                backgroundInboxSorter = sorter,
+                providerStore = com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore(
+                    context = appContext,
+                    backgroundInboxSorter = sorter,
+                ),
+                smsRoleController = roleController,
             ),
         )
     }
