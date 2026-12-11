@@ -66,7 +66,8 @@ class ScopedInboxRepository(
                 senderAddress = sms.sender,
                 body = sms.body,
                 timestampEpochMillis = sms.timestampEpochMs,
-                category = decision.category.displayName
+                simSlot = sms.simSlot,
+                category = decision.category.name
             )
         }
         val ledgerSummary = passbookLedgerEngine.processClassifiedBatch(

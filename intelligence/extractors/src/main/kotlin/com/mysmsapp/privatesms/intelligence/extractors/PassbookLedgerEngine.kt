@@ -33,7 +33,7 @@ import kotlin.math.abs
  * - Local user state and merchant overrides with immediate chart recalculation
  */
 @Singleton
-class PassbookLedgerEngine(
+open class PassbookLedgerEngine(
     private val extractor: IndianFinancialSmsExtractor = IndianFinancialSmsExtractor(),
     private val scorer: JointSmsScorer = JointSmsScorer()
 ) {
@@ -102,7 +102,7 @@ class PassbookLedgerEngine(
         )
     }
 
-    fun processCorpus(
+    open fun processCorpus(
         messages: List<PassbookSmsRecord>,
         userOverrides: Map<String, UserTransactionOverride> = emptyMap(),
         referenceTimeEpochMillis: Long? = null,
@@ -210,20 +210,72 @@ class PassbookLedgerEngine(
         }
 
         // 4. Requirement 5: Expire unmatched OPEN UPCOMING_MANDATE rows 48h after scheduled debit date
-        for (i in ledgerRows.indices) {
-            val row = ledgerRows[i]
-            if (row.state == FinancialTransactionState.UPCOMING_MANDATE &&
-                row.mandateStatus == MandateLifecycleStatus.OPEN
-            ) {
-                val anchorTime = row.scheduledDebitEpochMillis ?: row.occurredAtEpochMillis
-                if (effectiveReferenceTime > anchorTime + FORTY_EIGHT_HOURS_MS) {
-                    ledgerRows[i] = row.copy(mandateStatus = MandateLifecycleStatus.EXPIRED)
-                }
-            }
-        }
+        val expiryAppliedRows = applyMandateExpiry(ledgerRows, effectiveReferenceTime)
 
         // 5. Requirement 8: Apply local user state / merchant overrides
-        val overriddenRows = ledgerRows.map { row ->
+        val overriddenRows = applyUserOverrides(expiryAppliedRows, userOverrides)
+
+        return buildMonthlySummary(
+            rows = overriddenRows,
+            referenceTimeEpochMillis = effectiveReferenceTime,
+            monthLabelOverride = monthLabelOverride
+        )
+    }
+
+    /**
+     * Reconstructs [MonthlyPassbookSummary] directly from persisted derived Room rows
+     * (`financial_transactions`, `financial_accounts`, `smart_reminders`, and
+     * `user_transaction_overrides`) without re-scanning or reclassifying raw `sms_message_meta`.
+     */
+    open fun buildSummaryFromPersistedRows(
+        transactions: List<FinancialTransaction>,
+        accounts: List<FinancialAccountRef> = emptyList(),
+        reminders: List<SmartReminderItem> = emptyList(),
+        userOverrides: Map<String, UserTransactionOverride> = emptyMap(),
+        referenceTimeEpochMillis: Long? = null,
+        monthLabelOverride: String? = null
+    ): MonthlyPassbookSummary {
+        val effectiveReferenceTime = referenceTimeEpochMillis
+            ?: transactions.maxOfOrNull { it.occurredAtEpochMillis }
+            ?: 0L
+        val expiryAppliedRows = applyMandateExpiry(transactions, effectiveReferenceTime)
+        val overriddenRows = applyUserOverrides(expiryAppliedRows, userOverrides)
+        return buildMonthlySummary(
+            rows = overriddenRows,
+            referenceTimeEpochMillis = effectiveReferenceTime,
+            monthLabelOverride = monthLabelOverride,
+            persistedAccounts = accounts,
+            persistedReminders = reminders
+        )
+    }
+
+    private fun applyMandateExpiry(
+        rows: List<FinancialTransaction>,
+        effectiveReferenceTime: Long
+    ): List<FinancialTransaction> {
+        return rows.map { row ->
+            if (row.state != FinancialTransactionState.UPCOMING_MANDATE) {
+                return@map row
+            }
+            val anchorTime = row.scheduledDebitEpochMillis ?: row.occurredAtEpochMillis
+            when {
+                row.mandateStatus == MandateLifecycleStatus.OPEN &&
+                    effectiveReferenceTime > anchorTime + FORTY_EIGHT_HOURS_MS ->
+                    row.copy(mandateStatus = MandateLifecycleStatus.EXPIRED)
+                row.mandateStatus == MandateLifecycleStatus.EXPIRED &&
+                    effectiveReferenceTime <= anchorTime + FORTY_EIGHT_HOURS_MS ->
+                    row.copy(mandateStatus = MandateLifecycleStatus.OPEN)
+                else -> row
+            }
+        }
+    }
+
+    private fun applyUserOverrides(
+        rows: List<FinancialTransaction>,
+        userOverrides: Map<String, UserTransactionOverride>
+    ): List<FinancialTransaction> {
+        if (userOverrides.isEmpty()) return rows
+        return rows.map { row ->
             val override = userOverrides[row.id] ?: return@map row
             val newMerchantRaw = override.overriddenMerchantName?.takeIf { it.isNotBlank() }
             val newState = override.overriddenState ?: row.state
@@ -255,12 +307,6 @@ class PassbookLedgerEngine(
                 userOverridden = true
             )
         }
-
-        return buildMonthlySummary(
-            rows = overriddenRows,
-            referenceTimeEpochMillis = effectiveReferenceTime,
-            monthLabelOverride = monthLabelOverride
-        )
     }
 
     private fun findMatchingOpenMandateIndex(
@@ -312,7 +358,9 @@ class PassbookLedgerEngine(
     private fun buildMonthlySummary(
         rows: List<FinancialTransaction>,
         referenceTimeEpochMillis: Long,
-        monthLabelOverride: String?
+        monthLabelOverride: String?,
+        persistedAccounts: List<FinancialAccountRef>? = null,
+        persistedReminders: List<SmartReminderItem>? = null
     ): MonthlyPassbookSummary {
         // Hide secondary paired card-receipt row from visible list so a paired RRN transfer shows once
         val visibleRows = rows.filterNot { row ->
@@ -362,8 +410,14 @@ class PassbookLedgerEngine(
             }
             .sortedByDescending { it.occurredAtEpochMillis }
 
-        val accounts = deriveAccountSnapshots(rows)
-        val reminders = deriveSyncedReminders(visibleRows)
+        val derivedAccounts = deriveAccountSnapshots(rows)
+        val accounts = mergePersistedAccounts(derivedAccounts, persistedAccounts)
+        val derivedReminders = deriveSyncedReminders(visibleRows)
+        val reminders = if (derivedReminders.isEmpty() && !persistedReminders.isNullOrEmpty()) {
+            persistedReminders.sortedBy { it.dueAtEpochMillis }
+        } else {
+            derivedReminders
+        }
         val chartBuckets = deriveSpendChartBuckets(settledExpenses, netSpendPaise)
 
         val monthLabel = monthLabelOverride ?: if (referenceTimeEpochMillis > 0L) {
@@ -427,7 +481,55 @@ class PassbookLedgerEngine(
             )
         }
 
-        return refs.sortedWith(
+        return sortAccountRefs(refs)
+    }
+
+    private fun mergePersistedAccounts(
+        derivedAccounts: List<FinancialAccountRef>,
+        persistedAccounts: List<FinancialAccountRef>?
+    ): List<FinancialAccountRef> {
+        if (persistedAccounts.isNullOrEmpty()) return derivedAccounts
+        if (derivedAccounts.isEmpty()) return sortAccountRefs(persistedAccounts)
+        val persistedById = persistedAccounts.associateBy { it.accountId }
+        val merged = derivedAccounts.map { derived ->
+            val persisted = persistedById[derived.accountId] ?: return@map derived
+            val usePersistedAnchor = persisted.lastSmsTimestampMillis >= derived.lastSmsTimestampMillis &&
+                (persisted.availableCreditLimitPaise != derived.availableCreditLimitPaise ||
+                    persisted.reportedBalancePaise != derived.reportedBalancePaise)
+            derived.copy(
+                reportedBalancePaise = if (usePersistedAnchor) {
+                    persisted.reportedBalancePaise ?: derived.reportedBalancePaise
+                } else {
+                    derived.reportedBalancePaise ?: persisted.reportedBalancePaise
+                },
+                availableCreditLimitPaise = if (usePersistedAnchor) {
+                    persisted.availableCreditLimitPaise ?: derived.availableCreditLimitPaise
+                } else {
+                    derived.availableCreditLimitPaise ?: persisted.availableCreditLimitPaise
+                },
+                lastSmsTimestampMillis = if (usePersistedAnchor) {
+                    persisted.lastSmsTimestampMillis
+                } else {
+                    derived.lastSmsTimestampMillis
+                },
+                lastSmsId = if (usePersistedAnchor) {
+                    persisted.lastSmsId
+                } else {
+                    derived.lastSmsId
+                }
+            )
+        }.toMutableList()
+        val derivedIds = derivedAccounts.map { it.accountId }.toSet()
+        for (persisted in persistedAccounts) {
+            if (persisted.accountId !in derivedIds) {
+                merged.add(persisted)
+            }
+        }
+        return sortAccountRefs(merged)
+    }
+
+    private fun sortAccountRefs(refs: List<FinancialAccountRef>): List<FinancialAccountRef> =
+        refs.sortedWith(
             compareBy<FinancialAccountRef> {
                 when (it.accountKind) {
                     AccountKind.BANK_ACCOUNT -> 0
@@ -436,7 +538,6 @@ class PassbookLedgerEngine(
                 }
             }.thenBy { it.displayName }
         )
-    }
 
     private fun deriveSyncedReminders(rows: List<FinancialTransaction>): List<SmartReminderItem> {
         return rows
