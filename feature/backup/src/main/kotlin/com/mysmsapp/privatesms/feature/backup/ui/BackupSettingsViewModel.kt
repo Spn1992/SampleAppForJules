@@ -114,7 +114,11 @@ class BackupSettingsViewModel(
                 }
                 _uiState.update { current ->
                     current.copy(
-                        printableRecoveryKey = recoveryKey,
+                        printableRecoveryKey = if (wasRecovered) {
+                            recoveryKey
+                        } else {
+                            current.printableRecoveryKey
+                        },
                         credentialRecoveryNotice = if (wasRecovered) {
                             CREDENTIAL_RECOVERY_NOTICE_TEXT
                         } else {
