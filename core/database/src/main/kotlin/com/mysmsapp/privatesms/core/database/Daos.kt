@@ -22,6 +22,12 @@ interface ScopedMoveRuleDao {
     @Query("SELECT * FROM scoped_move_rules ORDER BY updatedAtEpochMs DESC")
     fun observeAllRules(): Flow<List<ScopedMoveRuleEntity>>
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnore(entities: List<ScopedMoveRuleEntity>)
+
+    @Query("SELECT COUNT(*) FROM scoped_move_rules")
+    suspend fun countAll(): Int
+
     @Query("DELETE FROM scoped_move_rules WHERE ruleId = :ruleId")
     suspend fun deleteRuleById(ruleId: String)
 }
@@ -34,6 +40,12 @@ interface SingleMessageOverrideDao {
     @Query("SELECT * FROM single_message_overrides")
     suspend fun getAllOverrides(): List<SingleMessageOverrideEntity>
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnore(entities: List<SingleMessageOverrideEntity>)
+
+    @Query("SELECT COUNT(*) FROM single_message_overrides")
+    suspend fun countAll(): Int
+
     @Query("DELETE FROM single_message_overrides WHERE messageId = :messageId")
     suspend fun deleteByMessageId(messageId: String)
 }
@@ -42,6 +54,9 @@ interface SingleMessageOverrideDao {
 interface ClassificationAuditDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(records: List<ClassificationAuditEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnore(records: List<ClassificationAuditEntity>)
 
     @Query("SELECT * FROM classification_audit_records WHERE messageId = :messageId LIMIT 1")
     suspend fun getByMessageId(messageId: String): ClassificationAuditEntity?
@@ -64,14 +79,26 @@ interface PassbookDao {
     @Upsert
     suspend fun upsertAccounts(accounts: List<FinancialAccountEntity>)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAccountsIgnore(accounts: List<FinancialAccountEntity>)
+
     @Upsert
     suspend fun upsertTransactions(transactions: List<FinancialTransactionEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertTransactionsIgnore(transactions: List<FinancialTransactionEntity>)
 
     @Upsert
     suspend fun upsertReminders(reminders: List<SmartReminderEntity>)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertRemindersIgnore(reminders: List<SmartReminderEntity>)
+
     @Upsert
     suspend fun upsertUserOverride(override: UserTransactionOverrideEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertUserOverridesIgnore(overrides: List<UserTransactionOverrideEntity>)
 
     @Query("DELETE FROM financial_transactions WHERE sourceSmsId = :sourceSmsId")
     suspend fun deleteTransactionsBySourceSmsId(sourceSmsId: String)
@@ -119,6 +146,21 @@ interface PassbookDao {
 
     @Query("SELECT * FROM user_transaction_overrides")
     suspend fun getOverridesSnapshot(): List<UserTransactionOverrideEntity>
+
+    @Query("SELECT COUNT(*) FROM sms_message_meta")
+    suspend fun countMessages(): Int
+
+    @Query("SELECT COUNT(*) FROM financial_accounts")
+    suspend fun countAccounts(): Int
+
+    @Query("SELECT COUNT(*) FROM financial_transactions")
+    suspend fun countTransactions(): Int
+
+    @Query("SELECT COUNT(*) FROM user_transaction_overrides")
+    suspend fun countOverrides(): Int
+
+    @Query("SELECT COUNT(*) FROM smart_reminders")
+    suspend fun countReminders(): Int
 
     @Transaction
     suspend fun replaceDerivedSnapshot(

@@ -132,6 +132,7 @@ fun VaultAndRecycleBinScreen(
 internal fun VaultTopBar(
     title: String,
     onNavigateBack: () -> Unit,
+    trailingAction: (@Composable () -> Unit)? = null,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -161,8 +162,13 @@ internal fun VaultTopBar(
                 text = title,
                 style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(start = 4.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 4.dp),
             )
+            if (trailingAction != null) {
+                trailingAction()
+            }
         }
     }
 }

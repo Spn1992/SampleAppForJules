@@ -64,14 +64,27 @@ class VaultAuthSessionManager(
         loadPersistedStateLocked()
     }
 
-    fun configureVaultPin(pin: CharArray) {
+    fun configureVaultPin(
+        pin: CharArray,
+        hasExistingVaultItems: Boolean = false,
+    ) {
         try {
             require(pin.size in MIN_PIN_LENGTH..MAX_PIN_LENGTH && pin.all { it.isDigit() }) {
                 "Vault PIN must be $MIN_PIN_LENGTH to $MAX_PIN_LENGTH digits."
             }
+            synchronized(lock) {
+                val pinAlreadyConfigured = storedSalt != null && storedPinHash != null
+                check(_isUnlocked.value || (!pinAlreadyConfigured && !hasExistingVaultItems)) {
+                    "Authenticate to unlock Private Vault before setting or changing the Vault PIN."
+                }
+            }
             val salt = ByteArray(16).also { secureRandom.nextBytes(it) }
             val hash = derivePinHash(pin, salt, pbkdf2Iterations)
             synchronized(lock) {
+                val pinAlreadyConfigured = storedSalt != null && storedPinHash != null
+                check(_isUnlocked.value || (!pinAlreadyConfigured && !hasExistingVaultItems)) {
+                    "Authenticate to unlock Private Vault before setting or changing the Vault PIN."
+                }
                 storedSalt?.let { SecretMemory.zeroize(it) }
                 storedPinHash?.let { SecretMemory.zeroize(it) }
                 storedSalt = salt
