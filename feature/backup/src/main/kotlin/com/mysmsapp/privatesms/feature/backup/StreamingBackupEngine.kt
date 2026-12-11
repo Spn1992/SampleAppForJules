@@ -515,6 +515,136 @@ class StreamingBackupEngine(
         }
     }
 
+    /**
+     * Suspending variant of [restoreBackup] allowing Pass 2 restorers to invoke suspending
+     * database and Telephony operations directly without `runBlocking`.
+     */
+    @Throws(IOException::class, GeneralSecurityException::class)
+    suspend fun <T> restoreBackupSuspend(
+        sourceStore: BackupArtifactStore,
+        credential: BackupUnlockCredential,
+        stagingDirectory: File,
+        expectedPlaintextSha256Hex: String? = null,
+        restorer: suspend (InputStream, RestoredBackupMetadata) -> T,
+    ): T {
+        var cloudCiphertextCache: File? = null
+        try {
+            enforceTransportPolicy(sourceStore)
+
+            if (sourceStore.storageKind == BackupStorageKind.GOOGLE_DRIVE_APPDATA) {
+                stagingDirectory.mkdirs()
+                val cacheFile = File(stagingDirectory, "$CIPHERTEXT_CACHE_PREFIX${UUID.randomUUID()}$TMP_SUFFIX")
+                cloudCiphertextCache = cacheFile
+                val copyBuffer = ByteArray(STREAM_BUFFER_SIZE_BYTES)
+                try {
+                    sourceStore.openInputStream().use { remoteCiphertext ->
+                        FileOutputStream(cacheFile, false).use { cacheOut ->
+                            FileDescriptorSyncHelper.truncateToZero(cacheOut.fd, cacheOut)
+                            while (true) {
+                                val read = remoteCiphertext.read(copyBuffer)
+                                if (read < 0) break
+                                if (read == 0) continue
+                                cacheOut.write(copyBuffer, 0, read)
+                            }
+                            cacheOut.flush()
+                            FileDescriptorSyncHelper.fsync(cacheOut.fd)
+                        }
+                    }
+                } finally {
+                    SecretMemory.zeroize(copyBuffer)
+                }
+            }
+
+            val openCiphertextStream: () -> InputStream = {
+                val cached = cloudCiphertextCache
+                if (cached != null) FileInputStream(cached) else sourceStore.openInputStream()
+            }
+
+            val pass1Header: BackupEnvelopeHeader
+            val pass1UnlockedSlot: UnlockSlot
+            val pass1PlaintextBytes: Long
+            val pass1Sha256: ByteArray
+            val pass1Sha256Hex: String
+
+            val pass1Buffer = ByteArray(STREAM_BUFFER_SIZE_BYTES)
+            try {
+                openCiphertextStream().use { encryptedStream ->
+                    pass1Header = BackupEnvelopeHeader.readFrom(encryptedStream)
+                    val opened = unlockEnvelope(pass1Header, credential)
+                    pass1UnlockedSlot = opened.unlockedSlot
+                    val digestCalculator = MessageDigest.getInstance(SHA256_ALGORITHM)
+                    var plaintextBytes = 0L
+
+                    opened.streamingAead
+                        .newDecryptingStream(encryptedStream, opened.associatedData)
+                        .use { decryptingStream ->
+                            while (true) {
+                                val read = decryptingStream.read(pass1Buffer)
+                                if (read < 0) break
+                                if (read == 0) continue
+                                digestCalculator.update(pass1Buffer, 0, read)
+                                plaintextBytes += read
+                            }
+                        }
+
+                    pass1PlaintextBytes = plaintextBytes
+                    pass1Sha256 = digestCalculator.digest()
+                    pass1Sha256Hex = pass1Sha256.toHexLower()
+                }
+            } finally {
+                SecretMemory.zeroize(pass1Buffer)
+            }
+
+            if (expectedPlaintextSha256Hex != null &&
+                !SecretMemory.constantTimeEquals(
+                    expectedPlaintextSha256Hex.lowercase().encodeToByteArray(),
+                    pass1Sha256Hex.encodeToByteArray(),
+                )
+            ) {
+                throw GeneralSecurityException(
+                    "Restore verification failed: decrypted archive SHA-256 does not match expected checksum"
+                )
+            }
+
+            val metadata = RestoredBackupMetadata(
+                backupId = pass1Header.backupId,
+                createdAtEpochMillis = pass1Header.createdAtEpochMillis,
+                unlockedSlot = pass1UnlockedSlot,
+                plaintextByteCount = pass1PlaintextBytes,
+                plaintextSha256Hex = pass1Sha256Hex,
+            )
+
+            return openCiphertextStream().use { pass2CiphertextStream ->
+                val pass2Header = BackupEnvelopeHeader.readFrom(pass2CiphertextStream)
+                if (!SecretMemory.constantTimeEquals(pass1Header.rawHeaderBytes, pass2Header.rawHeaderBytes)) {
+                    throw GeneralSecurityException(
+                        "Pass 2 restore aborted: backup envelope header mutated between Pass 1 and Pass 2"
+                    )
+                }
+                val openedPass2 = unlockEnvelope(pass2Header, credential)
+                openedPass2.streamingAead
+                    .newDecryptingStream(pass2CiphertextStream, openedPass2.associatedData)
+                    .use { pass2DecryptingStream ->
+                        val verifyingStream = Pass2VerifyingInputStream(
+                            delegate = pass2DecryptingStream,
+                            expectedPlaintextBytes = pass1PlaintextBytes,
+                            expectedPlaintextSha256 = pass1Sha256,
+                        )
+                        val result = restorer(verifyingStream, metadata)
+                        verifyingStream.finishAndVerify()
+                        result
+                    }
+            }
+        } finally {
+            zeroizeCredentialIfPassphrase(credential)
+            cloudCiphertextCache?.let { cacheFile ->
+                if (cacheFile.exists()) {
+                    cacheFile.delete()
+                }
+            }
+        }
+    }
+
     private fun verifyBackupInternal(
         sourceStore: BackupArtifactStore,
         credential: BackupUnlockCredential,

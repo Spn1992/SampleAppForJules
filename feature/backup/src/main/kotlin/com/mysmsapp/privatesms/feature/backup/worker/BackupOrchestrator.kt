@@ -1,5 +1,7 @@
 package com.mysmsapp.privatesms.feature.backup.worker
 
+import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
+import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
@@ -24,6 +26,7 @@ import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.saf.SafWriteAndVerifyResult
 import java.nio.charset.StandardCharsets
 import java.util.UUID
+import kotlinx.coroutines.withContext
 
 interface BackupConfigRepository {
     fun getSafFolderConfig(): SafFolderConfig?
@@ -39,9 +42,9 @@ interface BackupConfigRepository {
     fun consumeCredentialRecoveryNotice(): Boolean = false
     fun isUnmeteredWifiConnected(): Boolean
     fun isNetworkAvailable(): Boolean
-    fun collectCurrentPayload(nowEpochMs: Long): BackupPayload
+    suspend fun collectCurrentPayload(nowEpochMs: Long): BackupPayload
 
-    fun openStreamingBackupSource(nowEpochMs: Long): StreamingBackupDataSource =
+    suspend fun openStreamingBackupSource(nowEpochMs: Long): StreamingBackupDataSource =
         StreamingBackupDataSource.fromPayload(collectCurrentPayload(nowEpochMs))
 }
 
@@ -65,6 +68,7 @@ class BackupOrchestrator(
     private val driveSyncClient: DriveSyncClient,
     private val logger: PrivacySafeLogger,
     private val argon2Config: Argon2idConfig = Argon2idConfig(),
+    private val dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
 ) {
     /**
      * Executes a bounded-memory end-to-end encrypted `PSMSBK01` streaming backup with sidecar MMS blobs:
@@ -79,7 +83,7 @@ class BackupOrchestrator(
      * 5. Optionally mirrors only missing encrypted blobs and the new `.psmsbak` archive to Google Drive
      *    without failing the primary SAF backup if OAuth or connectivity fails.
      */
-    suspend fun runBackupNow(nowEpochMs: Long): BackupExecutionReport {
+    suspend fun runBackupNow(nowEpochMs: Long): BackupExecutionReport = withContext(dispatcherProvider.io) {
         val safConfig = configRepository.getSafFolderConfig()
             ?: throw IllegalStateException("Primary SAF backup folder is not configured")
 
@@ -244,7 +248,7 @@ class BackupOrchestrator(
 
             val driveStatus = configRepository.getDriveSyncStatus()
             if (!driveStatus.enabled || !driveSyncClient.isSupportedInFlavor) {
-                return BackupExecutionReport(
+                return@withContext BackupExecutionReport(
                     safResult = safResult,
                     driveMirrored = false,
                     newBlobsEncrypted = newBlobsEncrypted,
@@ -267,7 +271,7 @@ class BackupOrchestrator(
                 configRepository.updateDriveSyncStatus(
                     driveStatus.copy(lastErrorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE),
                 )
-                return BackupExecutionReport(
+                return@withContext BackupExecutionReport(
                     safResult = safResult,
                     driveMirrored = false,
                     driveError = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
@@ -284,7 +288,7 @@ class BackupOrchestrator(
                 configRepository.updateDriveSyncStatus(
                     driveStatus.copy(lastErrorType = DriveOAuthErrorType.INVALID_GRANT),
                 )
-                return BackupExecutionReport(
+                return@withContext BackupExecutionReport(
                     safResult = safResult,
                     driveMirrored = false,
                     driveError = DriveOAuthErrorType.INVALID_GRANT,
@@ -319,7 +323,7 @@ class BackupOrchestrator(
                             configRepository.updateDriveSyncStatus(
                                 driveStatus.copy(lastErrorType = blobUpload.errorType),
                             )
-                            return BackupExecutionReport(
+                            return@withContext BackupExecutionReport(
                                 safResult = safResult,
                                 driveMirrored = false,
                                 driveError = blobUpload.errorType,
@@ -336,7 +340,7 @@ class BackupOrchestrator(
                 }
             }
 
-            return when (
+            when (
                 val upload = driveSyncClient.uploadEncryptedArchiveStream(
                     accessToken = token,
                     scopeMode = driveStatus.scopeMode,

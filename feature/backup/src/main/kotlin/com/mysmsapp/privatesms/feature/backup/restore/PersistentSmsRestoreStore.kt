@@ -5,6 +5,8 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
 import android.provider.Telephony
+import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
+import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
 import com.mysmsapp.privatesms.core.database.FinancialAccountEntity
 import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
@@ -39,9 +41,8 @@ import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Provider
 import javax.inject.Singleton
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 
 /**
  * Production [SmsRestoreStore] that persists merged SMS rows into [Telephony.Sms] when the app
@@ -55,6 +56,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     private val smsRoleController: SmsRoleController
     private val logger: PrivacySafeLogger
     private val scheduleCoordinatorProvider: Provider<DirectBootScheduleCoordinator>?
+    private val dispatcherProvider: DispatcherProvider
 
     @Inject
     constructor(
@@ -63,12 +65,14 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         smsRoleController: SmsRoleController,
         logger: PrivacySafeLogger,
         scheduleCoordinatorProvider: Provider<DirectBootScheduleCoordinator>,
+        dispatcherProvider: DispatcherProvider,
     ) {
         this.context = context
         this.databaseProvider = databaseProvider
         this.smsRoleController = smsRoleController
         this.logger = logger
         this.scheduleCoordinatorProvider = scheduleCoordinatorProvider
+        this.dispatcherProvider = dispatcherProvider
     }
 
     constructor(
@@ -76,12 +80,29 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         databaseProvider: Provider<PrivateSmsDatabase>,
         smsRoleController: SmsRoleController,
         logger: PrivacySafeLogger,
+        scheduleCoordinatorProvider: Provider<DirectBootScheduleCoordinator>,
+    ) : this(
+        context = context,
+        databaseProvider = databaseProvider,
+        smsRoleController = smsRoleController,
+        logger = logger,
+        scheduleCoordinatorProvider = scheduleCoordinatorProvider,
+        dispatcherProvider = DefaultDispatcherProvider(),
+    )
+
+    constructor(
+        context: Context,
+        databaseProvider: Provider<PrivateSmsDatabase>,
+        smsRoleController: SmsRoleController,
+        logger: PrivacySafeLogger,
+        dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
     ) {
         this.context = context
         this.databaseProvider = databaseProvider
         this.smsRoleController = smsRoleController
         this.logger = logger
         this.scheduleCoordinatorProvider = null
+        this.dispatcherProvider = dispatcherProvider
     }
 
     private class SmsRestoreSessionIndex(
@@ -114,35 +135,37 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         }
     }
 
-    override fun hasSmsConflict(record: SmsMessageRecord): Boolean {
-        val index = getOrCreateSessionIndex()
-        val fp = MessageDeduplicator.messageFingerprint(record)
-        if (index.providerIdByFingerprint.containsKey(fp)) {
-            return false
+    override suspend fun hasSmsConflict(record: SmsMessageRecord): Boolean =
+        withContext(dispatcherProvider.io) {
+            val index = getOrCreateSessionIndex()
+            val fp = MessageDeduplicator.messageFingerprint(record)
+            if (index.providerIdByFingerprint.containsKey(fp)) {
+                return@withContext false
+            }
+            val slotKey = MessageDeduplicator.slotIdentityKey(record)
+            index.providerIdBySlot.containsKey(slotKey)
         }
-        val slotKey = MessageDeduplicator.slotIdentityKey(record)
-        return index.providerIdBySlot.containsKey(slotKey)
-    }
 
-    override fun currentMessages(): List<SmsMessageRecord> {
-        return try {
-            readTelephonySmsMessages()
-        } catch (_: SecurityException) {
-            emptyList()
+    override suspend fun currentMessages(): List<SmsMessageRecord> =
+        withContext(dispatcherProvider.io) {
+            try {
+                readTelephonySmsMessages()
+            } catch (_: SecurityException) {
+                emptyList()
+            }
         }
-    }
 
-    override fun replaceAllMessages(messages: List<SmsMessageRecord>) {
+    override suspend fun replaceAllMessages(messages: List<SmsMessageRecord>) {
         mergeSmsBatch(messages, ConflictResolutionPolicy.KEEP_EXISTING)
     }
 
-    override fun mergeSmsBatch(
+    override suspend fun mergeSmsBatch(
         batch: List<SmsMessageRecord>,
         conflictPolicy: ConflictResolutionPolicy,
-    ): SmsBatchMergeStats {
+    ): SmsBatchMergeStats = withContext(dispatcherProvider.io) {
         if (!smsRoleController.isSmsRoleHeld()) {
             logger.warn(event = "restore_sms_skipped_not_default_role")
-            return SmsBatchMergeStats()
+            return@withContext SmsBatchMergeStats()
         }
 
         val index = getOrCreateSessionIndex()
@@ -219,7 +242,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             ),
         )
 
-        return SmsBatchMergeStats(
+        SmsBatchMergeStats(
             inserted = insertedCount,
             duplicatesSkipped = duplicatesSkipped,
             conflictsPreserved = conflictsPreserved,
@@ -260,7 +283,11 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         if (cached != null) {
             return cached
         }
-        val existing = currentMessages()
+        val existing = try {
+            readTelephonySmsMessages()
+        } catch (_: SecurityException) {
+            emptyList()
+        }
         val byFingerprint = HashMap<String, Long?>(existing.size * 2)
         val bySlot = HashMap<String, Long?>(existing.size * 2)
         val fpBySlot = HashMap<String, String>(existing.size * 2)
@@ -282,9 +309,9 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         built
     }
 
-    override fun currentSenderRules(): List<SenderRuleRecord> {
-        val db = databaseProvider.get()
-        return runBlocking(Dispatchers.IO) {
+    override suspend fun currentSenderRules(): List<SenderRuleRecord> =
+        withContext(dispatcherProvider.io) {
+            val db = databaseProvider.get()
             db.scopedMoveRuleDao().getAllRules().map { entity ->
                 SenderRuleRecord(
                     senderPattern = entity.normalizedSender,
@@ -293,11 +320,10 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 )
             }
         }
-    }
 
-    override fun replaceSenderRules(rules: List<SenderRuleRecord>) {
-        val db = databaseProvider.get()
-        runBlocking(Dispatchers.IO) {
+    override suspend fun replaceSenderRules(rules: List<SenderRuleRecord>) =
+        withContext(dispatcherProvider.io) {
+            val db = databaseProvider.get()
             val dao = db.scopedMoveRuleDao()
             val existingBySender = dao.getAllRules().associateBy { it.normalizedSender }
             for (rule in rules) {
@@ -326,11 +352,10 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 dao.upsertRule(entity)
             }
         }
-    }
 
-    override fun currentReminders(): List<ReminderRecord> {
-        val db = databaseProvider.get()
-        return runBlocking(Dispatchers.IO) {
+    override suspend fun currentReminders(): List<ReminderRecord> =
+        withContext(dispatcherProvider.io) {
+            val db = databaseProvider.get()
             db.reminderScheduleDao()
                 .observeAllRemindersWithSchedules()
                 .first()
@@ -357,12 +382,11 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                     )
                 }
         }
-    }
 
-    override fun replaceReminders(reminders: List<ReminderRecord>) {
+    override suspend fun replaceReminders(reminders: List<ReminderRecord>) {
         if (reminders.isEmpty()) return
-        val db = databaseProvider.get()
-        runBlocking(Dispatchers.IO) {
+        withContext(dispatcherProvider.io) {
+            val db = databaseProvider.get()
             val dao = db.reminderScheduleDao()
             val existingById = dao.observeAllRemindersWithSchedules()
                 .first()
@@ -457,9 +481,9 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         }
     }
 
-    override fun currentFinanceTransactions(): List<FinanceTransactionRecord> {
-        val db = databaseProvider.get()
-        return runBlocking(Dispatchers.IO) {
+    override suspend fun currentFinanceTransactions(): List<FinanceTransactionRecord> =
+        withContext(dispatcherProvider.io) {
+            val db = databaseProvider.get()
             db.passbookDao().getTransactionsSnapshot().map { entity ->
                 FinanceTransactionRecord(
                     id = entity.id,
@@ -487,12 +511,11 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 )
             }
         }
-    }
 
-    override fun replaceFinanceTransactions(transactions: List<FinanceTransactionRecord>) {
+    override suspend fun replaceFinanceTransactions(transactions: List<FinanceTransactionRecord>) {
         if (transactions.isEmpty()) return
-        val db = databaseProvider.get()
-        runBlocking(Dispatchers.IO) {
+        withContext(dispatcherProvider.io) {
+            val db = databaseProvider.get()
             val dao = db.passbookDao()
             val existingAccountsByKey = dao.getAccountsSnapshot()
                 .associateBy { Triple(it.institution, it.last4, it.accountKind) }
@@ -629,9 +652,9 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         return hasNonDefaultCategory || record.labels.any { it.isNotBlank() }
     }
 
-    private fun persistClassificationMetadata(links: List<Pair<Long, SmsMessageRecord>>) {
-        val db = databaseProvider.get()
-        runBlocking(Dispatchers.IO) {
+    private suspend fun persistClassificationMetadata(links: List<Pair<Long, SmsMessageRecord>>) {
+        withContext(dispatcherProvider.io) {
+            val db = databaseProvider.get()
             val dao = db.classificationAuditDao()
             val audits = links.map { (localId, record) ->
                 val messageIdKey = localId.toString()

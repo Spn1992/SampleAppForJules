@@ -15,6 +15,11 @@ enum class RestoreUnlockMode {
     RECOVERY_KEY,
 }
 
+sealed interface RestoreArchiveSource {
+    data class DocumentUri(val uriString: String) : RestoreArchiveSource
+    data class InMemoryBytes(val bytes: ByteArray) : RestoreArchiveSource
+}
+
 data class PendingRestoreUnlock(
     val archiveUriString: String? = null,
     val archiveBytes: ByteArray? = null,
@@ -23,7 +28,8 @@ data class PendingRestoreUnlock(
 )
 
 data class PendingRestoreConfirmation(
-    val archiveBytes: ByteArray,
+    val archiveSource: RestoreArchiveSource,
+    val verifiedPayloadSha256: String,
     val conflictingMessageCount: Int,
     val totalArchiveMessages: Int,
     val credential: BackupUnlockCredential,

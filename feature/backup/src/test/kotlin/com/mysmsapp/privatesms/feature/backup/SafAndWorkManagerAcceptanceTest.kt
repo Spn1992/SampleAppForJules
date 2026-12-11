@@ -468,7 +468,7 @@ internal open class FakeBackupConfigRepository(
     }
     override fun isUnmeteredWifiConnected(): Boolean = wifiConnected
     override fun isNetworkAvailable(): Boolean = networkAvailable
-    override fun collectCurrentPayload(nowEpochMs: Long): BackupPayload = BackupPayload(
+    override suspend fun collectCurrentPayload(nowEpochMs: Long): BackupPayload = BackupPayload(
         createdAtEpochMs = nowEpochMs,
         messages = messages,
     )

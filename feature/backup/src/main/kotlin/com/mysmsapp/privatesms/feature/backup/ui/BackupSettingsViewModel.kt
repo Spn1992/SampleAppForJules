@@ -3,6 +3,8 @@ package com.mysmsapp.privatesms.feature.backup.ui
 import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
+import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
@@ -21,11 +23,14 @@ import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.io.ByteArrayInputStream
+import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.util.Locale
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,19 +46,28 @@ fun interface BackupArchiveReader {
     fun readBytes(uriString: String): ByteArray
 }
 
+fun interface BackupArchiveStreamOpener {
+    fun openInputStream(uriString: String): InputStream
+}
+
+fun interface RestoreStagingDirectoryProvider {
+    fun getStagingDirectory(): File?
+}
+
 @HiltViewModel
 class BackupSettingsViewModel(
     private val configRepository: BackupConfigRepository,
     private val orchestrator: BackupOrchestrator,
     private val restoreManager: BackupRestoreManager,
     private val driveOAuthAuthenticator: DriveOAuthAuthenticator = NoOpDriveOAuthAuthenticator,
-    private val archiveReader: BackupArchiveReader = BackupArchiveReader {
-        throw IOException("Backup archive reader is not configured")
-    },
+    private val archiveReader: BackupArchiveReader? = null,
     private val onScheduleUpdated: (BackupScheduleConfig) -> Unit = {},
     private val clockEpochMs: () -> Long = { System.currentTimeMillis() },
     private val isDriveSupportedOverride: Boolean? = null,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val ioDispatcher: CoroutineDispatcher? = null,
+    private val dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
+    private val archiveStreamOpener: BackupArchiveStreamOpener? = null,
+    private val restoreStagingDirectoryProvider: RestoreStagingDirectoryProvider = RestoreStagingDirectoryProvider { null },
 ) : ViewModel() {
 
     @Inject
@@ -62,19 +76,27 @@ class BackupSettingsViewModel(
         orchestrator: BackupOrchestrator,
         restoreManager: BackupRestoreManager,
         driveOAuthAuthenticator: DriveOAuthAuthenticator,
-        archiveReader: BackupArchiveReader,
+        archiveStreamOpener: BackupArchiveStreamOpener,
+        restoreStagingDirectoryProvider: RestoreStagingDirectoryProvider,
         scheduleApplier: BackupScheduleApplier,
+        dispatcherProvider: DispatcherProvider,
     ) : this(
         configRepository = configRepository,
         orchestrator = orchestrator,
         restoreManager = restoreManager,
         driveOAuthAuthenticator = driveOAuthAuthenticator,
-        archiveReader = archiveReader,
+        archiveReader = null,
         onScheduleUpdated = { schedule: BackupScheduleConfig -> scheduleApplier.apply(schedule) },
         clockEpochMs = { System.currentTimeMillis() },
         isDriveSupportedOverride = null,
-        ioDispatcher = Dispatchers.IO,
+        ioDispatcher = null,
+        dispatcherProvider = dispatcherProvider,
+        archiveStreamOpener = archiveStreamOpener,
+        restoreStagingDirectoryProvider = restoreStagingDirectoryProvider,
     )
+
+    private val effectiveIoDispatcher: CoroutineDispatcher
+        get() = ioDispatcher ?: dispatcherProvider.io
 
     private val _uiState = MutableStateFlow(buildInitialState())
     val uiState: StateFlow<BackupSettingsUiState> = _uiState.asStateFlow()
@@ -107,14 +129,14 @@ class BackupSettingsViewModel(
     private fun loadCredentialsAsync() {
         viewModelScope.launch {
             try {
-                val (recoveryKey, wasRecovered) = withContext(ioDispatcher) {
+                val (recoveryKey, wasRecovered) = withContext(effectiveIoDispatcher) {
                     val key = configRepository.getPrintableRecoveryKey()
                     val recovered = configRepository.consumeCredentialRecoveryNotice()
                     key to recovered
                 }
                 _uiState.update { current ->
                     current.copy(
-                        printableRecoveryKey = recoveryKey,
+                        printableRecoveryKey = if (wasRecovered) recoveryKey else current.printableRecoveryKey,
                         credentialRecoveryNotice = if (wasRecovered) {
                             CREDENTIAL_RECOVERY_NOTICE_TEXT
                         } else {
@@ -181,6 +203,8 @@ class BackupSettingsViewModel(
                         statusMessage = "Encrypted .psmsbak backup verified ($msgLabel)",
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: SecurityException) {
                 refreshState()
                 _uiState.update {
@@ -299,7 +323,7 @@ class BackupSettingsViewModel(
         when (result) {
             is DriveOAuthResult.Authorized -> {
                 val now = clockEpochMs()
-                withContext(ioDispatcher) {
+                withContext(effectiveIoDispatcher) {
                     configRepository.updateDriveAccessToken(result.accessToken)
                 }
                 val current = configRepository.getDriveSyncStatus()
@@ -476,19 +500,23 @@ class BackupSettingsViewModel(
             )
         }
 
+        val archiveSource = when {
+            pendingUnlock.archiveUriString != null -> RestoreArchiveSource.DocumentUri(pendingUnlock.archiveUriString)
+            pendingUnlock.archiveBytes != null -> RestoreArchiveSource.InMemoryBytes(pendingUnlock.archiveBytes)
+            else -> null
+        }
+
         viewModelScope.launch {
             var keepCredentialForConflict = false
             try {
-                val (archiveBytes, outcome) = withContext(ioDispatcher) {
-                    val bytes = pendingUnlock.archiveBytes
-                        ?: pendingUnlock.archiveUriString?.let { archiveReader.readBytes(it) }
-                        ?: throw IOException("No archive source available")
-                    val restoreOutcome = restoreManager.restoreFromArchiveBytes(
-                        archiveBytes = bytes,
+                val resolvedSource = archiveSource ?: throw IOException("No archive source available")
+                val outcome = withContext(effectiveIoDispatcher) {
+                    restoreManager.restoreFromArchiveStream(
+                        openArchiveStream = { openArchiveStream(resolvedSource) },
                         credential = credential,
                         conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
+                        stagingDirectory = restoreStagingDirectoryProvider.getStagingDirectory(),
                     )
-                    bytes to restoreOutcome
                 }
 
                 when (outcome) {
@@ -510,7 +538,8 @@ class BackupSettingsViewModel(
                                 isRestoring = false,
                                 pendingRestoreUnlock = null,
                                 pendingRestoreConfirmation = PendingRestoreConfirmation(
-                                    archiveBytes = archiveBytes,
+                                    archiveSource = resolvedSource,
+                                    verifiedPayloadSha256 = outcome.verifiedPayloadSha256,
                                     conflictingMessageCount = outcome.conflictingMessageCount,
                                     totalArchiveMessages = outcome.totalArchiveMessages,
                                     credential = credential,
@@ -529,6 +558,8 @@ class BackupSettingsViewModel(
                         }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 val message = e.message ?: "Archive verification failed"
                 _uiState.update {
@@ -565,11 +596,13 @@ class BackupSettingsViewModel(
         viewModelScope.launch {
             var keepCredentialForConflict = false
             try {
-                val outcome = withContext(ioDispatcher) {
-                    restoreManager.restoreFromArchiveBytes(
-                        archiveBytes = pending.archiveBytes,
+                val outcome = withContext(effectiveIoDispatcher) {
+                    restoreManager.restoreFromArchiveStream(
+                        openArchiveStream = { openArchiveStream(pending.archiveSource) },
                         credential = pending.credential,
                         conflictPolicy = policy,
+                        stagingDirectory = restoreStagingDirectoryProvider.getStagingDirectory(),
+                        expectedPlaintextSha256Hex = pending.verifiedPayloadSha256,
                     )
                 }
                 when (outcome) {
@@ -598,7 +631,8 @@ class BackupSettingsViewModel(
                             it.copy(
                                 isRestoring = false,
                                 pendingRestoreConfirmation = PendingRestoreConfirmation(
-                                    archiveBytes = pending.archiveBytes,
+                                    archiveSource = pending.archiveSource,
+                                    verifiedPayloadSha256 = outcome.verifiedPayloadSha256,
                                     conflictingMessageCount = outcome.conflictingMessageCount,
                                     totalArchiveMessages = outcome.totalArchiveMessages,
                                     credential = pending.credential,
@@ -607,6 +641,8 @@ class BackupSettingsViewModel(
                         }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -620,6 +656,15 @@ class BackupSettingsViewModel(
                 }
             }
         }
+    }
+
+    private fun openArchiveStream(source: RestoreArchiveSource): InputStream = when (source) {
+        is RestoreArchiveSource.DocumentUri -> {
+            archiveStreamOpener?.openInputStream(source.uriString)
+                ?: archiveReader?.let { ByteArrayInputStream(it.readBytes(source.uriString)) }
+                ?: throw IOException("Backup archive stream opener is not configured")
+        }
+        is RestoreArchiveSource.InMemoryBytes -> ByteArrayInputStream(source.bytes)
     }
 
     fun onCancelPendingRestore() {

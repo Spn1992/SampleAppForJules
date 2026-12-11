@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
@@ -108,6 +109,11 @@ class BackupRestoreUnlockAndOAuthTest {
                 }
             }
 
+            val testDispatchers = object : DispatcherProvider {
+                override val io = ioDispatcher
+                override val default = ioDispatcher
+                override val main = mainDispatcher
+            }
             val safDir = tempFolder.newFolder("conflict_saf")
             val viewModel = BackupSettingsViewModel(
                 configRepository = repo,
@@ -117,13 +123,19 @@ class BackupRestoreUnlockAndOAuthTest {
                     driveSyncClient = FakeRecordingDriveSyncClient(),
                     logger = logger,
                     argon2Config = fastArgon2Config,
+                    dispatcherProvider = testDispatchers,
                 ),
-                restoreManager = BackupRestoreManager(restoreStore, logger),
+                restoreManager = BackupRestoreManager(
+                    store = restoreStore,
+                    logger = logger,
+                    dispatcherProvider = testDispatchers,
+                ),
                 archiveReader = BackupArchiveReader { uri ->
                     assertEquals("content://saf/other-device.psmsbak", uri)
                     archiveBytes
                 },
                 ioDispatcher = ioDispatcher,
+                dispatcherProvider = testDispatchers,
             )
             advanceUntilIdle()
 

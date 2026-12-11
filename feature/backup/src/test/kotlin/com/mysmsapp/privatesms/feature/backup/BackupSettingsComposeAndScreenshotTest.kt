@@ -40,6 +40,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -307,8 +308,8 @@ class BackupSettingsComposeAndScreenshotTest {
         composeRule.waitForIdle()
 
         assertEquals(0, getPassphraseCalls.get())
-        assertEquals(1, restoreStore.currentMessages().size)
-        assertEquals("Restored from old phone", restoreStore.currentMessages().single().body)
+        assertEquals(1, runBlocking { restoreStore.currentMessages() }.size)
+        assertEquals("Restored from old phone", runBlocking { restoreStore.currentMessages() }.single().body)
 
         // 3. Re-open and unlock using the passphrase from the other device (duplicate skipped, still zero local passphrase calls)
         composeRule.onNodeWithTag("restore_psmsbak_btn").performScrollTo().performClick()
@@ -319,7 +320,7 @@ class BackupSettingsComposeAndScreenshotTest {
         composeRule.waitForIdle()
 
         assertEquals(0, getPassphraseCalls.get())
-        assertEquals(1, restoreStore.currentMessages().size)
+        assertEquals(1, runBlocking { restoreStore.currentMessages() }.size)
     }
 
     @Test

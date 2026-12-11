@@ -99,6 +99,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheet
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.ScheduleFrequency
 import com.mysmsapp.privatesms.core.security.AndroidXVaultBiometricAuthenticator
+import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
@@ -275,6 +276,7 @@ fun BackupSettingsRoute(
             onConfirmAppDataKeystoreWarning = viewModel::onConfirmAppDataKeystoreLockIn,
             onDismissAppDataKeystoreWarning = viewModel::onDismissAppDataKeystoreWarning,
             onReconnectDriveOAuth = viewModel::onReconnectDriveOAuth,
+            onDismissCredentialRecoveryNotice = viewModel::onDismissCredentialRecoveryNotice,
             onClickSchedule = { viewModel.onOpenScheduleDialog(true) },
             onDismissScheduleDialog = { viewModel.onOpenScheduleDialog(false) },
             onUpdateSchedule = viewModel::onUpdateSchedule,
@@ -286,6 +288,8 @@ fun BackupSettingsRoute(
             onClickRestoreFile = {
                 openBackupDocumentLauncher.launch(arrayOf("application/octet-stream", "*/*"))
             },
+            onUnlockAndRestore = viewModel::onUnlockAndRestore,
+            onDismissRestoreUnlock = viewModel::onDismissRestoreUnlockDialog,
             onConfirmRestoreConflict = viewModel::onResolveRestoreConflict,
             onCancelRestoreConflict = viewModel::onCancelPendingRestore,
         )
