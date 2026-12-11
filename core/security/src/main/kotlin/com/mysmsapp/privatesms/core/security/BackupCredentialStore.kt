@@ -13,13 +13,17 @@ import com.google.crypto.tink.TinkProtoKeysetFormat
 import com.google.crypto.tink.aead.PredefinedAeadParameters
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
+import java.io.IOException
 import java.nio.charset.StandardCharsets
+import java.security.GeneralSecurityException
 import java.security.KeyStore
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -69,6 +73,7 @@ interface BackupCredentialStore {
     fun getDriveAccessToken(): String?
     fun setDriveAccessToken(token: String?)
     fun migrateIfAbsent(snapshot: BackupCredentialsSnapshot)
+    fun consumeCredentialRecoverySignal(): Boolean = false
 }
 
 @Serializable
@@ -113,6 +118,10 @@ class KeystoreBackupCredentialStore(
 
     @Volatile
     private var cachedAead: Aead? = null
+    private val recoveredFromCorruption = AtomicBoolean(false)
+
+    override fun consumeCredentialRecoverySignal(): Boolean =
+        recoveredFromCorruption.getAndSet(false)
 
     override fun getPassphraseChars(): CharArray? = synchronized(lock) {
         readPayload().passphrase?.toCharArray()
@@ -166,54 +175,110 @@ class KeystoreBackupCredentialStore(
         val keysetFile = File(noBackupDir, WRAPPED_KEYSET_FILE_NAME)
 
         val handle = if (keysetFile.exists()) {
-            val serializedKeyset = DatabaseMasterKeyPolicy.unwrapWithSecretKey(
-                secretKey = wrappingKey,
-                envelope = keysetFile.readBytes(),
-            )
             try {
-                TinkProtoKeysetFormat.parseKeyset(serializedKeyset, InsecureSecretKeyAccess.get())
-            } finally {
-                serializedKeyset.fill(0)
+                val serializedKeyset = DatabaseMasterKeyPolicy.unwrapWithSecretKey(
+                    secretKey = wrappingKey,
+                    envelope = keysetFile.readBytes(),
+                )
+                try {
+                    TinkProtoKeysetFormat.parseKeyset(serializedKeyset, InsecureSecretKeyAccess.get())
+                } finally {
+                    serializedKeyset.fill(0)
+                }
+            } catch (_: GeneralSecurityException) {
+                quarantineCorruptedFiles(includeKeyset = true)
+                generateAndPersistFreshKeyset(wrappingKey, keysetFile)
+            } catch (_: IOException) {
+                quarantineCorruptedFiles(includeKeyset = true)
+                generateAndPersistFreshKeyset(wrappingKey, keysetFile)
+            } catch (_: IllegalArgumentException) {
+                quarantineCorruptedFiles(includeKeyset = true)
+                generateAndPersistFreshKeyset(wrappingKey, keysetFile)
             }
         } else {
-            val freshHandle = KeysetHandle.newBuilder()
-                .addEntry(
-                    KeysetHandle.generateEntryFromParameters(PredefinedAeadParameters.AES256_GCM)
-                        .withRandomId()
-                        .makePrimary(),
-                )
-                .build()
-            val serializedKeyset = TinkProtoKeysetFormat.serializeKeyset(
-                freshHandle,
-                InsecureSecretKeyAccess.get(),
-            )
-            try {
-                val wrapped = DatabaseMasterKeyPolicy.wrapWithSecretKey(wrappingKey, serializedKeyset)
-                writeAtomically(keysetFile, wrapped)
-            } finally {
-                serializedKeyset.fill(0)
-            }
-            freshHandle
+            generateAndPersistFreshKeyset(wrappingKey, keysetFile)
         }
 
-        return handle.getPrimitive(RegistryConfiguration.get(), Aead::class.java).also {
-            cachedAead = it
+        val aead = try {
+            handle.getPrimitive(RegistryConfiguration.get(), Aead::class.java)
+        } catch (_: GeneralSecurityException) {
+            quarantineCorruptedFiles(includeKeyset = true)
+            generateAndPersistFreshKeyset(wrappingKey, keysetFile)
+                .getPrimitive(RegistryConfiguration.get(), Aead::class.java)
         }
+        cachedAead = aead
+        return aead
+    }
+
+    private fun generateAndPersistFreshKeyset(
+        wrappingKey: SecretKey,
+        keysetFile: File,
+    ): KeysetHandle {
+        val freshHandle = KeysetHandle.newBuilder()
+            .addEntry(
+                KeysetHandle.generateEntryFromParameters(PredefinedAeadParameters.AES256_GCM)
+                    .withRandomId()
+                    .makePrimary(),
+            )
+            .build()
+        val serializedKeyset = TinkProtoKeysetFormat.serializeKeyset(
+            freshHandle,
+            InsecureSecretKeyAccess.get(),
+        )
+        try {
+            val wrapped = DatabaseMasterKeyPolicy.wrapWithSecretKey(wrappingKey, serializedKeyset)
+            writeAtomically(keysetFile, wrapped)
+        } finally {
+            serializedKeyset.fill(0)
+        }
+        return freshHandle
     }
 
     private fun readPayload(): EncryptedBackupCredentialsPayload {
+        val aead = getOrCreateAead()
         val file = secretsFile()
         if (!file.exists()) {
             return EncryptedBackupCredentialsPayload()
         }
-        val aead = getOrCreateAead()
-        val plaintext = aead.decrypt(file.readBytes(), CREDENTIALS_AAD)
         return try {
-            json.decodeFromString<EncryptedBackupCredentialsPayload>(
-                String(plaintext, StandardCharsets.UTF_8),
-            )
-        } finally {
-            plaintext.fill(0)
+            val plaintext = aead.decrypt(file.readBytes(), CREDENTIALS_AAD)
+            try {
+                json.decodeFromString<EncryptedBackupCredentialsPayload>(
+                    String(plaintext, StandardCharsets.UTF_8),
+                )
+            } finally {
+                plaintext.fill(0)
+            }
+        } catch (_: GeneralSecurityException) {
+            quarantineCorruptedFiles(includeKeyset = false)
+            EncryptedBackupCredentialsPayload()
+        } catch (_: IOException) {
+            quarantineCorruptedFiles(includeKeyset = false)
+            EncryptedBackupCredentialsPayload()
+        } catch (_: SerializationException) {
+            quarantineCorruptedFiles(includeKeyset = false)
+            EncryptedBackupCredentialsPayload()
+        } catch (_: IllegalArgumentException) {
+            quarantineCorruptedFiles(includeKeyset = false)
+            EncryptedBackupCredentialsPayload()
+        }
+    }
+
+    private fun quarantineCorruptedFiles(includeKeyset: Boolean) {
+        cachedAead = null
+        val timestamp = System.currentTimeMillis()
+        if (includeKeyset) {
+            quarantineFile(File(noBackupDir, WRAPPED_KEYSET_FILE_NAME), timestamp)
+        }
+        quarantineFile(secretsFile(), timestamp)
+        recoveredFromCorruption.set(true)
+    }
+
+    private fun quarantineFile(file: File, timestamp: Long) {
+        if (!file.exists()) return
+        val quarantined = File(file.parentFile, "${file.name}.corrupt.$timestamp")
+        if (!file.renameTo(quarantined)) {
+            file.delete()
         }
     }
 

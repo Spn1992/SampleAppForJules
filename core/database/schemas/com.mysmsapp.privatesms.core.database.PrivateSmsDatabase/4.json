@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 4,
-    "identityHash": "c34021172f38687b85a5df87be9ff362",
+    "identityHash": "e1989f9337e97431d7889a77eb014c0b",
     "entities": [
       {
         "tableName": "app_metadata",
@@ -847,340 +847,6 @@
             ],
             "orders": [],
             "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_smart_reminders_linkedTransactionId` ON `${TABLE_NAME}` (`linkedTransactionId`)"
-          }
-        ]
-      },
-      {
-        "tableName": "settled_financial_accounts",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`account_id` TEXT NOT NULL, `institution` TEXT NOT NULL, `display_name` TEXT NOT NULL, `account_kind` TEXT NOT NULL, `last4` TEXT NOT NULL, `reported_balance_paise` INTEGER, `available_credit_limit_paise` INTEGER, `cycle_card_spend_paise` INTEGER NOT NULL, `last_sms_epoch_millis` INTEGER NOT NULL, `last_sms_id` TEXT NOT NULL, `created_at_epoch_millis` INTEGER NOT NULL, `updated_at_epoch_millis` INTEGER NOT NULL, PRIMARY KEY(`account_id`))",
-        "fields": [
-          {
-            "fieldPath": "accountId",
-            "columnName": "account_id",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "institution",
-            "columnName": "institution",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "displayName",
-            "columnName": "display_name",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "accountKind",
-            "columnName": "account_kind",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "last4",
-            "columnName": "last4",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "reportedBalancePaise",
-            "columnName": "reported_balance_paise",
-            "affinity": "INTEGER"
-          },
-          {
-            "fieldPath": "availableCreditLimitPaise",
-            "columnName": "available_credit_limit_paise",
-            "affinity": "INTEGER"
-          },
-          {
-            "fieldPath": "cycleCardSpendPaise",
-            "columnName": "cycle_card_spend_paise",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "lastSmsEpochMillis",
-            "columnName": "last_sms_epoch_millis",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "lastSmsId",
-            "columnName": "last_sms_id",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "createdAtEpochMillis",
-            "columnName": "created_at_epoch_millis",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "updatedAtEpochMillis",
-            "columnName": "updated_at_epoch_millis",
-            "affinity": "INTEGER",
-            "notNull": true
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "account_id"
-          ]
-        },
-        "indices": [
-          {
-            "name": "index_settled_financial_accounts_institution_account_kind_last4",
-            "unique": true,
-            "columnNames": [
-              "institution",
-              "account_kind",
-              "last4"
-            ],
-            "orders": [],
-            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_settled_financial_accounts_institution_account_kind_last4` ON `${TABLE_NAME}` (`institution`, `account_kind`, `last4`)"
-          }
-        ]
-      },
-      {
-        "tableName": "settled_financial_transactions",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `source_sms_id` TEXT NOT NULL, `paired_source_sms_id` TEXT, `account_id` TEXT NOT NULL, `institution` TEXT NOT NULL, `account_kind` TEXT NOT NULL, `last4` TEXT NOT NULL, `counterparty_last4` TEXT, `vpa_handle` TEXT, `merchant_display_name` TEXT NOT NULL, `merchant_normalized` TEXT NOT NULL, `amount_paise` INTEGER NOT NULL, `settled_reference_id` TEXT NOT NULL, `settled_reference_kind` TEXT NOT NULL, `classification` TEXT NOT NULL, `review_status` TEXT NOT NULL, `review_candidate_kind` TEXT NOT NULL, `applied_rule_key` TEXT, `reported_balance_after_paise` INTEGER, `available_limit_after_paise` INTEGER, `occurred_at_epoch_millis` INTEGER NOT NULL, `created_at_epoch_millis` INTEGER NOT NULL, `updated_at_epoch_millis` INTEGER NOT NULL, PRIMARY KEY(`id`))",
-        "fields": [
-          {
-            "fieldPath": "id",
-            "columnName": "id",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "sourceSmsId",
-            "columnName": "source_sms_id",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "pairedSourceSmsId",
-            "columnName": "paired_source_sms_id",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "accountId",
-            "columnName": "account_id",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "institution",
-            "columnName": "institution",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "accountKind",
-            "columnName": "account_kind",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "last4",
-            "columnName": "last4",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "counterpartyLast4",
-            "columnName": "counterparty_last4",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "vpaHandle",
-            "columnName": "vpa_handle",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "merchantDisplayName",
-            "columnName": "merchant_display_name",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "merchantNormalized",
-            "columnName": "merchant_normalized",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "amountPaise",
-            "columnName": "amount_paise",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "settledReferenceId",
-            "columnName": "settled_reference_id",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "settledReferenceKind",
-            "columnName": "settled_reference_kind",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "classification",
-            "columnName": "classification",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "reviewStatus",
-            "columnName": "review_status",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "reviewCandidateKind",
-            "columnName": "review_candidate_kind",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "appliedRuleKey",
-            "columnName": "applied_rule_key",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "reportedBalanceAfterPaise",
-            "columnName": "reported_balance_after_paise",
-            "affinity": "INTEGER"
-          },
-          {
-            "fieldPath": "availableLimitAfterPaise",
-            "columnName": "available_limit_after_paise",
-            "affinity": "INTEGER"
-          },
-          {
-            "fieldPath": "occurredAtEpochMillis",
-            "columnName": "occurred_at_epoch_millis",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "createdAtEpochMillis",
-            "columnName": "created_at_epoch_millis",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "updatedAtEpochMillis",
-            "columnName": "updated_at_epoch_millis",
-            "affinity": "INTEGER",
-            "notNull": true
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "id"
-          ]
-        },
-        "indices": [
-          {
-            "name": "index_settled_financial_transactions_source_sms_id",
-            "unique": true,
-            "columnNames": [
-              "source_sms_id"
-            ],
-            "orders": [],
-            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_settled_financial_transactions_source_sms_id` ON `${TABLE_NAME}` (`source_sms_id`)"
-          },
-          {
-            "name": "index_settled_financial_transactions_settled_reference_id",
-            "unique": false,
-            "columnNames": [
-              "settled_reference_id"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_settled_financial_transactions_settled_reference_id` ON `${TABLE_NAME}` (`settled_reference_id`)"
-          },
-          {
-            "name": "index_settled_financial_transactions_review_status_occurred_at_epoch_millis",
-            "unique": false,
-            "columnNames": [
-              "review_status",
-              "occurred_at_epoch_millis"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_settled_financial_transactions_review_status_occurred_at_epoch_millis` ON `${TABLE_NAME}` (`review_status`, `occurred_at_epoch_millis`)"
-          }
-        ]
-      },
-      {
-        "tableName": "passbook_tag_rules",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`rule_key` TEXT NOT NULL, `match_type` TEXT NOT NULL, `normalized_pattern` TEXT NOT NULL, `action` TEXT NOT NULL, `target_institution_label` TEXT, `created_at_epoch_millis` INTEGER NOT NULL, `updated_at_epoch_millis` INTEGER NOT NULL, PRIMARY KEY(`rule_key`))",
-        "fields": [
-          {
-            "fieldPath": "ruleKey",
-            "columnName": "rule_key",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "matchType",
-            "columnName": "match_type",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "normalizedPattern",
-            "columnName": "normalized_pattern",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "action",
-            "columnName": "action",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "targetInstitutionLabel",
-            "columnName": "target_institution_label",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "createdAtEpochMillis",
-            "columnName": "created_at_epoch_millis",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "updatedAtEpochMillis",
-            "columnName": "updated_at_epoch_millis",
-            "affinity": "INTEGER",
-            "notNull": true
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "rule_key"
-          ]
-        },
-        "indices": [
-          {
-            "name": "index_passbook_tag_rules_match_type_normalized_pattern",
-            "unique": true,
-            "columnNames": [
-              "match_type",
-              "normalized_pattern"
-            ],
-            "orders": [],
-            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_passbook_tag_rules_match_type_normalized_pattern` ON `${TABLE_NAME}` (`match_type`, `normalized_pattern`)"
           }
         ]
       },
@@ -2309,7 +1975,7 @@
       },
       {
         "tableName": "scheduled_messages",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`schedule_uuid` TEXT NOT NULL, `conversation_id` INTEGER NOT NULL, `recipient_address` TEXT NOT NULL, `recipient_display_name` TEXT NOT NULL, `body_text` TEXT NOT NULL, `sub_id` INTEGER, `sim_label` TEXT, `scheduled_for_epoch_millis` INTEGER NOT NULL, `exact_alarm_granted` INTEGER NOT NULL, `state` TEXT NOT NULL, `attempt_count` INTEGER NOT NULL, `created_at_epoch_millis` INTEGER NOT NULL, `updated_at_epoch_millis` INTEGER NOT NULL, PRIMARY KEY(`schedule_uuid`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`schedule_uuid` TEXT NOT NULL, `conversation_id` INTEGER NOT NULL, `recipient_address` TEXT NOT NULL, `recipient_display_name` TEXT NOT NULL, `body_text` TEXT NOT NULL, `sub_id` INTEGER, `sim_label` TEXT, `scheduled_for_epoch_millis` INTEGER NOT NULL, `exact_alarm_granted` INTEGER NOT NULL, `state` TEXT NOT NULL, `attempt_count` INTEGER NOT NULL, `provider_message_uri` TEXT, `created_at_epoch_millis` INTEGER NOT NULL, `updated_at_epoch_millis` INTEGER NOT NULL, PRIMARY KEY(`schedule_uuid`))",
         "fields": [
           {
             "fieldPath": "scheduleUuid",
@@ -2374,6 +2040,11 @@
             "columnName": "attempt_count",
             "affinity": "INTEGER",
             "notNull": true
+          },
+          {
+            "fieldPath": "providerMessageUri",
+            "columnName": "provider_message_uri",
+            "affinity": "TEXT"
           },
           {
             "fieldPath": "createdAtEpochMillis",
@@ -2545,7 +2216,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'c34021172f38687b85a5df87be9ff362')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'e1989f9337e97431d7889a77eb014c0b')"
     ]
   }
 }

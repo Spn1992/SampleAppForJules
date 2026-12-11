@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
@@ -375,6 +377,129 @@ class ConversationMoveRuleScreenTest {
         composeRule.onNodeWithTag("conversation_menu_move_to_trash").performClick()
         composeRule.waitForIdle()
         assertEquals(1, movedToTrashCount)
+    }
+
+    @Test
+    fun `renders multi-day conversation with clear visual hierarchy in light and dark themes`() {
+        val dayOneBase = 1_764_833_600_000L // 2025-12-04
+        val dayTwoBase = 1_764_920_000_000L // 2025-12-05
+        val threadItems = listOf(
+            IncomingSms(
+                messageId = "multi-1",
+                sender = "+91 98201 44120",
+                body = "Hey! Are we still on for the architecture review tomorrow?",
+                timestampEpochMs = dayOneBase,
+                formattedTime = "6:40 PM",
+            ),
+            IncomingSms(
+                messageId = "multi-2",
+                sender = "+91 98201 44120",
+                body = "Yes, 10 AM works great.",
+                timestampEpochMs = dayOneBase + 120_000L,
+                formattedTime = "6:42 PM",
+            ),
+            IncomingSms(
+                messageId = "multi-3",
+                sender = "+91 98201 44120",
+                body = "Did you reach the Pune office safely?",
+                timestampEpochMs = dayTwoBase,
+                formattedTime = "10:12 AM",
+            ),
+            IncomingSms(
+                messageId = "multi-4",
+                sender = "+91 98201 44120",
+                body = "On my way!",
+                timestampEpochMs = dayTwoBase + 60_000L,
+                formattedTime = "10:13 AM",
+            ),
+            IncomingSms(
+                messageId = "multi-5",
+                sender = "+91 98201 44120",
+                body = "Sending the gate pass code now: 482910",
+                timestampEpochMs = dayTwoBase + 120_000L,
+                formattedTime = "10:14 AM",
+            ),
+        )
+        val evaluated = runBlocking { repository.evaluateAndPersistBatch(threadItems) }
+        val sims = listOf(
+            com.mysmsapp.privatesms.core.telephony.ActiveSimSlot(
+                subscriptionId = 1,
+                simSlotIndex = 0,
+                carrierName = "Airtel",
+                displayName = "Airtel",
+                isDefaultSms = true,
+            ),
+            com.mysmsapp.privatesms.core.telephony.ActiveSimSlot(
+                subscriptionId = 2,
+                simSlotIndex = 1,
+                carrierName = "Jio",
+                displayName = "Jio",
+                isDefaultSms = false,
+            ),
+        )
+        val uiState = ConversationMoveUiState(
+            threadHeader = com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser.parse("Aarav Sharma"),
+            dateLabel = "Today",
+            messages = evaluated,
+            selectedMessageId = null,
+            activeSheetMode = ActiveSheetMode.NONE,
+            outboundMetaByMessageId = mapOf(
+                "multi-2" to OutboundMessageMeta(
+                    providerUri = "content://sms/202",
+                    status = OutboundMessageStatus.SENT,
+                    simLabel = "SIM 1",
+                    subscriptionId = 1,
+                ),
+                "multi-4" to OutboundMessageMeta(
+                    providerUri = "content://sms/204",
+                    status = OutboundMessageStatus.SENT,
+                    simLabel = "SIM 1",
+                    subscriptionId = 1,
+                ),
+                "multi-5" to OutboundMessageMeta(
+                    providerUri = "content://sms/205",
+                    status = OutboundMessageStatus.FAILED,
+                    simLabel = "SIM 1",
+                    subscriptionId = 1,
+                ),
+            ),
+            replyDraft = "See you at Gate 2 in 5 mins",
+            availableSims = sims,
+            selectedSubscriptionId = 2,
+            hasReadPhoneStatePermission = true,
+            isSmsRoleHeld = true,
+        )
+
+        var darkMode by androidx.compose.runtime.mutableStateOf(false)
+        composeRule.setContent {
+            MySmsTheme(darkTheme = darkMode) {
+                Box(
+                    modifier = Modifier
+                        .width(390.dp)
+                        .height(844.dp),
+                ) {
+                    ConversationMoveRuleScreen(state = uiState)
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Aarav Sharma").assertIsDisplayed()
+        composeRule.onNodeWithText("AS").assertIsDisplayed()
+        composeRule.onNodeWithText("On my way!").assertIsDisplayed()
+        composeRule.onNodeWithText("10:13 AM · SIM 1 · Sent").assertIsDisplayed()
+        composeRule.onNodeWithText("Failed to send · SIM 1").assertIsDisplayed()
+
+        val lightPng = File("/tmp/conversation_thread_light.png")
+        saveRootScreenshot(lightPng)
+        assertTrue(lightPng.exists() && lightPng.length() > 0)
+
+        composeRule.runOnIdle { darkMode = true }
+        composeRule.waitForIdle()
+
+        val darkPng = File("/tmp/conversation_thread_dark.png")
+        saveRootScreenshot(darkPng)
+        assertTrue(darkPng.exists() && darkPng.length() > 0)
     }
 
     @OptIn(ExperimentalRoborazziApi::class)

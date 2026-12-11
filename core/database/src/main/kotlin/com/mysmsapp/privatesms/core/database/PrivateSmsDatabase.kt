@@ -645,10 +645,34 @@ object DatabaseMigrations {
     }
 
     /**
-     * Non-destructive v3 -> v4 migration adding settled RRN passbook tables:
-     * `settled_financial_accounts`, `settled_financial_transactions`, and `passbook_tag_rules`.
+     * Non-destructive v3 -> v4 migration adding nullable `provider_message_uri` to
+     * `scheduled_messages` so scheduled SMS share the same `Telephony.Sms` Outbox/Sent/Failed
+     * custody row lifecycle as immediate outbound SMS.
      */
     val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            val existingColumns = mutableSetOf<String>()
+            db.query("PRAGMA table_info(`scheduled_messages`)").use { cursor ->
+                val nameIndex = cursor.getColumnIndex("name")
+                while (cursor.moveToNext()) {
+                    if (nameIndex >= 0) {
+                        existingColumns += cursor.getString(nameIndex)
+                    }
+                }
+            }
+            if ("provider_message_uri" !in existingColumns) {
+                db.execSQL(
+                    "ALTER TABLE `scheduled_messages` ADD COLUMN `provider_message_uri` TEXT",
+                )
+            }
+        }
+    }
+
+    /**
+     * Non-destructive v4 -> v5 migration adding settled RRN passbook tables:
+     * `settled_financial_accounts`, `settled_financial_transactions`, and `passbook_tag_rules`.
+     */
+    val MIGRATION_4_5: Migration = object : Migration(4, 5) {
         override fun migrate(db: SupportSQLiteDatabase) {
             db.execSQL(
                 """
@@ -748,7 +772,7 @@ object DatabaseMigrations {
         }
     }
 
-    val allMigrations: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+    val allMigrations: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
 }
 
 @Database(
@@ -778,7 +802,7 @@ object DatabaseMigrations {
         ScheduledMessageEntity::class,
         ScheduledMessagePartEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

@@ -4,7 +4,7 @@
 
 1. **System SMS/MMS Store (Source of Truth for Active `PROVIDER_BACKED` Messages)**:
    - Android's `Telephony.Sms` / `Telephony.Mms` / `Telephony.MmsSms` `ContentProvider` (`content://sms` and `content://mms`) remains the canonical store for active inbox SMS and MMS messages so switching default SMS apps never strands or loses standard messages (`SPEC.md` Section 4.1 & Section 6).
-2. **Single App-Managed Encrypted Database (`PrivateSmsDatabase` / `privatesms_encrypted.db` in `:core:database`, `version = 4`)**:
+2. **Single App-Managed Encrypted Database (`PrivateSmsDatabase` / `privatesms_encrypted.db` in `:core:database`, `version = 5`)**:
    - Powered by **Room `2.7.1` + SQLCipher (`net.zetetic:sqlcipher-android` `4.17.0`)** encrypted with a 256-bit `SecureRandom` key wrapped by Android Keystore AES-256-GCM via `KeystoreDatabaseKeyManager` (`userAuthenticationRequired = false` to prevent `KeyPermanentlyInvalidatedException` data loss).
    - Stored **strictly inside credential-encrypted storage** (`context.noBackupFilesDir/sqlcipher_master_key.enc` and `context.getDatabasePath("privatesms_encrypted.db")`), guarded against pre-unlock access via `UserManager.isUserUnlocked` and `!context.isDeviceProtectedStorage`.
    - For pre-unlock Direct Boot (`LOCKED_BOOT_COMPLETED`), a separate Tink `AES256_GCM`-encrypted trigger index (`direct_boot_trigger_index.tink` in `createDeviceProtectedStorageContext().noBackupFilesDir`) stores **only** canonical RFC 4122 schedule UUIDs, trigger timestamps, and `DirectBootItemType` enums — **never** message bodies, phone numbers, PNRs, amounts, or PII (`SECURITY.md:L64`).
@@ -14,15 +14,16 @@
      - **Scoped Move Rules & Audit**: `scoped_move_rules`, `single_message_overrides`, and `classification_audit_records`.
      - **Multi-State Passbook & Smart Reminders**: `sms_message_meta`, `financial_accounts`, `financial_transactions`, `user_transaction_overrides`, and `smart_reminders`.
      - **Direct Boot Reminders & Scheduled SMS Radio Ledger**: `reminders`, `reminder_schedules`, `scheduled_messages`, and `scheduled_message_parts`.
-     - **Settled RRN Passbook & Tag Rules (`v4`, `MIGRATION_3_4`)**: `settled_financial_accounts`, `settled_financial_transactions`, and `passbook_tag_rules`.
+     - **Settled RRN Passbook & Tag Rules (`v5`, `MIGRATION_4_5`)**: `settled_financial_accounts`, `settled_financial_transactions`, and `passbook_tag_rules`.
 3. **Strict `last4` Masking Invariant**:
    - `FinancialAccountEntity`, `FinancialTransactionEntity`, and `SmartReminderEntity` validate `last4` (`^\d{4}$` / `length <= 4`) on construction; full 12–16 digit PANs or bank account numbers are never stored.
 4. **Plaintext Message Body Minimisation Audit (`SPEC.md` Section 6)**:
    - Standard `message_meta`, `scoped_move_rules`, and `classification_audit_records` rows reference Telephony provider/message IDs + canonical `SHA-256` `restore_fingerprint` / `normalizedTemplateHash` **without** duplicating raw message bodies across audit or analytics tables.
    - Plaintext message text exists inside the **SQLCipher-encrypted** database only where explicitly justified (`message_fts` `@Fts4` index for sub-50ms offline search, source-SMS preview reference in `sms_message_meta`, unsent `scheduled_messages.body_text` drafts, and Phase 6 `private_messages` vault).
-5. **Migration Safety Invariant**:
-   - `exportSchema = true` exports versioned JSON schemas into `core/database/schemas/com.mysmsapp.privatesms.core.database.PrivateSmsDatabase/` (`1.json`, `2.json`, `3.json`, `4.json`).
-   - `fallbackToDestructiveMigration` is **strictly forbidden** (`DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION = false`). Explicit Room migrations (`MIGRATION_1_2`, `MIGRATION_2_3`, and `MIGRATION_3_4`) upgrade v1, v2, and v3 databases non-destructively (verified by `PrivateSmsDatabaseMigrationTest`, `SettledPassbookRepositoryMigrationTest`, `DatabaseMigrationTest`, `DatabaseBootstrapTest`, and `OfflinePassbookRepositoryTest`).
+5. **Migration Safety Invariant & Idempotent Legacy Database Importer**:
+   - `exportSchema = true` exports versioned JSON schemas into `core/database/schemas/com.mysmsapp.privatesms.core.database.PrivateSmsDatabase/` (`1.json`, `2.json`, `3.json`, `4.json`, `5.json`).
+   - `fallbackToDestructiveMigration` is **strictly forbidden** (`DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION = false`). Explicit Room migrations (`DatabaseMigrations.MIGRATION_1_2`, `DatabaseMigrations.MIGRATION_2_3`, `DatabaseMigrations.MIGRATION_3_4`, and `DatabaseMigrations.MIGRATION_4_5`) upgrade databases non-destructively (verified by `PrivateSmsDatabaseMigrationTest`, `SettledPassbookRepositoryMigrationTest`, `LegacyDatabaseImporterTest`, `DatabaseMigrationTest`, `DatabaseBootstrapTest`, and `OfflinePassbookRepositoryTest`).
+   - `LegacyDatabaseImporter` (`:core:database`) atomically copies existing dogfooding rows from retired `rupeevault_passbook_encrypted.db` and `private_sms_intelligence.db` into `privatesms_encrypted.db` inside a single Room transaction, verifies post-commit row counts and primary keys, records `legacy_db_import_v1_completed = "true"` in `app_metadata`, and deletes legacy DB files, WAL/SHM/journal sidecars, and Keystore alias only after verification passes.
 
 ---
 
@@ -264,7 +265,7 @@ erDiagram
     }
 ```
 
-### 2.3 Per-Segment Scheduled SMS Radio Ledger (`scheduled_message_parts` in `PrivateSmsDatabase` v3)
+### 2.3 Per-Segment Scheduled SMS Radio Ledger (`scheduled_message_parts` in `PrivateSmsDatabase` v3–v4)
 
 ```mermaid
 erDiagram
@@ -282,6 +283,7 @@ erDiagram
         boolean exact_alarm_granted
         string state "SCHEDULED | SENDING | SENT | FAILED | NEEDS_ATTENTION"
         int attempt_count
+        string provider_message_uri "Nullable content://sms/<id> Outbox/Sent/Failed URI (v4)"
         long created_at_epoch_millis
         long updated_at_epoch_millis
     }
@@ -399,7 +401,7 @@ When inserting or restoring messages into the system Telephony provider:
 | 19 | `financial_accounts` (`FinancialAccountEntity`) *(Implemented)* | `account_id TEXT` | `institution TEXT`, `account_kind TEXT` (`BANK_ACCOUNT`/`RUPAY_CREDIT_CARD`/`WALLET`), `last4 TEXT`, `reported_balance_paise INTEGER?`, `available_credit_limit_paise INTEGER?`, `cycle_upi_spend_paise INTEGER`, `last_sms_timestamp_millis` | `UNIQUE(institution, account_kind, last4)` | **Strict rule**: `last4` strictly 4 digits (`^\d{4}$`); full card/account numbers NEVER stored. |
 | 20 | `financial_transactions` (`FinancialTransactionEntity`) *(Implemented)* | `id TEXT` | `source_sms_id FK`, `paired_source_sms_id?`, `account_id FK`, `state TEXT` (`POSTED_EXPENSE`/`UPCOMING_MANDATE`/`MANDATE_REGISTRATION`/`CREDIT_CARD_UPI_SPEND`/`INTERNAL_TRANSFER`), `mandate_status TEXT` (`NONE`/`OPEN`/`SUPERSEDED`/`EXPIRED`), `rrn TEXT?`, `umn_or_mandate_ref TEXT?`, `merchant_normalized TEXT`, `amount_paise INTEGER` | `idx_txn_account_time`, `idx_txn_status` | 48h 12-digit `RRN` mandate matching & opt-out expiry; paired internal transfers; `user_transaction_overrides` stores local overrides. |
 | 21 | `offers` (`Offer`) | `offer_id TEXT` (UUID) | `source_message_id FK` (`CASCADE`), `merchant_name TEXT`, `coupon_code TEXT?`, `discount_summary TEXT`, `expires_at_epoch_millis?` | `idx_offer_expires` | Auto-hidden in UI once expired; cascades when promotional SMS is cleaned up. |
-| 22 | `scheduled_messages` (`ScheduledMessageEntity`) *(Implemented)* | `schedule_uuid TEXT` (UUID) | `conversation_id INTEGER`, `recipient_address TEXT`, `recipient_display_name TEXT`, `body_text TEXT`, `sub_id INTEGER?`, `sim_label TEXT?`, `scheduled_for_epoch_millis`, `exact_alarm_granted INTEGER`, `state TEXT` (`SCHEDULED`/`SENDING`/`SENT`/`FAILED`/`NEEDS_ATTENTION`), `attempt_count INTEGER` | `idx_sched_state_time` | **Idempotency rule**: state transitions to `SENDING` on disk **before** calling `SmsManager`; stuck `SENDING` after reboot or partial segment failure transitions to `NEEDS_ATTENTION` so completed parts are **never sent twice**. |
+| 22 | `scheduled_messages` (`ScheduledMessageEntity`) *(Implemented)* | `schedule_uuid TEXT` (UUID) | `conversation_id INTEGER`, `recipient_address TEXT`, `recipient_display_name TEXT`, `body_text TEXT`, `sub_id INTEGER?`, `sim_label TEXT?`, `scheduled_for_epoch_millis`, `exact_alarm_granted INTEGER`, `state TEXT` (`SCHEDULED`/`SENDING`/`SENT`/`FAILED`/`NEEDS_ATTENTION`), `attempt_count INTEGER`, `provider_message_uri TEXT?` | `idx_sched_state_time` | **Idempotency & custody rule**: state transitions to `SENDING` on disk **before** calling `SmsManager`, with a `Telephony.Sms.Outbox` row tracked in `provider_message_uri` and transitioned to `SENT`/`FAILED` on carrier outcome; stuck `SENDING` after reboot or partial segment failure transitions to `NEEDS_ATTENTION` so completed parts are **never sent twice**. |
 | 22b | `scheduled_message_parts` (`ScheduledMessagePartEntity`) *(Implemented)* | `(schedule_uuid TEXT, part_index INTEGER)` | `schedule_uuid FK` (`ON DELETE CASCADE`), `total_parts INTEGER`, `char_start_offset INTEGER`, `char_end_offset INTEGER`, `state TEXT` (`QUEUED`/`DISPATCHED_TO_RADIO`/`SENT`/`FAILED`), `request_code INTEGER`, `attempt_count INTEGER`, `dispatched_at_epoch_millis?`, `completed_at_epoch_millis?`, `radio_result_code?`, `failure_reason?` | `idx_sched_parts_uuid`, `idx_sched_parts_state`, `idx_sched_parts_req_code` | Tracks every SMS segment independently across `QUEUED` -> `DISPATCHED_TO_RADIO` -> `SENT`/`FAILED`. Deterministic `request_code` per `(schedule_uuid, part_index)` survives process death; `Retry Failed Parts` transmits **only** `FAILED` segments via `sendTextMessage` without resending `SENT` parts. |
 | 23 | `backup_records` (`BackupRecord`) | `backup_id TEXT` (UUID) | `destination TEXT` (`LOCAL_SAF`/`GOOGLE_DRIVE`), `archive_uri_or_file_id TEXT`, `byte_size INTEGER`, `sha256_checksum TEXT`, `kdf_algorithm TEXT`, `verified INTEGER`, `status TEXT` | `idx_backup_created` | Stores verification audit trail; never stores backup passphrase or recovery key. |
 | 24 | `search_history` (`SearchHistory`) | `query_hash TEXT` | `query_text TEXT`, `last_used_epoch_millis` | `idx_search_last_used` | Stored only inside encrypted SQLCipher DB when enabled; user can clear or disable completely; never written to logs. |

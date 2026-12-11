@@ -14,8 +14,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
-import com.mysmsapp.privatesms.core.security.KdfAlgorithm
-import com.mysmsapp.privatesms.core.security.KdfSpec
+import com.mysmsapp.privatesms.core.security.Argon2idConfig
+import com.mysmsapp.privatesms.core.security.Slot1KdfAlgorithm
 import com.mysmsapp.privatesms.feature.backup.ui.BackupAndRestoreScreen
 import com.mysmsapp.privatesms.feature.backup.ui.BackupAndRestoreUiState
 import org.junit.Assert.assertTrue
@@ -51,15 +51,15 @@ class BackupAndRestoreScreenTest {
                     state = uiState,
                     onRetryLowMemoryArgon2id = {
                         uiState = uiState.copy(
-                            activeKdfAlgorithm = KdfAlgorithm.ARGON2ID,
-                            activeArgon2MemoryKiB = KdfSpec.MIN_ARGON2_MEMORY_KIB,
+                            activeKdfAlgorithm = Slot1KdfAlgorithm.ARGON2ID_V13,
+                            activeArgon2MemoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
                             lowMemoryKdfPrompt = null,
                             statusAnnouncement = "Retried backup with 16 MiB Argon2id",
                         )
                     },
                     onConsentPbkdf2Once = {
                         uiState = uiState.copy(
-                            activeKdfAlgorithm = KdfAlgorithm.PBKDF2_HMAC_SHA256,
+                            activeKdfAlgorithm = Slot1KdfAlgorithm.PBKDF2_HMAC_SHA256,
                             lowMemoryKdfPrompt = null,
                             statusAnnouncement = "Completed one-time PBKDF2 backup",
                         )
@@ -133,7 +133,7 @@ class BackupAndRestoreScreenTest {
                     state = uiState,
                     onConsentPbkdf2Once = {
                         uiState = uiState.copy(
-                            activeKdfAlgorithm = KdfAlgorithm.PBKDF2_HMAC_SHA256,
+                            activeKdfAlgorithm = Slot1KdfAlgorithm.PBKDF2_HMAC_SHA256,
                             lowMemoryKdfPrompt = null,
                         )
                     },
