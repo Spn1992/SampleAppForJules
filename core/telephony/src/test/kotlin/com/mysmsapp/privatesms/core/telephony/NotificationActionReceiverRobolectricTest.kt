@@ -20,12 +20,35 @@ import android.provider.BaseColumns
 import android.provider.Telephony
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.MessageMetaEntity
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.model.MessageStorageState
+import com.mysmsapp.privatesms.core.model.ReminderStatus
+import com.mysmsapp.privatesms.core.model.ReminderType
+import com.mysmsapp.privatesms.core.model.RuleScope
+import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.AndroidSmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
+import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
+import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
+import com.mysmsapp.privatesms.core.security.DirectBootWrappingKeyProvider
+import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
+import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
 import com.mysmsapp.privatesms.core.telephony.notifications.NotificationActionReceiver
+import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
+import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
+import com.mysmsapp.privatesms.core.telephony.schedule.FallbackWorkScheduler
+import com.mysmsapp.privatesms.core.telephony.schedule.UserUnlockedChecker
+import java.io.File
+import java.util.UUID
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.inject.Provider
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -394,6 +417,270 @@ class NotificationActionReceiverRobolectricTest {
 
         assertEquals(0, smsProvider.unreadCountForThread(44L))
         assertEquals(0, notifManager.activeNotifications.size)
+    }
+
+    @Test
+    fun `Copy and Delete OTP sets sensitive clipboard, moves message to Recycle Bin via VaultTrashStateMachine, and cancels notification`() = runTest {
+        ShadowLog.clear()
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val notifications = AndroidSmsNotificationDispatcher(context)
+        val store = CompletedOnboardingStoreStub()
+        val roleController = RoleHeldControllerStub()
+        val guard = TelephonyAccessGuard(store, roleController)
+        val sorter = DefaultBackgroundInboxSorter(
+            onboardingStateStore = store,
+            smsRoleController = roleController,
+            accessGuard = guard,
+            inboxCounter = ContentResolverTelephonyInboxCounter(context, guard),
+            ioDispatcher = dispatcher,
+        )
+        val threadRepo = AndroidTelephonyThreadRepository(
+            context = context,
+            accessGuard = guard,
+            backgroundInboxSorter = sorter,
+            ioDispatcher = dispatcher,
+        )
+
+        val db = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dao = db.vaultTrashDao()
+            val providerPartsDir = File(context.cacheDir, "otp_provider_parts_${UUID.randomUUID()}").apply { mkdirs() }
+            val fakeProviderGateway = AospSimulatingTelephonyProvider(providerPartsDir)
+            val providerId = fakeProviderGateway.seedSms(
+                address = "VM-HDFCBK-T",
+                body = "Your OTP is 482916",
+            )
+            val metaId = dao.insertMessageMeta(
+                MessageMetaEntity(
+                    protocol = MessageProtocol.SMS,
+                    providerMessageId = providerId,
+                    threadId = 55L,
+                    address = "VM-HDFCBK-T",
+                    storageState = MessageStorageState.PROVIDER_BACKED,
+                    timestampMillis = 1_730_000_000_000L,
+                    isRead = false,
+                    displayTitle = "VM-HDFCBK-T",
+                    previewSummary = "Your OTP is 482916",
+                    createdAtMillis = 1_730_000_000_000L,
+                    updatedAtMillis = 1_730_000_000_000L,
+                ),
+            )
+
+            val cryptoDir = File(context.cacheDir, "otp_trash_test_${UUID.randomUUID()}").apply { mkdirs() }
+            val crypto = TinkStreamingAttachmentCrypto(cryptoDir, EphemeralAesGcmKeyWrapper())
+            val stateMachine = VaultTrashStateMachine(
+                dao = dao,
+                providerGateway = fakeProviderGateway,
+                attachmentCrypto = crypto,
+            )
+
+            val messageUri = Uri.parse("content://sms/inbox/$providerId")
+            notifications.notifyIncomingSms(
+                messageUri = messageUri,
+                sender = "VM-HDFCBK-T",
+                body = "Your OTP is 482916",
+                subId = 1,
+                threadId = 55L,
+            )
+            val notifManager = context.getSystemService(NotificationManager::class.java)!!
+            val childNotif = notifManager.activeNotifications.first {
+                it.id != NotificationActionContract.GROUP_SUMMARY_NOTIFICATION_ID
+            }
+
+            val intent = Intent(NotificationActionContract.ACTION_COPY_AND_DELETE_OTP).apply {
+                putExtra(NotificationActionContract.EXTRA_OTP_CODE, "482916")
+                putExtra(NotificationActionContract.EXTRA_THREAD_ID, 55L)
+                putExtra(NotificationActionContract.EXTRA_SENDER, "VM-HDFCBK-T")
+                putExtra(NotificationActionContract.EXTRA_MESSAGE_URI, messageUri.toString())
+                putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, childNotif.id)
+            }
+            val receiver = NotificationActionReceiver(
+                threadRepositoryOverride = threadRepo,
+                notificationDispatcherOverride = notifications,
+                vaultTrashStateMachineOverride = stateMachine,
+                vaultTrashDaoOverride = dao,
+                asyncDispatcher = dispatcher,
+            )
+            receiver.onReceive(context, intent)
+            receiver.lastAsyncJob?.join()
+
+            val clipboard = context.getSystemService(ClipboardManager::class.java)!!
+            val primaryClip = clipboard.primaryClip
+            assertNotNull(primaryClip)
+            assertEquals("482916", primaryClip!!.getItemAt(0).text.toString())
+            assertTrue(primaryClip.description.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false) == true)
+
+            val updatedMeta = dao.getMessageMetaById(metaId)
+            assertNotNull(updatedMeta)
+            assertEquals(MessageStorageState.TRASH_OWNED, updatedMeta!!.storageState)
+            assertEquals(0, fakeProviderGateway.currentSmsCount())
+            assertEquals(0, notifManager.activeNotifications.size)
+
+            assertFalse(
+                ShadowLog.getLogs().any { it.msg.orEmpty().contains("482916") },
+            )
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `Block sender action persists ALL_NON_OTP SPAM rule in ScopedMoveRuleDao and cancels notification`() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val notifications = AndroidSmsNotificationDispatcher(context)
+        val store = CompletedOnboardingStoreStub()
+        val roleController = RoleHeldControllerStub()
+        val guard = TelephonyAccessGuard(store, roleController)
+        val sorter = DefaultBackgroundInboxSorter(
+            onboardingStateStore = store,
+            smsRoleController = roleController,
+            accessGuard = guard,
+            inboxCounter = ContentResolverTelephonyInboxCounter(context, guard),
+            ioDispatcher = dispatcher,
+        )
+        val threadRepo = AndroidTelephonyThreadRepository(
+            context = context,
+            accessGuard = guard,
+            backgroundInboxSorter = sorter,
+            ioDispatcher = dispatcher,
+        )
+
+        val db = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            notifications.notifyIncomingSms(
+                messageUri = Uri.parse("content://sms/inbox/88"),
+                sender = "AD-SPAMMR-P",
+                body = "Win a prize today!",
+                subId = 1,
+                threadId = 88L,
+            )
+            val notifManager = context.getSystemService(NotificationManager::class.java)!!
+            val childNotif = notifManager.activeNotifications.first {
+                it.id != NotificationActionContract.GROUP_SUMMARY_NOTIFICATION_ID
+            }
+
+            val blockIntent = Intent(NotificationActionContract.ACTION_BLOCK_SENDER).apply {
+                putExtra(NotificationActionContract.EXTRA_SENDER, "AD-SPAMMR-P")
+                putExtra(NotificationActionContract.EXTRA_THREAD_ID, 88L)
+                putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, childNotif.id)
+            }
+            val receiver = NotificationActionReceiver(
+                threadRepositoryOverride = threadRepo,
+                notificationDispatcherOverride = notifications,
+                scopedMoveRuleDaoOverride = db.scopedMoveRuleDao(),
+                asyncDispatcher = dispatcher,
+            )
+            receiver.onReceive(context, blockIntent)
+            receiver.lastAsyncJob?.join()
+
+            val rules = db.scopedMoveRuleDao().getAllRules()
+            assertEquals(1, rules.size)
+            assertEquals(RuleScope.ALL_NON_OTP.name, rules.single().scope)
+            assertEquals(SmsCategory.SPAM.name, rules.single().targetCategory)
+            assertEquals("AD-SPAMMR-P", rules.single().normalizedSender)
+            assertEquals(0, notifManager.activeNotifications.size)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `Reminder Snooze and Mark done actions update reminder schedule and cancel reminder notification`() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val db = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val helper = ScheduleNotificationHelper(context)
+            val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+            val indexStore = DirectBootTriggerIndexStore(
+                context = context,
+                wrappingKeyProvider = object : DirectBootWrappingKeyProvider {
+                    override fun getOrCreateWrappingKey(): SecretKey = wrappingKey
+                },
+            )
+            val coordinator = DirectBootScheduleCoordinator(
+                context = context,
+                directBootIndexStore = indexStore,
+                notificationHelper = helper,
+                exactAlarmCapability = object : ExactAlarmCapability {
+                    override fun canScheduleExactAlarms(): Boolean = true
+                    override fun createRequestExactAlarmIntent(): Intent = Intent()
+                },
+                userUnlockedChecker = object : UserUnlockedChecker {
+                    override fun isUserUnlocked(): Boolean = true
+                },
+                fallbackWorkScheduler = object : FallbackWorkScheduler {
+                    override fun scheduleInexactFallbackWork(uniqueKey: String, delayMillis: Long) = Unit
+                    override fun cancelInexactFallbackWork(uniqueKey: String) = Unit
+                },
+                reminderDaoProvider = Provider { db.reminderScheduleDao() },
+                ledgerDaoProvider = Provider { db.scheduledMessageLedgerDao() },
+                radioDispatcherProvider = Provider { error("Not needed in reminder test") },
+            )
+
+            val reminderId = UUID.randomUUID().toString()
+            val scheduleId = UUID.randomUUID().toString()
+            val initialTime = System.currentTimeMillis() + 60_000L
+            coordinator.scheduleReminder(
+                reminderId = reminderId,
+                scheduleId = scheduleId,
+                reminderType = ReminderType.BILL,
+                title = "Pay Electricity Bill",
+                eventEpochMillis = initialTime,
+                triggerEpochMillis = initialTime,
+            )
+            helper.postHydratedReminderAlert(
+                scheduleId = scheduleId,
+                reminderType = ReminderType.BILL,
+                title = "Pay Electricity Bill",
+                subtitle = "Due today",
+            )
+            val notifManager = context.getSystemService(NotificationManager::class.java)!!
+            val reminderNotifId = notifManager.activeNotifications.single().id
+
+            val receiver = NotificationActionReceiver(
+                scheduleCoordinatorOverride = coordinator,
+                scheduleNotificationHelperOverride = helper,
+                asyncDispatcher = dispatcher,
+            )
+
+            // 1. Snooze
+            val snoozeIntent = Intent(NotificationActionContract.ACTION_REMINDER_SNOOZE).apply {
+                putExtra(NotificationActionContract.EXTRA_REMINDER_SCHEDULE_ID, scheduleId)
+                putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, reminderNotifId)
+            }
+            receiver.onReceive(context, snoozeIntent)
+            receiver.lastAsyncJob?.join()
+
+            val snoozedSchedule = db.reminderScheduleDao().getScheduleById(scheduleId)
+            assertNotNull(snoozedSchedule?.snoozedUntilMillis)
+            assertEquals(0, notifManager.activeNotifications.size)
+
+            // 2. Mark done
+            helper.postHydratedReminderAlert(
+                scheduleId = scheduleId,
+                reminderType = ReminderType.BILL,
+                title = "Pay Electricity Bill",
+                subtitle = "Due today",
+            )
+            val markDoneIntent = Intent(NotificationActionContract.ACTION_REMINDER_MARK_DONE).apply {
+                putExtra(NotificationActionContract.EXTRA_REMINDER_SCHEDULE_ID, scheduleId)
+                putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, reminderNotifId)
+            }
+            receiver.onReceive(context, markDoneIntent)
+            receiver.lastAsyncJob?.join()
+
+            val updatedReminder = db.reminderScheduleDao().getReminderWithSchedules(reminderId)?.reminder
+            assertEquals(ReminderStatus.COMPLETED.name, updatedReminder?.status)
+            assertEquals(0, notifManager.activeNotifications.size)
+        } finally {
+            db.close()
+        }
     }
 
     private class CompletedOnboardingStoreStub : OnboardingStateStore {

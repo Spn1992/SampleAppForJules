@@ -136,7 +136,7 @@
             </intent-filter>
         </receiver>
 
-        <!-- Non-exported notification quick-action receiver (Reply, Mark as read, Copy OTP) -->
+        <!-- Non-exported notification quick-action receiver (Reply, Mark as read, Copy OTP, Copy & Delete, Block sender, Reminder actions) -->
         <receiver
             android:name="com.mysmsapp.privatesms.core.telephony.notifications.NotificationActionReceiver"
             android:exported="false">
@@ -144,6 +144,10 @@
                 <action android:name="com.mysmsapp.privatesms.action.NOTIFICATION_REPLY" />
                 <action android:name="com.mysmsapp.privatesms.action.NOTIFICATION_MARK_AS_READ" />
                 <action android:name="com.mysmsapp.privatesms.action.NOTIFICATION_COPY_OTP" />
+                <action android:name="com.mysmsapp.privatesms.action.NOTIFICATION_COPY_AND_DELETE_OTP" />
+                <action android:name="com.mysmsapp.privatesms.action.NOTIFICATION_BLOCK_SENDER" />
+                <action android:name="com.mysmsapp.privatesms.action.NOTIFICATION_REMINDER_SNOOZE" />
+                <action android:name="com.mysmsapp.privatesms.action.NOTIFICATION_REMINDER_MARK_DONE" />
             </intent-filter>
         </receiver>
 

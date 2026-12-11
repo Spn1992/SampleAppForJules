@@ -4,7 +4,10 @@ import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -81,6 +84,11 @@ class ScheduleNotificationHelper @Inject constructor(
             itemType = entry.itemType,
             scheduleUuid = entry.scheduleUuid,
         )
+        val targetRoute = if (entry.itemType == DirectBootItemType.SCHEDULED_SMS) {
+            NotificationActionContract.ROUTE_SCHEDULER
+        } else {
+            NotificationActionContract.ROUTE_REMINDERS
+        }
         val redactedNotification = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle(title)
@@ -95,6 +103,11 @@ class ScheduleNotificationHelper @Inject constructor(
                 },
             )
             .setAutoCancel(true)
+            .apply {
+                buildRouteLaunchPendingIntent(notificationId, targetRoute)?.let {
+                    setContentIntent(it)
+                }
+            }
             .build()
 
         manager.notify(notificationId, redactedNotification)
@@ -141,6 +154,14 @@ class ScheduleNotificationHelper @Inject constructor(
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
+            .apply {
+                buildRouteLaunchPendingIntent(
+                    requestCode = notificationId,
+                    route = NotificationActionContract.ROUTE_REMINDERS,
+                )?.let { setContentIntent(it) }
+            }
+            .addAction(buildReminderSnoozeAction(notificationId, scheduleId))
+            .addAction(buildReminderMarkDoneAction(notificationId, scheduleId))
             .build()
 
         manager.notify(notificationId, privateNotification)
@@ -179,10 +200,22 @@ class ScheduleNotificationHelper @Inject constructor(
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(publicFallback)
             .setAutoCancel(true)
+            .apply {
+                buildRouteLaunchPendingIntent(
+                    requestCode = notificationId,
+                    route = NotificationActionContract.ROUTE_SCHEDULER,
+                )?.let { setContentIntent(it) }
+            }
             .build()
 
         manager.notify(notificationId, notification)
         return true
+    }
+
+    fun cancelNotification(notificationId: Int) {
+        if (notificationId <= 0) return
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        manager.cancel(notificationId)
     }
 
     fun channelIdForDirectBootType(itemType: DirectBootItemType): String = when (itemType) {
@@ -192,6 +225,83 @@ class ScheduleNotificationHelper @Inject constructor(
         DirectBootItemType.BILL_REMINDER -> CHANNEL_BILLS
         DirectBootItemType.SCHEDULED_SMS -> CHANNEL_SCHEDULED_MESSAGES
     }
+
+    private fun buildRouteLaunchPendingIntent(
+        requestCode: Int,
+        route: String,
+    ): PendingIntent? {
+        val launchIntent = context.packageManager
+            .getLaunchIntentForPackage(context.packageName)
+            ?.apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(NotificationActionContract.EXTRA_DEEP_LINK_ROUTE, route)
+            } ?: return null
+        return PendingIntent.getActivity(
+            context,
+            requestCode,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun buildReminderSnoozeAction(
+        notificationId: Int,
+        scheduleId: String,
+    ): NotificationCompat.Action {
+        val snoozeIntent = Intent(NotificationActionContract.ACTION_REMINDER_SNOOZE).apply {
+            component = ComponentName(
+                context.packageName,
+                NotificationActionContract.ACTION_RECEIVER_CLASS_NAME,
+            )
+            putExtra(NotificationActionContract.EXTRA_REMINDER_SCHEDULE_ID, scheduleId)
+            putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, notificationId)
+        }
+        val snoozePendingIntent = PendingIntent.getBroadcast(
+            context,
+            requestCodeForAction(notificationId, ACTION_SALT_REMINDER_SNOOZE),
+            snoozeIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Action.Builder(
+            android.R.drawable.ic_lock_idle_alarm,
+            "Snooze",
+            snoozePendingIntent,
+        )
+            .setShowsUserInterface(false)
+            .build()
+    }
+
+    private fun buildReminderMarkDoneAction(
+        notificationId: Int,
+        scheduleId: String,
+    ): NotificationCompat.Action {
+        val markDoneIntent = Intent(NotificationActionContract.ACTION_REMINDER_MARK_DONE).apply {
+            component = ComponentName(
+                context.packageName,
+                NotificationActionContract.ACTION_RECEIVER_CLASS_NAME,
+            )
+            putExtra(NotificationActionContract.EXTRA_REMINDER_SCHEDULE_ID, scheduleId)
+            putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, notificationId)
+        }
+        val markDonePendingIntent = PendingIntent.getBroadcast(
+            context,
+            requestCodeForAction(notificationId, ACTION_SALT_REMINDER_MARK_DONE),
+            markDoneIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Action.Builder(
+            android.R.drawable.ic_menu_agenda,
+            "Mark done",
+            markDonePendingIntent,
+        )
+            .setShowsUserInterface(false)
+            .build()
+    }
+
+    private fun requestCodeForAction(notificationId: Int, salt: Int): Int =
+        ((notificationId * 31) + salt) and 0x7FFFFFFF
 
     private fun canPostNotifications(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -222,5 +332,7 @@ class ScheduleNotificationHelper @Inject constructor(
         const val CHANNEL_BILLS = "bills"
         const val CHANNEL_SCHEDULED_MESSAGES = "scheduled_messages"
         const val CHANNEL_FAILED_MESSAGES = "failed_messages"
+        private const val ACTION_SALT_REMINDER_SNOOZE = 11
+        private const val ACTION_SALT_REMINDER_MARK_DONE = 12
     }
 }
