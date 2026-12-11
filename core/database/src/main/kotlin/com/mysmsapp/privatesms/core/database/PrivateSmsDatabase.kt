@@ -790,6 +790,7 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
     abstract fun passbookDao(): PassbookDao
     abstract fun settledPassbookDao(): SettledPassbookDao
     abstract fun vaultTrashDao(): VaultTrashDao
+    abstract fun reminderDao(): ReminderDao
     abstract fun reminderScheduleDao(): ReminderScheduleDao
     abstract fun scheduledMessageLedgerDao(): ScheduledMessageLedgerDao
 
@@ -849,6 +850,10 @@ object DatabaseModule {
     @Provides
     fun provideAppMetadataDao(database: PrivateSmsDatabase): AppMetadataDao =
         database.appMetadataDao()
+
+    @Provides
+    fun provideReminderDao(database: PrivateSmsDatabase): ReminderDao =
+        database.reminderDao()
 
     @Provides
     fun provideReminderScheduleDao(database: PrivateSmsDatabase): ReminderScheduleDao =
