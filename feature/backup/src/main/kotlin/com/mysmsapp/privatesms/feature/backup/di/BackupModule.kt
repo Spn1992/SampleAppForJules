@@ -1,12 +1,15 @@
 package com.mysmsapp.privatesms.feature.backup.di
 
 import android.content.Context
+import android.net.Uri
 import androidx.work.WorkManager
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.BackupCredentialStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthAuthenticator
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthAuthenticatorFactory
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClientFactory
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
@@ -15,6 +18,7 @@ import com.mysmsapp.privatesms.feature.backup.restore.SmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.saf.AndroidDocumentFileTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.saf.SafTreeGateway
+import com.mysmsapp.privatesms.feature.backup.ui.BackupArchiveReader
 import com.mysmsapp.privatesms.feature.backup.ui.BackupScheduleApplier
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
@@ -28,6 +32,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import java.io.IOException
 import javax.inject.Provider
 import javax.inject.Singleton
 
@@ -78,6 +83,22 @@ object BackupModule {
     fun provideDriveSyncClient(
         logger: PrivacySafeLogger,
     ): DriveSyncClient = DriveSyncClientFactory.create(logger)
+
+    @Provides
+    @Singleton
+    fun provideDriveOAuthAuthenticator(
+        @ApplicationContext context: Context,
+    ): DriveOAuthAuthenticator = DriveOAuthAuthenticatorFactory.create(context)
+
+    @Provides
+    @Singleton
+    fun provideBackupArchiveReader(
+        @ApplicationContext context: Context,
+    ): BackupArchiveReader = BackupArchiveReader { uriString ->
+        val uri = Uri.parse(uriString)
+        context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw IOException("Unable to open selected backup archive")
+    }
 
     @Provides
     @Singleton

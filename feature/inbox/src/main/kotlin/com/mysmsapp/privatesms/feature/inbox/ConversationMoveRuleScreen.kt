@@ -9,6 +9,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,7 +29,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -40,6 +40,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SimCard
 import androidx.compose.material.icons.outlined.WarningAmber
@@ -48,6 +49,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -68,10 +70,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.MessageLabel
@@ -205,60 +215,74 @@ fun ConversationMoveRuleScreen(
             val activePhishingBanner = remember(state.messages) {
                 state.messages.firstNotNullOfOrNull { it.decision.phishingBanner }
             }
+            val messageListState = remember(state.messages, state.outboundMetaByMessageId) {
+                buildConversationMessageEntries(
+                    messages = state.messages,
+                    outboundMetaByMessageId = state.outboundMetaByMessageId,
+                )
+            }
 
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                // Date pill separator
-                item(key = "conversation_date_pill") {
-                    Box(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Surface(
-                            color = colors.surfaceContainerLow,
-                            shape = CircleShape,
-                        ) {
-                            Text(
-                                text = state.dateLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                            )
-                        }
+                if (!messageListState.usePerDaySeparators && state.dateLabel.isNotBlank()) {
+                    item(key = "conversation_date_pill") {
+                        ConversationDateSeparator(
+                            label = state.dateLabel,
+                            modifier = Modifier.padding(top = 2.dp, bottom = 12.dp),
+                        )
                     }
                 }
 
                 // Requirement 2: Phishing banner when OTP or banking text arrives on -P
                 if (activePhishingBanner != null) {
                     item(key = "conversation_phishing_banner") {
-                        PromotionalPhishingWarningBanner(banner = activePhishingBanner)
+                        PromotionalPhishingWarningBanner(
+                            banner = activePhishingBanner,
+                            modifier = Modifier.padding(bottom = 12.dp),
+                        )
                     }
                 }
 
                 items(
-                    items = state.messages,
-                    key = { it.sms.messageId },
-                ) { item ->
-                    val outboundMeta = state.outboundMetaByMessageId[item.sms.messageId]
-                    if (outboundMeta != null) {
-                        OutboundSmsBubble(
-                            item = item,
-                            meta = outboundMeta,
-                            onRetryClick = { onRetryFailedMessage(outboundMeta.providerUri) },
-                        )
-                    } else {
-                        val isHighlighted = state.activeSheetMode != ActiveSheetMode.NONE &&
-                            item.sms.messageId == selectedItem?.sms?.messageId
-                        IncomingSmsBubble(
-                            item = item,
-                            isHighlighted = isHighlighted,
-                            onClick = { onSelectMessage(item.sms.messageId) },
-                        )
+                    items = messageListState.entries,
+                    key = { it.item.sms.messageId },
+                ) { entry ->
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        val dateSeparatorLabel = entry.dateSeparatorLabel
+                        if (dateSeparatorLabel != null) {
+                            ConversationDateSeparator(
+                                label = dateSeparatorLabel,
+                                modifier = Modifier.padding(
+                                    top = if (entry.isFirstMessage) 2.dp else 16.dp,
+                                    bottom = 10.dp,
+                                ),
+                            )
+                        } else if (entry.topGapDp > 0) {
+                            Spacer(modifier = Modifier.height(entry.topGapDp.dp))
+                        }
+
+                        val outboundMeta = entry.outboundMeta
+                        if (outboundMeta != null) {
+                            OutboundSmsBubble(
+                                item = entry.item,
+                                meta = outboundMeta,
+                                isFirstInGroup = entry.isFirstInGroup,
+                                onRetryClick = { onRetryFailedMessage(outboundMeta.providerUri) },
+                            )
+                        } else {
+                            val isHighlighted = state.activeSheetMode != ActiveSheetMode.NONE &&
+                                entry.item.sms.messageId == selectedItem?.sms?.messageId
+                            IncomingSmsBubble(
+                                item = entry.item,
+                                isHighlighted = isHighlighted,
+                                isFirstInGroup = entry.isFirstInGroup,
+                                onClick = { onSelectMessage(entry.item.sms.messageId) },
+                            )
+                        }
                     }
                 }
             }
@@ -319,6 +343,96 @@ fun ConversationMoveRuleScreen(
     }
 }
 
+private data class ConversationMessageEntry(
+    val item: EvaluatedSmsMessage,
+    val outboundMeta: OutboundMessageMeta?,
+    val dateSeparatorLabel: String?,
+    val isFirstMessage: Boolean,
+    val topGapDp: Int,
+    val isFirstInGroup: Boolean,
+)
+
+private data class ConversationMessageListState(
+    val usePerDaySeparators: Boolean,
+    val entries: List<ConversationMessageEntry>,
+)
+
+private fun buildConversationMessageEntries(
+    messages: List<EvaluatedSmsMessage>,
+    outboundMetaByMessageId: Map<String, OutboundMessageMeta>,
+): ConversationMessageListState {
+    val distinctDates = messages
+        .mapNotNull { it.sms.timestampEpochMs.takeIf { ts -> ts > 0L }?.toLocalDateOrNull() }
+        .distinct()
+    val usePerDaySeparators = distinctDates.size > 1
+
+    var previousDate: LocalDate? = null
+    var previousWasOutbound: Boolean? = null
+
+    val entries = messages.mapIndexed { index, item ->
+        val outboundMeta = outboundMetaByMessageId[item.sms.messageId]
+        val isOutbound = outboundMeta != null
+        val currentDate = item.sms.timestampEpochMs.takeIf { it > 0L }?.toLocalDateOrNull()
+        val isNewDay = usePerDaySeparators && currentDate != null && currentDate != previousDate
+        val dateSeparatorLabel = if (isNewDay) {
+            formatThreadDateSeparator(checkNotNull(currentDate))
+        } else {
+            null
+        }
+        val topGapDp = when {
+            isNewDay || index == 0 -> 0
+            previousWasOutbound == isOutbound -> 6
+            else -> 14
+        }
+        val isFirstInGroup = isNewDay || previousWasOutbound != isOutbound
+
+        if (currentDate != null) {
+            previousDate = currentDate
+        }
+        previousWasOutbound = isOutbound
+
+        ConversationMessageEntry(
+            item = item,
+            outboundMeta = outboundMeta,
+            dateSeparatorLabel = dateSeparatorLabel,
+            isFirstMessage = index == 0,
+            topGapDp = topGapDp,
+            isFirstInGroup = isFirstInGroup,
+        )
+    }
+
+    return ConversationMessageListState(
+        usePerDaySeparators = usePerDaySeparators,
+        entries = entries,
+    )
+}
+
+@Composable
+private fun ConversationDateSeparator(
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier = modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            color = colors.surfaceContainerHigh,
+            shape = CircleShape,
+            border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.65f)),
+            modifier = Modifier.testTag("conversation_date_separator"),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            )
+        }
+    }
+}
+
 @Composable
 private fun ConversationTopBar(
     header: TraiHeaderInfo,
@@ -328,95 +442,133 @@ private fun ConversationTopBar(
 ) {
     val colors = MaterialTheme.colorScheme
     var overflowExpanded by remember { mutableStateOf(false) }
+    val avatarInitials = remember(header.rawSender) { extractSenderInitials(header.rawSender) }
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(colors.surface)
-            .statusBarsPadding()
-            .height(64.dp)
-            .padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+    Surface(
+        color = colors.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            IconButton(
-                onClick = onBackClick,
-                modifier = Modifier.size(48.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
-                    tint = colors.onSurface
-                )
-            }
-            Column {
-                Text(
-                    text = header.rawSender,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = colors.onSurface
-                )
-                Text(
-                    text = header.displaySubtitle,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.onSurfaceVariant
-                )
-            }
-        }
-
-        Box {
-            IconButton(
-                onClick = { overflowExpanded = true },
+        Column(modifier = Modifier.statusBarsPadding()) {
+            Row(
                 modifier = Modifier
-                    .size(48.dp)
-                    .testTag("conversation_overflow_menu_button")
+                    .fillMaxWidth()
+                    .height(64.dp)
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    imageVector = Icons.Default.MoreVert,
-                    contentDescription = "More options",
-                    tint = colors.onSurfaceVariant
-                )
-            }
-            DropdownMenu(
-                expanded = overflowExpanded,
-                onDismissRequest = { overflowExpanded = false },
-            ) {
-                DropdownMenuItem(
-                    text = { Text("Lock conversation to Vault") },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Outlined.Lock,
-                            contentDescription = null,
-                        )
-                    },
-                    onClick = {
-                        overflowExpanded = false
-                        onLockConversationToVault()
-                    },
+                IconButton(
+                    onClick = onBackClick,
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = colors.onSurface,
+                    )
+                }
+
+                Surface(
+                    color = colors.secondaryContainer,
+                    shape = CircleShape,
                     modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("conversation_menu_lock_to_vault"),
-                )
-                DropdownMenuItem(
-                    text = { Text("Move to Trash") },
-                    leadingIcon = {
+                        .padding(end = 10.dp)
+                        .size(40.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (avatarInitials != null) {
+                            Text(
+                                text = avatarInitials,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = colors.onSecondaryContainer,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.Person,
+                                contentDescription = null,
+                                tint = colors.onSecondaryContainer,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                ) {
+                    Text(
+                        text = header.rawSender,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Text(
+                        text = header.displaySubtitle,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Box {
+                    IconButton(
+                        onClick = { overflowExpanded = true },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("conversation_overflow_menu_button"),
+                    ) {
                         Icon(
-                            imageVector = Icons.Outlined.Delete,
-                            contentDescription = null,
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = "More options",
+                            tint = colors.onSurface,
                         )
-                    },
-                    onClick = {
-                        overflowExpanded = false
-                        onMoveConversationToTrash()
-                    },
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("conversation_menu_move_to_trash"),
-                )
+                    }
+                    DropdownMenu(
+                        expanded = overflowExpanded,
+                        onDismissRequest = { overflowExpanded = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Lock conversation to Vault") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Lock,
+                                    contentDescription = null,
+                                )
+                            },
+                            onClick = {
+                                overflowExpanded = false
+                                onLockConversationToVault()
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("conversation_menu_lock_to_vault"),
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Move to Trash") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Delete,
+                                    contentDescription = null,
+                                )
+                            },
+                            onClick = {
+                                overflowExpanded = false
+                                onMoveConversationToTrash()
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("conversation_menu_move_to_trash"),
+                        )
+                    }
+                }
             }
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = colors.outlineVariant.copy(alpha = 0.7f),
+            )
         }
     }
 }
@@ -468,19 +620,26 @@ fun PromotionalPhishingWarningBanner(
 private fun IncomingSmsBubble(
     item: EvaluatedSmsMessage,
     isHighlighted: Boolean,
-    onClick: () -> Unit
+    isFirstInGroup: Boolean,
+    onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(
-        topStart = 4.dp,
-        topEnd = 16.dp,
-        bottomEnd = 16.dp,
-        bottomStart = 16.dp
+        topStart = if (isFirstInGroup) 4.dp else 18.dp,
+        topEnd = 18.dp,
+        bottomEnd = 18.dp,
+        bottomStart = 18.dp,
     )
     val bgColor = if (isHighlighted) {
-        colors.secondaryContainer.copy(alpha = 0.35f)
+        colors.secondaryContainer
     } else {
-        colors.surfaceContainerLowest
+        colors.surfaceContainerHigh
+    }
+    val textColor = if (isHighlighted) colors.onSecondaryContainer else colors.onSurface
+    val metaColor = if (isHighlighted) {
+        colors.onSecondaryContainer.copy(alpha = 0.80f)
+    } else {
+        colors.onSurfaceVariant
     }
     val borderStroke = if (isHighlighted) {
         BorderStroke(2.dp, colors.primary)
@@ -488,55 +647,65 @@ private fun IncomingSmsBubble(
         BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.65f))
     }
 
-    Surface(
-        color = bgColor,
-        shape = shape,
-        border = borderStroke,
-        modifier = Modifier
-            .widthIn(max = 315.dp)
-            .clickable(onClick = onClick)
-            .testTag("sms_bubble_${item.sms.messageId}")
+    Box(
+        modifier = Modifier.fillMaxWidth(),
+        contentAlignment = Alignment.CenterStart,
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        Surface(
+            color = bgColor,
+            shape = shape,
+            border = borderStroke,
+            modifier = Modifier
+                .widthIn(max = 288.dp)
+                .clickable(onClick = onClick)
+                .testTag("sms_bubble_${item.sms.messageId}"),
         ) {
-            Text(
-                text = item.sms.body,
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.onSurface
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = if (isHighlighted) {
-                    Arrangement.End
-                } else {
-                    Arrangement.SpaceBetween
-                },
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier
+                    .width(IntrinsicSize.Max)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                if (!isHighlighted) {
-                    Surface(
-                        color = colors.surfaceContainerLow,
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.55f))
-                    ) {
+                Text(
+                    text = item.sms.body,
+                    style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 23.sp),
+                    color = textColor,
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = if (isHighlighted) {
+                        Arrangement.End
+                    } else {
+                        Arrangement.SpaceBetween
+                    },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (!isHighlighted) {
+                        Surface(
+                            color = colors.surfaceContainerLowest.copy(alpha = 0.85f),
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.6f)),
+                        ) {
+                            Text(
+                                text = item.decision.category.displayName,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                        if (item.sms.formattedTime.isNotBlank()) {
+                            Spacer(modifier = Modifier.width(12.dp))
+                        }
+                    }
+
+                    if (item.sms.formattedTime.isNotBlank()) {
                         Text(
-                            text = item.decision.category.displayName,
+                            text = item.sms.formattedTime,
                             style = MaterialTheme.typography.labelSmall,
-                            color = colors.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
+                            color = metaColor,
                         )
                     }
-                }
-
-                if (item.sms.formattedTime.isNotBlank()) {
-                    Text(
-                        text = item.sms.formattedTime,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.onSurfaceVariant
-                    )
                 }
             }
         }
@@ -547,18 +716,20 @@ private fun IncomingSmsBubble(
 private fun OutboundSmsBubble(
     item: EvaluatedSmsMessage,
     meta: OutboundMessageMeta,
+    isFirstInGroup: Boolean,
     onRetryClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val isFailed = meta.status == OutboundMessageStatus.FAILED
     val shape = RoundedCornerShape(
-        topStart = 16.dp,
-        topEnd = 4.dp,
-        bottomEnd = 16.dp,
-        bottomStart = 16.dp,
+        topStart = 18.dp,
+        topEnd = if (isFirstInGroup) 4.dp else 18.dp,
+        bottomEnd = 18.dp,
+        bottomStart = 18.dp,
     )
     val bgColor = if (isFailed) colors.errorContainer else colors.primaryContainer
-    val bodyColor = if (isFailed) colors.onErrorContainer else colors.onPrimary
+    val bodyColor = if (isFailed) colors.onErrorContainer else colors.onPrimaryContainer
+    val metaColor = colors.onPrimaryContainer.copy(alpha = 0.78f)
     val borderStroke = if (isFailed) BorderStroke(1.dp, colors.error) else null
 
     Box(
@@ -570,16 +741,18 @@ private fun OutboundSmsBubble(
             shape = shape,
             border = borderStroke,
             modifier = Modifier
-                .widthIn(max = if (isFailed) 328.dp else 315.dp)
+                .widthIn(max = if (isFailed) 296.dp else 288.dp)
                 .testTag("outbound_sms_bubble_${item.sms.messageId}"),
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .then(if (isFailed) Modifier else Modifier.width(IntrinsicSize.Max))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
                     text = item.sms.body,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 23.sp),
                     color = bodyColor,
                 )
 
@@ -610,24 +783,31 @@ private fun OutboundSmsBubble(
                             Text(
                                 text = failedLabel,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = colors.error,
+                                color = colors.onErrorContainer,
                             )
                         }
 
+                        Spacer(modifier = Modifier.width(8.dp))
+
                         Surface(
-                            color = Color.Transparent,
+                            color = colors.error.copy(alpha = 0.12f),
                             shape = CircleShape,
                             border = BorderStroke(1.dp, colors.error),
                             modifier = Modifier
+                                .heightIn(min = 32.dp)
                                 .clickable(onClick = onRetryClick)
                                 .testTag("retry_sms_${item.sms.messageId}"),
                         ) {
-                            Text(
-                                text = "Retry",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.error,
+                            Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                            )
+                            ) {
+                                Text(
+                                    text = "Retry",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.error,
+                                )
+                            }
                         }
                     }
                 } else {
@@ -648,7 +828,7 @@ private fun OutboundSmsBubble(
                         Text(
                             text = metaParts.joinToString(separator = " · "),
                             style = MaterialTheme.typography.labelSmall,
-                            color = colors.onPrimaryContainer,
+                            color = metaColor,
                         )
                     }
                 }
@@ -674,8 +854,8 @@ private fun ConversationReplyBar(
     val segmentMetrics = remember(draft) { SmsSegmentCounter.calculate(draft) }
 
     Surface(
-        color = colors.surfaceContainerLowest,
-        shadowElevation = 6.dp,
+        color = colors.surfaceContainerLow,
+        shadowElevation = 4.dp,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("conversation_reply_bar"),
@@ -684,117 +864,131 @@ private fun ConversationReplyBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .imePadding(),
         ) {
-            // Metadata Row: Dual-SIM chip + live GSM-7/UCS-2 segment counter
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = colors.outlineVariant.copy(alpha = 0.7f),
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Box {
-                    Surface(
-                        color = colors.secondaryContainer,
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, colors.primary),
-                        modifier = Modifier
-                            .testTag("conversation_sim_chip")
-                            .clickable {
-                                when {
-                                    !hasReadPhoneStatePermission -> onRequestSimPermissionRationale()
-                                    availableSims.size > 1 -> simMenuExpanded = true
-                                }
-                            },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                // Metadata Row: Dual-SIM chip + live GSM-7/UCS-2 segment counter
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box {
+                        Surface(
+                            color = colors.secondaryContainer,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .testTag("conversation_sim_chip")
+                                .clickable {
+                                    when {
+                                        !hasReadPhoneStatePermission -> onRequestSimPermissionRationale()
+                                        availableSims.size > 1 -> simMenuExpanded = true
+                                    }
+                                },
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.SimCard,
-                                contentDescription = "Active SIM",
-                                tint = colors.primary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = selectedSimLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.primary,
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.SimCard,
+                                    contentDescription = "Active SIM",
+                                    tint = colors.onSecondaryContainer,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = selectedSimLabel,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.onSecondaryContainer,
+                                )
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = simMenuExpanded,
+                            onDismissRequest = { simMenuExpanded = false },
+                        ) {
+                            for (sim in availableSims) {
+                                DropdownMenuItem(
+                                    text = { Text(sim.chipLabel) },
+                                    onClick = {
+                                        simMenuExpanded = false
+                                        onSelectSim(sim.subscriptionId)
+                                    },
+                                )
+                            }
                         }
                     }
 
-                    DropdownMenu(
-                        expanded = simMenuExpanded,
-                        onDismissRequest = { simMenuExpanded = false },
-                    ) {
-                        for (sim in availableSims) {
-                            DropdownMenuItem(
-                                text = { Text(sim.chipLabel) },
-                                onClick = {
-                                    simMenuExpanded = false
-                                    onSelectSim(sim.subscriptionId)
-                                },
-                            )
-                        }
-                    }
+                    Text(
+                        text = segmentMetrics.formatSummary(),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.testTag("conversation_segment_counter"),
+                    )
                 }
 
-                Text(
-                    text = segmentMetrics.formatSummary(),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.onSurfaceVariant,
-                    modifier = Modifier.testTag("conversation_segment_counter"),
-                )
-            }
-
-            // Input Row: multi-line SMS input + circular Send button
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = onDraftChanged,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("conversation_reply_input"),
-                    placeholder = {
-                        Text(
-                            text = "Write a reply",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    },
-                    maxLines = 4,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = colors.primary,
-                        unfocusedBorderColor = colors.outlineVariant,
-                        focusedContainerColor = colors.surfaceContainerLowest,
-                        unfocusedContainerColor = colors.surfaceContainerLowest,
-                    ),
-                )
-
-                Surface(
-                    color = if (canSend) colors.primaryContainer else colors.surfaceContainerHigh,
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("conversation_send_button")
-                        .clickable(enabled = canSend, onClick = onSendClick),
+                // Input Row: multi-line SMS input + circular Send button
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Bottom,
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "Send SMS",
-                            tint = if (canSend) colors.onPrimary else colors.onSurfaceVariant,
-                            modifier = Modifier.size(22.dp),
-                        )
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = onDraftChanged,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("conversation_reply_input"),
+                        textStyle = MaterialTheme.typography.bodyLarge,
+                        placeholder = {
+                            Text(
+                                text = "Write a reply",
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                        },
+                        maxLines = 4,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = colors.onSurface,
+                            unfocusedTextColor = colors.onSurface,
+                            focusedPlaceholderColor = colors.onSurfaceVariant,
+                            unfocusedPlaceholderColor = colors.onSurfaceVariant,
+                            focusedBorderColor = colors.primary,
+                            unfocusedBorderColor = colors.outlineVariant,
+                            focusedContainerColor = colors.surfaceContainerLowest,
+                            unfocusedContainerColor = colors.surfaceContainerLowest,
+                        ),
+                    )
+
+                    Surface(
+                        color = if (canSend) colors.primaryContainer else colors.surfaceContainerHigh,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("conversation_send_button")
+                            .clickable(enabled = canSend, onClick = onSendClick),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = "Send SMS",
+                                tint = if (canSend) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -956,7 +1150,7 @@ fun MoveMessageBottomSheetContent(
                 onClick = onPrimaryMoveClick,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = colors.primaryContainer,
-                    contentColor = colors.onPrimary
+                    contentColor = colors.onPrimaryContainer
                 ),
                 shape = CircleShape,
                 contentPadding = PaddingValues(vertical = 12.dp, horizontal = 20.dp),
@@ -1316,5 +1510,53 @@ private fun buildSimilarSubtitle(labels: Set<MessageLabel>): String {
         "Matches $labelSummary templates. Keeps OTPs, debits & balance alerts in Transactions."
     } else {
         "Matches similar message templates. Keeps OTPs, debits & balance alerts in Transactions."
+    }
+}
+
+private val THREAD_DATE_SAME_YEAR_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
+
+private val THREAD_DATE_OTHER_YEAR_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
+
+private fun Long.toLocalDateOrNull(): LocalDate? =
+    runCatching {
+        Instant.ofEpochMilli(this).atZone(ZoneId.systemDefault()).toLocalDate()
+    }.getOrNull()
+
+private fun formatThreadDateSeparator(date: LocalDate): String {
+    val today = LocalDate.now(ZoneId.systemDefault())
+    return when {
+        date == today -> "Today"
+        date == today.minusDays(1) -> "Yesterday"
+        date.year == today.year -> date.format(THREAD_DATE_SAME_YEAR_FORMATTER)
+        else -> date.format(THREAD_DATE_OTHER_YEAR_FORMATTER)
+    }
+}
+
+private fun extractSenderInitials(rawSender: String): String? {
+    val trimmed = rawSender.trim()
+    if (trimmed.isEmpty()) return null
+    val lettersOnly = trimmed.filter { it.isLetter() }
+    if (lettersOnly.isEmpty()) return null
+
+    // Handle TRAI-style hyphenated headers like "AX-HDFCBK-S" -> "HD"
+    if (trimmed.contains('-')) {
+        val coreSegment = trimmed.split('-')
+            .filter { segment -> segment.length >= 3 && segment.any { it.isLetter() } }
+            .maxByOrNull { it.length }
+        if (!coreSegment.isNullOrBlank()) {
+            return coreSegment.filter { it.isLetterOrDigit() }.take(2).uppercase(Locale.ENGLISH)
+        }
+    }
+
+    val words = trimmed.split(Regex("\\s+")).filter { word -> word.any { it.isLetter() } }
+    return when {
+        words.size >= 2 -> {
+            val first = words[0].firstOrNull { it.isLetter() }
+            val second = words[1].firstOrNull { it.isLetter() }
+            listOfNotNull(first, second).joinToString("").uppercase(Locale.ENGLISH).ifEmpty { null }
+        }
+        else -> lettersOnly.take(2).uppercase(Locale.ENGLISH)
     }
 }
