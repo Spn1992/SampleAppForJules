@@ -11,6 +11,8 @@ licensee {
     allowUrl("https://www.zetetic.net/sqlcipher/license/")
     allowUrl("https://www.bouncycastle.org/licence.html")
     allowUrl("https://github.com/lambdapioneer/argon2kt/blob/master/LICENSE")
+    // Android Software Development Kit License for standard-only play-services-auth OAuth client
+    allowUrl("https://developer.android.com/studio/terms.html")
 }
 
 android {

@@ -3,18 +3,22 @@ package com.mysmsapp.privatesms.intelligence.extractors
 import com.mysmsapp.privatesms.core.common.MerchantNormalizer
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
 import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
+import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
 import com.mysmsapp.privatesms.core.model.SmartReminderItem
-import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
+import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.SpendBreakdownBucket
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.model.UserTransactionOverride
+import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.abs
@@ -30,16 +34,80 @@ import kotlin.math.abs
  */
 @Singleton
 class PassbookLedgerEngine(
-    private val extractor: IndianFinancialSmsExtractor
+    private val extractor: IndianFinancialSmsExtractor = IndianFinancialSmsExtractor(),
+    private val scorer: JointSmsScorer = JointSmsScorer()
 ) {
     @Inject
-    constructor() : this(IndianFinancialSmsExtractor())
+    constructor() : this(IndianFinancialSmsExtractor(), JointSmsScorer())
+
+    /**
+     * Evaluates a single [IncomingSms] through [JointSmsScorer] and extracts a
+     * [FinancialTransaction] only when gated by a verified Transactions classification.
+     */
+    fun evaluateAndExtract(sms: IncomingSms): FinancialTransaction? {
+        val decision = scorer.classify(sms)
+        return extractGated(sms, decision)
+    }
+
+    /**
+     * Strictly gates Passbook extraction on BOTH `SmsCategory.TRANSACTIONS` placement,
+     * absence of phishing banners, and a verified financial anchor (`decision.passbookEligible`).
+     */
+    fun extractGated(sms: IncomingSms, decision: ClassificationDecision): FinancialTransaction? {
+        if (decision.category != SmsCategory.TRANSACTIONS) return null
+        if (!decision.passbookEligible) return null
+        if (decision.phishingBanner != null) return null
+
+        val record = PassbookSmsRecord(
+            smsId = sms.messageId,
+            senderAddress = sms.sender,
+            body = sms.body,
+            timestampEpochMillis = sms.timestampEpochMs,
+            category = decision.category.displayName
+        )
+        return extractor.extract(record)
+    }
+
+    /**
+     * Processes pre-classified `(IncomingSms, ClassificationDecision)` pairs through the
+     * multi-state Passbook ledger, gating each message with [JointSmsScorer]'s decision.
+     */
+    fun processClassifiedBatch(
+        items: List<Pair<IncomingSms, ClassificationDecision>>,
+        userOverrides: Map<String, UserTransactionOverride> = emptyMap(),
+        referenceTimeEpochMillis: Long? = null,
+        monthLabelOverride: String? = null
+    ): MonthlyPassbookSummary {
+        val gatedRecords = items.mapNotNull { (sms, decision) ->
+            if (decision.category != SmsCategory.TRANSACTIONS ||
+                !decision.passbookEligible ||
+                decision.phishingBanner != null
+            ) {
+                return@mapNotNull null
+            }
+            PassbookSmsRecord(
+                smsId = sms.messageId,
+                senderAddress = sms.sender,
+                body = sms.body,
+                timestampEpochMillis = sms.timestampEpochMs,
+                category = decision.category.displayName
+            )
+        }
+        return processCorpus(
+            messages = gatedRecords,
+            userOverrides = userOverrides,
+            referenceTimeEpochMillis = referenceTimeEpochMillis,
+            monthLabelOverride = monthLabelOverride,
+            alreadyGated = true
+        )
+    }
 
     fun processCorpus(
         messages: List<PassbookSmsRecord>,
         userOverrides: Map<String, UserTransactionOverride> = emptyMap(),
         referenceTimeEpochMillis: Long? = null,
-        monthLabelOverride: String? = null
+        monthLabelOverride: String? = null,
+        alreadyGated: Boolean = false
     ): MonthlyPassbookSummary {
         val sortedSms = messages.sortedBy { it.timestampEpochMillis }
         val effectiveReferenceTime = referenceTimeEpochMillis
@@ -49,6 +117,22 @@ class PassbookLedgerEngine(
         val ledgerRows = mutableListOf<FinancialTransaction>()
 
         for (sms in sortedSms) {
+            if (!alreadyGated) {
+                val decision = scorer.classify(
+                    IncomingSms(
+                        messageId = sms.smsId,
+                        sender = sms.senderAddress,
+                        body = sms.body,
+                        timestampEpochMs = sms.timestampEpochMillis
+                    )
+                )
+                if (decision.category == SmsCategory.PROMOTIONS ||
+                    decision.category == SmsCategory.SPAM ||
+                    decision.phishingBanner != null
+                ) {
+                    continue
+                }
+            }
             val extracted = extractor.extract(sms) ?: continue
 
             // 1. Deduplicate identical settled debits reported by both UPI app + Bank (same 12-digit RRN + amount)

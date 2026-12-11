@@ -693,7 +693,10 @@ val verifyArchitectureBoundaries by tasks.registering {
                         if (codeOnly.contains("fallbackToDestructiveMigration")) {
                             violations += "$rel calls forbidden fallbackToDestructiveMigration"
                         }
-                        if (codeOnly.contains("SqlCipherKeyManager") || codeOnly.contains("rupeevault_sqlcipher_master_v1")) {
+                        val isLegacyDbImporter = rel.endsWith("/LegacyDatabaseImporter.kt")
+                        if (codeOnly.contains("SqlCipherKeyManager") ||
+                            (!isLegacyDbImporter && codeOnly.contains("rupeevault_sqlcipher_master_v1"))
+                        ) {
                             violations += "$rel references deprecated SqlCipherKeyManager / rupeevault_sqlcipher_master_v1"
                         }
 

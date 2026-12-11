@@ -470,4 +470,60 @@ class VaultTrashStateMachineIntegrationTest {
             database.isOpen,
         )
     }
+
+    @Test
+    fun restoreFromTrash_rejectsVaultOriginCleartextUnlessAuthorized_andInventoryMasksLockedVaultTrash() = runTest {
+        val vaultSmsId = provider.seedSms("+919800001111", "Secret Vault statement")
+        val inboxSmsId = provider.seedSms("+919800002222", "Parcel delivery update")
+        reconciler.reconcileWithProvider()
+
+        val vaultMetaId = dao.findByProviderMessage(MessageProtocol.SMS, vaultSmsId)!!.messageMetaId
+        val inboxMetaId = dao.findByProviderMessage(MessageProtocol.SMS, inboxSmsId)!!.messageMetaId
+
+        // Lock first message into Vault, then trash it so originBeforeTrash == VAULT_OWNED
+        stateMachine.lockToVault(listOf(vaultMetaId))
+        currentClockMillis += 1_000L
+        stateMachine.moveToTrash(listOf(vaultMetaId))
+
+        // When only Vault-originated trash exists and Vault is locked, lead title must be null
+        val lockedOnlyVaultInventory = stateMachine.getCurrentInventory(isBiometricLocked = true)
+        assertEquals(1, lockedOnlyVaultInventory.recycleBinMessageCount)
+        assertNull(
+            "recycleBinLeadItemTitle must not leak Vault sender when locked",
+            lockedOnlyVaultInventory.recycleBinLeadItemTitle,
+        )
+        assertTrue(lockedOnlyVaultInventory.hiddenThreads.single().hasVaultOrigin)
+
+        // Trash the Inbox message earlier so Vault trash is more recent, then verify locked lead title skips Vault trash
+        currentClockMillis -= 500L
+        stateMachine.moveToTrash(listOf(inboxMetaId))
+        val lockedMixedInventory = stateMachine.getCurrentInventory(isBiometricLocked = true)
+        assertEquals("+919800002222", lockedMixedInventory.recycleBinLeadItemTitle)
+        val vaultTrashSummary = lockedMixedInventory.hiddenThreads.first { it.messageIds.contains(vaultMetaId) }
+        val inboxTrashSummary = lockedMixedInventory.hiddenThreads.first { it.messageIds.contains(inboxMetaId) }
+        assertTrue(vaultTrashSummary.hasVaultOrigin)
+        assertTrue(!inboxTrashSummary.hasVaultOrigin)
+
+        // Default restoreFromTrash to PROVIDER_BACKED for Vault-originated trash MUST be rejected
+        try {
+            stateMachine.restoreFromTrash(
+                messageMetaIds = listOf(vaultMetaId),
+                destinationOverride = MessageStorageState.PROVIDER_BACKED,
+            )
+            fail("Expected VaultTrashTransitionException when restoring Vault-originated trash to cleartext without allowVaultToCleartext")
+        } catch (_: VaultTrashTransitionException) {
+            // Expected
+        }
+        assertEquals(0, provider.currentSmsCount())
+        assertEquals(MessageStorageState.TRASH_OWNED, dao.getMessageMetaById(vaultMetaId)!!.storageState)
+
+        // Explicit allowVaultToCleartext = true permits authorized restoration
+        stateMachine.restoreFromTrash(
+            messageMetaIds = listOf(vaultMetaId),
+            destinationOverride = MessageStorageState.PROVIDER_BACKED,
+            allowVaultToCleartext = true,
+        )
+        assertEquals(1, provider.currentSmsCount())
+        assertEquals(MessageStorageState.PROVIDER_BACKED, dao.getMessageMetaById(vaultMetaId)!!.storageState)
+    }
 }

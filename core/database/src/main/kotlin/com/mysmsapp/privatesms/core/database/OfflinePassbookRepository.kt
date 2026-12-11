@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.core.database
 
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
@@ -9,6 +10,12 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+
+data class PruneTelephonyResult(
+    val prunedMessageCount: Int,
+    val prunedFinancialCount: Int,
+    val prunedIds: Set<String> = emptySet(),
+)
 
 /**
  * Offline repository persisting derived multi-state Passbook rows, source SMS links,
@@ -23,6 +30,9 @@ class OfflinePassbookRepository @Inject constructor(
 
     fun observeAllMessages(): Flow<List<PassbookSmsRecord>> =
         dao.observeAllMessages().map { list -> list.map { it.toDomain() } }
+
+    fun observeTransactions(): Flow<List<FinancialTransaction>> =
+        dao.observeTransactions().map { list -> list.map { it.toDomain() } }
 
     fun searchMessages(query: String): Flow<List<PassbookSmsRecord>> {
         val trimmed = query.trim()
@@ -40,8 +50,67 @@ class OfflinePassbookRepository @Inject constructor(
     suspend fun getAllMessagesSnapshot(): List<PassbookSmsRecord> =
         dao.getAllMessagesSnapshot().map { it.toDomain() }
 
+    suspend fun getFinancialMessagesSnapshot(
+        financialCategory: String = FINANCIAL_CATEGORY_NAME,
+    ): List<PassbookSmsRecord> =
+        dao.getMessagesByCategorySnapshot(financialCategory).map { it.toDomain() }
+
     suspend fun getUserOverridesSnapshot(): Map<String, UserTransactionOverride> =
         dao.getOverridesSnapshot().associate { entity -> entity.transactionId to entity.toDomain() }
+
+    suspend fun deleteMessagesByIds(smsIds: List<String>): Int =
+        dao.deleteMessagesAndDerivedByIds(smsIds)
+
+    /**
+     * Scans stored Telephony-backed IDs (`sms:*` and `mms:*`) in keyset-paged chunks, compares
+     * each chunk against live provider IDs returned by [findPresentIds], and deletes any missing
+     * rows along with their derived `financial_transactions`, `smart_reminders`, and orphaned
+     * `financial_accounts`.
+     */
+    suspend fun pruneMissingTelephonyIds(
+        pageSize: Int = DEFAULT_RECONCILE_PAGE_SIZE,
+        financialCategory: String = FINANCIAL_CATEGORY_NAME,
+        findPresentIds: suspend (chunk: List<String>) -> Set<String>?,
+    ): PruneTelephonyResult {
+        val effectivePageSize = pageSize.coerceAtLeast(1)
+        var afterSmsId = ""
+        var totalPruned = 0
+        var financialPruned = 0
+        val prunedIds = LinkedHashSet<String>()
+
+        while (true) {
+            val pageIds = dao.getSmsIdsPage(afterSmsId = afterSmsId, limit = effectivePageSize)
+            if (pageIds.isEmpty()) break
+            afterSmsId = pageIds.last()
+
+            val telephonyIds = pageIds.filter { id ->
+                id.startsWith(SMS_ID_PREFIX) || id.startsWith(MMS_ID_PREFIX)
+            }
+            if (telephonyIds.isNotEmpty()) {
+                val presentIds = findPresentIds(telephonyIds) ?: break
+                val missingIds = telephonyIds.filter { it !in presentIds }
+                if (missingIds.isNotEmpty()) {
+                    financialPruned += dao.countMessagesByIdsAndCategory(missingIds, financialCategory)
+                    totalPruned += dao.deleteMessagesAndDerivedByIds(missingIds)
+                    prunedIds.addAll(missingIds)
+                }
+            }
+
+            if (pageIds.size < effectivePageSize) break
+        }
+
+        if (totalPruned > 0) {
+            logger.info(
+                "passbook_telephony_pruned",
+                mapOf("prunedCount" to totalPruned.toString()),
+            )
+        }
+        return PruneTelephonyResult(
+            prunedMessageCount = totalPruned,
+            prunedFinancialCount = financialPruned,
+            prunedIds = prunedIds,
+        )
+    }
 
     suspend fun upsertSmsMessages(
         messages: List<PassbookSmsRecord>,
@@ -68,10 +137,18 @@ class OfflinePassbookRepository @Inject constructor(
             list.associate { entity -> entity.transactionId to entity.toDomain() }
         }
 
+    suspend fun getTransactionsSnapshot(): List<FinancialTransaction> =
+        dao.getTransactionsSnapshot().map { it.toDomain() }
+
+    suspend fun deleteTransactionsBySourceSmsId(sourceSmsId: String) {
+        dao.deleteTransactionsBySourceSmsId(sourceSmsId)
+    }
+
     suspend fun persistComputedLedger(
         messages: List<PassbookSmsRecord>,
         summary: MonthlyPassbookSummary,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        clearExistingDerived: Boolean = false,
     ) {
         val smsEntities = messages.map { sms ->
             SmsMessageMetaEntity(
@@ -159,7 +236,8 @@ class OfflinePassbookRepository @Inject constructor(
             messages = smsEntities,
             accounts = accountEntities,
             transactions = txnEntities,
-            reminders = reminderEntities
+            reminders = reminderEntities,
+            clearExistingDerived = clearExistingDerived,
         )
         logger.info("passbook_snapshot_persisted", mapOf("status" to "ok"))
     }
@@ -179,5 +257,12 @@ class OfflinePassbookRepository @Inject constructor(
             )
         )
         logger.info("passbook_override_saved", mapOf("overridden" to "true"))
+    }
+
+    companion object {
+        const val DEFAULT_RECONCILE_PAGE_SIZE = 250
+        const val FINANCIAL_CATEGORY_NAME = "TRANSACTIONS"
+        private const val SMS_ID_PREFIX = "sms:"
+        private const val MMS_ID_PREFIX = "mms:"
     }
 }

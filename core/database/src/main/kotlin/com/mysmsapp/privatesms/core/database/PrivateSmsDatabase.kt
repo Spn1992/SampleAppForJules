@@ -52,6 +52,9 @@ interface AppMetadataDao {
     @Query("SELECT * FROM app_metadata WHERE metadata_key = :key LIMIT 1")
     fun observeByKey(key: String): Flow<AppMetadataEntity?>
 
+    @Query("SELECT * FROM app_metadata WHERE metadata_key = :key LIMIT 1")
+    suspend fun getByKey(key: String): AppMetadataEntity?
+
     @Upsert
     suspend fun upsert(entity: AppMetadataEntity)
 }
@@ -508,7 +511,31 @@ object DatabaseMigrations {
         }
     }
 
-    val allMigrations: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
+    /**
+     * Non-destructive v3 -> v4 migration adding nullable `provider_message_uri` to
+     * `scheduled_messages` so scheduled SMS share the same `Telephony.Sms` Outbox/Sent/Failed
+     * custody row lifecycle as immediate outbound SMS.
+     */
+    val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            val existingColumns = mutableSetOf<String>()
+            db.query("PRAGMA table_info(`scheduled_messages`)").use { cursor ->
+                val nameIndex = cursor.getColumnIndex("name")
+                while (cursor.moveToNext()) {
+                    if (nameIndex >= 0) {
+                        existingColumns += cursor.getString(nameIndex)
+                    }
+                }
+            }
+            if ("provider_message_uri" !in existingColumns) {
+                db.execSQL(
+                    "ALTER TABLE `scheduled_messages` ADD COLUMN `provider_message_uri` TEXT",
+                )
+            }
+        }
+    }
+
+    val allMigrations: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
 }
 
 @Database(
@@ -530,7 +557,7 @@ object DatabaseMigrations {
         ScheduledMessageEntity::class,
         ScheduledMessagePartEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 @TypeConverters(DatabaseTypeConverters::class)
@@ -551,6 +578,8 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
         fun buildInMemoryForTest(context: Context): PrivateSmsDatabase =
             Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
                 .allowMainThreadQueries()
+                .setQueryExecutor(Runnable::run)
+                .setTransactionExecutor(Runnable::run)
                 .build()
     }
 }
@@ -655,7 +684,11 @@ object DatabaseModule {
     @Singleton
     fun provideScopedInboxRepository(
         database: PrivateSmsDatabase,
-    ): ScopedInboxRepository = ScopedInboxRepository(database = database)
+        passbookDatabase: PassbookDatabase,
+    ): ScopedInboxRepository = ScopedInboxRepository(
+        database = database,
+        passbookDatabase = passbookDatabase,
+    )
 }
 
 /**

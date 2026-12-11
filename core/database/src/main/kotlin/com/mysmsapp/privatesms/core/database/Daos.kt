@@ -20,6 +20,12 @@ interface ScopedMoveRuleDao {
     @Query("SELECT * FROM scoped_move_rules ORDER BY updatedAtEpochMs DESC")
     fun observeAllRules(): Flow<List<ScopedMoveRuleEntity>>
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnore(entities: List<ScopedMoveRuleEntity>)
+
+    @Query("SELECT COUNT(*) FROM scoped_move_rules")
+    suspend fun countAll(): Int
+
     @Query("DELETE FROM scoped_move_rules WHERE ruleId = :ruleId")
     suspend fun deleteRuleById(ruleId: String)
 }
@@ -32,6 +38,12 @@ interface SingleMessageOverrideDao {
     @Query("SELECT * FROM single_message_overrides")
     suspend fun getAllOverrides(): List<SingleMessageOverrideEntity>
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnore(entities: List<SingleMessageOverrideEntity>)
+
+    @Query("SELECT COUNT(*) FROM single_message_overrides")
+    suspend fun countAll(): Int
+
     @Query("DELETE FROM single_message_overrides WHERE messageId = :messageId")
     suspend fun deleteByMessageId(messageId: String)
 }
@@ -40,6 +52,9 @@ interface SingleMessageOverrideDao {
 interface ClassificationAuditDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(records: List<ClassificationAuditEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnore(records: List<ClassificationAuditEntity>)
 
     @Query("SELECT * FROM classification_audit_records WHERE messageId = :messageId LIMIT 1")
     suspend fun getByMessageId(messageId: String): ClassificationAuditEntity?
@@ -50,6 +65,7 @@ interface ClassificationAuditDao {
     @Query("SELECT COUNT(*) FROM classification_audit_records")
     suspend fun countAll(): Int
 }
+
 @Dao
 interface ReminderDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)

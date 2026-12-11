@@ -9,8 +9,12 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
+import com.mysmsapp.privatesms.core.model.ReminderType
+import com.mysmsapp.privatesms.core.model.SmartReminderItem
 import java.io.File
 import java.io.FileOutputStream
 import org.junit.Assert.assertEquals
@@ -75,6 +79,67 @@ class RemindersScreenComposeAndScreenshotTest {
 
         assertEquals(1, allowExactClicked)
         assertEquals("11111111-2222-4333-8444-555555555555", retriedSmsUuid)
+    }
+
+    @Test
+    fun remindersScreen_displaysAutoPayNotices_andAllowsCreatingNewDirectBootReminder() {
+        var openedSmsId: String? = null
+        var createdTitle: String? = null
+        var createdType: ReminderType? = null
+
+        val autoPay = SmartReminderItem(
+            reminderId = "autopay_1",
+            sourceSmsId = "sms_9001",
+            linkedTransactionId = "txn_9001",
+            title = "Netflix AutoPay",
+            provider = "HDFC Bank",
+            accountLast4 = "4321",
+            amountPaise = 64_900L,
+            dueAtEpochMillis = 1_765_000_000_000L,
+            state = ReminderLifecycleState.ACTIVE,
+            umnOrMandateRef = "UMN98765",
+        )
+
+        composeRule.setContent {
+            MySmsTheme {
+                RemindersScreen(
+                    state = RemindersUiState(
+                        isLoading = false,
+                        canScheduleExactAlarms = true,
+                        isDirectBootReady = true,
+                        autoPayNotices = listOf(autoPay),
+                    ),
+                    onOpenSourceSms = { openedSmsId = it },
+                    onCreateReminder = { title, type, _, _ ->
+                        createdTitle = title
+                        createdType = type
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("RBI AutoPay Notices (1)").assertIsDisplayed()
+        composeRule.onNodeWithText("Netflix AutoPay").assertIsDisplayed()
+        composeRule.onNodeWithText("Upcoming 24h Notice").assertIsDisplayed()
+        composeRule.onNodeWithText("₹649").assertIsDisplayed()
+        composeRule.onNodeWithTag(RemindersTestTags.CAPABILITY_NOTICE).assertIsDisplayed()
+
+        composeRule.onNodeWithTag("autopay_notice_autopay_1").performClick()
+        composeRule.waitForIdle()
+        assertEquals("sms_9001", openedSmsId)
+
+        // Open New Reminder creation sheet and save a Bill reminder
+        composeRule.onNodeWithTag("reminders_new_reminder_fab").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("new_reminder_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("new_reminder_title_input").performTextInput("Pay broadband bill")
+        composeRule.onNodeWithTag("new_reminder_type_BILL").performClick()
+        composeRule.onNodeWithTag("new_reminder_save_button").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("Pay broadband bill", createdTitle)
+        assertEquals(ReminderType.BILL, createdType)
     }
 
     private fun saveAllRootViewsScreenshot(outputFile: File) {

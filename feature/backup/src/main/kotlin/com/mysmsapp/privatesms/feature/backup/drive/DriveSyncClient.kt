@@ -2,6 +2,8 @@ package com.mysmsapp.privatesms.feature.backup.drive
 
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
+import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
+import java.io.ByteArrayInputStream
 import java.io.InputStream
 
 sealed interface DriveUploadOutcome {
@@ -9,6 +11,7 @@ sealed interface DriveUploadOutcome {
         val fileId: String,
         val folderId: String?,
         val rotatedOutCount: Int,
+        val prunedBlobCount: Int = 0,
     ) : DriveUploadOutcome
 
     data class Failure(
@@ -30,7 +33,7 @@ interface DriveSyncClient {
         }
     }
 
-    suspend fun uploadEncryptedArchive(
+    suspend fun uploadEncryptedArchiveStream(
         accessToken: String,
         scopeMode: DriveSyncScopeMode,
         fileName: String,
@@ -39,7 +42,59 @@ interface DriveSyncClient {
         keepLastN: Int,
     ): DriveUploadOutcome
 
+    suspend fun uploadEncryptedArchive(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        fileName: String,
+        encryptedPsmsbakBytes: ByteArray,
+        keepLastN: Int,
+    ): DriveUploadOutcome = uploadEncryptedArchiveStream(
+        accessToken = accessToken,
+        scopeMode = scopeMode,
+        fileName = fileName,
+        archiveSizeBytes = encryptedPsmsbakBytes.size.toLong(),
+        openArchiveStream = { ByteArrayInputStream(encryptedPsmsbakBytes) },
+        keepLastN = keepLastN,
+    )
+
+    suspend fun listRemoteBlobs(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+    ): Set<String> = emptySet()
+
+    suspend fun blobExists(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        sha256Hex: String,
+    ): Boolean = false
+
+    suspend fun uploadEncryptedBlobStream(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        sha256Hex: String,
+        encryptedSizeBytes: Long,
+        openBlobStream: () -> InputStream,
+    ): DriveUploadOutcome = DriveUploadOutcome.Failure(
+        errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+        diagnosticCode = "blob_upload_not_supported",
+    )
+
+    suspend fun openRemoteBlobInputStream(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        sha256Hex: String,
+    ): InputStream {
+        throw UnsupportedOperationException("Remote blob download is not supported in this client")
+    }
+
+    suspend fun pruneUnreferencedBlobs(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        referencedBlobShas: Set<String>,
+    ): Int = 0
+
     companion object {
         const val VISIBLE_BACKUP_FOLDER_NAME = "PrivateSMS Backups"
+        const val BLOBS_SUBFOLDER_NAME = SidecarBlobCipher.BLOBS_SUBFOLDER_NAME
     }
 }

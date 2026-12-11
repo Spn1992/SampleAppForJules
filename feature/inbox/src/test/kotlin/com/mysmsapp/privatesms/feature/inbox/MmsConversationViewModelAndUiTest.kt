@@ -1,0 +1,451 @@
+package com.mysmsapp.privatesms.feature.inbox
+
+import android.content.Context
+import android.net.Uri
+import android.provider.Telephony
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
+import com.github.takahirom.roborazzi.RoborazziOptions
+import com.github.takahirom.roborazzi.RoborazziTaskType
+import com.github.takahirom.roborazzi.captureRoboImage
+import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
+import com.mysmsapp.privatesms.core.database.PassbookDatabase
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.IncomingSms
+import com.mysmsapp.privatesms.core.model.MmsDownloadState
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
+import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
+import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
+import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
+import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
+import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
+import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput
+import com.mysmsapp.privatesms.core.telephony.mms.transport.InboundWapPushOutcome
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferState
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
+import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
+import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
+class MmsConversationViewModelAndUiTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private lateinit var context: Context
+    private lateinit var db: PrivateSmsDatabase
+    private lateinit var passbookDb: PassbookDatabase
+    private lateinit var scopedInboxRepository: ScopedInboxRepository
+    private lateinit var offlinePassbookRepository: OfflinePassbookRepository
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        db = PrivateSmsDatabase.buildInMemoryForTest(context)
+        passbookDb = PassbookDatabase.buildInMemoryForTest(context)
+        scopedInboxRepository = ScopedInboxRepository(
+            database = db,
+            passbookDatabase = passbookDb,
+            ioDispatcher = Dispatchers.Unconfined,
+        )
+        offlinePassbookRepository = OfflinePassbookRepository(passbookDb.passbookDao())
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+        passbookDb.close()
+    }
+
+    @Test
+    fun `LiveConversationViewModel dispatches MMS reply via MmsTransportCoordinator and retries failed download`() {
+        val fakeCoordinator = RecordingMmsTransportCoordinator()
+        val fakeLoader = object : MmsAttachmentUriLoader {
+            override fun inspectUri(uri: Uri): DraftMmsAttachment = DraftMmsAttachment(
+                uri = uri.toString(),
+                contentType = "image/jpeg",
+                displayName = "lunch_photo.jpg",
+                sizeBytes = 64_000L,
+            )
+
+            override fun readAttachmentInput(uri: Uri): MmsAttachmentInput = MmsAttachmentInput(
+                contentType = "image/jpeg",
+                bytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte()),
+                filename = "lunch_photo.jpg",
+            )
+        }
+        val fakeThreadRepo = object : TelephonyThreadRepository {
+            override suspend fun resolveThreadId(address: String): Long = 42L
+            override suspend fun markThreadAsRead(threadId: Long, fallbackAddress: String?): Int = 1
+            override suspend fun loadMessagesForThread(threadId: Long, fallbackAddress: String?): List<ThreadSmsRecord> = listOf(
+                ThreadSmsRecord(
+                    providerId = 77L,
+                    threadId = 42L,
+                    address = "+919876543210",
+                    body = "",
+                    timestampEpochMs = 1_730_000_200_000L,
+                    smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                    subId = 1,
+                    isRead = true,
+                    isMms = true,
+                    mmsDownloadState = MmsDownloadState.RETRYABLE_FAILURE,
+                    mmsContentLocation = "http://mms.carrier.local/dl/77",
+                    mmsTransactionId = "TXN-77",
+                    mmsMessageSizeBytes = 319_488L,
+                ),
+            )
+        }
+        val simProvider = object : ActiveSimProvider {
+            override fun hasReadPhoneStatePermission(): Boolean = true
+            override fun getActiveSims(): List<ActiveSimSlot> = listOf(
+                ActiveSimSlot(subscriptionId = 1, simSlotIndex = 0, carrierName = "Airtel", displayName = "Airtel", isDefaultSms = true),
+            )
+            override fun getDefaultSmsSubscriptionId(): Int = 1
+        }
+        val noOpGateway = object : SmsTransportGateway {
+            override fun sendTextSms(
+                subId: Int,
+                destinationAddress: String,
+                body: String,
+                sentIntent: android.app.PendingIntent?,
+            ) {
+                // No-op in test
+            }
+
+            override fun downloadMultimediaMessage(
+                subId: Int,
+                contentLocation: String,
+                destinationContentUri: Uri,
+                downloadedIntent: android.app.PendingIntent?,
+            ) {
+                // No-op in test
+            }
+        }
+        val noOpNotifications = object : com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher {
+            override fun ensureChannelsRegistered() {
+                // No-op
+            }
+            override fun notifyIncomingSms(
+                messageUri: Uri?,
+                sender: String,
+                body: String,
+                subId: Int,
+                threadId: Long?,
+            ) {
+                // No-op
+            }
+            override fun notifyIncomingMms(
+                mmsUri: Uri?,
+                sender: String?,
+                subject: String?,
+                retryableDownloadPending: Boolean,
+                subId: Int,
+                threadId: Long?,
+            ) {
+                // No-op
+            }
+            override fun notifyFailedMessage(messageUri: Uri?, recipient: String) {
+                // No-op
+            }
+        }
+        val noOpSorter = object : com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter {
+            override val sortingState: kotlinx.coroutines.flow.StateFlow<com.mysmsapp.privatesms.core.model.InboxSortingState> =
+                MutableStateFlow(com.mysmsapp.privatesms.core.model.InboxSortingState.UpToDate(0))
+            override fun syncAuthorizationState() {
+                // No-op
+            }
+            override fun startInitialSortIfAuthorized() {
+                // No-op
+            }
+        }
+        val vm = LiveConversationViewModel(
+            scopedInboxRepository = scopedInboxRepository,
+            offlinePassbookRepository = offlinePassbookRepository,
+            telephonyThreadRepository = fakeThreadRepo,
+            outboundSmsCustodyHandler = OutboundSmsCustodyHandler(context, noOpGateway, noOpNotifications, noOpSorter),
+            activeSimProvider = simProvider,
+            mmsTransportCoordinator = fakeCoordinator,
+            mmsAttachmentUriLoader = fakeLoader,
+            ioDispatcher = Dispatchers.Unconfined,
+        )
+
+        vm.bindConversation(senderAddress = "+919876543210", threadId = 42L)
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            vm.uiState.value.mmsMetaByMessageId.containsKey("mms:77")
+        }
+
+        // 1. Retry failed MMS download
+        vm.onRetryMmsDownload(77L)
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            fakeCoordinator.retriedNotifications.size == 1
+        }
+        assertEquals(77L, fakeCoordinator.retriedNotifications.single().first)
+        assertEquals(MmsDownloadState.DOWNLOADING, vm.uiState.value.mmsMetaByMessageId["mms:77"]?.downloadState)
+
+        // 2. Attach photo and send MMS reply
+        vm.onAddAttachment(Uri.parse("content://media/external/images/media/99"))
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            vm.uiState.value.pendingAttachments.size == 1
+        }
+        vm.onReplyDraftChanged("Sending my photo now")
+        vm.onSendReply()
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            fakeCoordinator.sentRequests.size == 1
+        }
+        val sent = fakeCoordinator.sentRequests.single()
+        assertEquals(listOf("+919876543210"), sent.recipients)
+        assertEquals("Sending my photo now", sent.textBody)
+        assertEquals(1, sent.attachments.size)
+        assertEquals("lunch_photo.jpg", sent.attachments.single().filename)
+        assertTrue(vm.uiState.value.pendingAttachments.isEmpty())
+    }
+
+    @OptIn(ExperimentalRoborazziApi::class)
+    @Test
+    fun `ConversationMoveRuleScreen renders inline MMS media, failed download card, attachment strip, and captures PR screenshot`() {
+        var retriedMmsId: Long? = null
+        var attachClicked = false
+        var removedUri: String? = null
+        var sendClicked = false
+
+        val evaluatedMessages = runBlocking {
+            scopedInboxRepository.evaluateAndPersistBatch(
+                listOf(
+                    IncomingSms(
+                        messageId = "mms:10",
+                        sender = "Priya Sharma",
+                        body = "Here is the receipt from lunch today",
+                        timestampEpochMs = 1_730_000_100_000L,
+                        formattedTime = "2:14 PM",
+                    ),
+                    IncomingSms(
+                        messageId = "mms:11",
+                        sender = "Priya Sharma",
+                        body = "",
+                        timestampEpochMs = 1_730_000_160_000L,
+                        formattedTime = "2:15 PM",
+                    ),
+                    IncomingSms(
+                        messageId = "sms:12",
+                        sender = "Priya Sharma",
+                        body = "Got it, sending my photo now",
+                        timestampEpochMs = 1_730_000_220_000L,
+                        formattedTime = "2:16 PM",
+                    ),
+                ),
+            )
+        }
+
+        // Create real local PNG files so BitmapFactory.Options.inSampleSize decoding runs end-to-end
+        val receiptFile = createSamplePng(File(context.cacheDir, "receipt_sample.png"), width = 320, height = 200, color = 0xFFD9C3A3.toInt())
+        val parkFile = createSamplePng(File(context.cacheDir, "park_sample.png"), width = 160, height = 160, color = 0xFF7FA97B.toInt())
+
+        val state = ConversationMoveUiState(
+            threadHeader = TraiHeaderParser.parse("Priya Sharma"),
+            dateLabel = "Today",
+            messages = evaluatedMessages,
+            selectedMessageId = null,
+            activeSheetMode = ActiveSheetMode.NONE,
+            outboundMetaByMessageId = mapOf(
+                "sms:12" to OutboundMessageMeta(
+                    providerUri = "content://sms/12",
+                    status = OutboundMessageStatus.SENT,
+                    simLabel = "SIM 1",
+                    subscriptionId = 1,
+                ),
+            ),
+            mmsMetaByMessageId = mapOf(
+                "mms:10" to MmsMessageMeta(
+                    mmsId = 10L,
+                    parts = listOf(
+                        ThreadMmsPart(
+                            partId = 101L,
+                            partUri = Uri.fromFile(receiptFile),
+                            contentType = "image/png",
+                            filename = "receipt.png",
+                        ),
+                        ThreadMmsPart(
+                            partId = 102L,
+                            partUri = Uri.parse("content://mms/part/102"),
+                            contentType = "text/x-vcard",
+                            filename = "priya.vcf",
+                        ),
+                    ),
+                    downloadState = MmsDownloadState.DOWNLOADED,
+                ),
+                "mms:11" to MmsMessageMeta(
+                    mmsId = 11L,
+                    parts = emptyList(),
+                    downloadState = MmsDownloadState.RETRYABLE_FAILURE,
+                    contentLocation = "http://mms.carrier.local/dl/11",
+                    transactionId = "TXN-11",
+                    messageSizeBytes = 319_488L,
+                    subscriptionId = 1,
+                ),
+            ),
+            pendingAttachments = listOf(
+                DraftMmsAttachment(
+                    uri = Uri.fromFile(parkFile).toString(),
+                    contentType = "image/png",
+                    displayName = "park_coffee.png",
+                    sizeBytes = 128_000L,
+                ),
+            ),
+            availableSims = listOf(
+                ActiveSimSlot(subscriptionId = 1, simSlotIndex = 0, carrierName = "Airtel", displayName = "Airtel", isDefaultSms = true),
+            ),
+            selectedSubscriptionId = 1,
+            hasReadPhoneStatePermission = true,
+            isSmsRoleHeld = true,
+        )
+
+        composeRule.setContent {
+            MySmsTheme {
+                Box(
+                    modifier = Modifier
+                        .width(390.dp)
+                        .height(844.dp),
+                ) {
+                    ConversationMoveRuleScreen(
+                        state = state,
+                        onRetryMmsDownload = { retriedMmsId = it },
+                        onAttachClick = { attachClicked = true },
+                        onRemoveAttachment = { removedUri = it },
+                        onSendReply = { sendClicked = true },
+                    )
+                }
+            }
+        }
+
+        Thread.sleep(150)
+        composeRule.waitForIdle()
+
+        // Verify Stitch-aligned elements
+        composeRule.onNodeWithTag("mms_image_part_101", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("mms_attachment_chip_102", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Here is the receipt from lunch today").assertIsDisplayed()
+        composeRule.onNodeWithText("MMS download failed").assertIsDisplayed()
+        composeRule.onNodeWithText("Tap to retry over mobile data (312 KB)").assertIsDisplayed()
+        composeRule.onNodeWithTag("retry_mms_download_11")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithText("Got it, sending my photo now").assertIsDisplayed()
+        composeRule.onNodeWithText("MMS · 1 attachment").assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation_attach_button").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Send MMS").assertIsDisplayed()
+
+        // Capture screenshot for PR verification
+        val screenshotFile = File("/tmp/mms_conversation_screen.png")
+        composeRule.onRootCapture(screenshotFile)
+
+        // Verify interactions
+        composeRule.onNodeWithTag("retry_mms_download_11").performClick()
+        assertEquals(11L, retriedMmsId)
+
+        composeRule.onNodeWithTag("conversation_attach_button").performClick()
+        assertTrue(attachClicked)
+
+        composeRule.onNodeWithContentDescription("Send MMS").performClick()
+        assertTrue(sendClicked)
+
+        composeRule.onNodeWithTag("remove_attachment_0").performClick()
+        assertEquals(Uri.fromFile(parkFile).toString(), removedUri)
+    }
+
+    private fun createSamplePng(file: File, width: Int, height: Int, color: Int): File {
+        val bmp = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(color)
+        file.outputStream().use { out ->
+            bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+        }
+        bmp.recycle()
+        return file
+    }
+
+    @OptIn(ExperimentalRoborazziApi::class)
+    private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.onRootCapture(file: File) {
+        onNodeWithTag("conversation_reply_bar").assertIsDisplayed()
+        val options = RoborazziOptions(taskType = RoborazziTaskType.Record)
+        onAllNodes(androidx.compose.ui.test.isRoot())[0].captureRoboImage(file, roborazziOptions = options)
+    }
+
+    private class RecordingMmsTransportCoordinator : MmsTransportCoordinator {
+        override val transferStates = MutableStateFlow<Map<String, MmsTransferState>>(emptyMap())
+        val sentRequests = ArrayList<OutboundMmsRequest>()
+        val retriedNotifications = ArrayList<Pair<Long, String>>()
+
+        override fun sendMultimediaMessage(request: OutboundMmsRequest): MmsSubmissionResult {
+            sentRequests += request
+            return MmsSubmissionResult.InFlight(
+                transferId = "tx-send-${sentRequests.size}",
+                mmsId = 500L + sentRequests.size,
+                stagedContentUri = Uri.parse("content://mms/staged/1"),
+                slotId = "slot-1",
+            )
+        }
+
+        override fun handleInboundWapPush(
+            rawPduBytes: ByteArray,
+            subscriptionId: Int,
+            autoDownload: Boolean,
+        ): InboundWapPushOutcome = error("Not used in test")
+
+        override fun retryDownloadNotification(
+            notificationMmsId: Long,
+            contentLocation: String,
+            transactionId: String,
+            subscriptionId: Int,
+        ): MmsSubmissionResult {
+            retriedNotifications += notificationMmsId to contentLocation
+            return MmsSubmissionResult.InFlight(
+                transferId = "tx-dl-$notificationMmsId",
+                mmsId = notificationMmsId,
+                stagedContentUri = Uri.parse("content://mms/staged/dl"),
+                slotId = "slot-dl",
+            )
+        }
+
+        override fun onPendingIntentResult(
+            transferId: String,
+            resultCode: Int,
+            responseData: ByteArray?,
+            httpStatusCode: Int,
+        ) {
+            // No-op in test
+        }
+    }
+}

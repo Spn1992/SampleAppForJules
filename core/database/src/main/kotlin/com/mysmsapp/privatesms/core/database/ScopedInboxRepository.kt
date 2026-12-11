@@ -3,17 +3,23 @@ package com.mysmsapp.privatesms.core.database
 import com.mysmsapp.privatesms.core.logging.DiagnosticLogger
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.IncomingSms
+import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.ScopedMoveRule
 import com.mysmsapp.privatesms.core.model.SingleMessageOverride
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import com.mysmsapp.privatesms.intelligence.rules.SmsTemplateNormalizer
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 data class EvaluatedSmsMessage(
     val sms: IncomingSms,
@@ -22,28 +28,41 @@ data class EvaluatedSmsMessage(
 
 /**
  * Coordinates deterministic SMS scoring, scoped user Move rules, and privacy-safe classification
- * audit persistence in [PrivateSmsDatabase] (`privatesms_encrypted.db`).
+ * audit persistence in [PrivateSmsDatabase] (`privatesms_encrypted.db`), plus optional derived
+ * Passbook ledger synchronization into [PassbookDatabase] (`passbook_encrypted.db`).
  */
 @Singleton
 class ScopedInboxRepository(
     private val database: PrivateSmsDatabase,
     val diagnosticLogger: DiagnosticLogger = PrivacySafeLogger(),
     private val scorer: JointSmsScorer = JointSmsScorer(diagnosticLogger = diagnosticLogger),
+    private val passbookDatabase: PassbookDatabase? = null,
+    private val passbookLedgerEngine: PassbookLedgerEngine = PassbookLedgerEngine(scorer = scorer),
+    private val passbookRepository: OfflinePassbookRepository? = passbookDatabase?.let {
+        OfflinePassbookRepository(it.passbookDao())
+    },
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     @Inject
     constructor(
         database: PrivateSmsDatabase,
+        passbookDatabase: PassbookDatabase,
         diagnosticLogger: DiagnosticLogger,
+        passbookLedgerEngine: PassbookLedgerEngine,
+        passbookRepository: OfflinePassbookRepository,
     ) : this(
         database = database,
         diagnosticLogger = diagnosticLogger,
         scorer = JointSmsScorer(diagnosticLogger = diagnosticLogger),
+        passbookDatabase = passbookDatabase,
+        passbookLedgerEngine = passbookLedgerEngine,
+        passbookRepository = passbookRepository,
     )
 
     suspend fun evaluateAndPersistBatch(
         messages: List<IncomingSms>,
         nowEpochMs: Long = System.currentTimeMillis(),
-    ): List<EvaluatedSmsMessage> {
+    ): List<EvaluatedSmsMessage> = withContext(ioDispatcher) {
         val rules = database.scopedMoveRuleDao().getAllRules().map { it.toModel() }
         val overrides = database.singleMessageOverrideDao()
             .getAllOverrides()
@@ -62,7 +81,36 @@ class ScopedInboxRepository(
         }
         database.classificationAuditDao().upsertAll(auditRecords)
 
-        return decisions.map { (sms, decision) ->
+        passbookRepository?.let { repo ->
+            val smsRecords = decisions.map { (sms, decision) ->
+                PassbookSmsRecord(
+                    smsId = sms.messageId,
+                    senderAddress = sms.sender,
+                    body = sms.body,
+                    timestampEpochMillis = sms.timestampEpochMs,
+                    category = decision.category.displayName,
+                )
+            }
+            val ledgerSummary = passbookLedgerEngine.processClassifiedBatch(
+                items = decisions,
+                referenceTimeEpochMillis = nowEpochMs,
+            )
+            val validTxnByMsgId = ledgerSummary.allTransactions.associateBy { it.sourceSmsId }
+
+            repo.persistComputedLedger(
+                messages = smsRecords,
+                summary = ledgerSummary,
+                nowMillis = nowEpochMs,
+            )
+            for ((sms, _) in decisions) {
+                if (validTxnByMsgId[sms.messageId] == null) {
+                    // Ensure messages moved out of Transactions or rejected by anchors do not linger in Passbook
+                    repo.deleteTransactionsBySourceSmsId(sms.messageId)
+                }
+            }
+        }
+
+        decisions.map { (sms, decision) ->
             EvaluatedSmsMessage(
                 sms = sms,
                 decision = decision,
@@ -83,7 +131,7 @@ class ScopedInboxRepository(
         customFolderName: String? = null,
         existingRuleIdToUpdate: String? = null,
         nowEpochMs: Long = System.currentTimeMillis(),
-    ): ScopedMoveRule? {
+    ): ScopedMoveRule? = withContext(ioDispatcher) {
         if (scope == RuleScope.JUST_THIS_MESSAGE) {
             database.singleMessageOverrideDao().upsertOverride(
                 SingleMessageOverrideEntity.fromModel(
@@ -95,7 +143,7 @@ class ScopedInboxRepository(
                     ),
                 ),
             )
-            return null
+            return@withContext null
         }
 
         // Compute content-derived template hash and intent labels without existing user overrides
@@ -121,16 +169,22 @@ class ScopedInboxRepository(
         database.scopedMoveRuleDao().upsertRule(ScopedMoveRuleEntity.fromModel(rule))
         // Clear any single-message override so the scoped rule cleanly governs this message too
         database.singleMessageOverrideDao().deleteByMessageId(anchorSms.messageId)
-        return rule
+        rule
     }
 
-    suspend fun deleteScopedRule(ruleId: String) {
+    suspend fun deleteScopedRule(ruleId: String) = withContext(ioDispatcher) {
         database.scopedMoveRuleDao().deleteRuleById(ruleId)
     }
 
-    suspend fun getAllScopedRules(): List<ScopedMoveRule> =
+    suspend fun getAllScopedRules(): List<ScopedMoveRule> = withContext(ioDispatcher) {
         database.scopedMoveRuleDao().getAllRules().map { it.toModel() }
+    }
 
+    suspend fun getAllPassbookTransactions(): List<FinancialTransaction> =
+        withContext(ioDispatcher) {
+            passbookDatabase?.passbookDao()?.getTransactionsSnapshot()?.map { it.toDomain() }
+                ?: emptyList()
+        }
     /**
      * Constraint 3: Every message stays reachable in `All Messages` regardless of category scoring
      * or scoped `Move to` rules; category rules never auto-delete messages.

@@ -7,8 +7,8 @@ import com.mysmsapp.privatesms.core.model.AccountMaskValidator
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
-import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
+import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import java.time.Instant
 import java.time.ZoneId
@@ -223,7 +223,9 @@ class IndianFinancialSmsExtractor {
     }
 
     private fun isPromotionalCopy(lower: String): Boolean =
-        PROMO_REGEX.containsMatchIn(lower) && !lower.contains("debited") && !lower.contains("mandate")
+        PROMO_REGEX.containsMatchIn(lower) &&
+            !DEBIT_VERB_REGEX.containsMatchIn(lower) &&
+            !lower.contains("mandate")
 
     private fun isMandateRegistrationAlert(lower: String): Boolean {
         val hasMandateToken = lower.contains("umn") ||
@@ -429,7 +431,10 @@ class IndianFinancialSmsExtractor {
 
         MERCHANT_TO_AT_FOR_REGEX.findAll(body).forEach { match ->
             val candidate = cleanMerchantToken(match.groupValues[1])
-            if (candidate.isNotBlank() && !IGNORE_MERCHANT_WORDS.contains(candidate.lowercase(Locale.ENGLISH))) {
+            if (candidate.isNotBlank() &&
+                !CURRENCY_AMOUNT_REGEX.containsMatchIn(candidate) &&
+                !IGNORE_MERCHANT_WORDS.contains(candidate.lowercase(Locale.ENGLISH))
+            ) {
                 return candidate
             }
         }
@@ -478,7 +483,7 @@ class IndianFinancialSmsExtractor {
             "(paytm wallet load|paytmaddmoney@|loaded to .*wallet|added to .*wallet|wallet load|wallet top-up|top-up of .*wallet|to paytm wallet|to amazon pay wallet|to phonepe wallet)"
         )
 
-        private val DEBIT_VERB_REGEX = Regex("\\b(debited|spent|paid|sent|deducted|charged|withdrawn|purchase)\\b")
+        private val DEBIT_VERB_REGEX = Regex("\\b(debited|spent|paid|sent|deducted|charged|withdrawn|purchase|used\\s+for)\\b")
         private val CREDIT_ONLY_REGEX = Regex("\\b(credited|refund|reversed|cashback)\\b")
 
         private val ACCOUNT_LAST4_REGEX = Regex(
@@ -520,7 +525,7 @@ class IndianFinancialSmsExtractor {
         )
 
         private val VERB_AMOUNT_REGEX = Regex(
-            "(?:(?:inr|rs\\.?|₹)\\s*([0-9,]+(?:\\.[0-9]{1,2})?)\\s*(?:will be debited|shall be debited|has been debited|is debited|debited|spent|paid|sent|received))|(?:(?:debited|spent|paid|payment of|auto-debit of|amount of)\\s*(?:by|for|with)?\\s*(?:inr|rs\\.?|₹)\\s*([0-9,]+(?:\\.[0-9]{1,2})?))",
+            "(?:(?:inr|rs\\.?|₹)\\s*([0-9,]+(?:\\.[0-9]{1,2})?)\\s*(?:will be debited|shall be debited|has been debited|is debited|debited|spent|paid|sent|received|credited))|(?:(?:debited|spent|paid|used\\s+for|payment of|auto-debit of|amount of)\\s*(?:by|for|with)?\\s*(?:inr|rs\\.?|₹)\\s*([0-9,]+(?:\\.[0-9]{1,2})?))",
             RegexOption.IGNORE_CASE
         )
         private val CURRENCY_AMOUNT_REGEX = Regex(
