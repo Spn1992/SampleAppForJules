@@ -7,8 +7,10 @@ import android.database.ContentObserver
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.provider.BaseColumns
 import android.provider.Telephony
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineDispatcher
@@ -41,12 +43,17 @@ data class ThreadSmsRecord(
     val smsType: Int,
     val subId: Int,
     val isRead: Boolean,
+    val isMms: Boolean = false,
 ) {
     val stableMessageId: String
-        get() = "sms:$providerId"
+        get() = if (isMms) "mms:$providerId" else "sms:$providerId"
 
     val providerUri: Uri
-        get() = ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, providerId)
+        get() = if (isMms) {
+            ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, providerId)
+        } else {
+            ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, providerId)
+        }
 
     val isOutbound: Boolean
         get() = smsType == Telephony.Sms.MESSAGE_TYPE_SENT ||
@@ -142,12 +149,56 @@ class AndroidTelephonyThreadRepository(
             return@withContext emptyList()
         }
 
-        val (selection, selectionArgs) = if (threadId > 0L) {
-            "${Telephony.Sms.THREAD_ID} = ?" to arrayOf(threadId.toString())
+        val rows = ArrayList<ThreadSmsRecord>()
+        if (threadId > 0L) {
+            rows += querySmsRows(
+                selection = "${Telephony.Sms.THREAD_ID} = ?",
+                selectionArgs = arrayOf(threadId.toString()),
+                threadIdFilter = threadId,
+                addressFilter = null,
+            )
+            rows += queryMmsRowsForThread(
+                threadId = threadId,
+                fallbackAddress = normalizedFallback,
+            )
+            if (rows.isEmpty() && normalizedFallback.isNotEmpty()) {
+                rows += querySmsRowsByAddressWithFallback(normalizedFallback)
+            }
         } else {
-            "${Telephony.Sms.ADDRESS} = ?" to arrayOf(normalizedFallback)
+            rows += querySmsRowsByAddressWithFallback(normalizedFallback)
         }
 
+        rows.sortedWith(compareBy<ThreadSmsRecord> { it.timestampEpochMs }.thenBy { it.providerId })
+    }
+
+    private fun querySmsRowsByAddressWithFallback(address: String): List<ThreadSmsRecord> {
+        val exact = querySmsRows(
+            selection = "${Telephony.Sms.ADDRESS} = ?",
+            selectionArgs = arrayOf(address),
+            threadIdFilter = -1L,
+            addressFilter = address,
+        )
+        if (exact.isNotEmpty()) {
+            return exact
+        }
+        val targetKey = normalizeAddressForMatch(address)
+        if (targetKey.isEmpty()) return emptyList()
+        return querySmsRows(
+            selection = null,
+            selectionArgs = null,
+            threadIdFilter = -1L,
+            addressFilter = null,
+            normalizedAddressKeyFilter = targetKey,
+        )
+    }
+
+    private fun querySmsRows(
+        selection: String?,
+        selectionArgs: Array<String>?,
+        threadIdFilter: Long,
+        addressFilter: String?,
+        normalizedAddressKeyFilter: String? = null,
+    ): List<ThreadSmsRecord> {
         val rows = ArrayList<ThreadSmsRecord>()
         runCatching {
             context.contentResolver.query(
@@ -185,10 +236,12 @@ class AndroidTelephonyThreadRepository(
                     val rowRead = if (readIdx >= 0 && !cursor.isNull(readIdx)) cursor.getInt(readIdx) != 0 else true
 
                     // Defensive filter when running against simple test providers that ignore selection
-                    val matchesThread = if (threadId > 0L) {
-                        rowThreadId == threadId
-                    } else {
-                        rowAddress.equals(normalizedFallback, ignoreCase = true)
+                    val matchesThread = when {
+                        threadIdFilter > 0L -> rowThreadId == threadIdFilter
+                        !addressFilter.isNullOrEmpty() -> rowAddress.equals(addressFilter, ignoreCase = true)
+                        !normalizedAddressKeyFilter.isNullOrEmpty() ->
+                            normalizeAddressForMatch(rowAddress) == normalizedAddressKeyFilter
+                        else -> true
                     }
                     if (!matchesThread) continue
 
@@ -201,12 +254,138 @@ class AndroidTelephonyThreadRepository(
                         smsType = rowType,
                         subId = rowSubId,
                         isRead = rowRead,
+                        isMms = false,
                     )
                 }
             }
         }
+        return rows
+    }
 
-        rows.sortedWith(compareBy<ThreadSmsRecord> { it.timestampEpochMs }.thenBy { it.providerId })
+    private fun queryMmsRowsForThread(
+        threadId: Long,
+        fallbackAddress: String,
+    ): List<ThreadSmsRecord> {
+        if (threadId <= 0L) return emptyList()
+        val rows = ArrayList<ThreadSmsRecord>()
+        runCatching {
+            context.contentResolver.query(
+                Telephony.Mms.CONTENT_URI,
+                MMS_PROJECTION,
+                "${Telephony.Mms.THREAD_ID} = ?",
+                arrayOf(threadId.toString()),
+                "${Telephony.Mms.DATE} ASC, ${BaseColumns._ID} ASC",
+            )?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(BaseColumns._ID)
+                val threadIdx = cursor.getColumnIndex(Telephony.Mms.THREAD_ID)
+                val boxIdx = cursor.getColumnIndex(Telephony.Mms.MESSAGE_BOX)
+                val subjectIdx = cursor.getColumnIndex(Telephony.Mms.SUBJECT)
+                val subIdx = cursor.getColumnIndex(Telephony.Mms.SUBSCRIPTION_ID)
+                val readIdx = cursor.getColumnIndex(Telephony.Mms.READ)
+
+                while (cursor.moveToNext()) {
+                    val mmsId = if (idIdx >= 0 && !cursor.isNull(idIdx)) cursor.getLong(idIdx) else 0L
+                    if (mmsId <= 0L) continue
+                    val rowThreadId = if (threadIdx >= 0 && !cursor.isNull(threadIdx)) cursor.getLong(threadIdx) else 0L
+                    if (rowThreadId != threadId) continue
+                    val timestamps = cursor.readMmsTimestamps()
+                    val effectiveDate = if (timestamps.date.value > 0L) {
+                        timestamps.date.value
+                    } else {
+                        timestamps.dateSent.value
+                    }
+                    val msgBox = if (boxIdx >= 0 && !cursor.isNull(boxIdx)) {
+                        cursor.getInt(boxIdx)
+                    } else {
+                        Telephony.Mms.MESSAGE_BOX_INBOX
+                    }
+                    val subject = if (subjectIdx >= 0 && !cursor.isNull(subjectIdx)) {
+                        cursor.getString(subjectIdx).orEmpty().trim()
+                    } else {
+                        ""
+                    }
+                    val rowSubId = if (subIdx >= 0 && !cursor.isNull(subIdx)) cursor.getInt(subIdx) else -1
+                    val rowRead = if (readIdx >= 0 && !cursor.isNull(readIdx)) cursor.getInt(readIdx) != 0 else true
+                    val partText = queryMmsTextSummary(mmsId)
+                    val body = when {
+                        partText.isNotBlank() && subject.isNotBlank() -> "$subject · $partText"
+                        partText.isNotBlank() -> partText
+                        subject.isNotBlank() -> "MMS · $subject"
+                        else -> "MMS attachment"
+                    }
+                    val smsType = when (msgBox) {
+                        Telephony.Mms.MESSAGE_BOX_SENT -> Telephony.Sms.MESSAGE_TYPE_SENT
+                        Telephony.Mms.MESSAGE_BOX_OUTBOX -> Telephony.Sms.MESSAGE_TYPE_OUTBOX
+                        Telephony.Mms.MESSAGE_BOX_FAILED -> Telephony.Sms.MESSAGE_TYPE_FAILED
+                        else -> Telephony.Sms.MESSAGE_TYPE_INBOX
+                    }
+                    rows += ThreadSmsRecord(
+                        providerId = mmsId,
+                        threadId = rowThreadId,
+                        address = fallbackAddress,
+                        body = body,
+                        timestampEpochMs = effectiveDate,
+                        smsType = smsType,
+                        subId = rowSubId,
+                        isRead = rowRead,
+                        isMms = true,
+                    )
+                }
+            }
+        }
+        return rows
+    }
+
+    private fun queryMmsTextSummary(mmsId: Long): String {
+        val partUri = MmsUris.partUriForMessage(mmsId)
+        var mediaLabel: String? = null
+        var captionText: String? = null
+        runCatching {
+            context.contentResolver.query(
+                partUri,
+                arrayOf(
+                    Telephony.Mms.Part.CONTENT_TYPE,
+                    Telephony.Mms.Part.TEXT,
+                ),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                val ctIdx = cursor.getColumnIndex(Telephony.Mms.Part.CONTENT_TYPE)
+                val textIdx = cursor.getColumnIndex(Telephony.Mms.Part.TEXT)
+                while (cursor.moveToNext()) {
+                    val contentType = if (ctIdx >= 0 && !cursor.isNull(ctIdx)) {
+                        cursor.getString(ctIdx).orEmpty().lowercase(Locale.ROOT)
+                    } else {
+                        ""
+                    }
+                    if (contentType == "application/smil") continue
+                    if (contentType == "text/plain") {
+                        val txt = if (textIdx >= 0 && !cursor.isNull(textIdx)) {
+                            cursor.getString(textIdx).orEmpty().trim()
+                        } else {
+                            ""
+                        }
+                        if (txt.isNotEmpty() && captionText == null) {
+                            captionText = txt
+                        }
+                    } else if (mediaLabel == null && contentType.isNotEmpty()) {
+                        mediaLabel = when {
+                            contentType.startsWith("image/") -> "MMS photo"
+                            contentType.startsWith("video/") -> "MMS video"
+                            contentType.startsWith("audio/") -> "MMS audio"
+                            else -> "MMS attachment"
+                        }
+                    }
+                }
+            }
+        }
+        return when {
+            !mediaLabel.isNullOrBlank() && !captionText.isNullOrBlank() -> "$mediaLabel · $captionText"
+            !captionText.isNullOrBlank() -> captionText.orEmpty()
+            !mediaLabel.isNullOrBlank() -> mediaLabel.orEmpty()
+            else -> ""
+        }
     }
 
     override suspend fun markThreadAsRead(
@@ -291,5 +470,27 @@ class AndroidTelephonyThreadRepository(
             Telephony.Sms.SUBSCRIPTION_ID,
             Telephony.Sms.READ,
         )
+
+        private val MMS_PROJECTION = arrayOf(
+            BaseColumns._ID,
+            Telephony.Mms.THREAD_ID,
+            Telephony.Mms.DATE,
+            Telephony.Mms.DATE_SENT,
+            Telephony.Mms.MESSAGE_BOX,
+            Telephony.Mms.SUBJECT,
+            Telephony.Mms.SUBSCRIPTION_ID,
+            Telephony.Mms.READ,
+        )
+
+        internal fun normalizeAddressForMatch(address: String): String {
+            val trimmed = address.trim()
+            if (trimmed.isEmpty()) return ""
+            val digitsOnly = trimmed.filter { it.isDigit() }
+            return if (digitsOnly.length >= 10 && trimmed.none { it.isLetter() }) {
+                digitsOnly.takeLast(10)
+            } else {
+                trimmed.uppercase(Locale.ROOT)
+            }
+        }
     }
 }

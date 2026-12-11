@@ -127,6 +127,8 @@ data class ScheduledMessageEntity(
     val state: String,
     @ColumnInfo(name = "attempt_count")
     val attemptCount: Int,
+    @ColumnInfo(name = "provider_message_uri")
+    val providerMessageUri: String? = null,
     @ColumnInfo(name = "created_at_epoch_millis")
     val createdAtEpochMillis: Long,
     @ColumnInfo(name = "updated_at_epoch_millis")
@@ -297,12 +299,25 @@ interface ScheduledMessageLedgerDao {
     @Upsert
     suspend fun upsertParts(parts: List<ScheduledMessagePartEntity>)
 
+    @Query("DELETE FROM scheduled_message_parts WHERE schedule_uuid = :scheduleUuid")
+    suspend fun deletePartsForMessage(scheduleUuid: String)
+
     @Transaction
     suspend fun insertScheduledMessageWithParts(
         message: ScheduledMessageEntity,
         parts: List<ScheduledMessagePartEntity>,
     ) {
         upsertMessage(message)
+        upsertParts(parts)
+    }
+
+    @Transaction
+    suspend fun replaceScheduledMessageWithParts(
+        message: ScheduledMessageEntity,
+        parts: List<ScheduledMessagePartEntity>,
+    ) {
+        upsertMessage(message)
+        deletePartsForMessage(message.scheduleUuid)
         upsertParts(parts)
     }
 
@@ -370,6 +385,20 @@ interface ScheduledMessageLedgerDao {
     suspend fun updateMessageState(
         scheduleUuid: String,
         state: String,
+        updatedAtEpochMillis: Long,
+    )
+
+    @Query(
+        """
+        UPDATE scheduled_messages
+        SET provider_message_uri = :providerMessageUri,
+            updated_at_epoch_millis = :updatedAtEpochMillis
+        WHERE schedule_uuid = :scheduleUuid
+        """,
+    )
+    suspend fun updateProviderMessageUri(
+        scheduleUuid: String,
+        providerMessageUri: String?,
         updatedAtEpochMillis: Long,
     )
 

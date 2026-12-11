@@ -24,6 +24,7 @@ import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.core.telephony.MmsTimestampStore
 import com.mysmsapp.privatesms.core.telephony.MmsUris
 import com.mysmsapp.privatesms.core.telephony.NormalizedMessageTimestamps
+import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.manifest.MmsDownloadResultReceiver
 import com.mysmsapp.privatesms.core.telephony.manifest.QuickReplySendStatusReceiver
@@ -626,13 +627,45 @@ sealed interface OutboundSmsResult {
  * `MESSAGE_TYPE_FAILED` with a `failed_messages` alert on error.
  */
 @Singleton
-class OutboundSmsCustodyHandler @Inject constructor(
-    @ApplicationContext private val context: Context,
+class OutboundSmsCustodyHandler(
+    private val context: Context,
     private val smsTransportGateway: SmsTransportGateway,
     private val notificationDispatcher: SmsNotificationDispatcher,
-    private val backgroundInboxSorter: BackgroundInboxSorter,
+    private val providerStore: TelephonySmsProviderStore,
+    private val smsRoleController: SmsRoleController? = null,
     private val logger: AppLogger = PrivacySafeLogger(),
 ) {
+
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        smsTransportGateway: SmsTransportGateway,
+        notificationDispatcher: SmsNotificationDispatcher,
+        providerStore: TelephonySmsProviderStore,
+        smsRoleController: SmsRoleController,
+    ) : this(
+        context = context,
+        smsTransportGateway = smsTransportGateway,
+        notificationDispatcher = notificationDispatcher,
+        providerStore = providerStore,
+        smsRoleController = smsRoleController,
+        logger = PrivacySafeLogger(),
+    )
+
+    constructor(
+        context: Context,
+        smsTransportGateway: SmsTransportGateway,
+        notificationDispatcher: SmsNotificationDispatcher,
+        backgroundInboxSorter: BackgroundInboxSorter,
+        logger: AppLogger = PrivacySafeLogger(),
+    ) : this(
+        context = context,
+        smsTransportGateway = smsTransportGateway,
+        notificationDispatcher = notificationDispatcher,
+        providerStore = TelephonySmsProviderStore(context, backgroundInboxSorter),
+        smsRoleController = null,
+        logger = logger,
+    )
 
     private class OutboundPartTracker(
         val totalParts: Int,
@@ -649,6 +682,9 @@ class OutboundSmsCustodyHandler @Inject constructor(
         subId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
         timestampEpochMs: Long = System.currentTimeMillis(),
     ): OutboundSmsResult {
+        if (smsRoleController != null && !smsRoleController.isSmsRoleHeld()) {
+            return OutboundSmsResult.Failed(emptyList(), "Default SMS role required")
+        }
         val cleanedRecipients = recipients.map { it.trim() }.filter { it.isNotEmpty() }
         if (cleanedRecipients.isEmpty() || body.isBlank()) {
             return OutboundSmsResult.Failed(emptyList(), "Missing recipient or message text")
@@ -658,9 +694,7 @@ class OutboundSmsCustodyHandler @Inject constructor(
         val failedUris = ArrayList<Uri>()
 
         for (recipient in cleanedRecipients) {
-            val outboxUri = insertProviderSmsRow(
-                targetUri = Telephony.Sms.Outbox.CONTENT_URI,
-                messageType = Telephony.Sms.MESSAGE_TYPE_OUTBOX,
+            val outboxUri = providerStore.insertOutboxRow(
                 recipient = recipient,
                 body = body,
                 subId = subId,
@@ -695,15 +729,10 @@ class OutboundSmsCustodyHandler @Inject constructor(
                 logger.info("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_DISPATCHED)
             } catch (e: Exception) {
                 val failedUri = if (outboxUri != null) {
-                    updateSmsRowType(
-                        smsUri = outboxUri,
-                        messageType = Telephony.Sms.MESSAGE_TYPE_FAILED,
-                    )
+                    providerStore.markRowFailed(outboxUri)
                     outboxUri
                 } else {
-                    insertProviderSmsRow(
-                        targetUri = TelephonyCustodyContract.SMS_FAILED_CONTENT_URI,
-                        messageType = Telephony.Sms.MESSAGE_TYPE_FAILED,
+                    providerStore.insertFailedRow(
                         recipient = recipient,
                         body = body,
                         subId = subId,
@@ -739,7 +768,10 @@ class OutboundSmsCustodyHandler @Inject constructor(
         subIdOverride: Int? = null,
         timestampEpochMs: Long = System.currentTimeMillis(),
     ): OutboundSmsResult {
-        val row = readSmsRowForRetry(smsUri)
+        if (smsRoleController != null && !smsRoleController.isSmsRoleHeld()) {
+            return OutboundSmsResult.Failed(listOf(smsUri), "Default SMS role required")
+        }
+        val row = providerStore.readSmsRowForRetry(smsUri)
             ?: return OutboundSmsResult.Failed(listOf(smsUri), "Failed message not found")
         val recipient = row.recipient.trim()
         val body = row.body
@@ -752,14 +784,11 @@ class OutboundSmsCustodyHandler @Inject constructor(
             ?: row.subId
 
         partTrackers.remove(smsUri.toString())
-
-        val resetValues = ContentValues().apply {
-            put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_OUTBOX)
-            put(Telephony.Sms.DATE, timestampEpochMs)
-            put(Telephony.Sms.DATE_SENT, 0L)
-            put(Telephony.Sms.SUBSCRIPTION_ID, effectiveSubId)
-        }
-        runCatching { context.contentResolver.update(smsUri, resetValues, null, null) }
+        providerStore.resetRowToOutbox(
+            smsUri = smsUri,
+            subId = effectiveSubId,
+            timestampEpochMs = timestampEpochMs,
+        )
 
         return try {
             smsTransportGateway.sendTextSms(
@@ -782,16 +811,16 @@ class OutboundSmsCustodyHandler @Inject constructor(
                 },
             )
             logger.info("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_DISPATCHED)
-            backgroundInboxSorter.refreshInboxIfAuthorized()
+            providerStore.refreshInboxIfAuthorized()
             OutboundSmsResult.Sent(listOf(smsUri))
         } catch (e: Exception) {
-            updateSmsRowType(smsUri = smsUri, messageType = Telephony.Sms.MESSAGE_TYPE_FAILED)
+            providerStore.markRowFailed(smsUri)
             logger.error("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_FAILED, throwable = e)
             notificationDispatcher.notifyFailedMessage(
                 messageUri = smsUri,
                 recipient = recipient,
             )
-            backgroundInboxSorter.refreshInboxIfAuthorized()
+            providerStore.refreshInboxIfAuthorized()
             OutboundSmsResult.Failed(listOf(smsUri), "Retry dispatch failed")
         }
     }
@@ -824,14 +853,11 @@ class OutboundSmsCustodyHandler @Inject constructor(
                 }
             }
             if (smsUri != null) {
-                updateSmsRowType(
-                    smsUri = smsUri,
-                    messageType = Telephony.Sms.MESSAGE_TYPE_FAILED,
-                )
+                providerStore.markRowFailed(smsUri)
             }
             if (shouldNotify) {
                 val resolvedRecipient = recipient.trim().ifEmpty {
-                    smsUri?.let { readSmsRowForRetry(it)?.recipient.orEmpty() }.orEmpty()
+                    smsUri?.let { providerStore.readSmsRowForRetry(it)?.recipient.orEmpty() }.orEmpty()
                 }
                 notificationDispatcher.notifyFailedMessage(
                     messageUri = smsUri,
@@ -847,7 +873,7 @@ class OutboundSmsCustodyHandler @Inject constructor(
                     "resultCode" to LogAttributeValue.of(resultCode),
                 ),
             )
-            backgroundInboxSorter.refreshInboxIfAuthorized()
+            providerStore.refreshInboxIfAuthorized()
             return
         }
 
@@ -863,16 +889,15 @@ class OutboundSmsCustodyHandler @Inject constructor(
 
         if (allPartsSucceeded) {
             if (smsUri != null) {
-                updateSmsRowType(
+                providerStore.markRowSent(
                     smsUri = smsUri,
-                    messageType = Telephony.Sms.MESSAGE_TYPE_SENT,
                     dateSentEpochMs = timestampEpochMs,
                 )
             }
             if (trackerKey != null) {
                 partTrackers.remove(trackerKey)
             }
-            backgroundInboxSorter.refreshInboxIfAuthorized()
+            providerStore.refreshInboxIfAuthorized()
         }
     }
 
@@ -884,85 +909,6 @@ class OutboundSmsCustodyHandler @Inject constructor(
             totalParts = 1,
             resultCode = SmsManager.RESULT_ERROR_GENERIC_FAILURE,
         )
-    }
-
-    private data class RetrySmsRow(
-        val recipient: String,
-        val body: String,
-        val subId: Int,
-    )
-
-    private fun readSmsRowForRetry(smsUri: Uri): RetrySmsRow? {
-        return runCatching {
-            context.contentResolver.query(
-                smsUri,
-                arrayOf(
-                    Telephony.Sms.ADDRESS,
-                    Telephony.Sms.BODY,
-                    Telephony.Sms.SUBSCRIPTION_ID,
-                ),
-                null,
-                null,
-                null,
-            )?.use { cursor ->
-                if (!cursor.moveToFirst()) return@use null
-                val addrIdx = cursor.getColumnIndex(Telephony.Sms.ADDRESS)
-                val bodyIdx = cursor.getColumnIndex(Telephony.Sms.BODY)
-                val subIdx = cursor.getColumnIndex(Telephony.Sms.SUBSCRIPTION_ID)
-                RetrySmsRow(
-                    recipient = if (addrIdx >= 0 && !cursor.isNull(addrIdx)) cursor.getString(addrIdx).orEmpty() else "",
-                    body = if (bodyIdx >= 0 && !cursor.isNull(bodyIdx)) cursor.getString(bodyIdx).orEmpty() else "",
-                    subId = if (subIdx >= 0 && !cursor.isNull(subIdx)) cursor.getInt(subIdx) else SubscriptionManager.INVALID_SUBSCRIPTION_ID,
-                )
-            }
-        }.getOrNull()
-    }
-
-    private fun updateSmsRowType(
-        smsUri: Uri,
-        messageType: Int,
-        dateSentEpochMs: Long? = null,
-    ) {
-        val values = ContentValues().apply {
-            put(Telephony.Sms.TYPE, messageType)
-            if (dateSentEpochMs != null) {
-                put(Telephony.Sms.DATE_SENT, dateSentEpochMs)
-            }
-        }
-        runCatching { context.contentResolver.update(smsUri, values, null, null) }
-    }
-
-    private fun insertProviderSmsRow(
-        targetUri: Uri,
-        messageType: Int,
-        recipient: String,
-        body: String,
-        subId: Int,
-        timestampEpochMs: Long,
-    ): Uri? {
-        val values = ContentValues().apply {
-            put(Telephony.Sms.ADDRESS, recipient)
-            put(Telephony.Sms.BODY, body)
-            putSmsTimestamps(
-                NormalizedMessageTimestamps(
-                    date = EpochMillis(timestampEpochMs),
-                    dateSent = if (messageType == Telephony.Sms.MESSAGE_TYPE_SENT) {
-                        EpochMillis(timestampEpochMs)
-                    } else {
-                        EpochMillis.ZERO
-                    },
-                ),
-            )
-            put(Telephony.Sms.READ, 1)
-            put(Telephony.Sms.SEEN, 1)
-            put(Telephony.Sms.TYPE, messageType)
-            put(Telephony.Sms.SUBSCRIPTION_ID, subId)
-            runCatching { Telephony.Threads.getOrCreateThreadId(context, recipient) }
-                .getOrNull()
-                ?.takeIf { it > 0L }
-                ?.let { put(Telephony.Sms.THREAD_ID, it) }
-        }
-        return context.contentResolver.insert(targetUri, values)
     }
 
     private fun computePartRequestCode(
