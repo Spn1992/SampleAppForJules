@@ -4,12 +4,12 @@
 
 1. **System SMS/MMS Store (Source of Truth for Active `PROVIDER_BACKED` Messages)**:
    - Android's `Telephony.Sms` / `Telephony.Mms` / `Telephony.MmsSms` `ContentProvider` (`content://sms` and `content://mms`) remains the canonical store for active inbox SMS and MMS messages so switching default SMS apps never strands or loses standard messages (`SPEC.md` Section 4.1 & Section 6).
-2. **Single App-Managed Encrypted Database (`PrivateSmsDatabase` / `privatesms_encrypted.db` in `:core:database`, `version = 3`)**:
+2. **Single App-Managed Encrypted Database (`PrivateSmsDatabase` / `privatesms_encrypted.db` in `:core:database`, `version = 5`)**:
    - Powered by **Room `2.7.1` + SQLCipher (`net.zetetic:sqlcipher-android` `4.17.0`)** encrypted with a 256-bit `SecureRandom` key wrapped by Android Keystore AES-256-GCM via `KeystoreDatabaseKeyManager` (`userAuthenticationRequired = false` to prevent `KeyPermanentlyInvalidatedException` data loss).
    - Stored **strictly inside credential-encrypted storage** (`context.noBackupFilesDir/sqlcipher_master_key.enc` and `context.getDatabasePath("privatesms_encrypted.db")`), guarded against pre-unlock access via `UserManager.isUserUnlocked` and `!context.isDeviceProtectedStorage`.
    - For pre-unlock Direct Boot (`LOCKED_BOOT_COMPLETED`), a separate Tink `AES256_GCM`-encrypted trigger index (`direct_boot_trigger_index.tink` in `createDeviceProtectedStorageContext().noBackupFilesDir`) stores **only** canonical RFC 4122 schedule UUIDs, trigger timestamps, and `DirectBootItemType` enums — **never** message bodies, phone numbers, PNRs, amounts, or PII (`SECURITY.md:L64`).
-   - Consolidates all 21 implemented entities into one Hilt-managed SQLCipher database:
-     - **Bootstrap & Sync**: `app_metadata`.
+   - Consolidates all 22 implemented entities into one Hilt-managed SQLCipher database:
+     - **Bootstrap, Sync & Starred**: `app_metadata`, `starred_messages`.
      - **Vault, Recycle Bin & Search**: `message_meta`, `archived_sms_envelope`, `archived_mms_pdu`, `archived_mms_addr`, `archived_mms_part`, `suppression_tombstone`, `vaulted_thread_rule`, and FTS4 index `message_search_fts`.
      - **Scoped Move Rules & Audit**: `scoped_move_rules`, `single_message_overrides`, and `classification_audit_records`.
      - **Multi-State Passbook & Smart Reminders**: `sms_message_meta`, `financial_accounts`, `financial_transactions`, `user_transaction_overrides`, and `smart_reminders`.
@@ -20,15 +20,15 @@
    - Standard `message_meta`, `scoped_move_rules`, and `classification_audit_records` rows reference Telephony provider/message IDs + canonical `SHA-256` `restore_fingerprint` / `normalizedTemplateHash` **without** duplicating raw message bodies across audit or analytics tables.
    - Plaintext message text exists inside the **SQLCipher-encrypted** database only where explicitly justified (`message_fts` `@Fts4` index for sub-50ms offline search, source-SMS preview reference in `sms_message_meta`, unsent `scheduled_messages.body_text` drafts, and Phase 6 `private_messages` vault).
 5. **Migration Safety Invariant & Idempotent Legacy Database Importer**:
-   - `exportSchema = true` exports versioned JSON schemas into `core/database/schemas/com.mysmsapp.privatesms.core.database.PrivateSmsDatabase/` (`1.json`, `2.json`, `3.json`).
-   - `fallbackToDestructiveMigration` is **strictly forbidden** (`DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION = false`). Explicit Room migrations (`DatabaseMigrations.MIGRATION_1_2`, `DatabaseMigrations.MIGRATION_2_3`) upgrade databases non-destructively (verified by `PrivateSmsDatabaseMigrationTest`, `LegacyDatabaseImporterTest`, `DatabaseMigrationTest`, `DatabaseBootstrapTest`, and `OfflinePassbookRepositoryTest`).
+   - `exportSchema = true` exports versioned JSON schemas into `core/database/schemas/com.mysmsapp.privatesms.core.database.PrivateSmsDatabase/` (`1.json`, `2.json`, `3.json`, `4.json`, `5.json`).
+   - `fallbackToDestructiveMigration` is **strictly forbidden** (`DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION = false`). Explicit Room migrations (`DatabaseMigrations.MIGRATION_1_2`, `DatabaseMigrations.MIGRATION_2_3`, `DatabaseMigrations.MIGRATION_3_4`, `DatabaseMigrations.MIGRATION_4_5`) upgrade databases non-destructively (verified by `PrivateSmsDatabaseMigrationTest`, `LegacyDatabaseImporterTest`, `DatabaseMigrationTest`, `DatabaseBootstrapTest`, and `OfflinePassbookRepositoryTest`).
    - `LegacyDatabaseImporter` (`:core:database`) atomically copies existing dogfooding rows from retired `rupeevault_passbook_encrypted.db` and `private_sms_intelligence.db` into `privatesms_encrypted.db` inside a single Room transaction, verifies post-commit row counts and primary keys, records `legacy_db_import_v1_completed = "true"` in `app_metadata`, and deletes legacy DB files, WAL/SHM/journal sidecars, and Keystore alias only after verification passes.
 
 ---
 
 ## 2. Implemented & Target Schema Overview
 - **Implemented in `:core:database`**:
-  - `PrivateSmsDatabase` (`version = 3`, migrated explicitly via `DatabaseMigrations.MIGRATION_1_2` and `DatabaseMigrations.MIGRATION_2_3` without `fallbackToDestructiveMigration`): consolidates `app_metadata`, `scoped_move_rules`, `single_message_overrides`, `classification_audit_records`, `sms_message_meta`, `financial_accounts`, `financial_transactions`, `user_transaction_overrides`, `smart_reminders`, Vault/Trash archive/tombstone/FTS4 tables, `reminders` (`ReminderEntity`, accessed via `ReminderDao` and `ReminderScheduleDao`), `reminder_schedules`, `scheduled_messages`, and `scheduled_message_parts`.
+  - `PrivateSmsDatabase` (`version = 5`, migrated explicitly via `DatabaseMigrations.MIGRATION_1_2`, `MIGRATION_2_3`, `MIGRATION_3_4`, and `MIGRATION_4_5` without `fallbackToDestructiveMigration`): consolidates `app_metadata`, `starred_messages`, `scoped_move_rules`, `single_message_overrides`, `classification_audit_records`, `sms_message_meta`, `financial_accounts`, `financial_transactions`, `user_transaction_overrides`, `smart_reminders`, Vault/Trash archive/tombstone/FTS4 tables, `reminders` (`ReminderEntity`, accessed via `ReminderDao` and `ReminderScheduleDao`), `reminder_schedules`, `scheduled_messages`, and `scheduled_message_parts`.
 - **Designed Schema for All 25 Domain Entities (`SPEC.md` Section 6)**: Defined below with primary keys, foreign keys, indexes, normalized `EpochMillis` timestamps, validation constraints, and retention policies.
 
 ### 2.1 Vault, Recycle Bin, Telephony Sync & FTS Tables (`PrivateSmsDatabase` `version = 2`)
