@@ -43,12 +43,11 @@ import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.SettledPassbookRepository
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.PassbookTagRule
 import com.mysmsapp.privatesms.core.model.PassbookTagRuleAction
+import com.mysmsapp.privatesms.feature.inbox.AllMessagesScreen
 import com.mysmsapp.privatesms.intelligence.extractors.SettledRrnBenchmarkCorpus
-import com.rupeevault.privatesms.core.designsystem.PassbookColors
-import com.rupeevault.privatesms.core.designsystem.RupeeVaultTheme
-import com.rupeevault.privatesms.feature.inbox.AllMessagesScreen
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import org.junit.After
@@ -100,13 +99,13 @@ class SettledRrnPassbookScreenTest {
         var openedSmsId: String? = null
 
         composeRule.setContent {
-            RupeeVaultTheme {
+            MySmsTheme {
                 val state by viewModel.uiState.collectAsState()
                 Column(
                     modifier = Modifier
                         .width(390.dp)
                         .height(1060.dp)
-                        .background(PassbookColors.Surface),
+                        .background(SettledPassbookPalette.Surface),
                 ) {
                     SettledRrnPassbookScreen(
                         state = state,
@@ -224,13 +223,13 @@ class SettledRrnPassbookScreenTest {
         )
 
         composeRule.setContent {
-            RupeeVaultTheme {
+            MySmsTheme {
                 val state by viewModel.uiState.collectAsState()
                 Column(
                     modifier = Modifier
                         .width(390.dp)
                         .height(1010.dp)
-                        .background(PassbookColors.Surface),
+                        .background(SettledPassbookPalette.Surface),
                 ) {
                     SettledRrnPassbookScreen(
                         state = state,
@@ -268,7 +267,7 @@ class SettledRrnPassbookScreenTest {
         assertEquals(15, viewModel.uiState.value.viewerMessages.size)
 
         composeRule.setContent {
-            RupeeVaultTheme {
+            MySmsTheme {
                 val state by viewModel.uiState.collectAsState()
                 AllMessagesScreen(
                     messages = state.viewerMessages,
@@ -291,7 +290,7 @@ class SettledRrnPassbookScreenTest {
 @Composable
 private fun PreviewFinanceBottomBar() {
     Surface(
-        color = PassbookColors.SurfaceContainerLowest,
+        color = SettledPassbookPalette.SurfaceContainerLowest,
         shadowElevation = 2.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -312,8 +311,8 @@ private fun PreviewFinanceBottomBar() {
 
 @Composable
 private fun PreviewNavPill(label: String, icon: ImageVector, selected: Boolean) {
-    val bg = if (selected) PassbookColors.PrimaryContainer else Color.Transparent
-    val fg = if (selected) PassbookColors.OnPrimaryContainer else PassbookColors.OnSurfaceVariant
+    val bg = if (selected) SettledPassbookPalette.PrimaryContainer else Color.Transparent
+    val fg = if (selected) SettledPassbookPalette.OnPrimaryContainer else SettledPassbookPalette.OnSurfaceVariant
     Column(
         modifier = Modifier
             .background(bg, RoundedCornerShape(50))

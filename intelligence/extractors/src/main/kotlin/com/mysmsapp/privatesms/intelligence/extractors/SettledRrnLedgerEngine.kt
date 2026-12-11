@@ -22,7 +22,7 @@ import java.util.Locale
  * - Applies saved VPA and `last4` SQLCipher rules deterministically without 48-hour background reconciliation.
  */
 class SettledRrnLedgerEngine(
-    private val extractor: SettledRrnPassbookExtractor = SettledRrnPassbookExtractor(),
+    private val extractor: SettledRrnSmsExtractor = SettledRrnSmsExtractor(),
 ) {
 
     fun summarize(

@@ -4,21 +4,25 @@
 
 1. **System SMS/MMS Store (Source of Truth for Active `PROVIDER_BACKED` Messages)**:
    - Android's `Telephony.Sms` / `Telephony.Mms` / `Telephony.MmsSms` `ContentProvider` (`content://sms` and `content://mms`) remains the canonical store for active inbox SMS and MMS messages so switching default SMS apps never strands or loses standard messages (`SPEC.md` Section 4.1 & Section 6).
-2. **App-Managed Encrypted Databases (`privatesms_encrypted.db`, `rupeevault_passbook_encrypted.db`, & `private_sms_intelligence.db` in `:core:database`)**:
-   - Powered by **Room `2.7.1` + SQLCipher (`net.zetetic:sqlcipher-android` `4.17.0`)** encrypted with a 256-bit `SecureRandom` key wrapped by Android Keystore AES-256-GCM (`userAuthenticationRequired = false` to prevent `KeyPermanentlyInvalidatedException` data loss).
+2. **Single App-Managed Encrypted Database (`PrivateSmsDatabase` / `privatesms_encrypted.db` in `:core:database`, `version = 4`)**:
+   - Powered by **Room `2.7.1` + SQLCipher (`net.zetetic:sqlcipher-android` `4.17.0`)** encrypted with a 256-bit `SecureRandom` key wrapped by Android Keystore AES-256-GCM via `KeystoreDatabaseKeyManager` (`userAuthenticationRequired = false` to prevent `KeyPermanentlyInvalidatedException` data loss).
    - Stored **strictly inside credential-encrypted storage** (`context.noBackupFilesDir/sqlcipher_master_key.enc` and `context.getDatabasePath("privatesms_encrypted.db")`), guarded against pre-unlock access via `UserManager.isUserUnlocked` and `!context.isDeviceProtectedStorage`.
    - For pre-unlock Direct Boot (`LOCKED_BOOT_COMPLETED`), a separate Tink `AES256_GCM`-encrypted trigger index (`direct_boot_trigger_index.tink` in `createDeviceProtectedStorageContext().noBackupFilesDir`) stores **only** canonical RFC 4122 schedule UUIDs, trigger timestamps, and `DirectBootItemType` enums — **never** message bodies, phone numbers, PNRs, amounts, or PII (`SECURITY.md:L64`).
-   - `PrivateSmsDatabase` (`version = 4`, migrated explicitly via `MIGRATION_1_2`, `MIGRATION_2_3`, and `MIGRATION_3_4`): Stores bootstrap metadata (`app_metadata`), message ownership metadata (`message_meta`), archived Private Vault and Recycle Bin SMS/MMS envelopes (`archived_sms_envelope`, `archived_mms_pdu`, `archived_mms_addr`, `archived_mms_part`), provider suppression tombstones (`suppression_tombstone`), vaulted-thread rules (`vaulted_thread_rule`), the FTS4 search index (`message_search_fts`), Direct Boot reminders & per-segment SMS radio ledger (`reminders`, `reminder_schedules`, `scheduled_messages`, `scheduled_message_parts`), and settled RRN passbook tables (`settled_financial_accounts`, `settled_financial_transactions`, `passbook_tag_rules`).
-   - Passbook `PrivateSmsDatabase` (`version = 2`): Stores multi-state Passbook accounts (`financial_accounts`), transactions (`financial_transactions` with 5-state `FinancialTransactionState`, `MandateLifecycleStatus`, 12-digit `rrn`, and `pairedSourceSmsId`), local overrides (`user_transaction_overrides`), AutoPay-synced `smart_reminders`, and `sms_message_meta`.
-   - `SmsAppDatabase` (`version = 1`): Stores scoped user `Move to` rules (`scoped_move_rules` with SHA-256 `normalizedTemplateHash`), single-message overrides (`single_message_overrides`), classification audit records (`classification_audit_records`), and masked Passbook entries (`passbook_entries`).
+   - Consolidates all 24 implemented entities into one Hilt-managed SQLCipher database:
+     - **Bootstrap & Sync**: `app_metadata`.
+     - **Vault, Recycle Bin & Search**: `message_meta`, `archived_sms_envelope`, `archived_mms_pdu`, `archived_mms_addr`, `archived_mms_part`, `suppression_tombstone`, `vaulted_thread_rule`, and FTS4 index `message_search_fts`.
+     - **Scoped Move Rules & Audit**: `scoped_move_rules`, `single_message_overrides`, and `classification_audit_records`.
+     - **Multi-State Passbook & Smart Reminders**: `sms_message_meta`, `financial_accounts`, `financial_transactions`, `user_transaction_overrides`, and `smart_reminders`.
+     - **Direct Boot Reminders & Scheduled SMS Radio Ledger**: `reminders`, `reminder_schedules`, `scheduled_messages`, and `scheduled_message_parts`.
+     - **Settled RRN Passbook & Tag Rules (`v4`, `MIGRATION_3_4`)**: `settled_financial_accounts`, `settled_financial_transactions`, and `passbook_tag_rules`.
 3. **Strict `last4` Masking Invariant**:
-   - `FinancialAccountEntity`, `FinancialTransactionEntity`, `SmartReminderEntity`, and `PassbookEntryEntity` validate `last4` (`^\d{4}$` / `length <= 4`) on construction; full 12–16 digit PANs or bank account numbers are never stored.
+   - `FinancialAccountEntity`, `FinancialTransactionEntity`, and `SmartReminderEntity` validate `last4` (`^\d{4}$` / `length <= 4`) on construction; full 12–16 digit PANs or bank account numbers are never stored.
 4. **Plaintext Message Body Minimisation Audit (`SPEC.md` Section 6)**:
    - Standard `message_meta`, `scoped_move_rules`, and `classification_audit_records` rows reference Telephony provider/message IDs + canonical `SHA-256` `restore_fingerprint` / `normalizedTemplateHash` **without** duplicating raw message bodies across audit or analytics tables.
    - Plaintext message text exists inside the **SQLCipher-encrypted** database only where explicitly justified (`message_fts` `@Fts4` index for sub-50ms offline search, source-SMS preview reference in `sms_message_meta`, unsent `scheduled_messages.body_text` drafts, and Phase 6 `private_messages` vault).
 5. **Migration Safety Invariant**:
-   - `exportSchema = true` exports versioned JSON schemas into `core/database/schemas/`.
-   - `fallbackToDestructiveMigration` is **strictly forbidden** (`DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION = false`). Explicit Room migrations (`MIGRATION_1_2` and `MIGRATION_2_3`) upgrade v1 and v2 databases non-destructively (verified by `DatabaseMigrationTest`, `SettledPassbookRepositoryMigrationTest`, `DatabaseBootstrapTest`, and `OfflinePassbookRepositoryTest`).
+   - `exportSchema = true` exports versioned JSON schemas into `core/database/schemas/com.mysmsapp.privatesms.core.database.PrivateSmsDatabase/` (`1.json`, `2.json`, `3.json`, `4.json`).
+   - `fallbackToDestructiveMigration` is **strictly forbidden** (`DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION = false`). Explicit Room migrations (`MIGRATION_1_2`, `MIGRATION_2_3`, and `MIGRATION_3_4`) upgrade v1, v2, and v3 databases non-destructively (verified by `PrivateSmsDatabaseMigrationTest`, `SettledPassbookRepositoryMigrationTest`, `DatabaseMigrationTest`, `DatabaseBootstrapTest`, and `OfflinePassbookRepositoryTest`).
 
 ---
 
@@ -216,7 +220,7 @@ erDiagram
     }
 ```
 
-### 2.2 Scoped Move Rules, Classification Audit & Passbook Ledger Tables (`SmsAppDatabase`)
+### 2.2 Scoped Move Rules & Classification Audit Tables (`PrivateSmsDatabase` v2)
 
 ```mermaid
 erDiagram
@@ -259,26 +263,9 @@ erDiagram
         boolean visibleInAllMessages
         long evaluatedAtEpochMs
     }
-
-    PASSBOOK_ENTRIES {
-        string entryId PK
-        string sourceMessageId UK
-        string deduplicationKey UK
-        string senderHeader
-        string direction
-        long amountPaise
-        string amountFormatted
-        string currency
-        string accountOrCardLast4
-        string merchantOrPayee
-        long availableBalancePaise
-        string referenceId
-        string ruleId
-        long timestampEpochMs
-    }
 ```
 
-### 2.4 Per-Segment Scheduled SMS Radio Ledger (`scheduled_message_parts` in `PrivateSmsDatabase` v2)
+### 2.3 Per-Segment Scheduled SMS Radio Ledger (`scheduled_message_parts` in `PrivateSmsDatabase` v3)
 
 ```mermaid
 erDiagram
@@ -318,10 +305,10 @@ erDiagram
     }
 ```
 
-### 2.3 Privacy & Safety Invariants (`SmsAppDatabase`)
+### 2.4 Privacy & Safety Invariants (`PrivateSmsDatabase`)
 1. **No Raw SMS Text in Audit or Rule Tables**: `scoped_move_rules` and `classification_audit_records` persist only rule IDs, numeric scores, intent label enums, and 64-character SHA-256 `normalizedTemplateHash` digests.
 2. **No Whole-Sender Blanket Overrides**: `scoped_move_rules.scope` only accepts `SIMILAR_MESSAGES` or `ALL_NON_OTP`, both enforced with a non-overridable transactional safety guard in `:intelligence:rules`.
-3. **Last-4 Account/Card Masking**: `passbook_entries.accountOrCardLast4` enforces `length <= 4`.
+3. **Last-4 Account/Card Masking**: `financial_accounts.last4`, `financial_transactions.last4`, and `smart_reminders.accountLast4` strictly enforce `^\d{4}$` masking.
 4. **All Messages Reachability**: `visibleInAllMessages` remains `true` across all category scoring and scoped `Move to` rules.
 
 ---

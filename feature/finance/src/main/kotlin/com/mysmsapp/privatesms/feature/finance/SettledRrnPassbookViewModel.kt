@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.finance
 import com.mysmsapp.privatesms.core.database.SettledPassbookRepository
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.PassbookReviewCandidateKind
+import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.PassbookTagRule
 import com.mysmsapp.privatesms.core.model.PassbookTagRuleAction
 import com.mysmsapp.privatesms.core.model.SettledFinancialTransaction
@@ -10,7 +11,6 @@ import com.mysmsapp.privatesms.core.model.SettledLedgerClassification
 import com.mysmsapp.privatesms.core.model.SettledPassbookSummary
 import com.mysmsapp.privatesms.intelligence.extractors.SettledRrnBenchmarkCorpus
 import com.mysmsapp.privatesms.intelligence.extractors.SettledRrnLedgerEngine
-import com.rupeevault.privatesms.core.model.SmsMessageRecord
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,7 +30,7 @@ enum class SettledLedgerFilter(val label: String) {
 
 data class SettledRrnPassbookUiState(
     val messages: List<IncomingSms>,
-    val viewerMessages: List<SmsMessageRecord>,
+    val viewerMessages: List<PassbookSmsRecord>,
     val savedRules: Map<String, PassbookTagRule>,
     val summary: SettledPassbookSummary,
     val hideBalances: Boolean = false,
@@ -315,7 +315,7 @@ class SettledRrnPassbookViewModel(
         )
     }
 
-    private fun toViewerRecord(sms: IncomingSms): SmsMessageRecord = SmsMessageRecord(
+    private fun toViewerRecord(sms: IncomingSms): PassbookSmsRecord = PassbookSmsRecord(
         smsId = sms.messageId,
         senderAddress = sms.sender,
         body = sms.body,

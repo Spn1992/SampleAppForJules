@@ -49,12 +49,31 @@ import com.mysmsapp.privatesms.core.model.SettledAccountKind
 import com.mysmsapp.privatesms.core.model.SettledAccountSnapshot
 import com.mysmsapp.privatesms.core.model.SettledFinancialTransaction
 import com.mysmsapp.privatesms.core.model.SettledLedgerClassification
-import com.rupeevault.privatesms.core.designsystem.PassbookColors
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
+
+internal object SettledPassbookPalette {
+    val Primary = Color(0xFF005C55)
+    val OnPrimary = Color(0xFFFFFFFF)
+    val PrimaryContainer = Color(0xFF0F766E)
+    val OnPrimaryContainer = Color(0xFFA3FAEF)
+    val OnPrimaryFixedVariant = Color(0xFF00504A)
+
+    val Secondary = Color(0xFF4B41E1)
+
+    val TertiaryFixedBannerBg = Color(0xFFFBF1CA)
+    val TertiaryFixedDim = Color(0xFFDCC66E)
+    val OnTertiaryFixedVariant = Color(0xFF534600)
+
+    val Surface = Color(0xFFF8F9FF)
+    val SurfaceContainerLowest = Color(0xFFFFFFFF)
+    val OnSurface = Color(0xFF0B1C30)
+    val OnSurfaceVariant = Color(0xFF3E4947)
+    val OutlineVariant = Color(0xFFBDC9C6)
+}
 
 /**
  * Stitch-aligned Settled RRN Passbook screen (`SPEC.md` Sections 4.2 & 4.6).
@@ -80,7 +99,7 @@ fun SettledRrnPassbookScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(PassbookColors.Surface)
+            .background(SettledPassbookPalette.Surface)
             .testTag("settled_rrn_passbook_screen"),
     ) {
         PassbookTopBar(
@@ -114,7 +133,7 @@ fun SettledRrnPassbookScreen(
             Text(
                 text = announcement,
                 style = MaterialTheme.typography.labelSmall,
-                color = PassbookColors.OnPrimaryFixedVariant,
+                color = SettledPassbookPalette.OnPrimaryFixedVariant,
                 modifier = Modifier
                     .padding(horizontal = 16.dp, vertical = 2.dp)
                     .semantics { liveRegion = LiveRegionMode.Polite }
@@ -167,7 +186,7 @@ private fun PassbookTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(PassbookColors.Surface)
+            .background(SettledPassbookPalette.Surface)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
@@ -176,13 +195,13 @@ private fun PassbookTopBar(
             Text(
                 text = "Passbook",
                 style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                color = PassbookColors.OnSurface,
+                color = SettledPassbookPalette.OnSurface,
                 modifier = Modifier.semantics { heading() },
             )
             Text(
                 text = "Settled RRN Ledger · As per SMS",
                 style = MaterialTheme.typography.bodySmall,
-                color = PassbookColors.OnSurfaceVariant,
+                color = SettledPassbookPalette.OnSurfaceVariant,
             )
         }
 
@@ -199,7 +218,7 @@ private fun PassbookTopBar(
                 Icon(
                     imageVector = Icons.Outlined.FilterList,
                     contentDescription = "Filter transactions",
-                    tint = PassbookColors.OnSurfaceVariant,
+                    tint = SettledPassbookPalette.OnSurfaceVariant,
                     modifier = Modifier.size(22.dp),
                 )
             }
@@ -217,7 +236,7 @@ private fun PassbookTopBar(
                         Icons.Outlined.VisibilityOff
                     },
                     contentDescription = if (hideBalances) "Show balances" else "Hide balances",
-                    tint = PassbookColors.OnSurfaceVariant,
+                    tint = SettledPassbookPalette.OnSurfaceVariant,
                     modifier = Modifier.size(22.dp),
                 )
             }
@@ -245,8 +264,8 @@ private fun SettledSummaryCard(
 
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = PassbookColors.SurfaceContainerLowest,
-        border = BorderStroke(1.dp, PassbookColors.OutlineVariant.copy(alpha = 0.6f)),
+        color = SettledPassbookPalette.SurfaceContainerLowest,
+        border = BorderStroke(1.dp, SettledPassbookPalette.OutlineVariant.copy(alpha = 0.6f)),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("settled_summary_card"),
@@ -264,7 +283,7 @@ private fun SettledSummaryCard(
                     Text(
                         text = "Net Spend · ${summary.monthLabel}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = PassbookColors.OnSurfaceVariant,
+                        color = SettledPassbookPalette.OnSurfaceVariant,
                     )
                     Text(
                         text = formatInr(summary.netSpendPaise, state.hideBalances),
@@ -274,7 +293,7 @@ private fun SettledSummaryCard(
                             fontWeight = FontWeight.Bold,
                             fontFeatureSettings = "tnum",
                         ),
-                        color = PassbookColors.OnSurface,
+                        color = SettledPassbookPalette.OnSurface,
                         modifier = Modifier.testTag("passbook_net_spend_value"),
                     )
                 }
@@ -288,7 +307,7 @@ private fun SettledSummaryCard(
                         Text(
                             text = "${primaryBank.displayName} Bal",
                             style = MaterialTheme.typography.labelSmall,
-                            color = PassbookColors.OnSurfaceVariant,
+                            color = SettledPassbookPalette.OnSurfaceVariant,
                             textAlign = TextAlign.End,
                         )
                         Text(
@@ -297,14 +316,14 @@ private fun SettledSummaryCard(
                                 fontWeight = FontWeight.Bold,
                                 fontFeatureSettings = "tnum",
                             ),
-                            color = PassbookColors.Primary,
+                            color = SettledPassbookPalette.Primary,
                             textAlign = TextAlign.End,
                             modifier = Modifier.testTag("passbook_primary_bank_balance"),
                         )
                         Text(
                             text = "as per last SMS on ${formatDayMonth(primaryBank.lastSmsEpochMillis)}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = PassbookColors.OnSurfaceVariant,
+                            color = SettledPassbookPalette.OnSurfaceVariant,
                             textAlign = TextAlign.End,
                         )
                     }
@@ -312,7 +331,7 @@ private fun SettledSummaryCard(
             }
 
             if (secondaryAccounts.isNotEmpty()) {
-                HorizontalDivider(color = PassbookColors.OutlineVariant.copy(alpha = 0.3f))
+                HorizontalDivider(color = SettledPassbookPalette.OutlineVariant.copy(alpha = 0.3f))
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     secondaryAccounts.forEach { account ->
                         SecondaryAccountDisclosureRow(
@@ -323,12 +342,12 @@ private fun SettledSummaryCard(
                 }
             }
 
-            HorizontalDivider(color = PassbookColors.OutlineVariant.copy(alpha = 0.3f))
+            HorizontalDivider(color = SettledPassbookPalette.OutlineVariant.copy(alpha = 0.3f))
 
             Text(
                 text = "${summary.ignoredPreDebitAndMandateCount} pre-debit & mandate cap SMS ignored",
                 style = MaterialTheme.typography.bodySmall,
-                color = PassbookColors.OnSurfaceVariant,
+                color = SettledPassbookPalette.OnSurfaceVariant,
                 modifier = Modifier.testTag("passbook_ignored_mandates_caption"),
             )
         }
@@ -356,7 +375,7 @@ private fun SecondaryAccountDisclosureRow(
                             fontWeight = FontWeight.SemiBold,
                             fontFeatureSettings = "tnum",
                         ),
-                        color = PassbookColors.Secondary,
+                        color = SettledPassbookPalette.Secondary,
                     )
                     val limitPart = account.availableCreditLimitPaise?.let {
                         "Avl Limit ${formatInr(it, hideBalances)} · "
@@ -364,7 +383,7 @@ private fun SecondaryAccountDisclosureRow(
                     Text(
                         text = "${limitPart}as per last SMS on ${formatDayMonth(account.lastSmsEpochMillis)}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = PassbookColors.OnSurfaceVariant,
+                        color = SettledPassbookPalette.OnSurfaceVariant,
                     )
                 }
             }
@@ -374,12 +393,12 @@ private fun SecondaryAccountDisclosureRow(
                     Text(
                         text = "${account.displayName} · Bal ${formatInr(account.reportedBalancePaise ?: 0L, hideBalances)}",
                         style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                        color = PassbookColors.OnSurface,
+                        color = SettledPassbookPalette.OnSurface,
                     )
                     Text(
                         text = "as per last SMS on ${formatDayMonth(account.lastSmsEpochMillis)}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = PassbookColors.OnSurfaceVariant,
+                        color = SettledPassbookPalette.OnSurfaceVariant,
                     )
                 }
             }
@@ -397,8 +416,8 @@ private fun NeedsReviewQueueSection(
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = PassbookColors.TertiaryFixedBannerBg,
-        border = BorderStroke(1.dp, PassbookColors.TertiaryFixedDim),
+        color = SettledPassbookPalette.TertiaryFixedBannerBg,
+        border = BorderStroke(1.dp, SettledPassbookPalette.TertiaryFixedDim),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("needs_review_section"),
@@ -419,7 +438,7 @@ private fun NeedsReviewQueueSection(
                 Text(
                     text = "Confirm transfers & RuPay UPI cards once to save rules",
                     style = MaterialTheme.typography.bodySmall,
-                    color = PassbookColors.OnTertiaryFixedVariant,
+                    color = SettledPassbookPalette.OnTertiaryFixedVariant,
                 )
             }
 
@@ -464,8 +483,8 @@ private fun NeedsReviewItemCard(
 
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = PassbookColors.SurfaceContainerLowest,
-        border = BorderStroke(1.dp, PassbookColors.OutlineVariant.copy(alpha = 0.5f)),
+        color = SettledPassbookPalette.SurfaceContainerLowest,
+        border = BorderStroke(1.dp, SettledPassbookPalette.OutlineVariant.copy(alpha = 0.5f)),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("review_card_${item.sourceSmsId}"),
@@ -478,12 +497,12 @@ private fun NeedsReviewItemCard(
                 Text(
                     text = cardTitle,
                     style = MaterialTheme.typography.titleMedium,
-                    color = PassbookColors.OnSurface,
+                    color = SettledPassbookPalette.OnSurface,
                 )
                 Text(
                     text = cardSubtitle,
                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                    color = PassbookColors.OnSurfaceVariant,
+                    color = SettledPassbookPalette.OnSurfaceVariant,
                 )
             }
 
@@ -496,7 +515,7 @@ private fun NeedsReviewItemCard(
                         onClick = onLinkRuPayCard,
                         shape = RoundedCornerShape(50),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = PassbookColors.Secondary,
+                            containerColor = SettledPassbookPalette.Secondary,
                             contentColor = Color.White,
                         ),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
@@ -514,8 +533,8 @@ private fun NeedsReviewItemCard(
                         onClick = onMarkAsTransfer,
                         shape = RoundedCornerShape(50),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = PassbookColors.PrimaryContainer,
-                            contentColor = PassbookColors.OnPrimary,
+                            containerColor = SettledPassbookPalette.PrimaryContainer,
+                            contentColor = SettledPassbookPalette.OnPrimary,
                         ),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                         modifier = Modifier
@@ -532,10 +551,10 @@ private fun NeedsReviewItemCard(
                 OutlinedButton(
                     onClick = onKeepAsExpense,
                     shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, PassbookColors.OutlineVariant),
+                    border = BorderStroke(1.dp, SettledPassbookPalette.OutlineVariant),
                     colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = PassbookColors.SurfaceContainerLowest,
-                        contentColor = if (isRuPayCandidate) PassbookColors.OnSurface else PassbookColors.Primary,
+                        containerColor = SettledPassbookPalette.SurfaceContainerLowest,
+                        contentColor = if (isRuPayCandidate) SettledPassbookPalette.OnSurface else SettledPassbookPalette.Primary,
                     ),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                     modifier = Modifier
@@ -562,7 +581,7 @@ private fun ConfirmedSettledTransactionsSection(
         Text(
             text = "Confirmed Settled Transactions",
             style = MaterialTheme.typography.titleMedium,
-            color = PassbookColors.OnSurface,
+            color = SettledPassbookPalette.OnSurface,
             modifier = Modifier
                 .padding(horizontal = 4.dp)
                 .semantics { heading() },
@@ -570,8 +589,8 @@ private fun ConfirmedSettledTransactionsSection(
 
         Surface(
             shape = RoundedCornerShape(12.dp),
-            color = PassbookColors.SurfaceContainerLowest,
-            border = BorderStroke(1.dp, PassbookColors.OutlineVariant.copy(alpha = 0.6f)),
+            color = SettledPassbookPalette.SurfaceContainerLowest,
+            border = BorderStroke(1.dp, SettledPassbookPalette.OutlineVariant.copy(alpha = 0.6f)),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("confirmed_transactions_card"),
@@ -580,14 +599,14 @@ private fun ConfirmedSettledTransactionsSection(
                 Text(
                     text = "No settled transactions match the active filter.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = PassbookColors.OnSurfaceVariant,
+                    color = SettledPassbookPalette.OnSurfaceVariant,
                     modifier = Modifier.padding(16.dp),
                 )
             } else {
                 Column {
                     transactions.forEachIndexed { index, txn ->
                         if (index > 0) {
-                            HorizontalDivider(color = PassbookColors.OutlineVariant.copy(alpha = 0.4f))
+                            HorizontalDivider(color = SettledPassbookPalette.OutlineVariant.copy(alpha = 0.4f))
                         }
                         ConfirmedSettledTransactionRow(
                             txn = txn,
@@ -642,14 +661,14 @@ private fun ConfirmedSettledTransactionRow(
             Text(
                 text = txn.merchantDisplayName,
                 style = MaterialTheme.typography.titleMedium,
-                color = PassbookColors.OnSurface,
+                color = SettledPassbookPalette.OnSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = PassbookColors.OnSurfaceVariant,
+                color = SettledPassbookPalette.OnSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -661,7 +680,7 @@ private fun ConfirmedSettledTransactionRow(
                 fontWeight = FontWeight.Bold,
                 fontFeatureSettings = "tnum",
             ),
-            color = if (isSelfTransfer) PassbookColors.OnSurfaceVariant else PassbookColors.OnSurface,
+            color = if (isSelfTransfer) SettledPassbookPalette.OnSurfaceVariant else SettledPassbookPalette.OnSurface,
         )
     }
 }
