@@ -10,6 +10,7 @@ import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
 import com.mysmsapp.privatesms.core.model.ReminderRecord
+import com.mysmsapp.privatesms.core.model.ReminderScheduleRecord
 import com.mysmsapp.privatesms.core.model.SenderRuleRecord
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.model.TransactionDirection
@@ -18,6 +19,7 @@ import javax.inject.Inject
 import javax.inject.Provider
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 
 fun interface BackupPayloadProvider {
@@ -52,15 +54,31 @@ class DeviceBackupPayloadProvider @Inject constructor(
                     updatedAtEpochMs = entity.updatedAtEpochMs,
                 )
             }
-            val reminders = db.reminderDao().getAllReminders().map { entity ->
-                ReminderRecord(
-                    id = entity.reminderId,
-                    title = entity.title,
-                    dueEpochMs = entity.eventEpochMillis,
-                    amountMinorUnits = entity.amountPaise,
-                    sourceMessageFingerprint = entity.referenceCode,
-                )
-            }
+            val reminders = db.reminderScheduleDao()
+                .observeAllRemindersWithSchedules()
+                .first()
+                .map { bundle ->
+                    val entity = bundle.reminder
+                    ReminderRecord(
+                        id = entity.reminderId,
+                        title = entity.title,
+                        dueEpochMs = entity.eventEpochMillis,
+                        amountMinorUnits = entity.amountPaise,
+                        sourceMessageFingerprint = entity.referenceCode,
+                        reminderType = entity.reminderType,
+                        status = entity.status,
+                        providerName = entity.providerName,
+                        recurrenceRule = entity.recurrenceRule,
+                        schedules = bundle.schedules.map { sched ->
+                            ReminderScheduleRecord(
+                                scheduleId = sched.scheduleId,
+                                triggerEpochMillis = sched.triggerEpochMillis,
+                                firedAtEpochMillis = sched.firedAtEpochMillis,
+                                snoozedUntilMillis = sched.snoozedUntilMillis,
+                            )
+                        },
+                    )
+                }
             val finance = db.passbookDao().getTransactionsSnapshot().map { entity ->
                 FinanceTransactionRecord(
                     id = entity.id,
@@ -74,6 +92,17 @@ class DeviceBackupPayloadProvider @Inject constructor(
                     merchantOrPayee = entity.merchantDisplayName.ifBlank { entity.merchantRaw }.ifBlank { null },
                     availableBalancePaise = entity.reportedBalanceAfterPaise,
                     referenceId = entity.rrn ?: entity.umnOrMandateRef,
+                    accountKind = entity.accountKind.name,
+                    state = entity.state.name,
+                    mandateStatus = entity.mandateStatus.name,
+                    paymentRail = entity.paymentRail.name,
+                    availableLimitAfterPaise = entity.availableLimitAfterPaise,
+                    maxMandateCapPaise = entity.maxMandateCapPaise,
+                    scheduledDebitEpochMillis = entity.scheduledDebitEpochMillis,
+                    umnOrMandateRef = entity.umnOrMandateRef,
+                    rrn = entity.rrn,
+                    counterpartyLast4 = entity.counterpartyLast4,
+                    userOverridden = entity.userOverridden,
                 )
             }
             val audits = db.classificationAuditDao()

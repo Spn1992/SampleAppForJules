@@ -63,6 +63,7 @@ dependencies {
     standardImplementation(libs.okhttp)
     standardImplementation(libs.play.services.auth)
 
+    testImplementation(project(":core:notifications"))
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.core.ktx)
     testImplementation(libs.androidx.test.ext.junit)

@@ -80,6 +80,10 @@ interface SmsRestoreStore {
 
     fun canWriteSmsToDevice(): Boolean = true
 
+    fun beginRestoreSession() = Unit
+
+    fun endRestoreSession() = Unit
+
     fun hasSmsConflict(record: SmsMessageRecord): Boolean {
         val fp = MessageDeduplicator.messageFingerprint(record)
         val existing = currentMessages()
@@ -138,6 +142,7 @@ interface SmsRestoreStore {
                     } else {
                         mergedMessages.add(incoming)
                     }
+                    existingByFingerprint.remove(MessageDeduplicator.messageFingerprint(conflictingExisting))
                     existingBySlot[slotKey] = incoming
                     existingByFingerprint[fp] = incoming
                     conflictsOverwritten++
@@ -445,20 +450,7 @@ class BackupRestoreManager(
         }
 
         try {
-            val existingMessages = store.currentMessages()
-            val existingByFingerprint = HashMap<String, SmsMessageRecord>(existingMessages.size * 2)
-            val existingIndexByFingerprint = HashMap<String, Int>(existingMessages.size * 2)
-            val existingBySlot = HashMap<String, SmsMessageRecord>(existingMessages.size * 2)
-            val existingIndexBySlot = HashMap<String, Int>(existingMessages.size * 2)
-
-            existingMessages.forEachIndexed { idx, msg ->
-                val fp = MessageDeduplicator.messageFingerprint(msg)
-                val slot = MessageDeduplicator.slotIdentityKey(msg)
-                existingByFingerprint[fp] = msg
-                existingIndexByFingerprint[fp] = idx
-                existingBySlot[slot] = msg
-                existingIndexBySlot[slot] = idx
-            }
+            store.beginRestoreSession()
 
             // Scan pass (zero-disk-plaintext): authenticate archive, detect SMS conflicts, and build
             // the compact sidecar blob reference table before applying any mutations.
@@ -477,12 +469,8 @@ class BackupRestoreManager(
                         is NdjsonArchiveRecord.Header -> schemaVersion = record.schemaVersion
                         is NdjsonArchiveRecord.Sms -> {
                             totalSmsInArchive++
-                            val fp = MessageDeduplicator.messageFingerprint(record.record)
-                            if (fp !in existingByFingerprint) {
-                                val slotKey = MessageDeduplicator.slotIdentityKey(record.record)
-                                if (slotKey in existingBySlot) {
-                                    conflictingCount++
-                                }
+                            if (store.hasSmsConflict(record.record)) {
+                                conflictingCount++
                             }
                         }
                         is NdjsonArchiveRecord.BlobRef -> {
@@ -516,11 +504,21 @@ class BackupRestoreManager(
                 stagingDirectory = effectiveStagingDir,
                 expectedPlaintextSha256Hex = verifiedPayloadSha256,
             ) { verifiedStream, metadata ->
-                val mergedMessages = existingMessages.toMutableList()
+                val smsBatch = ArrayList<SmsMessageRecord>(SMS_MERGE_BATCH_SIZE)
                 var insertedCount = 0
                 var duplicatesSkipped = 0
                 var conflictsPreserved = 0
                 var conflictsOverwritten = 0
+
+                fun flushSmsBatch() {
+                    if (smsBatch.isEmpty()) return
+                    val stats = store.mergeSmsBatch(smsBatch, conflictPolicy)
+                    insertedCount += stats.inserted
+                    duplicatesSkipped += stats.duplicatesSkipped
+                    conflictsPreserved += stats.conflictsPreserved
+                    conflictsOverwritten += stats.conflictsOverwritten
+                    smsBatch.clear()
+                }
 
                 val existingMms = store.currentMmsMessages()
                 val mergedMms = existingMms.toMutableList()
@@ -542,58 +540,10 @@ class BackupRestoreManager(
                 BackupArchiveNdjsonCodec.forEachRecord(verifiedStream) { record ->
                     when (record) {
                         is NdjsonArchiveRecord.Sms -> {
-                            val incoming = record.record
-                            val fp = MessageDeduplicator.messageFingerprint(incoming)
-                            val exactExisting = existingByFingerprint[fp]
-                            if (exactExisting != null) {
-                                duplicatesSkipped++
-                                val enriched = exactExisting.copy(
-                                    isStarred = exactExisting.isStarred || incoming.isStarred,
-                                    category = if (exactExisting.category == "Personal" && incoming.category != "Personal") {
-                                        incoming.category
-                                    } else {
-                                        exactExisting.category
-                                    },
-                                    labels = (exactExisting.labels + incoming.labels).distinct(),
-                                )
-                                if (enriched != exactExisting) {
-                                    val idx = existingIndexByFingerprint[fp]
-                                    if (idx != null) mergedMessages[idx] = enriched
-                                    existingByFingerprint[fp] = enriched
-                                }
-                                return@forEachRecord
+                            smsBatch.add(record.record)
+                            if (smsBatch.size >= SMS_MERGE_BATCH_SIZE) {
+                                flushSmsBatch()
                             }
-
-                            val slotKey = MessageDeduplicator.slotIdentityKey(incoming)
-                            val conflictingExisting = existingBySlot[slotKey]
-                            if (conflictingExisting != null) {
-                                if (conflictPolicy == ConflictResolutionPolicy.OVERWRITE_CONFIRMED) {
-                                    val idx = existingIndexBySlot[slotKey]
-                                    if (idx != null) {
-                                        mergedMessages[idx] = incoming
-                                        existingIndexByFingerprint[fp] = idx
-                                    } else {
-                                        val newIdx = mergedMessages.size
-                                        mergedMessages.add(incoming)
-                                        existingIndexByFingerprint[fp] = newIdx
-                                        existingIndexBySlot[slotKey] = newIdx
-                                    }
-                                    existingBySlot[slotKey] = incoming
-                                    existingByFingerprint[fp] = incoming
-                                    conflictsOverwritten++
-                                } else {
-                                    conflictsPreserved++
-                                }
-                                return@forEachRecord
-                            }
-
-                            val newIdx = mergedMessages.size
-                            mergedMessages.add(incoming)
-                            existingByFingerprint[fp] = incoming
-                            existingIndexByFingerprint[fp] = newIdx
-                            existingBySlot[slotKey] = incoming
-                            existingIndexBySlot[slotKey] = newIdx
-                            insertedCount++
                         }
                         is NdjsonArchiveRecord.Mms -> {
                             val incomingMms = record.record
@@ -658,8 +608,7 @@ class BackupRestoreManager(
                     }
                 }
 
-                mergedMessages.sortBy { it.timestampEpochMs }
-                store.replaceAllMessages(mergedMessages)
+                flushSmsBatch()
 
                 if (mergedMms.isNotEmpty() || existingMms.isNotEmpty()) {
                     mergedMms.sortBy { it.timestampEpochMs }
@@ -672,13 +621,19 @@ class BackupRestoreManager(
                 val rulesAdded = mergedRules.size - store.currentSenderRules().size
                 store.replaceSenderRules(mergedRules)
 
-                val existingReminderIds = store.currentReminders().map { it.id }.toSet()
+                val existingReminders = store.currentReminders()
+                val existingReminderIds = existingReminders.map { it.id }.toSet()
                 val newReminders = incomingReminders.filter { it.id !in existingReminderIds }
-                store.replaceReminders(store.currentReminders() + newReminders)
+                if (newReminders.isNotEmpty()) {
+                    store.replaceReminders(existingReminders + newReminders)
+                }
 
-                val existingFinanceIds = store.currentFinanceTransactions().map { it.id }.toSet()
+                val existingFinance = store.currentFinanceTransactions()
+                val existingFinanceIds = existingFinance.map { it.id }.toSet()
                 val newFinance = incomingFinance.filter { it.id !in existingFinanceIds }
-                store.replaceFinanceTransactions(store.currentFinanceTransactions() + newFinance)
+                if (newFinance.isNotEmpty()) {
+                    store.replaceFinanceTransactions(existingFinance + newFinance)
+                }
 
                 logger.info(
                     event = "restore_completed",
@@ -713,6 +668,7 @@ class BackupRestoreManager(
                 )
             }
         } finally {
+            store.endRestoreSession()
             if (createdTempDir) {
                 effectiveStagingDir.deleteRecursively()
             }
@@ -724,143 +680,90 @@ class BackupRestoreManager(
         verifiedPayloadSha256: String,
         conflictPolicy: ConflictResolutionPolicy,
     ): RestoreOutcome {
-        val existingMessages = store.currentMessages()
-        val existingByFingerprint = HashMap<String, SmsMessageRecord>(existingMessages.size * 2)
-        val existingIndexByFingerprint = HashMap<String, Int>(existingMessages.size * 2)
-        val existingBySlot = HashMap<String, SmsMessageRecord>(existingMessages.size * 2)
-        val existingIndexBySlot = HashMap<String, Int>(existingMessages.size * 2)
-
-        existingMessages.forEachIndexed { idx, msg ->
-            val fp = MessageDeduplicator.messageFingerprint(msg)
-            val slot = MessageDeduplicator.slotIdentityKey(msg)
-            existingByFingerprint[fp] = msg
-            existingIndexByFingerprint[fp] = idx
-            existingBySlot[slot] = msg
-            existingIndexBySlot[slot] = idx
-        }
-
-        val conflictingIncoming = payload.messages.filter { incoming ->
-            val fp = MessageDeduplicator.messageFingerprint(incoming)
-            if (fp in existingByFingerprint) {
-                false
-            } else {
-                val slotKey = MessageDeduplicator.slotIdentityKey(incoming)
-                slotKey in existingBySlot
+        store.beginRestoreSession()
+        try {
+            var conflictingCount = 0
+            for (incoming in payload.messages) {
+                if (store.hasSmsConflict(incoming)) {
+                    conflictingCount++
+                }
             }
-        }
 
-        if (conflictingIncoming.isNotEmpty() &&
-            conflictPolicy == ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION
-        ) {
-            logger.warn(
-                event = "restore_confirmation_required",
-                attributes = mapOf("archiveCount" to payload.messages.size.toString()),
-            )
-            return RestoreOutcome.ConfirmationRequired(
-                conflictingMessageCount = conflictingIncoming.size,
-                totalArchiveMessages = payload.messages.size,
-                verifiedPayloadSha256 = verifiedPayloadSha256,
-            )
-        }
-
-        val mergedMessages = existingMessages.toMutableList()
-        var insertedCount = 0
-        var duplicatesSkipped = 0
-        var conflictsPreserved = 0
-        var conflictsOverwritten = 0
-
-        for (incoming in payload.messages) {
-            val fp = MessageDeduplicator.messageFingerprint(incoming)
-            val exactExisting = existingByFingerprint[fp]
-            if (exactExisting != null) {
-                duplicatesSkipped++
-                val enriched = exactExisting.copy(
-                    isStarred = exactExisting.isStarred || incoming.isStarred,
-                    category = if (exactExisting.category == "Personal" && incoming.category != "Personal") {
-                        incoming.category
-                    } else {
-                        exactExisting.category
-                    },
-                    labels = (exactExisting.labels + incoming.labels).distinct(),
+            if (conflictingCount > 0 &&
+                conflictPolicy == ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION
+            ) {
+                logger.warn(
+                    event = "restore_confirmation_required",
+                    attributes = mapOf("archiveCount" to payload.messages.size.toString()),
                 )
-                if (enriched != exactExisting) {
-                    val idx = existingIndexByFingerprint[fp]
-                    if (idx != null) mergedMessages[idx] = enriched
-                    existingByFingerprint[fp] = enriched
-                }
-                continue
+                return RestoreOutcome.ConfirmationRequired(
+                    conflictingMessageCount = conflictingCount,
+                    totalArchiveMessages = payload.messages.size,
+                    verifiedPayloadSha256 = verifiedPayloadSha256,
+                )
             }
 
-            val slotKey = MessageDeduplicator.slotIdentityKey(incoming)
-            val conflictingExisting = existingBySlot[slotKey]
-            if (conflictingExisting != null) {
-                if (conflictPolicy == ConflictResolutionPolicy.OVERWRITE_CONFIRMED) {
-                    val idx = existingIndexBySlot[slotKey]
-                    if (idx != null) {
-                        mergedMessages[idx] = incoming
-                        existingIndexByFingerprint[fp] = idx
-                    } else {
-                        val newIdx = mergedMessages.size
-                        mergedMessages.add(incoming)
-                        existingIndexByFingerprint[fp] = newIdx
-                        existingIndexBySlot[slotKey] = newIdx
-                    }
-                    existingBySlot[slotKey] = incoming
-                    existingByFingerprint[fp] = incoming
-                    conflictsOverwritten++
-                } else {
-                    conflictsPreserved++
-                }
-                continue
+            var insertedCount = 0
+            var duplicatesSkipped = 0
+            var conflictsPreserved = 0
+            var conflictsOverwritten = 0
+
+            for (chunk in payload.messages.chunked(SMS_MERGE_BATCH_SIZE)) {
+                val stats = store.mergeSmsBatch(chunk, conflictPolicy)
+                insertedCount += stats.inserted
+                duplicatesSkipped += stats.duplicatesSkipped
+                conflictsPreserved += stats.conflictsPreserved
+                conflictsOverwritten += stats.conflictsOverwritten
             }
 
-            val newIdx = mergedMessages.size
-            mergedMessages.add(incoming)
-            existingByFingerprint[fp] = incoming
-            existingIndexByFingerprint[fp] = newIdx
-            existingBySlot[slotKey] = incoming
-            existingIndexBySlot[slotKey] = newIdx
-            insertedCount++
+            val mergedRules = (store.currentSenderRules() + payload.senderRules)
+                .groupBy { it.senderPattern }
+                .map { (_, candidates) -> candidates.maxBy { it.updatedAtEpochMs } }
+            val rulesAdded = mergedRules.size - store.currentSenderRules().size
+            store.replaceSenderRules(mergedRules)
+
+            val existingReminders = store.currentReminders()
+            val existingReminderIds = existingReminders.map { it.id }.toSet()
+            val newReminders = payload.reminders.filter { it.id !in existingReminderIds }
+            if (newReminders.isNotEmpty()) {
+                store.replaceReminders(existingReminders + newReminders)
+            }
+
+            val existingFinance = store.currentFinanceTransactions()
+            val existingFinanceIds = existingFinance.map { it.id }.toSet()
+            val newFinance = payload.financeTransactions.filter { it.id !in existingFinanceIds }
+            if (newFinance.isNotEmpty()) {
+                store.replaceFinanceTransactions(existingFinance + newFinance)
+            }
+
+            logger.info(
+                event = "restore_completed",
+                attributes = mapOf(
+                    "insertedCount" to insertedCount.toString(),
+                    "duplicatesSkipped" to duplicatesSkipped.toString(),
+                    "schemaVersion" to payload.schemaVersion.toString(),
+                ),
+            )
+
+            return RestoreOutcome.Completed(
+                RestoreSummary(
+                    totalInArchive = payload.messages.size,
+                    messagesInserted = insertedCount,
+                    duplicatesSkipped = duplicatesSkipped,
+                    conflictsPreserved = conflictsPreserved,
+                    conflictsOverwritten = conflictsOverwritten,
+                    rulesMerged = rulesAdded.coerceAtLeast(0),
+                    remindersMerged = newReminders.size,
+                    financeRecordsMerged = newFinance.size,
+                    verifiedPayloadSha256 = verifiedPayloadSha256,
+                ),
+            )
+        } finally {
+            store.endRestoreSession()
         }
+    }
 
-        mergedMessages.sortBy { it.timestampEpochMs }
-        store.replaceAllMessages(mergedMessages)
-
-        val mergedRules = (store.currentSenderRules() + payload.senderRules)
-            .groupBy { it.senderPattern }
-            .map { (_, candidates) -> candidates.maxBy { it.updatedAtEpochMs } }
-        val rulesAdded = mergedRules.size - store.currentSenderRules().size
-        store.replaceSenderRules(mergedRules)
-
-        val existingReminderIds = store.currentReminders().map { it.id }.toSet()
-        val newReminders = payload.reminders.filter { it.id !in existingReminderIds }
-        store.replaceReminders(store.currentReminders() + newReminders)
-
-        val existingFinanceIds = store.currentFinanceTransactions().map { it.id }.toSet()
-        val newFinance = payload.financeTransactions.filter { it.id !in existingFinanceIds }
-        store.replaceFinanceTransactions(store.currentFinanceTransactions() + newFinance)
-
-        logger.info(
-            event = "restore_completed",
-            attributes = mapOf(
-                "insertedCount" to insertedCount.toString(),
-                "duplicatesSkipped" to duplicatesSkipped.toString(),
-                "schemaVersion" to payload.schemaVersion.toString(),
-            ),
-        )
-
-        return RestoreOutcome.Completed(
-            RestoreSummary(
-                totalInArchive = payload.messages.size,
-                messagesInserted = insertedCount,
-                duplicatesSkipped = duplicatesSkipped,
-                conflictsPreserved = conflictsPreserved,
-                conflictsOverwritten = conflictsOverwritten,
-                rulesMerged = rulesAdded.coerceAtLeast(0),
-                remindersMerged = newReminders.size,
-                financeRecordsMerged = newFinance.size,
-                verifiedPayloadSha256 = verifiedPayloadSha256,
-            ),
-        )
+    companion object {
+        private const val SMS_MERGE_BATCH_SIZE = 250
     }
 }
