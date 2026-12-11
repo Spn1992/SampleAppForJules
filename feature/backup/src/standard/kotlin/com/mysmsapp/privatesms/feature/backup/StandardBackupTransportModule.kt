@@ -37,7 +37,8 @@ abstract class StandardBackupTransportModule {
     companion object {
         @Provides
         @AllowCloudBackup
-        fun provideAllowCloudBackup(): Boolean = true
+        fun provideAllowCloudBackup(policy: BackupTransportPolicy): Boolean =
+            policy.supportsGoogleDriveAppDataBackup
 
         @Provides
         @Singleton

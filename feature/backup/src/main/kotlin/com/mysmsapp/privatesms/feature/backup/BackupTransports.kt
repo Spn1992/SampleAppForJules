@@ -285,25 +285,44 @@ class LocalFileBackupStore(
                 syncDirectoryBestEffort(parentDir)
                 verifyCommitted?.invoke()
                 finished = true
-            } catch (t: Throwable) {
-                val rb = rollbackFile
-                if (rb != null && rb.exists()) {
-                    try {
-                        atomicReplaceFile(source = rb, target = targetFile)
-                        syncDirectoryBestEffort(parentDir)
-                    } catch (rollbackError: Throwable) {
-                        t.addSuppressed(rollbackError)
-                    }
-                }
-                BackupStagingCleaner.secureZeroWipeAndDelete(stagedPartFile)
+            } catch (e: IOException) {
+                rollbackLocalCommit(rollbackFile, stagedPartFile, parentDir, e)
                 finished = true
-                if (t is IOException) throw t
-                if (t is RuntimeException) throw t
-                if (t is Error) throw t
+                throw e
+            } catch (e: RuntimeException) {
+                rollbackLocalCommit(rollbackFile, stagedPartFile, parentDir, e)
+                finished = true
+                throw e
+            } catch (e: Error) {
+                rollbackLocalCommit(rollbackFile, stagedPartFile, parentDir, e)
+                finished = true
+                throw e
+            } catch (t: Throwable) {
+                rollbackLocalCommit(rollbackFile, stagedPartFile, parentDir, t)
+                finished = true
                 throw IOException("Failed committing staged local backup", t)
             } finally {
                 rollbackFile?.let(BackupStagingCleaner::secureZeroWipeAndDelete)
             }
+        }
+
+        private fun rollbackLocalCommit(
+            rollbackFile: File?,
+            stagedPartFile: File,
+            parentDir: File?,
+            failure: Throwable,
+        ) {
+            if (rollbackFile != null && rollbackFile.exists()) {
+                try {
+                    atomicReplaceFile(source = rollbackFile, target = targetFile)
+                    if (parentDir != null) {
+                        syncDirectoryBestEffort(parentDir)
+                    }
+                } catch (rollbackError: Throwable) {
+                    failure.addSuppressed(rollbackError)
+                }
+            }
+            BackupStagingCleaner.secureZeroWipeAndDelete(stagedPartFile)
         }
 
         override fun abort() {
@@ -466,22 +485,39 @@ class SafDocumentBackupStore(
                 )
                 verifyCommitted?.invoke()
                 finished = true
-            } catch (commitFailure: Throwable) {
-                if (hasRollbackSnapshot && rollbackFile.exists()) {
-                    try {
-                        writeFileToSafTarget(rollbackFile)
-                    } catch (rollbackError: Throwable) {
-                        commitFailure.addSuppressed(rollbackError)
-                    }
-                }
+            } catch (e: IOException) {
+                rollbackSafCommit(hasRollbackSnapshot, rollbackFile, e)
                 finished = true
-                if (commitFailure is IOException) throw commitFailure
-                if (commitFailure is RuntimeException) throw commitFailure
-                if (commitFailure is Error) throw commitFailure
+                throw e
+            } catch (e: RuntimeException) {
+                rollbackSafCommit(hasRollbackSnapshot, rollbackFile, e)
+                finished = true
+                throw e
+            } catch (e: Error) {
+                rollbackSafCommit(hasRollbackSnapshot, rollbackFile, e)
+                finished = true
+                throw e
+            } catch (commitFailure: Throwable) {
+                rollbackSafCommit(hasRollbackSnapshot, rollbackFile, commitFailure)
+                finished = true
                 throw IOException("Failed committing staged SAF backup", commitFailure)
             } finally {
                 BackupStagingCleaner.secureZeroWipeAndDelete(stagedFile)
                 BackupStagingCleaner.secureZeroWipeAndDelete(rollbackFile)
+            }
+        }
+
+        private fun rollbackSafCommit(
+            hasRollbackSnapshot: Boolean,
+            rollbackFile: File,
+            commitFailure: Throwable,
+        ) {
+            if (hasRollbackSnapshot && rollbackFile.exists()) {
+                try {
+                    writeFileToSafTarget(rollbackFile)
+                } catch (rollbackError: Throwable) {
+                    commitFailure.addSuppressed(rollbackError)
+                }
             }
         }
 

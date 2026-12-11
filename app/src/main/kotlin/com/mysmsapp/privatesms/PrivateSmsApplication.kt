@@ -9,10 +9,12 @@ import android.os.Build
 import android.os.Looper
 import android.os.UserManager
 import androidx.work.Configuration
+import androidx.work.DelegatingWorkerFactory
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.TrashPurgeWorker
+import com.mysmsapp.privatesms.core.telephony.TrashPurgeWorkerFactory
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ReconcileReason
 import com.mysmsapp.privatesms.feature.backup.BackupStagingCleaner
@@ -48,10 +50,19 @@ class PrivateSmsApplication : Application(), Configuration.Provider {
     @Inject
     lateinit var backupWorkerFactory: Lazy<BackupWorkerFactory>
 
+    @Inject
+    lateinit var trashPurgeWorkerFactory: Lazy<TrashPurgeWorkerFactory>
+
     override val workManagerConfiguration: Configuration
-        get() = Configuration.Builder()
-            .setWorkerFactory(backupWorkerFactory.get())
-            .build()
+        get() {
+            val compositeFactory = DelegatingWorkerFactory().apply {
+                addFactory(backupWorkerFactory.get())
+                addFactory(trashPurgeWorkerFactory.get())
+            }
+            return Configuration.Builder()
+                .setWorkerFactory(compositeFactory)
+                .build()
+        }
 
     private var applicationScope: CoroutineScope? = null
 

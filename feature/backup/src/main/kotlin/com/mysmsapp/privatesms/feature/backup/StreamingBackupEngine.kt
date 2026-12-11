@@ -761,12 +761,6 @@ class StreamingBackupEngine(
         }
     }
 
-    private fun zeroizeCredentialIfPassphrase(credential: BackupUnlockCredential) {
-        if (credential is BackupUnlockCredential.Passphrase) {
-            credential.zeroize()
-        }
-    }
-
     private fun enforceTransportPolicy(store: BackupArtifactStore) {
         if (store.storageKind == BackupStorageKind.GOOGLE_DRIVE_APPDATA && !allowCloudBackup) {
             throw CloudBackupDisabledException(

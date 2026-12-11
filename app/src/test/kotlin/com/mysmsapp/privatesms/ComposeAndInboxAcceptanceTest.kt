@@ -18,30 +18,48 @@ import android.provider.BaseColumns
 import android.provider.Telephony
 import android.telephony.SmsManager
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
+import androidx.room.Room
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.MessageMetaEntity
+import com.mysmsapp.privatesms.core.database.MessageSearchFtsEntity
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
+import com.mysmsapp.privatesms.core.model.MessageMetaRecord
+import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.telephony.DataStoreOnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.core.telephony.MmsTimestampStore
 import com.mysmsapp.privatesms.core.telephony.MmsUris
 import com.mysmsapp.privatesms.feature.compose.ComposeDestination
 import com.mysmsapp.privatesms.feature.compose.ComposeTestTags
+import com.mysmsapp.privatesms.feature.inbox.InboxMessagesRepository
+import com.mysmsapp.privatesms.feature.search.MessageSearchRepository
 import java.io.File
 import java.io.FileOutputStream
 import kotlinx.coroutines.runBlocking
@@ -90,6 +108,14 @@ class ComposeAndInboxAcceptanceTest {
 
         smsProvider = Robolectric.setupContentProvider(AppFakeSmsProvider::class.java, "sms")
         mmsProvider = Robolectric.setupContentProvider(AppFakeMmsProvider::class.java, "mms")
+
+        // Application release manifests exclude compose-ui-test-manifest; register ComponentActivity
+        // with Robolectric so release unit tests can launch ActivityScenario<ComponentActivity>.
+        val componentActivityInfo = android.content.pm.ActivityInfo().apply {
+            name = ComponentActivity::class.java.name
+            packageName = context.packageName
+        }
+        shadowOf(context.packageManager).addOrUpdateActivity(componentActivityInfo)
     }
 
     @Test
@@ -378,6 +404,301 @@ class ComposeAndInboxAcceptanceTest {
             composeRule.onNodeWithTag(InboxTestTags.filterChip(InboxFilterTab.ALL_MESSAGES)).performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithText("AD-AIRTEL-S").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun `InboxHomeScreen long-press multi-select displays contextual bar, DefaultSmsRoleBanner, invokes Vault and Trash actions, and captures screenshot`() {
+        val sampleThreads = listOf(
+            InboxThreadSummary(
+                threadKey = "thread:1",
+                threadId = 1L,
+                senderAddress = "AD-HDFCBK-T",
+                displayTitle = "AD-HDFCBK-T",
+                avatarInitials = "HD",
+                snippet = "Rs 14,500.00 debited from A/c XX4812 on 10-Dec. Avl Bal Rs 82,190.40.",
+                isMms = false,
+                timestampEpochMs = 1_796_480_000_000L,
+                formattedTimestamp = "10:42 AM",
+                unreadCount = 1,
+                simBadgeLabel = "SIM 1",
+                isOtp = false,
+                category = SmsCategory.TRANSACTIONS,
+            ),
+            InboxThreadSummary(
+                threadKey = "thread:2",
+                threadId = 2L,
+                senderAddress = "Aarav Sharma",
+                displayTitle = "Aarav Sharma",
+                avatarInitials = "AS",
+                snippet = "Sent you the tax receipts and apartment lease PDF for review.",
+                isMms = false,
+                timestampEpochMs = 1_796_476_000_000L,
+                formattedTimestamp = "9:15 AM",
+                unreadCount = 0,
+                simBadgeLabel = null,
+                isOtp = false,
+                category = SmsCategory.PERSONAL,
+            ),
+            InboxThreadSummary(
+                threadKey = "thread:3",
+                threadId = 3L,
+                senderAddress = "VM-AIRTEL-S",
+                displayTitle = "VM-AIRTEL-S",
+                avatarInitials = "AT",
+                snippet = "482910 is your Airtel Thanks verification OTP. Valid for 10 mins.",
+                isMms = false,
+                timestampEpochMs = 1_796_470_000_000L,
+                formattedTimestamp = "Yesterday",
+                unreadCount = 0,
+                simBadgeLabel = "SIM 2",
+                isOtp = true,
+                category = SmsCategory.TRANSACTIONS,
+            ),
+            InboxThreadSummary(
+                threadKey = "thread:4",
+                threadId = 4L,
+                senderAddress = "Priya Nair",
+                displayTitle = "Priya Nair",
+                avatarInitials = "PN",
+                snippet = "Dinner tonight at 8? Let me know if you are bringing dessert.",
+                isMms = false,
+                timestampEpochMs = 1_796_395_000_000L,
+                formattedTimestamp = "Mon",
+                unreadCount = 0,
+                simBadgeLabel = null,
+                isOtp = false,
+                category = SmsCategory.PERSONAL,
+            ),
+        )
+
+        var lockedBatches = emptyList<List<InboxThreadSummary>>()
+        var trashedBatches = emptyList<List<InboxThreadSummary>>()
+        var vaultOpenedCount = 0
+
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.actionBar?.hide()
+                activity.setContentView(
+                    androidx.compose.ui.platform.ComposeView(activity).apply {
+                        setContent {
+                            var feedbackBanner by remember { mutableStateOf<String?>(null) }
+                            MySmsTheme(darkTheme = false) {
+                                InboxHomeScreen(
+                                    appName = "MySMSApp",
+                                    isSmsRoleHeld = false,
+                                    sortingState = InboxSortingState.UpToDate(categorizedMessages = 148),
+                                    threads = sampleThreads,
+                                    vaultTrashInventory = VaultTrashInventory(
+                                        vaultConversationCount = 1,
+                                        vaultMessageCount = 2,
+                                        vaultMmsPhotoCount = 0,
+                                        isVaultBiometricLocked = true,
+                                        recycleBinMessageCount = 1,
+                                        recycleBinMmsCount = 0,
+                                        recycleBinLeadItemTitle = "Deleted SMS",
+                                        hiddenThreads = emptyList(),
+                                    ),
+                                    statusBannerMessage = feedbackBanner,
+                                    onDismissStatusBanner = { feedbackBanner = null },
+                                    onOpenSettingsClick = {},
+                                    onOpenComposeClick = {},
+                                    onOpenVaultAndRecycleBinClick = { vaultOpenedCount++ },
+                                    onLockThreadsToVault = { selected ->
+                                        lockedBatches = lockedBatches + listOf(selected)
+                                        feedbackBanner = "${selected.size} conversations locked to Vault"
+                                    },
+                                    onMoveThreadsToTrash = { selected ->
+                                        trashedBatches = trashedBatches + listOf(selected)
+                                        feedbackBanner = "${selected.size} conversation moved to Trash"
+                                    },
+                                )
+                            }
+                        }
+                    },
+                )
+            }
+            composeRule.waitForIdle()
+
+            // DefaultSmsRoleBanner is displayed when hidden Vault/Trash items exist and app is not default SMS
+            composeRule.onNodeWithTag("role_banner_not_default").assertIsDisplayed()
+
+            // Long-press first thread, then tap second thread to enter multi-select with 2 selected
+            composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:1")).performTouchInput { longClick() }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:2")).performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag(InboxTestTags.SELECTION_TOP_BAR).assertIsDisplayed()
+            composeRule.onNodeWithText("2 selected").assertIsDisplayed()
+            composeRule.onNodeWithTag(InboxTestTags.SELECTION_LOCK_TO_VAULT_BUTTON).assertIsDisplayed()
+            composeRule.onNodeWithTag(InboxTestTags.SELECTION_MOVE_TO_TRASH_BUTTON).assertIsDisplayed()
+
+            // Capture verification screenshot of multi-select contextual action bar + DefaultSmsRoleBanner
+            saveActivityScreenshotToFile(scenario, File("/tmp/inbox_multiselect_verification.png"))
+            assertTrue(File("/tmp/inbox_multiselect_verification.png").length() > 0L)
+
+            // Tap Lock to Vault
+            composeRule.onNodeWithTag(InboxTestTags.SELECTION_LOCK_TO_VAULT_BUTTON).performClick()
+            composeRule.waitForIdle()
+            assertEquals(1, lockedBatches.size)
+            assertEquals(listOf("thread:1", "thread:2"), lockedBatches.single().map { it.threadKey })
+            composeRule.onNodeWithText("2 conversations locked to Vault").assertIsDisplayed()
+
+            // Long-press third thread and tap Move to Trash
+            composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:3")).performTouchInput { longClick() }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag(InboxTestTags.SELECTION_MOVE_TO_TRASH_BUTTON).performClick()
+            composeRule.waitForIdle()
+            assertEquals(1, trashedBatches.size)
+            assertEquals(listOf("thread:3"), trashedBatches.single().map { it.threadKey })
+            composeRule.onNodeWithText("1 conversation moved to Trash").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun `OfflineSearchTab routes through MessageSearchRepository and excludes VAULT_OWNED and TRASH_OWNED messages`() {
+        val db = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dao = db.vaultTrashDao()
+            runBlocking {
+                val activeId = dao.insertMessageMeta(
+                    MessageMetaEntity(
+                        threadId = 10L,
+                        address = "AD-ACME-T",
+                        protocol = MessageProtocol.SMS,
+                        providerMessageId = 101L,
+                        storageState = MessageStorageState.PROVIDER_BACKED,
+                        timestampMillis = 1_796_480_000_000L,
+                        isRead = true,
+                        displayTitle = "AD-ACME-T",
+                        previewSummary = "Your monthly invoice #4401 is ready",
+                        createdAtMillis = 1_796_480_000_000L,
+                        updatedAtMillis = 1_796_480_000_000L,
+                    ),
+                )
+                dao.upsertFtsEntry(
+                    MessageSearchFtsEntity(
+                        rowId = activeId,
+                        senderAddress = "AD-ACME-T",
+                        displayTitle = "AD-ACME-T",
+                        searchableBody = "Your monthly invoice #4401 is ready",
+                    ),
+                )
+                val vaultId = dao.insertMessageMeta(
+                    MessageMetaEntity(
+                        threadId = 11L,
+                        address = "VAULT-SECRET",
+                        protocol = MessageProtocol.SMS,
+                        providerMessageId = null,
+                        storageState = MessageStorageState.VAULT_OWNED,
+                        timestampMillis = 1_796_481_000_000L,
+                        isRead = true,
+                        displayTitle = "VAULT-SECRET",
+                        previewSummary = "Confidential invoice #9999 in vault",
+                        createdAtMillis = 1_796_481_000_000L,
+                        updatedAtMillis = 1_796_481_000_000L,
+                    ),
+                )
+                dao.upsertFtsEntry(
+                    MessageSearchFtsEntity(
+                        rowId = vaultId,
+                        senderAddress = "VAULT-SECRET",
+                        displayTitle = "VAULT-SECRET",
+                        searchableBody = "Confidential invoice #9999 in vault",
+                    ),
+                )
+                val trashId = dao.insertMessageMeta(
+                    MessageMetaEntity(
+                        threadId = 12L,
+                        address = "TRASH-OLD",
+                        protocol = MessageProtocol.SMS,
+                        providerMessageId = null,
+                        storageState = MessageStorageState.TRASH_OWNED,
+                        timestampMillis = 1_796_482_000_000L,
+                        isRead = true,
+                        displayTitle = "TRASH-OLD",
+                        previewSummary = "Deleted invoice #1111 in trash",
+                        createdAtMillis = 1_796_482_000_000L,
+                        updatedAtMillis = 1_796_482_000_000L,
+                    ),
+                )
+                dao.upsertFtsEntry(
+                    MessageSearchFtsEntity(
+                        rowId = trashId,
+                        senderAddress = "TRASH-OLD",
+                        displayTitle = "TRASH-OLD",
+                        searchableBody = "Deleted invoice #1111 in trash",
+                    ),
+                )
+            }
+
+            val searchRepository = MessageSearchRepository(dao)
+
+            ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.actionBar?.hide()
+                    activity.setContentView(
+                        androidx.compose.ui.platform.ComposeView(activity).apply {
+                            setContent {
+                                var query by remember { mutableStateOf("") }
+                                var results by remember { mutableStateOf<List<MessageMetaRecord>>(emptyList()) }
+                                LaunchedEffect(query) {
+                                    results = searchRepository.searchInboxMessages(query)
+                                }
+                                MySmsTheme(darkTheme = false) {
+                                    OfflineSearchTab(
+                                        results = results,
+                                        query = query,
+                                        onQueryChange = { query = it },
+                                        onOpenConversation = {},
+                                    )
+                                }
+                            }
+                        },
+                    )
+                }
+                composeRule.waitForIdle()
+
+                composeRule.onNodeWithTag(InboxTestTags.OFFLINE_SEARCH_INPUT).performTextInput("invoice")
+                composeRule.waitUntil(timeoutMillis = 3_000L) {
+                    composeRule.onAllNodesWithText("AD-ACME-T").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.waitForIdle()
+
+                composeRule.onNodeWithText("AD-ACME-T").assertIsDisplayed()
+                composeRule.onNodeWithText("Your monthly invoice #4401 is ready").assertIsDisplayed()
+                assertTrue(
+                    "VAULT_OWNED message must never appear in OfflineSearchTab",
+                    composeRule.onAllNodesWithText("VAULT-SECRET").fetchSemanticsNodes().isEmpty(),
+                )
+                assertTrue(
+                    "TRASH_OWNED message must never appear in OfflineSearchTab",
+                    composeRule.onAllNodesWithText("TRASH-OLD").fetchSemanticsNodes().isEmpty(),
+                )
+            }
+        } finally {
+            db.close()
+        }
+    }
+
+    private fun <A : ComponentActivity> saveActivityScreenshotToFile(
+        scenario: ActivityScenario<A>,
+        targetFile: File,
+    ) {
+        targetFile.parentFile?.mkdirs()
+        scenario.onActivity { activity ->
+            val view = activity.window.decorView
+            if (view.width > 0 && view.height > 0) {
+                val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bitmap)
+                view.draw(canvas)
+                FileOutputStream(targetFile).use { stream ->
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
+                }
+            }
         }
     }
 

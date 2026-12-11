@@ -25,10 +25,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
-import com.mysmsapp.privatesms.core.designsystem.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
+import javax.inject.Inject
+import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -36,7 +38,8 @@ import kotlinx.coroutines.flow.map
  * Inbox repository exposing strictly `PROVIDER_BACKED` visible chats (`SPEC.md` Section 4.1).
  * `VAULT_OWNED` and `TRASH_OWNED` records are excluded at the Room query level.
  */
-class InboxMessagesRepository(
+@Singleton
+class InboxMessagesRepository @Inject constructor(
     private val dao: VaultTrashDao,
 ) {
     fun observeVisibleInboxMessages(): Flow<List<MessageMetaRecord>> {

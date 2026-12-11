@@ -26,6 +26,7 @@ abstract class OfflineBackupTransportModule {
     companion object {
         @Provides
         @AllowCloudBackup
-        fun provideAllowCloudBackup(): Boolean = false
+        fun provideAllowCloudBackup(policy: BackupTransportPolicy): Boolean =
+            policy.supportsGoogleDriveAppDataBackup
     }
 }

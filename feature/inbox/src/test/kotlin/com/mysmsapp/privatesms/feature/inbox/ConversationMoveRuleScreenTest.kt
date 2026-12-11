@@ -20,9 +20,9 @@ import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.RoborazziTaskType
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
-import com.mysmsapp.privatesms.core.database.SmsAppDatabase
-import com.mysmsapp.privatesms.core.designsystem.PrivateSmsTheme
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import java.io.File
@@ -46,7 +46,7 @@ class ConversationMoveRuleScreenTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private lateinit var db: SmsAppDatabase
+    private lateinit var db: PrivateSmsDatabase
     private lateinit var repository: ScopedInboxRepository
 
     private val threadMessages = listOf(
@@ -69,7 +69,7 @@ class ConversationMoveRuleScreenTest {
     @Before
     fun setUp() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        db = SmsAppDatabase.buildInMemoryForTest(context)
+        db = PrivateSmsDatabase.buildInMemoryForTest(context)
         repository = ScopedInboxRepository(db)
     }
 
@@ -91,7 +91,7 @@ class ConversationMoveRuleScreenTest {
 
         composeRule.setContent {
             val state by controller.uiState.collectAsState()
-            PrivateSmsTheme {
+            MySmsTheme {
                 Box(
                     modifier = Modifier
                         .width(390.dp)
@@ -200,7 +200,7 @@ class ConversationMoveRuleScreenTest {
 
         composeRule.setContent {
             val state by controller.uiState.collectAsState()
-            PrivateSmsTheme {
+            MySmsTheme {
                 Box(
                     modifier = Modifier
                         .width(390.dp)
@@ -219,6 +219,54 @@ class ConversationMoveRuleScreenTest {
         val phishingPng = File("/tmp/phishing_banner_conversation.png")
         saveRootScreenshot(phishingPng)
         assertTrue(phishingPng.exists() && phishingPng.length() > 0)
+    }
+
+    @Test
+    fun `overflow menu displays Lock conversation to Vault and Move to Trash actions and invokes callbacks`() {
+        val controller = InboxMoveRuleController(
+            repository = repository,
+            senderHeader = "AX-HDFCBK-S",
+            initialMessages = threadMessages,
+            initialSheetMode = ActiveSheetMode.NONE
+        )
+        runBlocking { controller.refresh() }
+
+        var lockedToVaultCount = 0
+        var movedToTrashCount = 0
+
+        composeRule.setContent {
+            val state by controller.uiState.collectAsState()
+            MySmsTheme {
+                Box(
+                    modifier = Modifier
+                        .width(390.dp)
+                        .height(844.dp)
+                ) {
+                    ConversationMoveRuleScreen(
+                        state = state,
+                        onLockConversationToVault = { lockedToVaultCount++ },
+                        onMoveConversationToTrash = { movedToTrashCount++ },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Open overflow menu and click Lock conversation to Vault
+        composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Lock conversation to Vault").assertIsDisplayed()
+        composeRule.onNodeWithText("Move to Trash").assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation_menu_lock_to_vault").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, lockedToVaultCount)
+
+        // Re-open overflow menu and click Move to Trash
+        composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_menu_move_to_trash").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, movedToTrashCount)
     }
 
     @OptIn(ExperimentalRoborazziApi::class)
