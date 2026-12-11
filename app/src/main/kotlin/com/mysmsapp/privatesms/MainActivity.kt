@@ -294,6 +294,11 @@ class MainActivity : FragmentActivity() {
     @Inject
     lateinit var telephonyThreadRepository: Lazy<TelephonyThreadRepository>
 
+    private data class ConversationDeepLinkPayload(
+        val senderAddress: String,
+        val threadId: Long,
+    )
+
     private val pendingComposeDraft = MutableStateFlow<ComposeDraftPayload?>(null)
     private val pendingConversationDeepLink = MutableStateFlow<ConversationDeepLinkPayload?>(null)
 
@@ -369,6 +374,20 @@ class MainActivity : FragmentActivity() {
                                 body = draft.body,
                             ),
                         )
+                    }
+
+                    LaunchedEffect(conversationDeepLink) {
+                        val target = conversationDeepLink ?: return@LaunchedEffect
+                        pendingConversationDeepLink.value = null
+                        clearConversationDeepLinkExtras(intent)
+                        navController.navigate(
+                            AppRoutes.conversationRoute(
+                                senderAddress = target.senderAddress,
+                                threadId = target.threadId,
+                            ),
+                        ) {
+                            launchSingleTop = true
+                        }
                     }
 
                     Box(modifier = Modifier.fillMaxSize()) {
