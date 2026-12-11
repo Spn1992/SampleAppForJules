@@ -8,21 +8,27 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -124,6 +130,8 @@ data class SchedulerUiState(
 fun SchedulerRoute(
     viewModel: SchedulerViewModel,
     onBackClick: () -> Unit,
+    onScheduleSmsClick: () -> Unit = {},
+    onEditScheduledSmsClick: (String) -> Unit = {},
     onNavigateBottomTab: (PrimaryBottomNavTab) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -138,6 +146,9 @@ fun SchedulerRoute(
     SchedulerScreen(
         state = state,
         onBackClick = onBackClick,
+        onScheduleSmsClick = onScheduleSmsClick,
+        onEditScheduledSmsClick = onEditScheduledSmsClick,
+        onCancelScheduledSmsClick = viewModel::onCancelScheduledMessage,
         onAllowExactTimingClick = { launchExactAlarmSettings(context, viewModel) },
         onRetryFailedPartsClick = viewModel::onRetryFailedParts,
         onEditOrCancelClick = viewModel::onCancelScheduledMessage,
@@ -159,6 +170,9 @@ private fun launchExactAlarmSettings(
 fun SchedulerScreen(
     state: SchedulerUiState,
     onBackClick: () -> Unit = {},
+    onScheduleSmsClick: () -> Unit = {},
+    onEditScheduledSmsClick: (String) -> Unit = {},
+    onCancelScheduledSmsClick: ((String) -> Unit)? = null,
     onAllowExactTimingClick: () -> Unit = {},
     onRetryFailedPartsClick: (String) -> Unit = {},
     onEditOrCancelClick: (String) -> Unit = {},
@@ -173,6 +187,7 @@ fun SchedulerScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .statusBarsPadding()
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -224,6 +239,26 @@ fun SchedulerScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            item(key = "schedule_new_sms_cta") {
+                Button(
+                    onClick = onScheduleSmsClick,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("scheduler_new_sms_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Schedule,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = "Schedule SMS",
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
+            }
             if (!state.canScheduleExactAlarms) {
                 item(key = "exact_alarm_banner") {
                     ExactTimingPausedBanner(
@@ -276,7 +311,13 @@ fun SchedulerScreen(
                     items = state.scheduledItems,
                     key = { "scheduled_${it.scheduleUuid}" },
                 ) { scheduled ->
-                    ScheduledQueueCard(item = scheduled)
+                    ScheduledQueueCard(
+                        item = scheduled,
+                        onEditClick = { onEditScheduledSmsClick(scheduled.scheduleUuid) },
+                        onCancelClick = {
+                            (onCancelScheduledSmsClick ?: onEditOrCancelClick)(scheduled.scheduleUuid)
+                        },
+                    )
                 }
             }
 
@@ -341,6 +382,8 @@ fun SchedulerScreen(
 @Composable
 private fun ScheduledQueueCard(
     item: ScheduledQueueItemUiModel,
+    onEditClick: (() -> Unit)? = null,
+    onCancelClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -354,32 +397,71 @@ private fun ScheduledQueueCard(
             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
         ),
     ) {
-        Row(
+        Column(
             modifier = Modifier.padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = item.recipientTitle,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = item.timingSubtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = item.recipientTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = item.timingSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Outlined.Schedule,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
                 )
             }
-            Icon(
-                imageVector = Icons.Outlined.Schedule,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
-            )
+            if (onEditClick != null || onCancelClick != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (onEditClick != null) {
+                        OutlinedButton(
+                            onClick = onEditClick,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("scheduled_edit_${item.scheduleUuid}"),
+                        ) {
+                            Text("Edit")
+                        }
+                    }
+                    if (onCancelClick != null) {
+                        TextButton(
+                            onClick = onCancelClick,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("scheduled_cancel_${item.scheduleUuid}"),
+                        ) {
+                            Text(
+                                text = "Cancel",
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

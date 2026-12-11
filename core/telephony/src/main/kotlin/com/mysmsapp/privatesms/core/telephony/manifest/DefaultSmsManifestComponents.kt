@@ -104,7 +104,11 @@ internal object TelephonyCustodyDependencyResolver {
                 context = appContext,
                 smsTransportGateway = transport,
                 notificationDispatcher = notifications,
-                backgroundInboxSorter = sorter,
+                providerStore = com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore(
+                    context = appContext,
+                    backgroundInboxSorter = sorter,
+                ),
+                smsRoleController = roleController,
             ),
         )
     }
@@ -375,13 +379,46 @@ class MmsDownloadResultReceiver : BroadcastReceiver() {
 }
 
 /**
- * Internal unexported receiver handling asynchronous `SmsManager` radio send failure callbacks.
+ * Internal unexported receiver handling asynchronous `SmsManager` radio send completion
+ * and failure callbacks for every segment of single-part and multipart outbound SMS messages.
  */
-class QuickReplySendStatusReceiver : BroadcastReceiver() {
+class QuickReplySendStatusReceiver(
+    private val accessGuardOverride: TelephonyAccessGuard? = null,
+    private val outboundHandlerOverride: OutboundSmsCustodyHandler? = null,
+) : BroadcastReceiver() {
+
+    constructor() : this(
+        accessGuardOverride = null,
+        outboundHandlerOverride = null,
+    )
+
     override fun onReceive(context: Context, intent: Intent?) {
-        if (resultCode == Activity.RESULT_OK) return
-        val deps = TelephonyCustodyDependencyResolver.resolve(context)
-        if (!deps.accessGuard.canAcceptInboundCustody()) return
-        deps.outboundSmsHandler.markDispatchedSmsFailed(intent?.data)
+        if (intent == null) return
+        val resolved = if (accessGuardOverride != null && outboundHandlerOverride != null) {
+            null
+        } else {
+            TelephonyCustodyDependencyResolver.resolve(context)
+        }
+        val guard = accessGuardOverride ?: resolved!!.accessGuard
+        if (!guard.canAcceptInboundCustody()) return
+
+        val handler = outboundHandlerOverride ?: resolved!!.outboundSmsHandler
+        val recipient = intent.getStringExtra(EXTRA_RECIPIENT).orEmpty()
+        val partIndex = intent.getIntExtra(EXTRA_PART_INDEX, 0)
+        val totalParts = intent.getIntExtra(EXTRA_TOTAL_PARTS, 1)
+
+        handler.onSendStatusResult(
+            smsUri = intent.data,
+            recipient = recipient,
+            partIndex = partIndex,
+            totalParts = totalParts,
+            resultCode = resultCode,
+        )
+    }
+
+    companion object {
+        const val EXTRA_RECIPIENT = "com.mysmsapp.privatesms.extra.SMS_RECIPIENT"
+        const val EXTRA_PART_INDEX = "com.mysmsapp.privatesms.extra.SMS_PART_INDEX"
+        const val EXTRA_TOTAL_PARTS = "com.mysmsapp.privatesms.extra.SMS_TOTAL_PARTS"
     }
 }

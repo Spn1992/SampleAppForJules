@@ -39,12 +39,53 @@
     <string name="offboarding_no_hidden_items">No hidden or trashed messages remain outside Android SMS storage. It is safe to switch default SMS apps.</string>
 
     <string name="vault_detail_locked_title">Authenticate to open Private Vault</string>
-    <string name="vault_detail_locked_body">Biometric or app PIN verification unlocks viewing. Encryption keys remain protected independently of biometric changes.</string>
+    <string name="vault_detail_locked_body">Biometric or Vault PIN unlocks hidden messages.</string>
     <string name="vault_detail_unlock_cta">Unlock with biometrics</string>
+    <string name="vault_detail_use_pin_cta">Use Vault PIN</string>
+    <string name="vault_detail_setup_pin_cta">Set up Vault PIN</string>
     <string name="vault_detail_unvault_cta">Restore to Inbox</string>
     <string name="vault_detail_trash_cta">Move to Bin</string>
 
+    <string name="vault_pin_sheet_title_enter">Enter Vault PIN</string>
+    <string name="vault_pin_sheet_title_create">Create Vault PIN</string>
+    <string name="vault_pin_sheet_title_confirm">Confirm Vault PIN</string>
+    <string name="vault_pin_sheet_subtitle_create">Choose a 4 to 8 digit PIN to unlock Private Vault when biometrics are unavailable.</string>
+    <string name="vault_pin_sheet_subtitle_confirm">Re-enter your new Vault PIN to confirm.</string>
+    <string name="vault_pin_sheet_close_cd">Close PIN sheet</string>
+    <string name="vault_pin_dots_cd">PIN entry: %1$d of %2$d digits entered</string>
+    <string name="vault_pin_key_biometric_cd">Use biometrics</string>
+    <string name="vault_pin_key_backspace_cd">Backspace</string>
+    <string name="vault_pin_submit_unlock">Unlock</string>
+    <string name="vault_pin_submit_continue">Continue</string>
+    <string name="vault_pin_submit_save">Save Vault PIN</string>
+    <string name="vault_pin_forgot_cta">Forgot PIN? Verify with device lock</string>
+    <string name="vault_pin_error_min_length">Enter at least 4 digits.</string>
+    <string name="vault_pin_error_mismatch">PINs do not match. Try again.</string>
+    <string name="vault_pin_error_invalid">Incorrect Vault PIN. Try again.</string>
+    <string name="vault_pin_error_throttled_format">Too many failed attempts. Try again in %1$d seconds.</string>
+    <string name="vault_pin_setup_requires_auth">Authenticate with biometrics or device lock before setting a Vault PIN for existing private items.</string>
+
+    <string name="vault_biometric_prompt_title">Unlock Private Vault</string>
+    <string name="vault_biometric_prompt_subtitle">Verify your identity to view hidden messages</string>
+    <string name="vault_biometric_prompt_negative">Use Vault PIN</string>
+    <string name="vault_biometric_cancelled">Biometric verification cancelled. Try again or use your Vault PIN.</string>
+    <string name="vault_biometric_unavailable">Biometrics unavailable on this device. Use your Vault PIN.</string>
+    <string name="vault_biometric_failed">Biometric verification failed. Try again or use your Vault PIN.</string>
+
+    <string name="offboarding_locked_vault_thread_title">Locked Private Vault conversation</string>
+    <string name="offboarding_vault_auth_banner_title">Private Vault authentication required</string>
+    <string name="offboarding_vault_auth_banner_body">Authenticate with biometrics or your Vault PIN to view and restore Private Vault conversations.</string>
+    <string name="offboarding_vault_restore_blocked">Authenticate to unlock Private Vault before restoring hidden conversations.</string>
+
+    <string name="bin_detail_empty_action">Empty</string>
     <string name="bin_detail_restore_inbox_cta">Restore to Inbox</string>
     <string name="bin_detail_restore_vault_cta">Restore to Vault</string>
     <string name="bin_detail_days_left_format">%1$d days left</string>
+    <string name="bin_locked_vault_single_title">1 locked Private Vault item</string>
+    <string name="bin_locked_vault_plural_title">%1$d locked Private Vault items</string>
+    <string name="bin_locked_vault_body">Authenticate with biometrics or Vault PIN to view, restore, or purge private trash.</string>
+    <string name="bin_locked_vault_unlock_cta">Unlock Vault</string>
+    <string name="bin_standard_section_single">Standard Recycle Bin (1 message)</string>
+    <string name="bin_standard_section_plural">Standard Recycle Bin (%1$d messages)</string>
+    <string name="bin_locked_purge_requires_unlock">Unlock Private Vault to purge private Recycle Bin items.</string>
 </resources>

@@ -1,0 +1,313 @@
+package com.mysmsapp.privatesms.core.telephony
+
+import android.content.ContentProvider
+import android.content.ContentUris
+import android.content.ContentValues
+import android.content.Context
+import android.database.Cursor
+import android.database.MatrixCursor
+import android.net.Uri
+import android.os.Build
+import android.provider.BaseColumns
+import android.provider.Telephony
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+class TelephonyThreadRepositoryEdgeCasesTest {
+
+    private lateinit var context: Context
+    private lateinit var smsProvider: ThreadEdgeCaseFakeSmsProvider
+    private lateinit var mmsProvider: ThreadEdgeCaseFakeMmsProvider
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        smsProvider = Robolectric.setupContentProvider(ThreadEdgeCaseFakeSmsProvider::class.java, "sms")
+        mmsProvider = Robolectric.setupContentProvider(ThreadEdgeCaseFakeMmsProvider::class.java, "mms")
+    }
+
+    private fun createRepository(dispatcher: kotlinx.coroutines.CoroutineDispatcher): AndroidTelephonyThreadRepository {
+        val onboardingStore = object : OnboardingStateStore {
+            override val completionState: StateFlow<OnboardingCompletionState> =
+                MutableStateFlow(OnboardingCompletionState.Completed)
+            override suspend fun markOnboardingCompleted() = Unit
+            override suspend fun resetOnboarding() = Unit
+        }
+        val roleController = object : SmsRoleController {
+            override val packageName: String = context.packageName
+            override val sdkInt: Int = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+            override fun isSmsRoleAvailable(): Boolean = true
+            override fun isSmsRoleHeld(): Boolean = true
+            override fun isNotificationsPermissionGranted(): Boolean = true
+            override fun createRequestSmsRoleIntent(): android.content.Intent = android.content.Intent()
+            override fun createAppInfoSettingsIntent(): android.content.Intent = android.content.Intent()
+        }
+        val guard = TelephonyAccessGuard(onboardingStore, roleController)
+        val sorter = object : BackgroundInboxSorter {
+            override val sortingState = MutableStateFlow<com.mysmsapp.privatesms.core.model.InboxSortingState>(
+                com.mysmsapp.privatesms.core.model.InboxSortingState.UpToDate(0),
+            )
+            override fun syncAuthorizationState() = Unit
+            override fun startInitialSortIfAuthorized() = Unit
+        }
+        return AndroidTelephonyThreadRepository(
+            context = context,
+            accessGuard = guard,
+            backgroundInboxSorter = sorter,
+            ioDispatcher = dispatcher,
+        )
+    }
+
+    @Test
+    fun `loadMessagesForThread returns MMS rows for MMS-only threads and distinct IDs for mixed SMS plus MMS threads`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val repo = createRepository(dispatcher)
+
+        // Seed SMS id=1 and MMS id=1 in threadId=55
+        smsProvider.addRow(
+            id = 1L,
+            threadId = 55L,
+            address = "+919876543210",
+            body = "Sending you the receipt photo",
+            dateMs = 1_765_000_000_000L,
+        )
+        mmsProvider.addMmsRow(
+            id = 1L,
+            threadId = 55L,
+            dateSeconds = 1_765_000_060L,
+            subject = "Receipt",
+            partContentType = "image/jpeg",
+            partText = "Invoice attached",
+        )
+        // Seed MMS-only threadId=77
+        mmsProvider.addMmsRow(
+            id = 2L,
+            threadId = 77L,
+            dateSeconds = 1_765_000_120L,
+            subject = "Trip photo",
+            partContentType = "image/png",
+            partText = null,
+        )
+
+        val mixed = repo.loadMessagesForThread(threadId = 55L, fallbackAddress = "+919876543210")
+        assertEquals(2, mixed.size)
+        assertEquals("sms:1", mixed[0].stableMessageId)
+        assertEquals("mms:1", mixed[1].stableMessageId)
+        assertTrue(mixed[1].isMms)
+        assertTrue(mixed[1].body.contains("Receipt"))
+
+        val mmsOnly = repo.loadMessagesForThread(threadId = 77L, fallbackAddress = "+919900112233")
+        assertEquals(1, mmsOnly.size)
+        assertEquals("mms:2", mmsOnly[0].stableMessageId)
+        assertTrue(mmsOnly[0].isMms)
+        assertTrue(mmsOnly[0].body.contains("Trip photo"))
+    }
+
+    @Test
+    fun `loadMessagesForThread falls back to normalized phone address when threadId has no rows or is negative`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val repo = createRepository(dispatcher)
+
+        smsProvider.addRow(
+            id = 10L,
+            threadId = 88L,
+            address = "9876543210",
+            body = "Formatted number fallback check",
+            dateMs = 1_765_000_200_000L,
+        )
+
+        // Stale threadId=999 with formatted address +91 98765-43210
+        val viaStaleThread = repo.loadMessagesForThread(
+            threadId = 999L,
+            fallbackAddress = "+91 98765-43210",
+        )
+        assertEquals(1, viaStaleThread.size)
+        assertEquals("Formatted number fallback check", viaStaleThread[0].body)
+
+        // Negative threadId=-1 with formatted address +91 98765-43210
+        val viaNegativeThread = repo.loadMessagesForThread(
+            threadId = -1L,
+            fallbackAddress = "+91 98765-43210",
+        )
+        assertEquals(1, viaNegativeThread.size)
+        assertEquals("Formatted number fallback check", viaNegativeThread[0].body)
+    }
+}
+
+class ThreadEdgeCaseFakeSmsProvider : ContentProvider() {
+    private val rows = mutableListOf<ContentValues>()
+
+    fun addRow(id: Long, threadId: Long, address: String, body: String, dateMs: Long) {
+        rows += ContentValues().apply {
+            put(Telephony.Sms._ID, id)
+            put(Telephony.Sms.THREAD_ID, threadId)
+            put(Telephony.Sms.ADDRESS, address)
+            put(Telephony.Sms.BODY, body)
+            put(Telephony.Sms.DATE, dateMs)
+            put(Telephony.Sms.DATE_SENT, dateMs)
+            put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_INBOX)
+            put(Telephony.Sms.SUBSCRIPTION_ID, 1)
+            put(Telephony.Sms.READ, 1)
+        }
+    }
+
+    override fun onCreate(): Boolean = true
+
+    override fun query(
+        uri: Uri,
+        projection: Array<out String>?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+        sortOrder: String?,
+    ): Cursor {
+        val cols = arrayOf(
+            Telephony.Sms._ID,
+            Telephony.Sms.THREAD_ID,
+            Telephony.Sms.ADDRESS,
+            Telephony.Sms.BODY,
+            Telephony.Sms.DATE,
+            Telephony.Sms.DATE_SENT,
+            Telephony.Sms.TYPE,
+            Telephony.Sms.SUBSCRIPTION_ID,
+            Telephony.Sms.READ,
+        )
+        val cursor = MatrixCursor(cols)
+        for (row in rows) {
+            if (selection != null && selectionArgs != null && selectionArgs.isNotEmpty()) {
+                if (selection.contains(Telephony.Sms.THREAD_ID) &&
+                    row.getAsLong(Telephony.Sms.THREAD_ID).toString() != selectionArgs[0]
+                ) {
+                    continue
+                }
+                if (selection.contains(Telephony.Sms.ADDRESS) &&
+                    row.getAsString(Telephony.Sms.ADDRESS) != selectionArgs[0]
+                ) {
+                    continue
+                }
+            }
+            cursor.addRow(
+                arrayOf(
+                    row.getAsLong(Telephony.Sms._ID),
+                    row.getAsLong(Telephony.Sms.THREAD_ID),
+                    row.getAsString(Telephony.Sms.ADDRESS),
+                    row.getAsString(Telephony.Sms.BODY),
+                    row.getAsLong(Telephony.Sms.DATE),
+                    row.getAsLong(Telephony.Sms.DATE_SENT),
+                    row.getAsInteger(Telephony.Sms.TYPE),
+                    row.getAsInteger(Telephony.Sms.SUBSCRIPTION_ID),
+                    row.getAsInteger(Telephony.Sms.READ),
+                ),
+            )
+        }
+        return cursor
+    }
+
+    override fun getType(uri: Uri): String? = null
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+    override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
+}
+
+class ThreadEdgeCaseFakeMmsProvider : ContentProvider() {
+    private data class FakeMms(
+        val id: Long,
+        val threadId: Long,
+        val dateSeconds: Long,
+        val subject: String?,
+        val partContentType: String?,
+        val partText: String?,
+    )
+
+    private val rows = mutableListOf<FakeMms>()
+
+    fun addMmsRow(
+        id: Long,
+        threadId: Long,
+        dateSeconds: Long,
+        subject: String?,
+        partContentType: String?,
+        partText: String?,
+    ) {
+        rows += FakeMms(id, threadId, dateSeconds, subject, partContentType, partText)
+    }
+
+    override fun onCreate(): Boolean = true
+
+    override fun query(
+        uri: Uri,
+        projection: Array<out String>?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+        sortOrder: String?,
+    ): Cursor {
+        val segments = uri.pathSegments
+        if (segments.size >= 2 && segments[1] == "part") {
+            val mmsId = segments[0].toLongOrNull() ?: -1L
+            val partCursor = MatrixCursor(
+                arrayOf(Telephony.Mms.Part.CONTENT_TYPE, Telephony.Mms.Part.TEXT),
+            )
+            val mms = rows.firstOrNull { it.id == mmsId }
+            if (mms != null) {
+                if (!mms.partContentType.isNullOrBlank()) {
+                    partCursor.addRow(arrayOf(mms.partContentType, null))
+                }
+                if (!mms.partText.isNullOrBlank()) {
+                    partCursor.addRow(arrayOf("text/plain", mms.partText))
+                }
+            }
+            return partCursor
+        }
+
+        val cursor = MatrixCursor(
+            arrayOf(
+                BaseColumns._ID,
+                Telephony.Mms.THREAD_ID,
+                Telephony.Mms.DATE,
+                Telephony.Mms.DATE_SENT,
+                Telephony.Mms.MESSAGE_BOX,
+                Telephony.Mms.SUBJECT,
+                Telephony.Mms.SUBSCRIPTION_ID,
+                Telephony.Mms.READ,
+            ),
+        )
+        for (mms in rows) {
+            if (selection != null && selectionArgs != null && selectionArgs.isNotEmpty() &&
+                selection.contains(Telephony.Mms.THREAD_ID) &&
+                mms.threadId.toString() != selectionArgs[0]
+            ) {
+                continue
+            }
+            cursor.addRow(
+                arrayOf(
+                    mms.id,
+                    mms.threadId,
+                    mms.dateSeconds,
+                    mms.dateSeconds,
+                    Telephony.Mms.MESSAGE_BOX_INBOX,
+                    mms.subject,
+                    1,
+                    1,
+                ),
+            )
+        }
+        return cursor
+    }
+
+    override fun getType(uri: Uri): String? = null
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = ContentUris.withAppendedId(uri, 1L)
+    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+    override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
+}

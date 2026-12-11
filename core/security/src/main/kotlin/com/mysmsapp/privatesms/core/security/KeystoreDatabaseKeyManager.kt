@@ -7,6 +7,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import dagger.Binds
 import dagger.Module
+import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
@@ -90,72 +91,101 @@ interface DatabaseKeyProvider {
 }
 
 @Singleton
-class KeystoreDatabaseKeyManager @Inject constructor(
-    @ApplicationContext private val context: Context,
+class KeystoreDatabaseKeyManager internal constructor(
+    private val noBackupDir: File,
+    private val wrappingKeySupplier: () -> SecretKey,
+    private val legacyKeyWrapper: MasterKeyWrapper,
 ) : DatabaseKeyProvider {
+
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+    ) : this(
+        noBackupDir = context.noBackupFilesDir,
+        wrappingKeySupplier = { getOrCreateKeystoreWrappingKey(context, DatabaseMasterKeyPolicy()) },
+        legacyKeyWrapper = AndroidKeystoreMasterKeyWrapper(),
+    )
 
     override val policy: DatabaseMasterKeyPolicy = DatabaseMasterKeyPolicy()
 
     private val lock = Any()
 
     override fun getOrCreateDatabaseKey(): ByteArray = synchronized(lock) {
-        val wrappingKey = getOrCreateKeystoreWrappingKey()
-        val envelopeFile = File(context.noBackupFilesDir, ENVELOPE_FILE_NAME)
+        val wrappingKey = wrappingKeySupplier()
+        val envelopeFile = File(noBackupDir, ENVELOPE_FILE_NAME)
         if (envelopeFile.exists()) {
             return DatabaseMasterKeyPolicy.unwrapWithSecretKey(wrappingKey, envelopeFile.readBytes())
         }
 
-        val freshDbKey = DatabaseMasterKeyPolicy.generateRandomDatabaseKey()
-        val wrapped = DatabaseMasterKeyPolicy.wrapWithSecretKey(wrappingKey, freshDbKey)
-        val tmpFile = File(context.noBackupFilesDir, "$ENVELOPE_FILE_NAME.tmp")
+        val legacyFile = File(File(noBackupDir, LEGACY_KEY_DIR_NAME), LEGACY_KEY_FILE_NAME)
+        val rawDbKey = if (legacyFile.exists()) {
+            legacyKeyWrapper.unwrap(legacyFile.readBytes(), LEGACY_ASSOCIATED_DATA)
+        } else {
+            DatabaseMasterKeyPolicy.generateRandomDatabaseKey()
+        }
+
+        val wrapped = DatabaseMasterKeyPolicy.wrapWithSecretKey(wrappingKey, rawDbKey)
+        if (!noBackupDir.exists()) {
+            noBackupDir.mkdirs()
+        }
+        val tmpFile = File(noBackupDir, "$ENVELOPE_FILE_NAME.tmp")
         tmpFile.writeBytes(wrapped)
         if (!tmpFile.renameTo(envelopeFile)) {
             envelopeFile.writeBytes(wrapped)
             tmpFile.delete()
         }
-        freshDbKey
-    }
-
-    private fun getOrCreateKeystoreWrappingKey(): SecretKey {
-        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        val existing = keyStore.getKey(policy.keystoreAlias, null) as? SecretKey
-        if (existing != null) {
-            return existing
-        }
-
-        val canTryStrongBox = policy.preferStrongBoxWhenAvailable &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
-            context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
-
-        if (canTryStrongBox) {
-            runCatching { return generateWrappingKey(strongBoxBacked = true) }
-        }
-        return generateWrappingKey(strongBoxBacked = false)
-    }
-
-    private fun generateWrappingKey(strongBoxBacked: Boolean): SecretKey {
-        val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-        val specBuilder = KeyGenParameterSpec.Builder(
-            policy.keystoreAlias,
-            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-        )
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(policy.keySizeBits)
-            // CRITICAL: Never bind DB master key to biometrics or user authentication (SPEC 5.1.2)
-            .setUserAuthenticationRequired(false)
-
-        if (strongBoxBacked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            specBuilder.setIsStrongBoxBacked(true)
-        }
-
-        keyGenerator.init(specBuilder.build())
-        return keyGenerator.generateKey()
+        rawDbKey
     }
 
     companion object {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
-        private const val ENVELOPE_FILE_NAME = "sqlcipher_master_key.enc"
+        internal const val ENVELOPE_FILE_NAME = "sqlcipher_master_key.enc"
+        internal const val LEGACY_KEY_DIR_NAME = "keystore_wrapped"
+        internal const val LEGACY_KEY_FILE_NAME = "sqlcipher_db_key_v1.bin"
+        private val LEGACY_ASSOCIATED_DATA = "privatesms:sqlcipher:db-key:v1".encodeToByteArray()
+
+        private fun getOrCreateKeystoreWrappingKey(
+            context: Context,
+            policy: DatabaseMasterKeyPolicy,
+        ): SecretKey {
+            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            val existing = keyStore.getKey(policy.keystoreAlias, null) as? SecretKey
+            if (existing != null) {
+                return existing
+            }
+
+            val canTryStrongBox = policy.preferStrongBoxWhenAvailable &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
+
+            if (canTryStrongBox) {
+                runCatching { return generateWrappingKey(policy, strongBoxBacked = true) }
+            }
+            return generateWrappingKey(policy, strongBoxBacked = false)
+        }
+
+        private fun generateWrappingKey(
+            policy: DatabaseMasterKeyPolicy,
+            strongBoxBacked: Boolean,
+        ): SecretKey {
+            val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+            val specBuilder = KeyGenParameterSpec.Builder(
+                policy.keystoreAlias,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(policy.keySizeBits)
+                // CRITICAL: Never bind DB master key to biometrics or user authentication (SPEC 5.1.2)
+                .setUserAuthenticationRequired(false)
+
+            if (strongBoxBacked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                specBuilder.setIsStrongBoxBacked(true)
+            }
+
+            keyGenerator.init(specBuilder.build())
+            return keyGenerator.generateKey()
+        }
     }
 }
 
@@ -169,4 +199,32 @@ abstract class SecurityModule {
     @Binds
     @Singleton
     abstract fun bindBackupCredentialStore(impl: KeystoreBackupCredentialStore): BackupCredentialStore
+
+    @Binds
+    @Singleton
+    abstract fun bindVaultPinStore(impl: KeystoreVaultPinStore): VaultPinStore
+
+    @Binds
+    @Singleton
+    abstract fun bindVaultBiometricAuthenticator(
+        impl: AndroidXVaultBiometricAuthenticator,
+    ): VaultBiometricAuthenticator
+
+    companion object {
+        @Provides
+        @Singleton
+        fun provideTinkStreamingAttachmentCrypto(
+            @ApplicationContext context: Context,
+        ): TinkStreamingAttachmentCrypto {
+            val wrapper: MasterKeyWrapper = if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
+                EphemeralAesGcmKeyWrapper()
+            } else {
+                AndroidKeystoreMasterKeyWrapper(KeystoreMasterKeyPolicy.TINK_KEYSET_WRAPPER_ALIAS)
+            }
+            return TinkStreamingAttachmentCrypto(
+                appFilesDir = context.filesDir,
+                keyWrapper = wrapper,
+            )
+        }
+    }
 }

@@ -1,30 +1,48 @@
 package com.mysmsapp.privatesms.core.security
 
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
+import javax.inject.Inject
+import javax.inject.Singleton
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.security.MessageDigest
-import java.security.SecureRandom
-import javax.crypto.SecretKeyFactory
-import javax.crypto.spec.PBEKeySpec
 
 /**
  * Authentication gate for Private Conversations (`VAULT_OWNED` UI access), completely decoupled
  * from the SQLCipher database key and Tink attachment keyset (`SPEC.md` Sections 4.15 & 5.1).
  *
  * PINs are stored solely as salted PBKDF2-HMAC-SHA256 (>= 600,000 iterations) hashes with
- * progressive throttling on failed attempts.
+ * progressive throttling on failed attempts, persisted via Keystore-wrapped Tink AEAD in
+ * `noBackupFilesDir`.
  */
+@Singleton
 class VaultAuthSessionManager(
+    private val pinStore: VaultPinStore = InMemoryVaultPinStore(),
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
-    private val inactivityTimeoutMillis: Long = 5L * 60L * 1000L,
-    private val pbkdf2Iterations: Int = 600_000,
+    private val inactivityTimeoutMillis: Long = DEFAULT_INACTIVITY_TIMEOUT_MILLIS,
+    private val pbkdf2Iterations: Int = DEFAULT_PBKDF2_ITERATIONS,
 ) {
+    @Inject
+    constructor(
+        pinStore: VaultPinStore,
+    ) : this(
+        pinStore = pinStore,
+        clockMillis = { System.currentTimeMillis() },
+        inactivityTimeoutMillis = DEFAULT_INACTIVITY_TIMEOUT_MILLIS,
+        pbkdf2Iterations = DEFAULT_PBKDF2_ITERATIONS,
+    )
+
+    private val lock = Any()
     private val secureRandom = SecureRandom()
     private var storedSalt: ByteArray? = null
     private var storedPinHash: ByteArray? = null
-    private var failedAttempts: Int = 0
-    private var throttledUntilMillis: Long = 0L
+    private var storedIterations: Int = pbkdf2Iterations
+    private var failedAttemptsCount: Int = 0
+    private var throttledUntilMs: Long = 0L
     private var lastActivityMillis: Long = 0L
 
     private val _isUnlocked = MutableStateFlow(false)
@@ -33,69 +51,191 @@ class VaultAuthSessionManager(
     private val _biometricLockEnabled = MutableStateFlow(true)
     val biometricLockEnabled: StateFlow<Boolean> = _biometricLockEnabled.asStateFlow()
 
-    fun configureVaultPin(pin: CharArray) {
-        require(pin.size >= 4) { "Vault PIN must be at least 4 digits." }
-        val salt = ByteArray(16).also { secureRandom.nextBytes(it) }
-        storedSalt = salt
-        storedPinHash = derivePinHash(pin, salt)
-        failedAttempts = 0
-        throttledUntilMillis = 0L
+    private val _isPinConfigured = MutableStateFlow(false)
+    val isPinConfigured: StateFlow<Boolean> = _isPinConfigured.asStateFlow()
+
+    private val _failedAttempts = MutableStateFlow(0)
+    val failedAttempts: StateFlow<Int> = _failedAttempts.asStateFlow()
+
+    private val _throttledUntilMillis = MutableStateFlow(0L)
+    val throttledUntilMillis: StateFlow<Long> = _throttledUntilMillis.asStateFlow()
+
+    init {
+        loadPersistedStateLocked()
+    }
+
+    fun configureVaultPin(
+        pin: CharArray,
+        hasExistingVaultItems: Boolean = false,
+    ) {
+        try {
+            require(pin.size in MIN_PIN_LENGTH..MAX_PIN_LENGTH && pin.all { it.isDigit() }) {
+                "Vault PIN must be $MIN_PIN_LENGTH to $MAX_PIN_LENGTH digits."
+            }
+            synchronized(lock) {
+                val pinAlreadyConfigured = storedSalt != null && storedPinHash != null
+                check(_isUnlocked.value || (!pinAlreadyConfigured && !hasExistingVaultItems)) {
+                    "Authenticate to unlock Private Vault before setting or changing the Vault PIN."
+                }
+            }
+            val salt = ByteArray(16).also { secureRandom.nextBytes(it) }
+            val hash = derivePinHash(pin, salt, pbkdf2Iterations)
+            synchronized(lock) {
+                val pinAlreadyConfigured = storedSalt != null && storedPinHash != null
+                check(_isUnlocked.value || (!pinAlreadyConfigured && !hasExistingVaultItems)) {
+                    "Authenticate to unlock Private Vault before setting or changing the Vault PIN."
+                }
+                storedSalt?.let { SecretMemory.zeroize(it) }
+                storedPinHash?.let { SecretMemory.zeroize(it) }
+                storedSalt = salt
+                storedPinHash = hash
+                storedIterations = pbkdf2Iterations
+                failedAttemptsCount = 0
+                throttledUntilMs = 0L
+                persistStateLocked()
+                publishStateLocked()
+            }
+        } finally {
+            SecretMemory.zeroize(pin)
+        }
     }
 
     fun unlockWithBiometricSuccess() {
-        failedAttempts = 0
-        throttledUntilMillis = 0L
-        lastActivityMillis = clockMillis()
-        _isUnlocked.value = true
+        synchronized(lock) {
+            val hadThrottleState = failedAttemptsCount != 0 || throttledUntilMs != 0L
+            failedAttemptsCount = 0
+            throttledUntilMs = 0L
+            lastActivityMillis = clockMillis()
+            if (hadThrottleState && storedSalt != null && storedPinHash != null) {
+                persistStateLocked()
+            }
+            publishStateLocked()
+            _isUnlocked.value = true
+        }
     }
 
     fun unlockWithPin(pin: CharArray): Boolean {
-        val now = clockMillis()
-        if (now < throttledUntilMillis) return false
-        val salt = storedSalt ?: return false
-        val expected = storedPinHash ?: return false
-        val candidate = derivePinHash(pin, salt)
-        val matched = MessageDigest.isEqual(expected, candidate)
-        if (matched) {
-            failedAttempts = 0
-            throttledUntilMillis = 0L
-            lastActivityMillis = now
-            _isUnlocked.value = true
-        } else {
-            failedAttempts += 1
-            val backoffSeconds = (1L shl failedAttempts.coerceAtMost(6))
-            throttledUntilMillis = now + backoffSeconds * 1000L
-            _isUnlocked.value = false
+        try {
+            val now = clockMillis()
+            val saltCopy: ByteArray
+            val expectedCopy: ByteArray
+            val iterations: Int
+            synchronized(lock) {
+                if (now < throttledUntilMs) return false
+                val salt = storedSalt ?: return false
+                val expected = storedPinHash ?: return false
+                saltCopy = salt.copyOf()
+                expectedCopy = expected.copyOf()
+                iterations = storedIterations
+            }
+            val candidate = derivePinHash(pin, saltCopy, iterations)
+            val matched = try {
+                MessageDigest.isEqual(expectedCopy, candidate)
+            } finally {
+                SecretMemory.zeroize(candidate)
+                SecretMemory.zeroize(saltCopy)
+                SecretMemory.zeroize(expectedCopy)
+            }
+            synchronized(lock) {
+                val postNow = clockMillis()
+                if (matched) {
+                    failedAttemptsCount = 0
+                    throttledUntilMs = 0L
+                    lastActivityMillis = postNow
+                    persistStateLocked()
+                    publishStateLocked()
+                    _isUnlocked.value = true
+                } else {
+                    failedAttemptsCount += 1
+                    val backoffSeconds = (1L shl failedAttemptsCount.coerceAtMost(6))
+                    throttledUntilMs = postNow + backoffSeconds * 1000L
+                    persistStateLocked()
+                    publishStateLocked()
+                    _isUnlocked.value = false
+                }
+            }
+            return matched
+        } finally {
+            SecretMemory.zeroize(pin)
         }
-        return matched
     }
 
+    fun remainingThrottleMillis(nowMillis: Long = clockMillis()): Long =
+        synchronized(lock) { (throttledUntilMs - nowMillis).coerceAtLeast(0L) }
+
+    fun isThrottled(nowMillis: Long = clockMillis()): Boolean =
+        remainingThrottleMillis(nowMillis) > 0L
+
+    fun currentTimeMillis(): Long = clockMillis()
+
     fun onUserInteraction() {
-        val now = clockMillis()
-        if (_isUnlocked.value && now - lastActivityMillis > inactivityTimeoutMillis) {
-            lockSession()
-        } else if (_isUnlocked.value) {
-            lastActivityMillis = now
+        synchronized(lock) {
+            val now = clockMillis()
+            if (_isUnlocked.value && now - lastActivityMillis > inactivityTimeoutMillis) {
+                _isUnlocked.value = false
+            } else if (_isUnlocked.value) {
+                lastActivityMillis = now
+            }
         }
     }
 
     fun checkAutoLockOnTimeout() {
-        val now = clockMillis()
-        if (_isUnlocked.value && now - lastActivityMillis >= inactivityTimeoutMillis) {
-            lockSession()
+        synchronized(lock) {
+            val now = clockMillis()
+            if (_isUnlocked.value && now - lastActivityMillis >= inactivityTimeoutMillis) {
+                _isUnlocked.value = false
+            }
         }
     }
 
     fun lockSession() {
-        _isUnlocked.value = false
+        synchronized(lock) {
+            _isUnlocked.value = false
+        }
     }
 
-    private fun derivePinHash(pin: CharArray, salt: ByteArray): ByteArray {
-        val spec = PBEKeySpec(pin, salt, pbkdf2Iterations, 256)
+    private fun loadPersistedStateLocked() {
+        val record = runCatching { pinStore.read() }.getOrElse { VaultPinRecord() }
+        storedSalt = record.saltBase64?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
+        storedPinHash = record.pinHashBase64?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
+        storedIterations = if (record.pbkdf2Iterations > 0) record.pbkdf2Iterations else pbkdf2Iterations
+        failedAttemptsCount = record.failedAttempts.coerceAtLeast(0)
+        throttledUntilMs = record.throttledUntilMillis.coerceAtLeast(0L)
+        publishStateLocked()
+    }
+
+    private fun persistStateLocked() {
+        val encoder = Base64.getEncoder()
+        pinStore.write(
+            VaultPinRecord(
+                saltBase64 = storedSalt?.let { encoder.encodeToString(it) },
+                pinHashBase64 = storedPinHash?.let { encoder.encodeToString(it) },
+                pbkdf2Iterations = storedIterations,
+                failedAttempts = failedAttemptsCount,
+                throttledUntilMillis = throttledUntilMs,
+            ),
+        )
+    }
+
+    private fun publishStateLocked() {
+        _isPinConfigured.value = storedSalt != null && storedPinHash != null
+        _failedAttempts.value = failedAttemptsCount
+        _throttledUntilMillis.value = throttledUntilMs
+    }
+
+    private fun derivePinHash(pin: CharArray, salt: ByteArray, iterations: Int): ByteArray {
+        val spec = PBEKeySpec(pin, salt, iterations, 256)
         return try {
             SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
         } finally {
             spec.clearPassword()
         }
+    }
+
+    companion object {
+        const val MIN_PIN_LENGTH = 4
+        const val MAX_PIN_LENGTH = 8
+        const val DEFAULT_INACTIVITY_TIMEOUT_MILLIS = 5L * 60L * 1000L
+        const val DEFAULT_PBKDF2_ITERATIONS = 600_000
     }
 }

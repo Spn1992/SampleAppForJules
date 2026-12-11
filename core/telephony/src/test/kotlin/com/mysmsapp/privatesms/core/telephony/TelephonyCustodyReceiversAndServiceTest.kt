@@ -21,10 +21,14 @@ import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.notifications.AndroidSmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
 import com.mysmsapp.privatesms.core.telephony.custody.AndroidSmsTransportGateway
 import com.mysmsapp.privatesms.core.telephony.custody.InboundMmsPersistenceHandler
 import com.mysmsapp.privatesms.core.telephony.custody.InboundSmsPersistenceHandler
@@ -33,6 +37,7 @@ import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
 import com.mysmsapp.privatesms.core.telephony.custody.SystemMobileDataAvailabilityChecker
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyCustodyContract
 import com.mysmsapp.privatesms.core.telephony.manifest.HeadlessSmsSendService
+import com.mysmsapp.privatesms.core.telephony.manifest.QuickReplySendStatusReceiver
 import com.mysmsapp.privatesms.core.telephony.manifest.SmsDeliverReceiver
 import com.mysmsapp.privatesms.core.telephony.manifest.WapPushDeliverReceiver
 import com.mysmsapp.privatesms.core.telephony.mms.MmsNotificationInd
@@ -399,15 +404,25 @@ class TelephonyCustodyReceiversAndServiceTest {
         assertNotNull("Expected SmsManager.sendTextMessage to be called", sentParams)
         assertEquals("+919876543210", sentParams.destinationAddress)
         assertEquals("In a meeting right now, will call you back shortly.", sentParams.text)
+        assertNotNull("Expected sentIntent attached to dispatched SMS", sentParams.sentIntent)
 
-        assertEquals(1, smsProvider.sentRows.size)
-        val sentRow = smsProvider.sentRows.single()
-        assertEquals("+919876543210", sentRow.getAsString(Telephony.Sms.ADDRESS))
+        // Row is inserted in OUTBOX before carrier confirmation (never prematurely SENT)
+        assertEquals(1, smsProvider.rowsOfType(Telephony.Sms.MESSAGE_TYPE_OUTBOX).size)
+        val outboxRow = smsProvider.rowsOfType(Telephony.Sms.MESSAGE_TYPE_OUTBOX).single()
+        assertEquals("+919876543210", outboxRow.getAsString(Telephony.Sms.ADDRESS))
         assertEquals(
             "In a meeting right now, will call you back shortly.",
-            sentRow.getAsString(Telephony.Sms.BODY),
+            outboxRow.getAsString(Telephony.Sms.BODY),
         )
-        assertEquals(Telephony.Sms.MESSAGE_TYPE_SENT, sentRow.getAsInteger(Telephony.Sms.TYPE).toInt())
+        assertEquals(Telephony.Sms.MESSAGE_TYPE_OUTBOX, outboxRow.getAsInteger(Telephony.Sms.TYPE).toInt())
+
+        // Simulate carrier RESULT_OK callback via QuickReplySendStatusReceiver -> transitions to SENT
+        val dispatchedIntent = shadowOf(sentParams.sentIntent).savedIntent
+        assertNotNull("Expected PendingIntent data URI", dispatchedIntent.data)
+        val statusReceiver = QuickReplySendStatusReceiver()
+        deliverSendStatus(statusReceiver, dispatchedIntent, android.app.Activity.RESULT_OK)
+        assertEquals(1, smsProvider.rowsOfType(Telephony.Sms.MESSAGE_TYPE_SENT).size)
+        assertEquals(0, smsProvider.rowsOfType(Telephony.Sms.MESSAGE_TYPE_OUTBOX).size)
 
         // 2. Radio / transport failure -> records Failed row and posts failed_messages alert
         val failingTransport = object : SmsTransportGateway {
@@ -459,8 +474,8 @@ class TelephonyCustodyReceiversAndServiceTest {
         failingService.onStartCommand(failedReplyIntent, 0, 2)
         failingService.lastSendJob?.join()
 
-        assertEquals(1, smsProvider.failedRows.size)
-        val failedRow = smsProvider.failedRows.single()
+        assertEquals(1, smsProvider.rowsOfType(Telephony.Sms.MESSAGE_TYPE_FAILED).size)
+        val failedRow = smsProvider.rowsOfType(Telephony.Sms.MESSAGE_TYPE_FAILED).single()
         assertEquals("+919811122233", failedRow.getAsString(Telephony.Sms.ADDRESS))
         assertEquals("Call me in 5 mins.", failedRow.getAsString(Telephony.Sms.BODY))
         assertEquals(Telephony.Sms.MESSAGE_TYPE_FAILED, failedRow.getAsInteger(Telephony.Sms.TYPE).toInt())
@@ -468,6 +483,293 @@ class TelephonyCustodyReceiversAndServiceTest {
         val notifManager = context.getSystemService(NotificationManager::class.java)!!
         val postedChannels = shadowOf(notifManager).allNotifications.map { it.channelId }
         assertTrue("Expected failed_messages alert on send failure", "failed_messages" in postedChannels)
+    }
+
+    @Test
+    fun `multipart 3-part SMS failure on part 1 marks Telephony row FAILED with recipient alert and retry recovers to SENT`() = runTest {
+        val store = CompletedTestOnboardingStore()
+        val roleController = FakeSmsRoleController(roleHeld = true)
+        val guard = TelephonyAccessGuard(store, roleController)
+        val notifications = AndroidSmsNotificationDispatcher(context)
+        val sorter = DefaultBackgroundInboxSorter(
+            onboardingStateStore = store,
+            smsRoleController = roleController,
+            accessGuard = guard,
+            inboxCounter = ContentResolverTelephonyInboxCounter(context, guard),
+            ioDispatcher = UnconfinedTestDispatcher(testScheduler),
+        )
+
+        val capturedIntents = ArrayList<android.app.PendingIntent>()
+        val capturedSubIds = ArrayList<Int>()
+        val multipartGateway = object : SmsTransportGateway {
+            override fun sendTextSms(
+                subId: Int,
+                destinationAddress: String,
+                body: String,
+                sentIntent: android.app.PendingIntent?,
+            ) = Unit
+
+            override fun sendTextSms(
+                subId: Int,
+                destinationAddress: String,
+                body: String,
+                sentIntentFactory: (partIndex: Int, totalParts: Int) -> android.app.PendingIntent?,
+            ) {
+                capturedSubIds += subId
+                capturedIntents.clear()
+                for (partIndex in 0 until 3) {
+                    capturedIntents += sentIntentFactory(partIndex, 3)!!
+                }
+            }
+
+            override fun downloadMultimediaMessage(
+                subId: Int,
+                contentLocation: String,
+                destinationContentUri: Uri,
+                downloadedIntent: android.app.PendingIntent?,
+            ) = Unit
+        }
+
+        val outboundHandler = OutboundSmsCustodyHandler(
+            context = context,
+            smsTransportGateway = multipartGateway,
+            notificationDispatcher = notifications,
+            backgroundInboxSorter = sorter,
+        )
+        val statusReceiver = QuickReplySendStatusReceiver(
+            accessGuardOverride = guard,
+            outboundHandlerOverride = outboundHandler,
+        )
+
+        // Dispatch a 3-part Hindi SMS on SIM 2 (subId = 2)
+        val longHindi = "नमस्ते आरव, ".repeat(15)
+        val result = outboundHandler.sendAndPersistSms(
+            recipients = listOf("+919820144120"),
+            body = longHindi,
+            subId = 2,
+        )
+        assertTrue(result is com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult.Sent)
+        val smsUri = (result as com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult.Sent).messageUris.single()
+
+        // Verify 3 distinct PendingIntents with unique request codes and non-null URI + extras
+        assertEquals(3, capturedIntents.size)
+        val savedIntents = capturedIntents.map { shadowOf(it).savedIntent }
+        val requestCodes = capturedIntents.map { shadowOf(it).requestCode }.toSet()
+        assertEquals("Expected unique request code per message part", 3, requestCodes.size)
+        savedIntents.forEachIndexed { idx, intent ->
+            assertEquals(smsUri, intent.data)
+            assertEquals("+919820144120", intent.getStringExtra(QuickReplySendStatusReceiver.EXTRA_RECIPIENT))
+            assertEquals(idx, intent.getIntExtra(QuickReplySendStatusReceiver.EXTRA_PART_INDEX, -1))
+            assertEquals(3, intent.getIntExtra(QuickReplySendStatusReceiver.EXTRA_TOTAL_PARTS, -1))
+        }
+
+        // Row starts in OUTBOX with SUBSCRIPTION_ID = 2
+        val initialRow = smsProvider.allRows.single()
+        assertEquals(Telephony.Sms.MESSAGE_TYPE_OUTBOX, initialRow.getAsInteger(Telephony.Sms.TYPE).toInt())
+        assertEquals(2, initialRow.getAsInteger(Telephony.Sms.SUBSCRIPTION_ID).toInt())
+
+        // Simulate radio failure on part 1 (index 0), while parts 2 and 3 return RESULT_OK
+        deliverSendStatus(statusReceiver, savedIntents[0], SmsManager.RESULT_ERROR_NO_SERVICE)
+        assertEquals(Telephony.Sms.MESSAGE_TYPE_FAILED, initialRow.getAsInteger(Telephony.Sms.TYPE).toInt())
+
+        deliverSendStatus(statusReceiver, savedIntents[1], android.app.Activity.RESULT_OK)
+        deliverSendStatus(statusReceiver, savedIntents[2], android.app.Activity.RESULT_OK)
+        // Must remain FAILED because part 1 failed
+        assertEquals(Telephony.Sms.MESSAGE_TYPE_FAILED, initialRow.getAsInteger(Telephony.Sms.TYPE).toInt())
+
+        // Verify failure alert notification includes recipient
+        val notifManager = context.getSystemService(NotificationManager::class.java)!!
+        val failedNotif = shadowOf(notifManager).allNotifications.last { it.channelId == "failed_messages" }
+        val notifText = failedNotif.extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString().orEmpty()
+        assertTrue("Expected recipient in failure alert, got: $notifText", notifText.contains("+919820144120"))
+
+        // Retry failed SMS on SIM 2 -> resets row to OUTBOX, then transitions to SENT when all 3 parts return RESULT_OK
+        val retryResult = outboundHandler.retryFailedSms(smsUri = smsUri, subIdOverride = 2)
+        assertTrue(retryResult is com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult.Sent)
+        assertEquals(Telephony.Sms.MESSAGE_TYPE_OUTBOX, initialRow.getAsInteger(Telephony.Sms.TYPE).toInt())
+        assertEquals(listOf(2, 2), capturedSubIds)
+
+        val retryIntents = capturedIntents.map { shadowOf(it).savedIntent }
+        for (i in 0 until 2) {
+            deliverSendStatus(statusReceiver, retryIntents[i], android.app.Activity.RESULT_OK)
+            assertEquals("Must stay OUTBOX until all 3 parts confirm", Telephony.Sms.MESSAGE_TYPE_OUTBOX, initialRow.getAsInteger(Telephony.Sms.TYPE).toInt())
+        }
+        deliverSendStatus(statusReceiver, retryIntents[2], android.app.Activity.RESULT_OK)
+        assertEquals(Telephony.Sms.MESSAGE_TYPE_SENT, initialRow.getAsInteger(Telephony.Sms.TYPE).toInt())
+    }
+
+    private fun deliverSendStatus(
+        receiver: QuickReplySendStatusReceiver,
+        intent: Intent,
+        resultCode: Int,
+    ) {
+        val pendingResult = org.robolectric.util.ReflectionHelpers.callConstructor(
+            android.content.BroadcastReceiver.PendingResult::class.java,
+            org.robolectric.util.ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, resultCode),
+            org.robolectric.util.ReflectionHelpers.ClassParameter.from(String::class.java, null),
+            org.robolectric.util.ReflectionHelpers.ClassParameter.from(android.os.Bundle::class.java, null),
+            org.robolectric.util.ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, 0),
+            org.robolectric.util.ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+            org.robolectric.util.ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+            org.robolectric.util.ReflectionHelpers.ClassParameter.from(android.os.IBinder::class.java, null),
+            org.robolectric.util.ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, 0),
+            org.robolectric.util.ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, 0),
+        )
+        org.robolectric.util.ReflectionHelpers.setField(receiver, "mPendingResult", pendingResult)
+        receiver.onReceive(context, intent)
+    }
+
+    @Test
+    fun `SmsSegmentCounter computes accurate GSM-7 and UCS-2 segments for Hindi and ASCII text`() {
+        val ascii160 = "a".repeat(160)
+        val ascii161 = "a".repeat(161)
+        val hindi70 = "न".repeat(70)
+        val hindi75 = "नमस्ते आरव, मीटिंग 3 बजे शुरू होगी। कृपया समय पर जुड़ें और सभी नोट्स लाएं।!"
+        assertEquals(75, hindi75.length)
+
+        val m160 = SmsSegmentCounter.calculate(ascii160)
+        assertEquals(1, m160.segmentCount)
+        assertEquals(SmsEncoding.GSM_7, m160.encoding)
+
+        val m161 = SmsSegmentCounter.calculate(ascii161)
+        assertEquals(2, m161.segmentCount)
+        assertEquals(SmsEncoding.GSM_7, m161.encoding)
+
+        val mh70 = SmsSegmentCounter.calculate(hindi70)
+        assertEquals(1, mh70.segmentCount)
+        assertEquals(SmsEncoding.UCS_2, mh70.encoding)
+
+        val mh75 = SmsSegmentCounter.calculate(hindi75)
+        assertEquals(2, mh75.segmentCount)
+        assertEquals(SmsEncoding.UCS_2, mh75.encoding)
+        assertTrue(mh75.formatSummary().contains("2 SMS (UCS-2)"))
+    }
+
+    @Test
+    fun `AndroidTelephonyThreadRepository loads inbound and outbound by threadId and marks unread rows READ = 1`() = runTest {
+        val store = CompletedTestOnboardingStore()
+        val roleController = FakeSmsRoleController(roleHeld = true)
+        val guard = TelephonyAccessGuard(store, roleController)
+        val sorter = DefaultBackgroundInboxSorter(
+            onboardingStateStore = store,
+            smsRoleController = roleController,
+            accessGuard = guard,
+            inboxCounter = ContentResolverTelephonyInboxCounter(context, guard),
+            ioDispatcher = UnconfinedTestDispatcher(testScheduler),
+        )
+
+        context.contentResolver.insert(
+            Telephony.Sms.Inbox.CONTENT_URI,
+            ContentValues().apply {
+                put(Telephony.Sms.THREAD_ID, 42L)
+                put(Telephony.Sms.ADDRESS, "+919820144120")
+                put(Telephony.Sms.BODY, "Did you reach safely?")
+                put(Telephony.Sms.DATE, 1_765_000_000_000L)
+                put(Telephony.Sms.READ, 0)
+                put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_INBOX)
+                put(Telephony.Sms.SUBSCRIPTION_ID, 1)
+            },
+        )
+        context.contentResolver.insert(
+            Telephony.Sms.Sent.CONTENT_URI,
+            ContentValues().apply {
+                put(Telephony.Sms.THREAD_ID, 42L)
+                put(Telephony.Sms.ADDRESS, "+919820144120")
+                put(Telephony.Sms.BODY, "Yes, just reached!")
+                put(Telephony.Sms.DATE, 1_765_000_060_000L)
+                put(Telephony.Sms.READ, 1)
+                put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_SENT)
+                put(Telephony.Sms.SUBSCRIPTION_ID, 1)
+            },
+        )
+
+        val repo = AndroidTelephonyThreadRepository(
+            context = context,
+            accessGuard = guard,
+            backgroundInboxSorter = sorter,
+            ioDispatcher = UnconfinedTestDispatcher(testScheduler),
+        )
+
+        val updated = repo.markThreadAsRead(threadId = 42L, fallbackAddress = "+919820144120")
+        assertEquals(1, updated)
+
+        val messages = repo.loadMessagesForThread(threadId = 42L, fallbackAddress = "+919820144120")
+        assertEquals(2, messages.size)
+        assertTrue(!messages[0].isOutbound)
+        assertTrue(messages[0].isRead)
+        assertTrue(messages[1].isOutbound)
+        assertEquals(OutboundDeliveryState.SENT, messages[1].outboundState)
+    }
+
+    @Test
+    fun `inbound SMS for a thread in vaulted_thread_rule suppresses system notifications via MessageNotificationPrivacyFilter`() = runTest {
+        val db = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dao = db.vaultTrashDao()
+            dao.upsertVaultedThread(
+                VaultedThreadEntity(
+                    threadId = 42L,
+                    normalizedAddressKey = "+919876543210",
+                    lockedAtMillis = 1_730_000_000_000L,
+                ),
+            )
+            val privacyFilter = MessageNotificationPrivacyFilter(dao)
+            val store = CompletedTestOnboardingStore()
+            val roleController = FakeSmsRoleController(roleHeld = true)
+            val guard = TelephonyAccessGuard(store, roleController)
+            val notifications = AndroidSmsNotificationDispatcher(context, privacyFilter)
+            val sorter = DefaultBackgroundInboxSorter(
+                onboardingStateStore = store,
+                smsRoleController = roleController,
+                accessGuard = guard,
+                inboxCounter = ContentResolverTelephonyInboxCounter(context, guard),
+                ioDispatcher = UnconfinedTestDispatcher(testScheduler),
+            )
+            val handler = InboundSmsPersistenceHandler(
+                context = context,
+                notificationDispatcher = notifications,
+                backgroundInboxSorter = sorter,
+                notificationPrivacyFilter = privacyFilter,
+            )
+
+            val pdus = buildMultipart3gppSmsDeliverPdus(
+                e164Digits = "919876543210",
+                parts = listOf("Confidential vaulted message"),
+                refNumber = 0x55,
+            )
+            val deliverIntent = Intent(Telephony.Sms.Intents.SMS_DELIVER_ACTION).apply {
+                putExtra("pdus", pdus)
+                putExtra("format", "3gpp")
+            }
+            val smsMessages = Telephony.Sms.Intents.getMessagesFromIntent(deliverIntent)
+            assertNotNull(smsMessages)
+
+            handler.persistInboundSms(
+                messages = smsMessages,
+                subId = 1,
+                receivedAtEpochMs = 1_730_000_005_000L,
+            )
+
+            // Also verify direct dispatcher call is suppressed for the vaulted sender/thread
+            notifications.notifyIncomingSms(
+                messageUri = Uri.parse("content://sms/999"),
+                sender = "+919876543210",
+                body = "Direct dispatcher attempt for vaulted thread",
+                subId = 1,
+                threadId = 42L,
+            )
+
+            val notifManager = context.getSystemService(NotificationManager::class.java)!!
+            assertEquals(
+                "Zero notifications may be posted for a vaulted thread",
+                0,
+                shadowOf(notifManager).allNotifications.size,
+            )
+        } finally {
+            db.close()
+        }
     }
 
     /**
@@ -538,7 +840,11 @@ class TelephonyCustodyReceiversAndServiceTest {
         val allRows = ArrayList<ContentValues>()
         val inboxRows = ArrayList<ContentValues>()
         val sentRows = ArrayList<ContentValues>()
+        val outboxRows = ArrayList<ContentValues>()
         val failedRows = ArrayList<ContentValues>()
+
+        fun rowsOfType(type: Int): List<ContentValues> =
+            allRows.filter { it.getAsInteger(Telephony.Sms.TYPE) == type }
 
         override fun onCreate(): Boolean = true
 
@@ -548,6 +854,7 @@ class TelephonyCustodyReceiversAndServiceTest {
             val inferredType = when (pathSegment) {
                 "inbox" -> Telephony.Sms.MESSAGE_TYPE_INBOX
                 "sent" -> Telephony.Sms.MESSAGE_TYPE_SENT
+                "outbox" -> Telephony.Sms.MESSAGE_TYPE_OUTBOX
                 "failed" -> Telephony.Sms.MESSAGE_TYPE_FAILED
                 else -> values?.getAsInteger(Telephony.Sms.TYPE) ?: Telephony.Sms.MESSAGE_TYPE_INBOX
             }
@@ -561,6 +868,7 @@ class TelephonyCustodyReceiversAndServiceTest {
             when (row.getAsInteger(Telephony.Sms.TYPE)) {
                 Telephony.Sms.MESSAGE_TYPE_INBOX -> inboxRows += row
                 Telephony.Sms.MESSAGE_TYPE_SENT -> sentRows += row
+                Telephony.Sms.MESSAGE_TYPE_OUTBOX -> outboxRows += row
                 Telephony.Sms.MESSAGE_TYPE_FAILED -> failedRows += row
             }
             return ContentUris.withAppendedId(uri, id)
@@ -584,8 +892,14 @@ class TelephonyCustodyReceiversAndServiceTest {
                 Telephony.Sms.TYPE,
                 Telephony.Sms.SUBSCRIPTION_ID,
             )
+            val targetId = runCatching { ContentUris.parseId(uri) }.getOrNull()?.takeIf { it > 0L }
+            val matchingRows = if (targetId != null) {
+                allRows.filter { it.getAsLong(Telephony.Sms._ID) == targetId }
+            } else {
+                allRows
+            }
             val cursor = MatrixCursor(cols)
-            for (row in allRows) {
+            for (row in matchingRows) {
                 cursor.addRow(cols.map { row.get(it) }.toTypedArray())
             }
             return cursor
@@ -598,7 +912,29 @@ class TelephonyCustodyReceiversAndServiceTest {
             values: ContentValues?,
             selection: String?,
             selectionArgs: Array<out String>?,
-        ): Int = 0
+        ): Int {
+            if (values == null) return 0
+            val targetId = runCatching { ContentUris.parseId(uri) }.getOrNull()?.takeIf { it > 0L }
+            val targets = if (targetId != null) {
+                allRows.filter { it.getAsLong(Telephony.Sms._ID) == targetId }
+            } else if (selection != null && selectionArgs != null && selection.contains(Telephony.Sms.THREAD_ID)) {
+                val tid = selectionArgs.firstOrNull()?.toLongOrNull()
+                allRows.filter { row ->
+                    val matchTid = tid == null || row.getAsLong(Telephony.Sms.THREAD_ID) == tid
+                    val matchUnread = !selection.contains("${Telephony.Sms.READ} = 0") ||
+                        row.getAsInteger(Telephony.Sms.READ) == 0
+                    val matchInbox = !selection.contains("${Telephony.Sms.TYPE} = ?") ||
+                        row.getAsInteger(Telephony.Sms.TYPE) == Telephony.Sms.MESSAGE_TYPE_INBOX
+                    matchTid && matchUnread && matchInbox
+                }
+            } else {
+                emptyList()
+            }
+            for (row in targets) {
+                row.putAll(values)
+            }
+            return targets.size
+        }
     }
 
     class FakeMmsWithAddrAndPartProvider : ContentProvider() {

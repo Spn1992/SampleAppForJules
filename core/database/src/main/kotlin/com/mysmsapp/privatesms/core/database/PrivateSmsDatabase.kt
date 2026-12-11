@@ -18,8 +18,8 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import com.mysmsapp.privatesms.core.logging.DiagnosticLogger
-import com.mysmsapp.privatesms.core.security.AndroidKeystoreMasterKeyWrapper
 import com.mysmsapp.privatesms.core.security.DatabaseKeyProvider
+import com.mysmsapp.privatesms.core.security.KeystoreDatabaseKeyManager
 import com.mysmsapp.privatesms.core.security.MasterKeyWrapper
 import com.mysmsapp.privatesms.core.security.SqlCipherPassphraseManager
 import dagger.Module
@@ -644,7 +644,31 @@ object DatabaseMigrations {
         }
     }
 
-    val allMigrations: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
+    /**
+     * Non-destructive v3 -> v4 migration adding nullable `provider_message_uri` to
+     * `scheduled_messages` so scheduled SMS share the same `Telephony.Sms` Outbox/Sent/Failed
+     * custody row lifecycle as immediate outbound SMS.
+     */
+    val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            val existingColumns = mutableSetOf<String>()
+            db.query("PRAGMA table_info(`scheduled_messages`)").use { cursor ->
+                val nameIndex = cursor.getColumnIndex("name")
+                while (cursor.moveToNext()) {
+                    if (nameIndex >= 0) {
+                        existingColumns += cursor.getString(nameIndex)
+                    }
+                }
+            }
+            if ("provider_message_uri" !in existingColumns) {
+                db.execSQL(
+                    "ALTER TABLE `scheduled_messages` ADD COLUMN `provider_message_uri` TEXT",
+                )
+            }
+        }
+    }
+
+    val allMigrations: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
 }
 
 @Database(
@@ -671,7 +695,7 @@ object DatabaseMigrations {
         ScheduledMessageEntity::class,
         ScheduledMessagePartEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
@@ -682,6 +706,7 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
     abstract fun classificationAuditDao(): ClassificationAuditDao
     abstract fun passbookDao(): PassbookDao
     abstract fun vaultTrashDao(): VaultTrashDao
+    abstract fun reminderDao(): ReminderDao
     abstract fun reminderScheduleDao(): ReminderScheduleDao
     abstract fun scheduledMessageLedgerDao(): ScheduledMessageLedgerDao
 
@@ -743,6 +768,10 @@ object DatabaseModule {
         database.appMetadataDao()
 
     @Provides
+    fun provideReminderDao(database: PrivateSmsDatabase): ReminderDao =
+        database.reminderDao()
+
+    @Provides
     fun provideReminderScheduleDao(database: PrivateSmsDatabase): ReminderScheduleDao =
         database.reminderScheduleDao()
 
@@ -782,23 +811,32 @@ object DatabaseModule {
 
 /**
  * Standalone builder for Room backed by SQLCipher (`net.zetetic:sqlcipher-android`)
- * using a random 256-bit key wrapped by an Android Keystore AES-256-GCM key that is NOT bound
- * to biometric enrollment (`SPEC.md` Section 5.1 & 6).
+ * consolidated onto [KeystoreDatabaseKeyManager] so all callers open `privatesms_encrypted.db`
+ * with the same non-biometric 256-bit AES-GCM-wrapped key (`SPEC.md` Section 5.1 & 6).
  */
 object SqlCipherDatabaseFactory {
     fun createEncryptedDatabase(
         context: Context,
-        keyWrapper: MasterKeyWrapper = AndroidKeystoreMasterKeyWrapper(),
+        keyProvider: DatabaseKeyProvider = KeystoreDatabaseKeyManager(context.applicationContext),
+        keyWrapper: MasterKeyWrapper? = null,
         customOpenHelperFactory: SupportSQLiteOpenHelper.Factory? = null,
     ): PrivateSmsDatabase {
-        val keyDir = File(context.noBackupFilesDir, "keystore_wrapped")
-        val passphraseBytes = SqlCipherPassphraseManager(keyDir, keyWrapper).getOrCreateDatabaseKey()
+        val appContext = context.applicationContext
+        val passphraseBytes = if (keyWrapper != null) {
+            val keyDir = File(appContext.noBackupFilesDir, "keystore_wrapped")
+            SqlCipherPassphraseManager(keyDir, keyWrapper).getOrCreateDatabaseKey()
+        } else {
+            require(!keyProvider.policy.userAuthenticationRequired) {
+                "Refusing to open SQLCipher database with an authentication-bound master key."
+            }
+            keyProvider.getOrCreateDatabaseKey()
+        }
         val factory = customOpenHelperFactory ?: run {
             System.loadLibrary("sqlcipher")
             SupportOpenHelperFactory(passphraseBytes)
         }
         return Room.databaseBuilder(
-            context.applicationContext,
+            appContext,
             PrivateSmsDatabase::class.java,
             PrivateSmsDatabase.DATABASE_NAME,
         )
