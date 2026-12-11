@@ -12,3 +12,7 @@ cdb607bcf865f72d7a9703b55eb7ce0362409e90:core/logging/src/test/kotlin/com/mysmsa
 811ae3e86aae740ab7782130e0eaff891c450cfb:core/security/src/test/kotlin/com/mysmsapp/privatesms/core/security/KeystoreBackupCredentialStoreTest.kt:generic-api-key:46
 # 5. Synthetic plaintext test fixture ("UNIQUE-OTP-918273-NEVER-ON-DISK") in StreamingBackupEngineTest
 b46f31de3f1ee7245e6b5202ef6c346bc5a0985e:feature/backup/src/test/kotlin/com/mysmsapp/privatesms/feature/backup/StreamingBackupEngineTest.kt:generic-api-key:696
+# 6. Android Keystore key-alias name constant (DEFAULT_KEYSTORE_ALIAS) in VaultPinStore
+30775b6b10e023ab9307023f92e6d3331e32e9a7:core/security/src/main/kotlin/com/mysmsapp/privatesms/core/security/VaultPinStore.kt:generic-api-key:54
+# 7. Synthetic Base64("tampered-ciphertext") unit test fixture in TinkDriveOAuthTokenStoreTest
+ddf9cb7b69ac128dce95a38fb6b4012a9893403f:feature/backup/src/testStandard/kotlin/com/mysmsapp/privatesms/feature/backup/TinkDriveOAuthTokenStoreTest.kt:generic-api-key:50
