@@ -11,6 +11,8 @@ import androidx.work.Configuration
 import androidx.work.DelegatingWorkerFactory
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
+import com.mysmsapp.privatesms.core.telephony.TrashPurgeWorker
+import com.mysmsapp.privatesms.core.telephony.TrashPurgeWorkerFactory
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ReconcileReason
 import com.mysmsapp.privatesms.feature.backup.worker.BackupWorkerFactory
@@ -45,6 +47,9 @@ class PrivateSmsApplication : Application(), Configuration.Provider {
     @Inject
     lateinit var backupWorkerFactory: Lazy<BackupWorkerFactory>
 
+    @Inject
+    lateinit var trashPurgeWorkerFactory: Lazy<TrashPurgeWorkerFactory>
+
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
             .setWorkerFactory(
@@ -54,6 +59,9 @@ class PrivateSmsApplication : Application(), Configuration.Provider {
                     }
                     if (::backupWorkerFactory.isInitialized) {
                         addFactory(backupWorkerFactory.get())
+                    }
+                    if (::trashPurgeWorkerFactory.isInitialized) {
+                        addFactory(trashPurgeWorkerFactory.get())
                     }
                 },
             )
@@ -104,6 +112,7 @@ class PrivateSmsApplication : Application(), Configuration.Provider {
                     sweepLegacyBackupTempFiles(dirsToSweep)
                 }
             }
+            runCatching { TrashPurgeWorker.scheduleDailyPurge(this) }
         }
         registerUserUnlockedHydrationReceiver()
         if (::scheduleCoordinator.isInitialized) {

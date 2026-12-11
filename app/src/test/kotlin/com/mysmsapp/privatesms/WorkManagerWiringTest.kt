@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
 import androidx.work.DelegatingWorkerFactory
 import androidx.work.testing.TestListenableWorkerBuilder
+import com.mysmsapp.privatesms.core.telephony.TrashPurgeWorker
 import com.mysmsapp.privatesms.feature.backup.worker.ScheduledBackupWorker
 import com.mysmsapp.privatesms.pipeline.InboxIndexingWorker
 import java.io.File
@@ -21,7 +22,7 @@ import org.robolectric.annotation.Config
 class WorkManagerWiringTest {
 
     @Test
-    fun `PrivateSmsApplication implements Configuration Provider and creates ScheduledBackupWorker and InboxIndexingWorker`() {
+    fun `PrivateSmsApplication implements Configuration Provider and creates ScheduledBackupWorker InboxIndexingWorker and TrashPurgeWorker`() {
         val app = ApplicationProvider.getApplicationContext<Context>()
         assertTrue(
             "PrivateSmsApplication must implement Configuration.Provider",
@@ -31,7 +32,7 @@ class WorkManagerWiringTest {
         val provider = app as Configuration.Provider
         val config = provider.workManagerConfiguration
         assertTrue(
-            "WorkManager Configuration must register DelegatingWorkerFactory",
+            "WorkManager Configuration must register a composite DelegatingWorkerFactory",
             config.workerFactory is DelegatingWorkerFactory,
         )
 
@@ -46,6 +47,12 @@ class WorkManagerWiringTest {
             .build()
         assertNotNull(indexingWorker)
         assertTrue(indexingWorker is InboxIndexingWorker)
+
+        val trashPurgeWorker = TestListenableWorkerBuilder<TrashPurgeWorker>(app)
+            .setWorkerFactory(config.workerFactory)
+            .build()
+        assertNotNull(trashPurgeWorker)
+        assertTrue(trashPurgeWorker is TrashPurgeWorker)
     }
 
     @Test
