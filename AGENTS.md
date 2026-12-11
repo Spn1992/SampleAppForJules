@@ -52,9 +52,17 @@ All changes in this repository must follow these rules:
    - Every Passbook row preserves `sourceSmsId` linking back to `All Messages`.
 
 ## 6. Build & Verification Commands
-- Assemble both flavors, build AndroidTest APKs, and run all unit/Compose/architecture tests and Lint:
+- **Authoritative CI Gate**: `.github/workflows/ci.yml` (`Android CI`) is the sole automated CI workflow for pull requests and pushes (`main`, `master`, `feat/**`, `stitch/**`).
+- Run architecture, dependency, bytecode, manifest, and network guardrails, assemble both flavors and AndroidTest APKs, and verify 16 KB alignment (matching `.github/workflows/ci.yml` with strict dependency verification):
   ```bash
-  ./gradlew verifyNetworkIsolation verifyNative16KbAlignment :app:assembleStandardDebug :app:assembleOfflineDebug :app:assembleOfflineDebugAndroidTest :app:assembleStandardDebugAndroidTest verifyOfflineManifestNoInternet :domain:test :core:model:test testStandardDebugUnitTest testOfflineDebugUnitTest lintStandardDebug lintOfflineDebug
+  ./gradlew --dependency-verification=strict verifyArchitectureBoundaries verifyResolvedDependencies verifyBytecodeIsolation :app:processOfflineDebugManifest :app:processOfflineReleaseManifest :app:processStandardDebugManifest :app:processStandardReleaseManifest verifyManifestPermissionsAndIsolation verifyNetworkIsolation :app:assembleStandardDebug :app:assembleOfflineDebug :app:assembleOfflineDebugAndroidTest :app:assembleStandardDebugAndroidTest verifyOfflineManifestNoInternet --max-workers=2
+  ./gradlew --dependency-verification=strict :app:assembleStandardRelease --max-workers=2
+  ./gradlew --dependency-verification=strict :app:assembleOfflineRelease verifyNative16KbAlignment --max-workers=2
+  ```
+- Run the full unit, Robolectric, and Compose UI test suite across all 27 modules, plus release Lint, Detekt, Licensee, and SBOM generation:
+  ```bash
+  ./gradlew --dependency-verification=strict test --max-workers=2
+  ./gradlew --dependency-verification=strict lintRelease lintStandardRelease lintOfflineRelease detekt :app:licensee generateReleaseCycloneDxSbom --max-workers=2
   ```
 - Verify CI restricted-settings orchestration script:
   ```bash
