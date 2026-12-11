@@ -587,8 +587,9 @@ class EncryptedBackupService(
                 }
                 payload
             }
+        } catch (e: IOException) {
+            throw e
         } catch (e: Exception) {
-            if (e is IOException) throw e
             throw IOException("Backup decryption failed (wrong passphrase or tampered archive).", e)
         }
     }

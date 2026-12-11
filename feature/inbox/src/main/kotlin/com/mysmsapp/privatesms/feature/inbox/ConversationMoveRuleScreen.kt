@@ -30,9 +30,11 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SimCard
 import androidx.compose.material.icons.outlined.WarningAmber
@@ -151,6 +153,8 @@ fun ConversationMoveRuleScreen(
     onRequestSimPermissionRationale: () -> Unit = {},
     onConfirmSimPermissionRequest: () -> Unit = {},
     onDismissSimPermissionRationale: () -> Unit = {},
+    onLockConversationToVault: () -> Unit = {},
+    onMoveConversationToTrash: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
@@ -188,7 +192,9 @@ fun ConversationMoveRuleScreen(
         Column(modifier = Modifier.fillMaxSize()) {
             ConversationTopBar(
                 header = state.threadHeader,
-                onBackClick = onBackClick
+                onBackClick = onBackClick,
+                onLockConversationToVault = onLockConversationToVault,
+                onMoveConversationToTrash = onMoveConversationToTrash,
             )
 
             Column(
@@ -303,9 +309,13 @@ fun ConversationMoveRuleScreen(
 @Composable
 private fun ConversationTopBar(
     header: TraiHeaderInfo,
-    onBackClick: () -> Unit
+    onBackClick: () -> Unit,
+    onLockConversationToVault: () -> Unit,
+    onMoveConversationToTrash: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    var overflowExpanded by remember { mutableStateOf(false) }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -343,15 +353,56 @@ private fun ConversationTopBar(
             }
         }
 
-        IconButton(
-            onClick = {},
-            modifier = Modifier.size(48.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Default.MoreVert,
-                contentDescription = "More options",
-                tint = colors.onSurfaceVariant
-            )
+        Box {
+            IconButton(
+                onClick = { overflowExpanded = true },
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("conversation_overflow_menu_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.MoreVert,
+                    contentDescription = "More options",
+                    tint = colors.onSurfaceVariant
+                )
+            }
+            DropdownMenu(
+                expanded = overflowExpanded,
+                onDismissRequest = { overflowExpanded = false },
+            ) {
+                DropdownMenuItem(
+                    text = { Text("Lock conversation to Vault") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Lock,
+                            contentDescription = null,
+                        )
+                    },
+                    onClick = {
+                        overflowExpanded = false
+                        onLockConversationToVault()
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("conversation_menu_lock_to_vault"),
+                )
+                DropdownMenuItem(
+                    text = { Text("Move to Trash") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Delete,
+                            contentDescription = null,
+                        )
+                    },
+                    onClick = {
+                        overflowExpanded = false
+                        onMoveConversationToTrash()
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("conversation_menu_move_to_trash"),
+                )
+            }
         }
     }
 }

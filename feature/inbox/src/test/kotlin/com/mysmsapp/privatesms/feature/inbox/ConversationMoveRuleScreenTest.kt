@@ -329,6 +329,54 @@ class ConversationMoveRuleScreenTest {
         assertEquals("content://sms/103", retriedUri)
     }
 
+    @Test
+    fun `overflow menu displays Lock conversation to Vault and Move to Trash actions and invokes callbacks`() {
+        val controller = InboxMoveRuleController(
+            repository = repository,
+            senderHeader = "AX-HDFCBK-S",
+            initialMessages = threadMessages,
+            initialSheetMode = ActiveSheetMode.NONE
+        )
+        runBlocking { controller.refresh() }
+
+        var lockedToVaultCount = 0
+        var movedToTrashCount = 0
+
+        composeRule.setContent {
+            val state by controller.uiState.collectAsState()
+            MySmsTheme {
+                Box(
+                    modifier = Modifier
+                        .width(390.dp)
+                        .height(844.dp)
+                ) {
+                    ConversationMoveRuleScreen(
+                        state = state,
+                        onLockConversationToVault = { lockedToVaultCount++ },
+                        onMoveConversationToTrash = { movedToTrashCount++ },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Open overflow menu and click Lock conversation to Vault
+        composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Lock conversation to Vault").assertIsDisplayed()
+        composeRule.onNodeWithText("Move to Trash").assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation_menu_lock_to_vault").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, lockedToVaultCount)
+
+        // Re-open overflow menu and click Move to Trash
+        composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_menu_move_to_trash").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, movedToTrashCount)
+    }
+
     @OptIn(ExperimentalRoborazziApi::class)
     private fun saveRootScreenshot(file: File) {
         composeRule.onNode(androidx.compose.ui.test.isRoot()).captureRoboImage(

@@ -78,13 +78,20 @@ class ComposeScreenDualSimAndSegmentsTest {
         }
         val noOpNotifications = object : SmsNotificationDispatcher {
             override fun ensureChannelsRegistered() = Unit
-            override fun notifyIncomingSms(messageUri: Uri?, sender: String, body: String, subId: Int) = Unit
+            override fun notifyIncomingSms(
+                messageUri: Uri?,
+                sender: String,
+                body: String,
+                subId: Int,
+                threadId: Long?,
+            ) = Unit
             override fun notifyIncomingMms(
                 mmsUri: Uri?,
                 sender: String?,
                 subject: String?,
                 retryableDownloadPending: Boolean,
                 subId: Int,
+                threadId: Long?,
             ) = Unit
             override fun notifyFailedMessage(messageUri: Uri?, recipient: String) = Unit
         }
