@@ -293,7 +293,7 @@ fun SharedVaultPinSheet(
                             .size(14.dp)
                             .clip(CircleShape)
                             .background(
-                                if (filled) extended.primaryContainerSolid else Color.Transparent,
+                                if (filled) extended.accentForeground else Color.Transparent,
                             )
                             .border(
                                 width = if (filled) 0.dp else 2.dp,
@@ -365,10 +365,9 @@ fun SharedVaultPinSheet(
                             .size(56.dp)
                             .testTag("vault_pin_key_biometric"),
                     ) {
-                        Icon(
+                        PrivateSmsAccentIcon(
                             imageVector = Icons.Outlined.Fingerprint,
                             contentDescription = strings.biometricKeyContentDescription,
-                            tint = extended.primaryContainerSolid,
                         )
                     }
                     SharedPinKeypadDigitButton(
@@ -394,17 +393,12 @@ fun SharedVaultPinSheet(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            Button(
+            PrivateSmsPrimaryButton(
                 onClick = { submit() },
                 enabled = !isBusy && !isThrottled && currentLength >= SHARED_MIN_PIN_LENGTH,
                 shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = extended.primaryContainerSolid,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp)
                     .testTag("vault_pin_submit_btn"),
             ) {
                 Text(
@@ -415,17 +409,15 @@ fun SharedVaultPinSheet(
 
             if (mode == SharedVaultPinSheetMode.ENTER) {
                 Spacer(modifier = Modifier.height(6.dp))
-                TextButton(
+                PrivateSmsAccentTextButton(
                     onClick = onRequestDeviceLockRecovery,
                     enabled = !isBusy,
                     modifier = Modifier
-                        .heightIn(min = 48.dp)
                         .testTag("vault_pin_forgot_btn"),
                 ) {
                     Text(
                         text = strings.forgotPinCta,
                         style = MaterialTheme.typography.labelLarge,
-                        color = extended.primaryContainerSolid,
                     )
                 }
             }

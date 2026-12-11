@@ -52,6 +52,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Sms
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -105,7 +106,10 @@ import com.mysmsapp.privatesms.core.database.LegacyDatabaseImporter
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentIcon
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSelectionTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheet
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.ComposeDraftPayload
@@ -294,6 +298,11 @@ class MainActivity : FragmentActivity() {
     @Inject
     lateinit var telephonyThreadRepository: Lazy<TelephonyThreadRepository>
 
+    private data class ConversationDeepLinkPayload(
+        val senderAddress: String,
+        val threadId: Long,
+    )
+
     private val pendingComposeDraft = MutableStateFlow<ComposeDraftPayload?>(null)
     private val pendingConversationDeepLink = MutableStateFlow<ConversationDeepLinkPayload?>(null)
 
@@ -369,6 +378,20 @@ class MainActivity : FragmentActivity() {
                                 body = draft.body,
                             ),
                         )
+                    }
+
+                    LaunchedEffect(conversationDeepLink) {
+                        val target = conversationDeepLink ?: return@LaunchedEffect
+                        pendingConversationDeepLink.value = null
+                        clearConversationDeepLinkExtras(intent)
+                        navController.navigate(
+                            AppRoutes.conversationRoute(
+                                senderAddress = target.senderAddress,
+                                threadId = target.threadId,
+                            ),
+                        ) {
+                            launchSingleTop = true
+                        }
                     }
 
                     Box(modifier = Modifier.fillMaxSize()) {
@@ -1510,95 +1533,57 @@ fun InboxHomeScreen(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             if (isSelectionMode) {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag(InboxTestTags.SELECTION_TOP_BAR),
+                val selectionContentColor = LocalPrivateSmsExtendedColors.current.prominentContainer.content
+                PrivateSmsSelectionTopBar(
+                    selectedCount = selectedThreadKeys.size,
+                    onCloseSelection = { selectedThreadKeys = emptySet() },
+                    modifier = Modifier.testTag(InboxTestTags.SELECTION_TOP_BAR),
+                    closeButtonModifier = Modifier.testTag(InboxTestTags.SELECTION_CLOSE_BUTTON),
+                    countTextModifier = Modifier.testTag(InboxTestTags.SELECTION_COUNT_TEXT),
                 ) {
-                    Row(
+                    TextButton(
+                        onClick = {
+                            val targets = selectedThreads
+                            selectedThreadKeys = emptySet()
+                            onLockThreadsToVault(targets)
+                        },
+                        colors = ButtonDefaults.textButtonColors(contentColor = selectionContentColor),
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 64.dp)
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .heightIn(min = 48.dp)
+                            .testTag(InboxTestTags.SELECTION_LOCK_TO_VAULT_BUTTON),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            IconButton(
-                                onClick = { selectedThreadKeys = emptySet() },
-                                modifier = Modifier
-                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                    .testTag(InboxTestTags.SELECTION_CLOSE_BUTTON),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Close,
-                                    contentDescription = "Close selection",
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                )
-                            }
-                            Text(
-                                text = "${selectedThreadKeys.size} selected",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.testTag(InboxTestTags.SELECTION_COUNT_TEXT),
-                            )
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            TextButton(
-                                onClick = {
-                                    val targets = selectedThreads
-                                    selectedThreadKeys = emptySet()
-                                    onLockThreadsToVault(targets)
-                                },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag(InboxTestTags.SELECTION_LOCK_TO_VAULT_BUTTON),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Lock,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Text(
-                                    text = "Lock to Vault",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.padding(start = 4.dp),
-                                )
-                            }
-                            TextButton(
-                                onClick = {
-                                    val targets = selectedThreads
-                                    selectedThreadKeys = emptySet()
-                                    onMoveThreadsToTrash(targets)
-                                },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag(InboxTestTags.SELECTION_MOVE_TO_TRASH_BUTTON),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Delete,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Text(
-                                    text = "Move to Trash",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.padding(start = 4.dp),
-                                )
-                            }
-                        }
+                        Icon(
+                            imageVector = Icons.Filled.Lock,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "Lock to Vault",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            modifier = Modifier.padding(start = 4.dp),
+                        )
+                    }
+                    TextButton(
+                        onClick = {
+                            val targets = selectedThreads
+                            selectedThreadKeys = emptySet()
+                            onMoveThreadsToTrash(targets)
+                        },
+                        colors = ButtonDefaults.textButtonColors(contentColor = selectionContentColor),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(InboxTestTags.SELECTION_MOVE_TO_TRASH_BUTTON),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Delete,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "Move to Trash",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            modifier = Modifier.padding(start = 4.dp),
+                        )
                     }
                 }
             } else {
@@ -1651,14 +1636,15 @@ fun InboxHomeScreen(
             }
         },
         floatingActionButton = {
+            val fabColors = LocalPrivateSmsExtendedColors.current.prominentContainer
             ExtendedFloatingActionButton(
                 onClick = onOpenComposeClick,
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .testTag(InboxTestTags.NEW_MESSAGE_FAB),
                 shape = CircleShape,
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
+                containerColor = fabColors.container,
+                contentColor = fabColors.content,
                 icon = {
                     Icon(
                         imageVector = Icons.Filled.Edit,
@@ -2209,11 +2195,10 @@ private fun InboxSortingStatusCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Icon(
+                PrivateSmsAccentIcon(
                     imageVector = Icons.Filled.VerifiedUser,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.primaryContainer,
                 )
                 val statusText = when (sortingState) {
                     InboxSortingState.BlockedUntilOnboardingComplete ->
@@ -2278,11 +2263,13 @@ internal fun InboxThreadRow(
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.Top,
     ) {
+        val selectedAvatarColors = LocalPrivateSmsExtendedColors.current.prominentContainer
+        val accentForeground = LocalPrivateSmsExtendedColors.current.accentForeground
         Box(
             modifier = Modifier
                 .size(48.dp)
                 .background(
-                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else avatarBg,
+                    color = if (isSelected) selectedAvatarColors.container else avatarBg,
                     shape = CircleShape,
                 ),
             contentAlignment = Alignment.Center,
@@ -2291,7 +2278,7 @@ internal fun InboxThreadRow(
                 Icon(
                     imageVector = Icons.Filled.Check,
                     contentDescription = "Selected",
-                    tint = MaterialTheme.colorScheme.onPrimary,
+                    tint = selectedAvatarColors.content,
                     modifier = Modifier.size(22.dp),
                 )
             } else {
@@ -2333,7 +2320,7 @@ internal fun InboxThreadRow(
                             modifier = Modifier
                                 .size(8.dp)
                                 .background(
-                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    color = accentForeground,
                                     shape = CircleShape,
                                 )
                                 .semantics { contentDescription = "Unread" },
@@ -2346,7 +2333,7 @@ internal fun InboxThreadRow(
                                 fontWeight = if (thread.isUnread) FontWeight.SemiBold else FontWeight.Normal,
                             ),
                             color = if (thread.isUnread) {
-                                MaterialTheme.colorScheme.primaryContainer
+                                accentForeground
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
@@ -2361,13 +2348,12 @@ internal fun InboxThreadRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (thread.isMms) {
-                    Icon(
+                    PrivateSmsAccentIcon(
                         imageVector = Icons.Filled.Image,
                         contentDescription = "MMS attachment",
                         modifier = Modifier
                             .padding(top = 2.dp)
                             .size(16.dp),
-                        tint = MaterialTheme.colorScheme.primaryContainer,
                     )
                 }
                 Text(

@@ -29,7 +29,6 @@ import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -39,12 +38,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -54,6 +51,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentIcon
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentTextButton
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.core.security.BackupKeyDerivation
 import com.mysmsapp.privatesms.core.security.Slot1KdfAlgorithm
@@ -139,29 +140,6 @@ data class BackupAndRestoreUiState(
     }
 }
 
-/**
- * Approved Stitch color tokens for the Backup & Restore + Low-Memory KDF Consent Sheet
- * (Reference Node ID: 7319b4ae45b44e438fb062f6a164d54c).
- */
-private object BackupRestorePalette {
-    val Primary = Color(0xFF003632)
-    val OnPrimary = Color(0xFFFFFFFF)
-    val PrimaryContainer = Color(0xFF1B4D48)
-    val Secondary = Color(0xFF346762)
-    val SecondaryContainer = Color(0xFFB8EDE6)
-    val OnSecondaryContainer = Color(0xFF3B6D68)
-    val TertiaryFixed = Color(0xFFFFDBD0)
-    val OnTertiaryFixedVariant = Color(0xFF7A2F15)
-    val Surface = Color(0xFFFEF9F0)
-    val SurfaceContainer = Color(0xFFF2EDE5)
-    val SurfaceContainerLowest = Color(0xFFFFFFFF)
-    val InverseSurface = Color(0xFF32302B)
-    val OnSurface = Color(0xFF1D1C16)
-    val OnSurfaceVariant = Color(0xFF404847)
-    val Outline = Color(0xFF707977)
-    val OutlineVariant = Color(0xFFC0C8C6)
-}
-
 @Composable
 fun BackupAndRestoreScreen(
     state: BackupAndRestoreUiState,
@@ -173,14 +151,17 @@ fun BackupAndRestoreScreen(
     onConsentPbkdf2Once: () -> Unit = {},
     onCancelLowMemoryBackup: () -> Unit = {},
 ) {
+    val colorScheme = MaterialTheme.colorScheme
+    val accentForeground = LocalPrivateSmsExtendedColors.current.accentForeground
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(BackupRestorePalette.Surface)
+            .background(colorScheme.surface)
             .testTag("backup_and_restore_root"),
     ) {
         Scaffold(
-            containerColor = BackupRestorePalette.Surface,
+            containerColor = colorScheme.surface,
             topBar = {
                 BackupAndRestoreTopBar(
                     isOfflineFlavor = !state.isDriveSupportedInFlavor,
@@ -204,18 +185,13 @@ fun BackupAndRestoreScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Button(
+                    PrivateSmsPrimaryButton(
                         onClick = onBackUpNow,
                         enabled = !state.isBackingUp,
                         shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = BackupRestorePalette.PrimaryContainer,
-                            contentColor = BackupRestorePalette.OnPrimary,
-                        ),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 48.dp)
                             .testTag("backup_restore_now_btn"),
                     ) {
                         Text(
@@ -227,9 +203,9 @@ fun BackupAndRestoreScreen(
                     OutlinedButton(
                         onClick = onChooseSafFolder,
                         shape = CircleShape,
-                        border = BorderStroke(1.dp, BackupRestorePalette.Outline),
+                        border = BorderStroke(1.dp, colorScheme.outline),
                         colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = BackupRestorePalette.Primary,
+                            contentColor = accentForeground,
                         ),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                         modifier = Modifier
@@ -252,7 +228,7 @@ fun BackupAndRestoreScreen(
                     Text(
                         text = state.statusAnnouncement,
                         style = MaterialTheme.typography.bodySmall,
-                        color = BackupRestorePalette.OnSurfaceVariant,
+                        color = colorScheme.onSurfaceVariant,
                         modifier = Modifier
                             .fillMaxWidth()
                             .semantics { liveRegion = LiveRegionMode.Polite }
@@ -269,7 +245,7 @@ fun BackupAndRestoreScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(BackupRestorePalette.InverseSurface.copy(alpha = 0.35f))
+                    .background(colorScheme.scrim.copy(alpha = 0.35f))
                     .testTag("low_memory_kdf_scrim"),
             )
             LowMemoryKdfConsentSheet(
@@ -288,8 +264,9 @@ private fun BackupAndRestoreTopBar(
     isOfflineFlavor: Boolean,
     onNavigateBack: () -> Unit,
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     Surface(
-        color = BackupRestorePalette.Surface,
+        color = colorScheme.surface,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -314,19 +291,19 @@ private fun BackupAndRestoreTopBar(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back",
-                        tint = BackupRestorePalette.OnSurface,
+                        tint = colorScheme.onSurface,
                     )
                 }
                 Text(
                     text = "Backup & Restore",
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = BackupRestorePalette.OnSurface,
+                    color = colorScheme.onSurface,
                     modifier = Modifier.semantics { heading() },
                 )
             }
 
             Surface(
-                color = BackupRestorePalette.SecondaryContainer,
+                color = colorScheme.secondaryContainer,
                 shape = CircleShape,
                 modifier = Modifier.testTag("privacy_mode_badge"),
             ) {
@@ -338,13 +315,13 @@ private fun BackupAndRestoreTopBar(
                     Icon(
                         imageVector = Icons.Filled.Lock,
                         contentDescription = null,
-                        tint = BackupRestorePalette.OnSecondaryContainer,
+                        tint = colorScheme.onSecondaryContainer,
                         modifier = Modifier.size(14.dp),
                     )
                     Text(
                         text = if (isOfflineFlavor) "Offline Private" else "End-to-End Private",
                         style = MaterialTheme.typography.labelSmall,
-                        color = BackupRestorePalette.OnSecondaryContainer,
+                        color = colorScheme.onSecondaryContainer,
                     )
                 }
             }
@@ -356,8 +333,9 @@ private fun BackupAndRestoreTopBar(
 private fun LocalSafFolderCard(
     state: BackupAndRestoreUiState,
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     Surface(
-        color = BackupRestorePalette.SurfaceContainer,
+        color = colorScheme.surfaceContainer,
         shape = RoundedCornerShape(16.dp),
         modifier = Modifier
             .fillMaxWidth()
@@ -377,22 +355,21 @@ private fun LocalSafFolderCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.weight(1f),
                 ) {
-                    Icon(
+                    PrivateSmsAccentIcon(
                         imageVector = Icons.Outlined.Folder,
                         contentDescription = null,
-                        tint = BackupRestorePalette.Primary,
                         modifier = Modifier.size(20.dp),
                     )
                     Text(
                         text = "Local SAF Folder",
                         style = MaterialTheme.typography.titleMedium,
-                        color = BackupRestorePalette.OnSurface,
+                        color = colorScheme.onSurface,
                         modifier = Modifier.semantics { heading() },
                     )
                 }
 
                 Surface(
-                    color = BackupRestorePalette.SecondaryContainer,
+                    color = colorScheme.secondaryContainer,
                     shape = CircleShape,
                     modifier = Modifier
                         .semantics {
@@ -403,7 +380,7 @@ private fun LocalSafFolderCard(
                     Text(
                         text = state.kdfBadgeLabel,
                         style = MaterialTheme.typography.labelSmall,
-                        color = BackupRestorePalette.OnSecondaryContainer,
+                        color = colorScheme.onSecondaryContainer,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                     )
                 }
@@ -417,12 +394,12 @@ private fun LocalSafFolderCard(
                 Text(
                     text = "Folder path",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = BackupRestorePalette.OnSurfaceVariant,
+                    color = colorScheme.onSurfaceVariant,
                 )
                 Text(
                     text = state.folderDisplayPath,
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                    color = BackupRestorePalette.OnSurface,
+                    color = colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.testTag("local_saf_folder_path"),
@@ -437,12 +414,12 @@ private fun LocalSafFolderCard(
                 Text(
                     text = "Retention rule",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = BackupRestorePalette.OnSurfaceVariant,
+                    color = colorScheme.onSurfaceVariant,
                 )
                 Text(
                     text = "Keep last ${state.keepLastN} verified snapshots",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = BackupRestorePalette.OnSurface,
+                    color = colorScheme.onSurface,
                     modifier = Modifier.testTag("retention_rule_text"),
                 )
             }
@@ -454,8 +431,9 @@ private fun LocalSafFolderCard(
 private fun RecentVerifiedSnapshotsCard(
     state: BackupAndRestoreUiState,
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     Surface(
-        color = BackupRestorePalette.SurfaceContainer,
+        color = colorScheme.surfaceContainer,
         shape = RoundedCornerShape(16.dp),
         modifier = Modifier
             .fillMaxWidth()
@@ -469,16 +447,15 @@ private fun RecentVerifiedSnapshotsCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
+                PrivateSmsAccentIcon(
                     imageVector = Icons.Outlined.VerifiedUser,
                     contentDescription = null,
-                    tint = BackupRestorePalette.Primary,
                     modifier = Modifier.size(20.dp),
                 )
                 Text(
                     text = "Recent Verified Snapshots",
                     style = MaterialTheme.typography.titleMedium,
-                    color = BackupRestorePalette.OnSurface,
+                    color = colorScheme.onSurface,
                     modifier = Modifier.semantics { heading() },
                 )
             }
@@ -487,7 +464,7 @@ private fun RecentVerifiedSnapshotsCard(
                 Text(
                     text = "No verified .psmsbak snapshots yet",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = BackupRestorePalette.OnSurfaceVariant,
+                    color = colorScheme.onSurfaceVariant,
                 )
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -503,20 +480,20 @@ private fun RecentVerifiedSnapshotsCard(
                             Icon(
                                 imageVector = Icons.Filled.CheckCircle,
                                 contentDescription = "Verified",
-                                tint = BackupRestorePalette.Secondary,
+                                tint = colorScheme.secondary,
                                 modifier = Modifier.size(18.dp),
                             )
                             Text(
                                 text = snapshot.summaryRowText,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = BackupRestorePalette.OnSurface,
+                                color = colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
                         if (index < state.verifiedSnapshots.lastIndex) {
                             HorizontalDivider(
-                                color = BackupRestorePalette.OutlineVariant.copy(alpha = 0.4f),
+                                color = colorScheme.outlineVariant.copy(alpha = 0.4f),
                             )
                         }
                     }
@@ -526,7 +503,7 @@ private fun RecentVerifiedSnapshotsCard(
             Text(
                 text = "Previous backups stay intact until verification completes",
                 style = MaterialTheme.typography.labelMedium,
-                color = BackupRestorePalette.OnSurfaceVariant,
+                color = colorScheme.onSurfaceVariant,
             )
         }
     }
@@ -536,8 +513,9 @@ private fun RecentVerifiedSnapshotsCard(
 private fun GoogleDriveBackupCard(
     onConfigureGoogleDrive: () -> Unit,
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     Surface(
-        color = BackupRestorePalette.SurfaceContainer,
+        color = colorScheme.surfaceContainer,
         shape = RoundedCornerShape(16.dp),
         modifier = Modifier
             .fillMaxWidth()
@@ -555,34 +533,31 @@ private fun GoogleDriveBackupCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.weight(1f),
             ) {
-                Icon(
+                PrivateSmsAccentIcon(
                     imageVector = Icons.Outlined.CloudUpload,
                     contentDescription = null,
-                    tint = BackupRestorePalette.Primary,
                     modifier = Modifier.size(20.dp),
                 )
                 Column {
                     Text(
                         text = "Google Drive Backup",
                         style = MaterialTheme.typography.titleSmall,
-                        color = BackupRestorePalette.OnSurface,
+                        color = colorScheme.onSurface,
                     )
                     Text(
                         text = "Optional E2E encrypted cloud mirror",
                         style = MaterialTheme.typography.bodySmall,
-                        color = BackupRestorePalette.OnSurfaceVariant,
+                        color = colorScheme.onSurfaceVariant,
                     )
                 }
             }
-            TextButton(
+            PrivateSmsAccentTextButton(
                 onClick = onConfigureGoogleDrive,
                 modifier = Modifier
-                    .heightIn(min = 48.dp)
                     .testTag("configure_google_drive_btn"),
             ) {
                 Text(
                     text = "Manage",
-                    color = BackupRestorePalette.Primary,
                     style = MaterialTheme.typography.labelLarge,
                 )
             }
@@ -598,8 +573,11 @@ fun LowMemoryKdfConsentSheet(
     onCancelBackup: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val colorScheme = MaterialTheme.colorScheme
+    val accentForeground = LocalPrivateSmsExtendedColors.current.accentForeground
+
     Surface(
-        color = BackupRestorePalette.SurfaceContainerLowest,
+        color = colorScheme.surfaceContainerLowest,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         shadowElevation = 12.dp,
         modifier = modifier
@@ -619,7 +597,7 @@ fun LowMemoryKdfConsentSheet(
                     .width(32.dp)
                     .height(4.dp)
                     .clip(CircleShape)
-                    .background(BackupRestorePalette.OutlineVariant)
+                    .background(colorScheme.outlineVariant)
                     .align(Alignment.CenterHorizontally),
             )
 
@@ -629,13 +607,13 @@ fun LowMemoryKdfConsentSheet(
                 modifier = Modifier
                     .size(44.dp)
                     .clip(CircleShape)
-                    .background(BackupRestorePalette.TertiaryFixed),
+                    .background(colorScheme.tertiaryContainer),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Outlined.WarningAmber,
                     contentDescription = "Low memory warning",
-                    tint = BackupRestorePalette.OnTertiaryFixedVariant,
+                    tint = colorScheme.onTertiaryContainer,
                     modifier = Modifier.size(24.dp),
                 )
             }
@@ -645,7 +623,7 @@ fun LowMemoryKdfConsentSheet(
             Text(
                 text = "Low memory for ${prompt.requestedMemoryMiB} MiB Argon2id",
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                color = BackupRestorePalette.OnSurface,
+                color = colorScheme.onSurface,
                 modifier = Modifier
                     .semantics { heading() }
                     .testTag("low_memory_kdf_sheet_title"),
@@ -657,22 +635,17 @@ fun LowMemoryKdfConsentSheet(
                 text = "Your phone ran out of memory while deriving a ${prompt.requestedMemoryMiB} MiB " +
                     "Argon2id backup key. Your existing SAF snapshots were not modified. Choose how to protect this backup:",
                 style = MaterialTheme.typography.bodyMedium,
-                color = BackupRestorePalette.OnSurfaceVariant,
+                color = colorScheme.onSurfaceVariant,
             )
 
             Spacer(modifier = Modifier.height(24.dp))
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
+                PrivateSmsPrimaryButton(
                     onClick = onRetryLowMemoryArgon2id,
                     shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = BackupRestorePalette.PrimaryContainer,
-                        contentColor = BackupRestorePalette.OnPrimary,
-                    ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 48.dp)
                         .testTag("retry_16mib_argon2id_btn"),
                 ) {
                     Text(
@@ -684,9 +657,9 @@ fun LowMemoryKdfConsentSheet(
                 OutlinedButton(
                     onClick = onConsentPbkdf2Once,
                     shape = CircleShape,
-                    border = BorderStroke(1.dp, BackupRestorePalette.Outline),
+                    border = BorderStroke(1.dp, colorScheme.outline),
                     colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = BackupRestorePalette.Primary,
+                        contentColor = accentForeground,
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -699,15 +672,11 @@ fun LowMemoryKdfConsentSheet(
                     )
                 }
 
-                TextButton(
+                PrivateSmsAccentTextButton(
                     onClick = onCancelBackup,
                     shape = CircleShape,
-                    colors = ButtonDefaults.textButtonColors(
-                        contentColor = BackupRestorePalette.Primary,
-                    ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 48.dp)
                         .testTag("cancel_low_memory_backup_btn"),
                 ) {
                     Text(

@@ -52,6 +52,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentIcon
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.HiddenThreadSummary
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
@@ -196,10 +198,9 @@ fun DefaultSmsOffboardingScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Icon(
+                                PrivateSmsAccentIcon(
                                     imageVector = Icons.Outlined.Lock,
                                     contentDescription = null,
-                                    tint = extended.primaryContainerSolid,
                                 )
                                 Text(
                                     text = stringResource(R.string.offboarding_vault_auth_banner_title),
@@ -227,16 +228,11 @@ fun DefaultSmsOffboardingScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Button(
+                                PrivateSmsPrimaryButton(
                                     onClick = onRequestBiometricUnlock,
                                     shape = RoundedCornerShape(10.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = extended.primaryContainerSolid,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                                    ),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .heightIn(min = 48.dp)
                                         .testTag("offboarding_unlock_biometric_btn"),
                                 ) {
                                     Text(text = stringResource(R.string.vault_detail_unlock_cta))
@@ -376,7 +372,7 @@ fun DefaultSmsOffboardingScreen(
                     Text(text = stringResource(R.string.offboarding_backup_first_cta))
                 }
 
-                Button(
+                PrivateSmsPrimaryButton(
                     onClick = {
                         if (vaultAuthRequired && selectedKeys.isEmpty()) {
                             blockedRestoreNotice = blockedNoticeText
@@ -386,13 +382,8 @@ fun DefaultSmsOffboardingScreen(
                         }
                     },
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = extended.primaryContainerSolid,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 48.dp)
                         .testTag("offboarding_confirm_restore_and_switch_btn"),
                 ) {
                     val label = if (selectedKeys.isNotEmpty()) {
@@ -536,10 +527,9 @@ fun PrivateVaultManagementScreen(
                             .clip(CircleShape)
                             .background(extended.primaryFixed.copy(alpha = 0.45f)),
                     ) {
-                        Icon(
+                        PrivateSmsAccentIcon(
                             imageVector = Icons.Filled.Lock,
                             contentDescription = null,
-                            tint = extended.primaryContainerSolid,
                             modifier = Modifier.size(26.dp),
                         )
                     }
@@ -578,16 +568,11 @@ fun PrivateVaultManagementScreen(
                         }
                     }
                     Spacer(modifier = Modifier.height(20.dp))
-                    Button(
+                    PrivateSmsPrimaryButton(
                         onClick = onRequestBiometricUnlock,
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = extended.primaryContainerSolid,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 48.dp)
                             .testTag("unlock_vault_biometric_btn"),
                     ) {
                         Icon(
@@ -619,7 +604,7 @@ fun PrivateVaultManagementScreen(
                                     stringResource(R.string.vault_detail_setup_pin_cta)
                                 },
                                 style = MaterialTheme.typography.labelLarge,
-                                color = extended.primaryContainerSolid,
+                                color = extended.accentForeground,
                             )
                         }
                     }
@@ -838,16 +823,11 @@ fun RecycleBinReviewScreen(
                                     .testTag("recycle_bin_auth_feedback"),
                             )
                         }
-                        Button(
+                        PrivateSmsPrimaryButton(
                             onClick = onRequestBiometricUnlock,
                             shape = RoundedCornerShape(percent = 50),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = extended.primaryContainerSolid,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
-                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 48.dp)
                                 .testTag("recycle_bin_unlock_vault_btn"),
                         ) {
                             Icon(

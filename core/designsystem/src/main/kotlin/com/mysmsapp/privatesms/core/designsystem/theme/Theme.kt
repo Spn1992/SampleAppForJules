@@ -44,6 +44,12 @@ val StitchOutline = Color(0xFF6E7979)
 val StitchOutlineVariant = Color(0xFFBEC9C8)
 
 @Immutable
+data class ColorPair(
+    val container: Color,
+    val content: Color,
+)
+
+@Immutable
 data class PrivateSmsExtendedColors(
     val primaryFixed: Color,
     val onPrimaryFixed: Color,
@@ -54,44 +60,13 @@ data class PrivateSmsExtendedColors(
     val surfaceLowest: Color,
     val surfaceContainerLow: Color,
     val cardBorder: Color,
+    val primaryAction: ColorPair,
+    val prominentContainer: ColorPair,
+    val accentForeground: Color,
+    val solidAction: ColorPair,
 )
 
-val LightExtendedColors = PrivateSmsExtendedColors(
-    primaryFixed = Color(0xFF9CF2E8),
-    onPrimaryFixed = Color(0xFF00201D),
-    primaryContainerSolid = Color(0xFF0F766E),
-    secondaryFixed = Color(0xFFFFDBCA),
-    onSecondaryFixed = Color(0xFF331200),
-    onSecondaryFixedVariant = Color(0xFF763300),
-    surfaceLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF5F4F0),
-    cardBorder = Color(0xFFE3E2DF),
-)
-
-val DarkExtendedColors = PrivateSmsExtendedColors(
-    primaryFixed = Color(0xFF0B4F49),
-    onPrimaryFixed = Color(0xFF9CF2E8),
-    primaryContainerSolid = Color(0xFF0F766E),
-    secondaryFixed = Color(0xFF562500),
-    onSecondaryFixed = Color(0xFFFFDBCA),
-    onSecondaryFixedVariant = Color(0xFFFFB68E),
-    surfaceLowest = Color(0xFF1F211F),
-    surfaceContainerLow = Color(0xFF191B19),
-    cardBorder = Color(0xFF353A38),
-)
-
-val LocalPrivateSmsExtendedColors = staticCompositionLocalOf { LightExtendedColors }
-
-val TabularDisplayStyle = TextStyle(
-    fontFamily = FontFamily.SansSerif,
-    fontWeight = FontWeight.Bold,
-    fontSize = 28.sp,
-    lineHeight = 36.sp,
-    letterSpacing = (-0.5).sp,
-    fontFeatureSettings = "tnum",
-)
-
-private val LightColors = lightColorScheme(
+internal val LightColors = lightColorScheme(
     primary = StitchTealPrimary,
     onPrimary = Color.White,
     primaryContainer = StitchTealPrimaryContainer,
@@ -123,7 +98,7 @@ private val LightColors = lightColorScheme(
     onErrorContainer = Color(0xFF93000A),
 )
 
-private val DarkColors = darkColorScheme(
+internal val DarkColors = darkColorScheme(
     primary = Color(0xFF84D4D3),
     onPrimary = Color(0xFF003737),
     primaryContainer = Color(0xFF005050),
@@ -155,7 +130,7 @@ private val DarkColors = darkColorScheme(
     onErrorContainer = Color(0xFFFFDAD6),
 )
 
-private val AmoledColors = DarkColors.copy(
+internal val AmoledColors = DarkColors.copy(
     background = Color.Black,
     surface = Color.Black,
     surfaceContainerLowest = Color.Black,
@@ -163,6 +138,69 @@ private val AmoledColors = DarkColors.copy(
     surfaceContainer = Color(0xFF121413),
     surfaceContainerHigh = Color(0xFF1A1C1B),
     surfaceContainerHighest = Color(0xFF222524),
+)
+
+private val StitchPrimaryContainerSolid = Color(0xFF0F766E)
+
+val LightExtendedColors = PrivateSmsExtendedColors(
+    primaryFixed = Color(0xFF9CF2E8),
+    onPrimaryFixed = Color(0xFF00201D),
+    primaryContainerSolid = StitchPrimaryContainerSolid,
+    secondaryFixed = Color(0xFFFFDBCA),
+    onSecondaryFixed = Color(0xFF331200),
+    onSecondaryFixedVariant = Color(0xFF763300),
+    surfaceLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF5F4F0),
+    cardBorder = Color(0xFFE3E2DF),
+    primaryAction = ColorPair(
+        container = LightColors.primary,
+        content = LightColors.onPrimary,
+    ),
+    prominentContainer = ColorPair(
+        container = LightColors.primaryContainer,
+        content = LightColors.onPrimaryContainer,
+    ),
+    accentForeground = LightColors.primary,
+    solidAction = ColorPair(
+        container = StitchPrimaryContainerSolid,
+        content = Color.White,
+    ),
+)
+
+val DarkExtendedColors = PrivateSmsExtendedColors(
+    primaryFixed = Color(0xFF0B4F49),
+    onPrimaryFixed = Color(0xFF9CF2E8),
+    primaryContainerSolid = StitchPrimaryContainerSolid,
+    secondaryFixed = Color(0xFF562500),
+    onSecondaryFixed = Color(0xFFFFDBCA),
+    onSecondaryFixedVariant = Color(0xFFFFB68E),
+    surfaceLowest = Color(0xFF1F211F),
+    surfaceContainerLow = Color(0xFF191B19),
+    cardBorder = Color(0xFF353A38),
+    primaryAction = ColorPair(
+        container = DarkColors.primary,
+        content = DarkColors.onPrimary,
+    ),
+    prominentContainer = ColorPair(
+        container = DarkColors.primaryContainer,
+        content = DarkColors.onPrimaryContainer,
+    ),
+    accentForeground = DarkColors.primary,
+    solidAction = ColorPair(
+        container = StitchPrimaryContainerSolid,
+        content = Color.White,
+    ),
+)
+
+val LocalPrivateSmsExtendedColors = staticCompositionLocalOf { LightExtendedColors }
+
+val TabularDisplayStyle = TextStyle(
+    fontFamily = FontFamily.SansSerif,
+    fontWeight = FontWeight.Bold,
+    fontSize = 28.sp,
+    lineHeight = 36.sp,
+    letterSpacing = (-0.5).sp,
+    fontFeatureSettings = "tnum",
 )
 
 private val MySmsTypography = Typography(
@@ -260,7 +298,26 @@ fun MySmsTheme(
         else -> LightColors
     }
 
-    val extended = if (useDark) DarkExtendedColors else LightExtendedColors
+    val baseExtended = if (useDark) DarkExtendedColors else LightExtendedColors
+    val extended = if (
+        dynamicColor &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        themePreference != ThemePreference.AMOLED
+    ) {
+        baseExtended.copy(
+            primaryAction = ColorPair(
+                container = colorScheme.primary,
+                content = colorScheme.onPrimary,
+            ),
+            prominentContainer = ColorPair(
+                container = colorScheme.primaryContainer,
+                content = colorScheme.onPrimaryContainer,
+            ),
+            accentForeground = colorScheme.primary,
+        )
+    } else {
+        baseExtended
+    }
 
     CompositionLocalProvider(LocalPrivateSmsExtendedColors provides extended) {
         MaterialTheme(

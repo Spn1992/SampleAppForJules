@@ -25,12 +25,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,8 +36,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -64,7 +60,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSwitch
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheet
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.security.AndroidXVaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.security.SecretMemory
@@ -389,27 +388,9 @@ fun AppLockScreen(
                             )
                         }
                         Spacer(modifier = Modifier.width(12.dp))
-                        Switch(
+                        PrivateSmsSwitch(
                             checked = isAppLockEnabled,
                             onCheckedChange = onToggleAppLock,
-                            thumbContent = if (isAppLockEnabled) {
-                                {
-                                    Icon(
-                                        imageVector = Icons.Filled.Check,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                }
-                            } else {
-                                null
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                                checkedTrackColor = MaterialTheme.colorScheme.primaryContainer,
-                                uncheckedThumbColor = MaterialTheme.colorScheme.outline,
-                                uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            ),
                             modifier = Modifier.testTag(AppLockTestTags.SWITCH),
                         )
                     }
@@ -475,12 +456,13 @@ fun AppLockScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     if (!isPinConfigured) {
+                        val accentForeground = LocalPrivateSmsExtendedColors.current.accentForeground
                         OutlinedButton(
                             onClick = onSetupPinClick,
                             shape = CircleShape,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primaryContainer),
+                            border = BorderStroke(1.dp, accentForeground),
                             colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = accentForeground,
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -662,16 +644,11 @@ fun AppLockGateOverlay(
 
                 Spacer(modifier = Modifier.height(4.dp))
 
-                Button(
+                val gateAccentForeground = LocalPrivateSmsExtendedColors.current.accentForeground
+                PrivateSmsPrimaryButton(
                     onClick = ::launchBiometricPrompt,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 48.dp)
                         .testTag(AppLockTestTags.GATE_BIOMETRIC_BTN),
                 ) {
                     Icon(
@@ -693,10 +670,10 @@ fun AppLockGateOverlay(
                             showPinSheet = true
                         },
                         shape = CircleShape,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primaryContainer),
+                        border = BorderStroke(1.dp, gateAccentForeground),
                         colors = ButtonDefaults.outlinedButtonColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            contentColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = gateAccentForeground,
                         ),
                         modifier = Modifier
                             .fillMaxWidth()

@@ -57,8 +57,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -95,10 +93,15 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentTextButton
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSwitch
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheet
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.ScheduleFrequency
 import com.mysmsapp.privatesms.core.security.AndroidXVaultBiometricAuthenticator
+import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
@@ -480,12 +483,8 @@ fun BackupSettingsScreen(
                 }
             },
             dismissButton = {
-                Button(
+                PrivateSmsPrimaryButton(
                     onClick = onDismissAppDataKeystoreWarning,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
                     modifier = Modifier.testTag("keep_visible_drive_file_btn"),
                 ) {
                     Text("Keep visible drive.file")
@@ -602,12 +601,8 @@ fun BackupSettingsScreen(
                 }
             },
             dismissButton = {
-                Button(
+                PrivateSmsPrimaryButton(
                     onClick = { onConfirmRestoreConflict(false) },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
                     modifier = Modifier.testTag("merge_keep_existing_btn"),
                 ) {
                     Text("Merge & keep existing")
@@ -806,18 +801,13 @@ private fun PrimarySafBackupCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Button(
+                PrivateSmsPrimaryButton(
                     onClick = onBackUpNow,
                     enabled = isSafActive && !state.isBackingUp,
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 48.dp)
                         .testTag("backup_now_btn"),
                 ) {
                     Icon(
@@ -898,7 +888,7 @@ private fun OptionalDriveSyncCard(
                     )
                 }
 
-                Switch(
+                PrivateSmsSwitch(
                     checked = driveEnabled,
                     onCheckedChange = onToggleDriveSync,
                     enabled = state.isDriveSupportedInFlavor,
@@ -907,19 +897,13 @@ private fun OptionalDriveSyncCard(
                             Icon(
                                 imageVector = Icons.Filled.Check,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = LocalPrivateSmsExtendedColors.current.primaryAction.container,
                                 modifier = Modifier.size(14.dp),
                             )
                         }
                     } else {
                         null
                     },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                        checkedTrackColor = MaterialTheme.colorScheme.primaryContainer,
-                        uncheckedThumbColor = MaterialTheme.colorScheme.outline,
-                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    ),
                     modifier = Modifier.testTag("drive_sync_switch"),
                 )
             }
@@ -1137,7 +1121,7 @@ private fun ScheduleAndEncryptionSection(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("restore_progress_indicator"),
-                color = MaterialTheme.colorScheme.primaryContainer,
+                color = LocalPrivateSmsExtendedColors.current.accentForeground,
                 trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             )
         }
@@ -1344,7 +1328,7 @@ private fun RestoreUnlockModalOverlay(
                             VisualTransformation.None
                         },
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = MaterialTheme.colorScheme.primaryContainer,
+                            focusedBorderColor = LocalPrivateSmsExtendedColors.current.accentForeground,
                             unfocusedBorderColor = MaterialTheme.colorScheme.outline,
                             focusedContainerColor = MaterialTheme.colorScheme.surface,
                             unfocusedContainerColor = MaterialTheme.colorScheme.surface,
@@ -1379,7 +1363,7 @@ private fun RestoreUnlockModalOverlay(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("unlock_progress_indicator"),
-                        color = MaterialTheme.colorScheme.primaryContainer,
+                        color = LocalPrivateSmsExtendedColors.current.accentForeground,
                         trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     )
                 }
@@ -1389,24 +1373,22 @@ private fun RestoreUnlockModalOverlay(
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(
+                    PrivateSmsAccentTextButton(
                         onClick = {
                             secretInput = ""
                             onDismiss()
                         },
                         enabled = !isRestoring,
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
                             .testTag("unlock_cancel_btn"),
                     ) {
                         Text(
                             text = "Cancel",
                             style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primaryContainer,
                         )
                     }
 
-                    Button(
+                    PrivateSmsPrimaryButton(
                         onClick = {
                             val credential = when (mode) {
                                 RestoreUnlockMode.PASSPHRASE ->
@@ -1418,13 +1400,8 @@ private fun RestoreUnlockModalOverlay(
                         },
                         enabled = secretInput.isNotBlank() && !isRestoring,
                         shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
                             .testTag("unlock_confirm_btn"),
                     ) {
                         Icon(
@@ -1452,8 +1429,9 @@ private fun UnlockModeSegmentButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val selectedColors = LocalPrivateSmsExtendedColors.current.primaryAction
     Surface(
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        color = if (selected) selectedColors.container else Color.Transparent,
         shape = CircleShape,
         modifier = modifier
             .heightIn(min = 48.dp)
@@ -1468,7 +1446,7 @@ private fun UnlockModeSegmentButton(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
                 color = if (selected) {
-                    MaterialTheme.colorScheme.onPrimary
+                    selectedColors.content
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
