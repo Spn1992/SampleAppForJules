@@ -6,18 +6,29 @@ import android.view.View
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.core.security.Slot1KdfAlgorithm
 import com.mysmsapp.privatesms.feature.backup.ui.BackupAndRestoreScreen
 import com.mysmsapp.privatesms.feature.backup.ui.BackupAndRestoreUiState
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -147,6 +158,63 @@ class BackupAndRestoreScreenTest {
 
         composeRule.onNodeWithText("PBKDF2 (600k)").assertIsDisplayed()
         composeRule.onNodeWithTag("google_drive_backup_card").assertIsDisplayed()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun lowMemoryKdfConsentSheet_rendersInModalDialogWithoutSiblingScrim_andBackOrEscapeCancels() {
+        var uiState by mutableStateOf(
+            BackupAndRestoreUiState.previewMockupState(
+                showLowMemorySheet = true,
+                isDriveSupportedInFlavor = false,
+            ),
+        )
+        var cancelCount = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                BackupAndRestoreScreen(
+                    state = uiState,
+                    onCancelLowMemoryBackup = {
+                        cancelCount += 1
+                        uiState = uiState.copy(lowMemoryKdfPrompt = null)
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // No sibling scrim exists; sheet renders in a modal Dialog window with heading semantics preserved
+        composeRule.onNodeWithTag("low_memory_kdf_scrim").assertDoesNotExist()
+        composeRule.onNode(isDialog()).assertIsDisplayed()
+        composeRule.onNode(hasTestTag("low_memory_kdf_sheet") and hasAnyAncestor(isDialog()))
+            .assertIsDisplayed()
+        composeRule.onNode(hasTestTag("low_memory_kdf_sheet_title") and hasAnyAncestor(isDialog()))
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+
+        // Back key invokes onCancelLowMemoryBackup
+        composeRule.onNodeWithTag("low_memory_kdf_sheet").performKeyInput {
+            pressKey(Key.Back)
+        }
+        composeRule.waitForIdle()
+        assertEquals(1, cancelCount)
+        composeRule.onNodeWithTag("low_memory_kdf_sheet").assertDoesNotExist()
+
+        // Re-show sheet and verify Escape key also invokes onCancelLowMemoryBackup
+        composeRule.runOnIdle {
+            uiState = BackupAndRestoreUiState.previewMockupState(
+                showLowMemorySheet = true,
+                isDriveSupportedInFlavor = false,
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNode(isDialog()).assertIsDisplayed()
+        composeRule.onNodeWithTag("low_memory_kdf_sheet").performKeyInput {
+            pressKey(Key.Escape)
+        }
+        composeRule.waitForIdle()
+        assertEquals(2, cancelCount)
+        composeRule.onNodeWithTag("low_memory_kdf_sheet").assertDoesNotExist()
     }
 
     private fun saveRootScreenshot(outputFile: File) {

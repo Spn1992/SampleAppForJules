@@ -1,6 +1,9 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,7 +34,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -39,6 +47,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -53,6 +63,7 @@ import com.mysmsapp.privatesms.feature.reminders.RemindersScreen
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import com.mysmsapp.privatesms.intelligence.extractors.SamplePassbookCorpus
 import java.io.File
+import java.io.FileOutputStream
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -396,10 +407,90 @@ class PassbookComposeUiAndScreenshotTest {
         composeRule.saveScreenshot("/tmp/passbook_reminders_sync.png")
     }
 
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `TransactionDetailOverlay renders in modal dialog window and dismisses on Back and Escape`() {
+        val viewModel = createSeededViewModel()
+
+        composeRule.setContent {
+            MySmsTheme {
+                val uiState by viewModel.uiState.collectAsState()
+                PassbookScreen(
+                    state = uiState,
+                    onToggleHideBalances = viewModel::toggleHideBalances,
+                    onHeaderLockClick = viewModel::enableFinanceLock,
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = viewModel::selectTransaction,
+                    onApplyOverride = viewModel::applyTransactionOverride,
+                    onOpenSourceSms = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Open sheet -> verify modal dialog window semantics and preserved test tags
+        composeRule.onNodeWithTag("txn_row_SMS-11").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(isDialog()).assertIsDisplayed()
+        composeRule.onNode(hasTestTag("transaction_detail_sheet") and hasAnyAncestor(isDialog()))
+            .assertIsDisplayed()
+        composeRule.onNode(hasTestTag("merchant_override_input") and hasAnyAncestor(isDialog()))
+            .assertIsDisplayed()
+        composeRule.onNode(hasTestTag("save_override_button") and hasAnyAncestor(isDialog()))
+            .assertIsDisplayed()
+
+        // Back key dismisses sheet
+        composeRule.onNodeWithTag("transaction_detail_sheet").performKeyInput {
+            pressKey(Key.Back)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("transaction_detail_sheet").assertDoesNotExist()
+        assertEquals(null, viewModel.uiState.value.selectedTransaction)
+
+        // Re-open sheet -> Escape key dismisses sheet
+        composeRule.onNodeWithTag("txn_row_SMS-11").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(isDialog()).assertIsDisplayed()
+        composeRule.onNodeWithTag("transaction_detail_sheet").performKeyInput {
+            pressKey(Key.Escape)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("transaction_detail_sheet").assertDoesNotExist()
+        assertEquals(null, viewModel.uiState.value.selectedTransaction)
+    }
+
     private fun ComposeContentTestRule.saveScreenshot(targetPath: String) {
         val target = File(targetPath)
-        onNode(isRoot()).captureRoboImage(target)
+        val roots = onAllNodes(isRoot()).fetchSemanticsNodes()
+        if (roots.size == 1) {
+            onNode(isRoot()).captureRoboImage(target)
+        } else {
+            saveCompositeWindowScreenshot(target)
+        }
         assertTrue("Expected screenshot file at $targetPath", target.exists() && target.length() > 0L)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun saveCompositeWindowScreenshot(outputFile: File) {
+        val views: List<View> = runCatching {
+            val wmgClass = Class.forName("android.view.WindowManagerGlobal")
+            val instance = wmgClass.getMethod("getInstance").invoke(null)
+            val mViewsField = wmgClass.getDeclaredField("mViews").apply { isAccessible = true }
+            (mViewsField.get(instance) as List<View>).filter { it.isShown && it.width > 0 && it.height > 0 }
+        }.getOrElse { emptyList() }
+        require(views.isNotEmpty()) { "No root views found to render screenshot" }
+        val baseRoot = views.first()
+        val baseView = baseRoot.findViewById<View>(android.R.id.content) ?: baseRoot
+        val width = baseView.width.coerceAtLeast(1)
+        val height = baseView.height.coerceAtLeast(1)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        views.forEach { view -> view.draw(canvas) }
+        outputFile.parentFile?.mkdirs()
+        FileOutputStream(outputFile).use { fos ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)
+        }
     }
 }
 
