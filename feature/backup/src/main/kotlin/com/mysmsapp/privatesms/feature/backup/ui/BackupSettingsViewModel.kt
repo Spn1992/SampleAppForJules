@@ -107,20 +107,18 @@ class BackupSettingsViewModel(
     private fun loadCredentialsAsync() {
         viewModelScope.launch {
             try {
-                val (recoveryKey, wasRecovered) = withContext(ioDispatcher) {
-                    val key = configRepository.getPrintableRecoveryKey()
-                    val recovered = configRepository.consumeCredentialRecoveryNotice()
-                    key to recovered
+                val wasRecovered = withContext(ioDispatcher) {
+                    // Initialize/recover the keystore-backed credential store off the main thread
+                    // without exposing printableRecoveryKey in UI state prior to authentication.
+                    configRepository.getPrintableRecoveryKey()
+                    configRepository.consumeCredentialRecoveryNotice()
                 }
-                _uiState.update { current ->
-                    current.copy(
-                        printableRecoveryKey = recoveryKey,
-                        credentialRecoveryNotice = if (wasRecovered) {
-                            CREDENTIAL_RECOVERY_NOTICE_TEXT
-                        } else {
-                            current.credentialRecoveryNotice
-                        },
-                    )
+                if (wasRecovered) {
+                    _uiState.update { current ->
+                        current.copy(
+                            credentialRecoveryNotice = CREDENTIAL_RECOVERY_NOTICE_TEXT,
+                        )
+                    }
                 }
             } catch (e: Exception) {
                 _uiState.update { current ->

@@ -36,7 +36,7 @@ jobs:
           log-accepted-android-sdk-licenses: false
 
       - name: Make scripts executable
-        run: chmod +x gradlew scripts/ci/verify_restricted_onboarding.sh
+        run: chmod +x gradlew scripts/ci/verify_gradle_gates.sh scripts/ci/verify_restricted_onboarding.sh
 
       - name: Install security scanners and run secrets scan (gitleaks)
         run: |
@@ -86,35 +86,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Verify checksums, architecture boundaries, dependency graphs, bytecode, manifests, 16 KB APK alignment, and assemble signed flavors
-        run: |
-          ./gradlew \
-            --dependency-verification=strict \
-            verifyArchitectureBoundaries \
-            verifyResolvedDependencies \
-            verifyBytecodeIsolation \
-            :app:processOfflineDebugManifest \
-            :app:processOfflineReleaseManifest \
-            :app:processStandardDebugManifest \
-            :app:processStandardReleaseManifest \
-            verifyManifestPermissionsAndIsolation \
-            verifyNetworkIsolation \
-            :app:assembleStandardDebug \
-            :app:assembleOfflineDebug \
-            :app:assembleOfflineDebugAndroidTest \
-            :app:assembleStandardDebugAndroidTest \
-            verifyOfflineManifestNoInternet \
-            --max-workers=2
-          # Serialize release R8 minification tasks so standardRelease and offlineRelease
-          # never run R8 concurrently inside the 2560m Gradle daemon heap on 7 GB CI runners.
-          ./gradlew \
-            --dependency-verification=strict \
-            :app:assembleStandardRelease \
-            --max-workers=2
-          ./gradlew \
-            --dependency-verification=strict \
-            :app:assembleOfflineRelease \
-            verifyNative16KbAlignment \
-            --max-workers=2
+        run: ./scripts/ci/verify_gradle_gates.sh --stage build --max-workers=2
 
       - name: Verify release APK signatures, metadata stripping, offline permissions, and R8 seeds
         run: |
@@ -145,23 +117,11 @@ jobs:
           done
 
       - name: Run debug and release unit, Robolectric, and Compose UI tests
-        run: |
-          ./gradlew \
-            --dependency-verification=strict \
-            test \
-            --max-workers=2
+        run: ./scripts/ci/verify_gradle_gates.sh --stage test --max-workers=2
 
       - name: Run release Android Lint, Detekt, license reports, and runtime CVE scan (osv-scanner)
         run: |
-          ./gradlew \
-            --dependency-verification=strict \
-            lintRelease \
-            lintStandardRelease \
-            lintOfflineRelease \
-            detekt \
-            :app:licensee \
-            generateReleaseCycloneDxSbom \
-            --max-workers=2
+          ./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2
           test -s app/build/reports/licensee/androidStandardRelease/artifacts.json
           test -s app/build/reports/licensee/androidOfflineRelease/artifacts.json
           "$RUNNER_TEMP/security-bin/osv-scanner" scan source \

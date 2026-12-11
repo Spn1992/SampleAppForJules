@@ -52,10 +52,12 @@ All changes in this repository must follow these rules:
    - Every Passbook row preserves `sourceSmsId` linking back to `All Messages`.
 
 ## 6. Build & Verification Commands
-- Assemble both flavors, build AndroidTest APKs, and run all unit/Compose/architecture tests and Lint:
+- Run all strict CI Gradle gates (architecture boundaries, dependency verification, bytecode/manifest/network isolation, debug/AndroidTest/release assembly, 16 KB native alignment, unit/Robolectric/Compose tests across all 27 modules, release Android Lint, Detekt, Licensee, and CycloneDX SBOM generation):
   ```bash
-  ./gradlew verifyNetworkIsolation verifyNative16KbAlignment :app:assembleStandardDebug :app:assembleOfflineDebug :app:assembleOfflineDebugAndroidTest :app:assembleStandardDebugAndroidTest verifyOfflineManifestNoInternet :domain:test :core:model:test testStandardDebugUnitTest testOfflineDebugUnitTest lintStandardDebug lintOfflineDebug
+  ./scripts/ci/verify_gradle_gates.sh
   ```
+  - Use `--stage build|test|static` to run an individual stage; any extra flags (such as `--max-workers=2` or `--dry-run`) are forwarded to `./gradlew`.
+  - Additional CI-only security/signing tools (`gitleaks`, `apksigner`, and `osv-scanner`) run in `.github/workflows/ci.yml`.
 - Verify CI restricted-settings orchestration script:
   ```bash
   ./scripts/ci/verify_restricted_onboarding.sh --self-test
