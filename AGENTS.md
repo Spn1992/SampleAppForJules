@@ -56,8 +56,9 @@ All changes in this repository must follow these rules:
   ```bash
   ./gradlew verifyNetworkIsolation verifyNative16KbAlignment :app:assembleStandardDebug :app:assembleOfflineDebug :app:assembleOfflineDebugAndroidTest :app:assembleStandardDebugAndroidTest verifyOfflineManifestNoInternet :domain:test :core:model:test testStandardDebugUnitTest testOfflineDebugUnitTest lintStandardDebug lintOfflineDebug
   ```
-- Verify CI restricted-settings orchestration script:
+- Verify CI helper scripts (security scanner SHA-256 installer and restricted-settings orchestration):
   ```bash
+  ./scripts/ci/install_security_scanners.sh --self-test
   ./scripts/ci/verify_restricted_onboarding.sh --self-test
   ```
 - Never commit secrets, keystores, real SMS samples, or mockup reference files from `/tmp/stitch/design`.
