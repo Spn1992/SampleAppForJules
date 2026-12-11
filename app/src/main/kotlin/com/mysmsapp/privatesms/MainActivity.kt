@@ -117,6 +117,7 @@ import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
+import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
@@ -287,10 +288,15 @@ class MainActivity : FragmentActivity() {
     lateinit var telephonyThreadRepository: Lazy<TelephonyThreadRepository>
 
     private val pendingComposeDraft = MutableStateFlow<ComposeDraftPayload?>(null)
+    private val pendingConversationDeepLink = MutableStateFlow<ConversationDeepLinkPayload?>(null)
 
     private val newIntentListener = Consumer<Intent> { incoming ->
         extractComposeDraftFromActivityIntent(incoming)?.let { draft ->
             pendingComposeDraft.value = draft
+        }
+        extractConversationDeepLinkFromActivityIntent(incoming)?.let { deepLink ->
+            clearConversationDeepLinkExtras(incoming)
+            pendingConversationDeepLink.value = deepLink
         }
     }
 
@@ -308,12 +314,16 @@ class MainActivity : FragmentActivity() {
         extractComposeDraftFromActivityIntent(intent)?.let { draft ->
             pendingComposeDraft.value = draft
         }
+        extractConversationDeepLinkFromActivityIntent(intent)?.let { deepLink ->
+            pendingConversationDeepLink.value = deepLink
+        }
         addOnNewIntentListener(newIntentListener)
 
         setContent {
             MySmsTheme {
                 val onboardingState by onboardingStateStore.completionState.collectAsStateWithLifecycle()
                 val composeDraft by pendingComposeDraft.collectAsStateWithLifecycle()
+                val conversationDeepLink by pendingConversationDeepLink.collectAsStateWithLifecycle()
 
                 // Hold NavHost creation until OnboardingCompletionState leaves Loading (Requirement 14)
                 if (onboardingState == OnboardingCompletionState.Loading) {
@@ -348,6 +358,20 @@ class MainActivity : FragmentActivity() {
                                 body = draft.body,
                             ),
                         )
+                    }
+
+                    LaunchedEffect(conversationDeepLink) {
+                        val target = conversationDeepLink ?: return@LaunchedEffect
+                        pendingConversationDeepLink.value = null
+                        clearConversationDeepLinkExtras(intent)
+                        navController.navigate(
+                            AppRoutes.conversationRoute(
+                                senderAddress = target.senderAddress,
+                                threadId = target.threadId,
+                            ),
+                        ) {
+                            launchSingleTop = true
+                        }
                     }
 
                     val passbookViewModel: PassbookViewModel = hiltViewModel()
@@ -1092,6 +1116,30 @@ class MainActivity : FragmentActivity() {
         target?.removeExtra(ComposeDestination.EXTRA_OPEN_COMPOSE)
         target?.removeExtra(ComposeDestination.EXTRA_RECIPIENTS)
         target?.removeExtra(ComposeDestination.EXTRA_BODY)
+    }
+
+    private fun extractConversationDeepLinkFromActivityIntent(
+        source: Intent?,
+    ): ConversationDeepLinkPayload? {
+        if (source == null) return null
+        if (!source.getBooleanExtra(NotificationActionContract.EXTRA_OPEN_CONVERSATION, false)) {
+            return null
+        }
+        val sender = source.getStringExtra(NotificationActionContract.EXTRA_CONVERSATION_SENDER)
+            ?.trim()
+            .orEmpty()
+        if (sender.isEmpty()) return null
+        val threadId = source.getLongExtra(NotificationActionContract.EXTRA_CONVERSATION_THREAD_ID, -1L)
+        return ConversationDeepLinkPayload(
+            senderAddress = sender,
+            threadId = threadId,
+        )
+    }
+
+    private fun clearConversationDeepLinkExtras(target: Intent?) {
+        target?.removeExtra(NotificationActionContract.EXTRA_OPEN_CONVERSATION)
+        target?.removeExtra(NotificationActionContract.EXTRA_CONVERSATION_SENDER)
+        target?.removeExtra(NotificationActionContract.EXTRA_CONVERSATION_THREAD_ID)
     }
 }
 

@@ -26,12 +26,25 @@ data class SenderRuleRecord(
 )
 
 @Serializable
+data class ReminderScheduleRecord(
+    val scheduleId: String,
+    val triggerEpochMillis: Long,
+    val firedAtEpochMillis: Long? = null,
+    val snoozedUntilMillis: Long? = null,
+)
+
+@Serializable
 data class ReminderRecord(
     val id: String,
     val title: String,
     val dueEpochMs: Long,
     val amountMinorUnits: Long? = null,
     val sourceMessageFingerprint: String? = null,
+    val reminderType: String = ReminderType.BILL.name,
+    val status: String = ReminderStatus.ACTIVE.name,
+    val providerName: String? = null,
+    val recurrenceRule: String? = null,
+    val schedules: List<ReminderScheduleRecord> = emptyList(),
 )
 
 @Serializable
@@ -47,6 +60,17 @@ data class FinanceTransactionRecord(
     val merchantOrPayee: String? = null,
     val availableBalancePaise: Long? = null,
     val referenceId: String? = null,
+    val accountKind: String = AccountKind.BANK_ACCOUNT.name,
+    val state: String = FinancialTransactionState.POSTED_EXPENSE.name,
+    val mandateStatus: String = MandateLifecycleStatus.NONE.name,
+    val paymentRail: String = PaymentRail.UPI.name,
+    val availableLimitAfterPaise: Long? = null,
+    val maxMandateCapPaise: Long? = null,
+    val scheduledDebitEpochMillis: Long? = null,
+    val umnOrMandateRef: String? = null,
+    val rrn: String? = null,
+    val counterpartyLast4: String? = null,
+    val userOverridden: Boolean = false,
 )
 
 @Serializable
