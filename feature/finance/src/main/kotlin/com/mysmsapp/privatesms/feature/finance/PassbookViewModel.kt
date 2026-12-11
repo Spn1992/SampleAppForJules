@@ -231,6 +231,9 @@ class PassbookViewModel(
     }
 
     fun disableFinanceLockAfterAuth() {
+        if (!vaultAuthSessionManager.isFinanceUnlocked.value) {
+            return
+        }
         vaultAuthSessionManager.setFinanceLockEnabled(false)
     }
 
