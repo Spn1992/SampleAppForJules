@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -223,6 +225,8 @@ enum class PrimarySectionTab(val label: String) {
     SEARCH("Search"),
 }
 
+private const val CONTENT_OBSERVER_DEBOUNCE_MS = 250L
+
 @AndroidEntryPoint
 class MainActivity : FragmentActivity() {
 
@@ -363,6 +367,8 @@ class MainActivity : FragmentActivity() {
                         }
                     }
 
+                    val passbookViewModel: PassbookViewModel = hiltViewModel()
+
                     Box(modifier = Modifier.fillMaxSize()) {
                     NavHost(
                         navController = navController,
@@ -382,7 +388,6 @@ class MainActivity : FragmentActivity() {
 
                         composable(AppRoutes.INBOX) {
                             val context = LocalContext.current
-                            val passbookViewModel: PassbookViewModel = hiltViewModel(this@MainActivity)
                             val passbookState by passbookViewModel.uiState.collectAsStateWithLifecycle()
                             val sortState by backgroundInboxSorter.sortingState.collectAsStateWithLifecycle()
                             val threads by backgroundInboxSorter.threads.collectAsStateWithLifecycle()
@@ -438,13 +443,21 @@ class MainActivity : FragmentActivity() {
                             }
 
                             DisposableEffect(onboardingState, isRoleHeld) {
+                                val observerHandler = Handler(Looper.getMainLooper())
+                                val debouncedRefresh = Runnable {
+                                    backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
+                                }
                                 val sorterObserver = if (
                                     onboardingState == OnboardingCompletionState.Completed &&
                                     isRoleHeld
                                 ) {
-                                    object : ContentObserver(Handler(Looper.getMainLooper())) {
+                                    object : ContentObserver(observerHandler) {
                                         override fun onChange(selfChange: Boolean) {
-                                            backgroundInboxSorter.refreshInboxIfAuthorized()
+                                            observerHandler.removeCallbacks(debouncedRefresh)
+                                            observerHandler.postDelayed(
+                                                debouncedRefresh,
+                                                CONTENT_OBSERVER_DEBOUNCE_MS,
+                                            )
                                         }
                                     }.also { obs ->
                                         runCatching {
@@ -489,6 +502,7 @@ class MainActivity : FragmentActivity() {
                                 onDispose {
                                     disposed = true
                                     syncRegistrationJob?.cancel()
+                                    observerHandler.removeCallbacks(debouncedRefresh)
                                     if (sorterObserver != null) {
                                         runCatching {
                                             context.contentResolver.unregisterContentObserver(sorterObserver)
@@ -774,7 +788,6 @@ class MainActivity : FragmentActivity() {
 
                         composable(AppRoutes.REMINDERS) {
                             val vm: RemindersViewModel = hiltViewModel()
-                            val passbookViewModel: PassbookViewModel = hiltViewModel(this@MainActivity)
                             RemindersRoute(
                                 viewModel = vm,
                                 onBackClick = { navController.popBackStack() },
@@ -1744,6 +1757,7 @@ internal fun OfflineSearchTab(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .imePadding()
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -1831,7 +1845,7 @@ internal fun OfflineSearchTab(
 }
 
 @Composable
-private fun PrimaryBottomNavigation(
+internal fun PrimaryBottomNavigation(
     currentTab: PrimarySectionTab,
     onSelectTab: (PrimarySectionTab) -> Unit,
 ) {
@@ -1843,6 +1857,7 @@ private fun PrimaryBottomNavigation(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically,
