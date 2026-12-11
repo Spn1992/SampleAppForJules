@@ -2,7 +2,10 @@ package com.mysmsapp.privatesms.feature.settings
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -41,14 +44,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.RestrictedSettingsUnlockChecklistContent
+import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.model.OemSkin
 
 object SettingsTestTags {
@@ -59,6 +67,13 @@ object SettingsTestTags {
     const val SETTINGS_RETRY_ROLE_BUTTON = "settings_retry_role_button"
     const val SETTINGS_OPEN_BACKUP_BUTTON = "settings_open_backup_button"
     const val SETTINGS_OPEN_APP_LOCK_BUTTON = "settings_open_app_lock_button"
+    const val SETTINGS_SWIPE_GESTURES_CARD = "settings_swipe_gestures_card"
+
+    fun leftSwipeOption(action: InboxSwipeAction): String =
+        "settings_left_swipe_${action.name.lowercase()}"
+
+    fun rightSwipeOption(action: InboxSwipeAction): String =
+        "settings_right_swipe_${action.name.lowercase()}"
 }
 
 /**
@@ -181,6 +196,8 @@ fun SettingsRoute(
         onOpenVaultAndRecycleBinClick = onOpenVaultAndRecycleBinClick,
         onOpenBackupClick = onOpenBackupClick,
         onOpenAppLockClick = onOpenAppLockClick,
+        onSelectLeftSwipeAction = viewModel::onSelectLeftSwipeAction,
+        onSelectRightSwipeAction = viewModel::onSelectRightSwipeAction,
         modifier = modifier,
     )
 }
@@ -197,6 +214,8 @@ fun SettingsScreen(
     onOpenVaultAndRecycleBinClick: (() -> Unit)? = null,
     onOpenBackupClick: (() -> Unit)? = null,
     onOpenAppLockClick: (() -> Unit)? = null,
+    onSelectLeftSwipeAction: (InboxSwipeAction) -> Unit = {},
+    onSelectRightSwipeAction: (InboxSwipeAction) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Scaffold(
@@ -389,6 +408,46 @@ fun SettingsScreen(
                 }
             }
 
+            // Inbox Swipe Gestures Card
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag(SettingsTestTags.SETTINGS_SWIPE_GESTURES_CARD),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = "Inbox Swipe Gestures",
+                        modifier = Modifier.semantics { heading() },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "Customize left and right thread swipe actions. Changes apply to your inbox immediately.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    SwipeActionSelectorRow(
+                        title = "Swipe left",
+                        selectedAction = uiState.leftSwipeAction,
+                        onSelectAction = onSelectLeftSwipeAction,
+                        tagForAction = SettingsTestTags::leftSwipeOption,
+                    )
+
+                    SwipeActionSelectorRow(
+                        title = "Swipe right",
+                        selectedAction = uiState.rightSwipeAction,
+                        onSelectAction = onSelectRightSwipeAction,
+                        tagForAction = SettingsTestTags::rightSwipeOption,
+                    )
+                }
+            }
+
             if (onOpenAppLockClick != null) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -548,6 +607,70 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.labelLarge,
                             )
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwipeActionSelectorRow(
+    title: String,
+    selectedAction: InboxSwipeAction,
+    onSelectAction: (InboxSwipeAction) -> Unit,
+    tagForAction: (InboxSwipeAction) -> String,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = "$title · ${selectedAction.label}",
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            InboxSwipeAction.entries.forEach { action ->
+                val isSelected = action == selectedAction
+                Surface(
+                    onClick = { onSelectAction(action) },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(tagForAction(action))
+                        .semantics {
+                            role = Role.RadioButton
+                            selected = isSelected
+                        },
+                    shape = CircleShape,
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    },
+                    border = if (isSelected) {
+                        null
+                    } else {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    },
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = action.label,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
                     }
                 }
             }

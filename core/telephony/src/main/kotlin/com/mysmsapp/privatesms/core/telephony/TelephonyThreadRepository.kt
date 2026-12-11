@@ -129,6 +129,7 @@ interface TelephonyThreadRepository {
     suspend fun resolveThreadId(address: String): Long?
     suspend fun loadMessagesForThread(threadId: Long, fallbackAddress: String? = null): List<ThreadSmsRecord>
     suspend fun markThreadAsRead(threadId: Long, fallbackAddress: String? = null): Int
+    suspend fun markThreadAsUnread(threadId: Long, fallbackAddress: String? = null): Int = 0
     fun observeSmsChanges(): Flow<Unit> = emptyFlow()
     suspend fun findPendingMmsNotificationForThread(
         threadId: Long,
@@ -283,6 +284,113 @@ class AndroidTelephonyThreadRepository(
             backgroundInboxSorter.refreshInboxIfAuthorized()
         }
         totalUpdated
+    }
+
+    override suspend fun markThreadAsUnread(
+        threadId: Long,
+        fallbackAddress: String?,
+    ): Int = withContext(ioDispatcher) {
+        if (!accessGuard.canAcceptInboundCustody()) {
+            return@withContext 0
+        }
+        val normalizedFallback = fallbackAddress?.trim().orEmpty()
+        if (threadId <= 0L && normalizedFallback.isEmpty()) {
+            return@withContext 0
+        }
+
+        val latestInboundSmsId = queryLatestInboundSmsId(threadId, normalizedFallback)
+        val latestInboundMmsId = queryLatestInboundMmsId(threadId, normalizedFallback)
+
+        var updated = 0
+        if (latestInboundSmsId != null) {
+            val smsValues = ContentValues().apply {
+                put(Telephony.Sms.READ, 0)
+            }
+            updated = runCatching {
+                context.contentResolver.update(
+                    ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, latestInboundSmsId),
+                    smsValues,
+                    null,
+                    null,
+                )
+            }.getOrDefault(0)
+        }
+        if (updated == 0 && latestInboundMmsId != null) {
+            val mmsValues = ContentValues().apply {
+                put(Telephony.Mms.READ, 0)
+            }
+            updated = runCatching {
+                context.contentResolver.update(
+                    ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, latestInboundMmsId),
+                    mmsValues,
+                    null,
+                    null,
+                )
+            }.getOrDefault(0)
+        }
+
+        if (updated > 0) {
+            backgroundInboxSorter.refreshInboxIfAuthorized()
+        }
+        updated
+    }
+
+    private fun queryLatestInboundSmsId(threadId: Long, normalizedFallback: String): Long? {
+        val (selection, selectionArgs) = if (threadId > 0L) {
+            "${Telephony.Sms.THREAD_ID} = ? AND ${Telephony.Sms.TYPE} = ?" to arrayOf(
+                threadId.toString(),
+                Telephony.Sms.MESSAGE_TYPE_INBOX.toString(),
+            )
+        } else {
+            "${Telephony.Sms.ADDRESS} = ? AND ${Telephony.Sms.TYPE} = ?" to arrayOf(
+                normalizedFallback,
+                Telephony.Sms.MESSAGE_TYPE_INBOX.toString(),
+            )
+        }
+        return runCatching {
+            context.contentResolver.query(
+                Telephony.Sms.CONTENT_URI,
+                arrayOf(Telephony.Sms._ID),
+                selection,
+                selectionArgs,
+                "${Telephony.Sms.DATE} DESC",
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    cursor.getLongOrDefault(Telephony.Sms._ID, -1L).takeIf { it > 0L }
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
+    }
+
+    private fun queryLatestInboundMmsId(threadId: Long, normalizedFallback: String): Long? {
+        if (threadId > 0L) {
+            val selection = "${Telephony.Mms.THREAD_ID} = ? AND ${Telephony.Mms.MESSAGE_BOX} = ?"
+            val selectionArgs = arrayOf(
+                threadId.toString(),
+                Telephony.Mms.MESSAGE_BOX_INBOX.toString(),
+            )
+            return runCatching {
+                context.contentResolver.query(
+                    Telephony.Mms.CONTENT_URI,
+                    arrayOf(BaseColumns._ID),
+                    selection,
+                    selectionArgs,
+                    "${Telephony.Mms.DATE} DESC",
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        cursor.getLongOrDefault(BaseColumns._ID, -1L).takeIf { it > 0L }
+                    } else {
+                        null
+                    }
+                }
+            }.getOrNull()
+        }
+        return queryMmsRowsForThread(threadId = -1L, normalizedFallback = normalizedFallback)
+            .filter { !it.isOutbound }
+            .maxByOrNull { it.timestampEpochMs }
+            ?.providerId
     }
 
     override fun observeSmsChanges(): Flow<Unit> = callbackFlow {
