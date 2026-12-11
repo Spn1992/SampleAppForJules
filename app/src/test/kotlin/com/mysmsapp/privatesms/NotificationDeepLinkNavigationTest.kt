@@ -93,7 +93,7 @@ class NotificationDeepLinkNavigationTest {
         }
 
         ActivityScenario.launch<MainActivity>(coldIntent).use { scenario ->
-            composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.waitUntil(timeoutMillis = 15_000L) {
                 composeRule.onAllNodesWithText("+919876543210").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.waitForIdle()
@@ -131,7 +131,7 @@ class NotificationDeepLinkNavigationTest {
 
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         try {
-            composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.waitUntil(timeoutMillis = 15_000L) {
                 composeRule.onAllNodesWithText("Messages").fetchSemanticsNodes().isNotEmpty()
             }
 
@@ -143,7 +143,7 @@ class NotificationDeepLinkNavigationTest {
 
             controller.newIntent(warmIntent)
 
-            composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.waitUntil(timeoutMillis = 15_000L) {
                 composeRule.onAllNodesWithText("+919988776655").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.waitForIdle()

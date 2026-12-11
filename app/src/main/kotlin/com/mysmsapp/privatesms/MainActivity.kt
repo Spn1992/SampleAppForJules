@@ -382,7 +382,7 @@ class MainActivity : FragmentActivity() {
 
                         composable(AppRoutes.INBOX) {
                             val context = LocalContext.current
-                            val passbookViewModel: PassbookViewModel = hiltViewModel()
+                            val passbookViewModel: PassbookViewModel = hiltViewModel(this@MainActivity)
                             val passbookState by passbookViewModel.uiState.collectAsStateWithLifecycle()
                             val sortState by backgroundInboxSorter.sortingState.collectAsStateWithLifecycle()
                             val threads by backgroundInboxSorter.threads.collectAsStateWithLifecycle()
@@ -774,6 +774,7 @@ class MainActivity : FragmentActivity() {
 
                         composable(AppRoutes.REMINDERS) {
                             val vm: RemindersViewModel = hiltViewModel()
+                            val passbookViewModel: PassbookViewModel = hiltViewModel(this@MainActivity)
                             RemindersRoute(
                                 viewModel = vm,
                                 onBackClick = { navController.popBackStack() },
