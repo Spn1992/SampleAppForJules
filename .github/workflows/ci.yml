@@ -20,6 +20,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 21
         uses: actions/setup-java@v5
@@ -37,9 +39,57 @@ jobs:
       - name: Make scripts executable
         run: chmod +x gradlew scripts/ci/verify_restricted_onboarding.sh
 
-      - name: Run Architecture, Dependency, Bytecode, Manifest, License & 16 KB Alignment Gates
+      - name: Install security scanners and run secrets scan (gitleaks)
+        run: |
+          mkdir -p "$RUNNER_TEMP/security-bin"
+          curl -fsSL -o "$RUNNER_TEMP/gitleaks.tar.gz" \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.24.2/gitleaks_8.24.2_linux_x64.tar.gz
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP/security-bin" gitleaks
+          rm -f "$RUNNER_TEMP/gitleaks.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/security-bin/osv-scanner" \
+            https://github.com/google/osv-scanner/releases/download/v2.0.2/osv-scanner_linux_amd64
+          chmod +x "$RUNNER_TEMP/security-bin/gitleaks" "$RUNNER_TEMP/security-bin/osv-scanner"
+          "$RUNNER_TEMP/security-bin/gitleaks" git --log-opts="HEAD" --verbose --redact .
+
+      - name: Provision release signing keystore
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          SECRET_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          SECRET_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          KEYSTORE_PATH="$RUNNER_TEMP/privatesms-ci-release.jks"
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+            STORE_PASS="$SECRET_STORE_PASSWORD"
+            KEY_ALIAS="$SECRET_KEY_ALIAS"
+            KEY_PASS="$SECRET_KEY_PASSWORD"
+          else
+            STORE_PASS="ci-ephemeral-store-pass-2026"
+            KEY_ALIAS="privatesms_ci_upload"
+            KEY_PASS="$STORE_PASS"
+            keytool -genkeypair \
+              -keystore "$KEYSTORE_PATH" \
+              -storetype PKCS12 \
+              -storepass "$STORE_PASS" \
+              -keypass "$KEY_PASS" \
+              -alias "$KEY_ALIAS" \
+              -keyalg RSA \
+              -keysize 4096 \
+              -validity 3650 \
+              -dname "CN=MySMSApp CI Verification, O=MySMSApp, C=IN"
+          fi
+          {
+            echo "ORG_GRADLE_PROJECT_RELEASE_STORE_FILE=$KEYSTORE_PATH"
+            echo "ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD=$STORE_PASS"
+            echo "ORG_GRADLE_PROJECT_RELEASE_KEY_ALIAS=$KEY_ALIAS"
+            echo "ORG_GRADLE_PROJECT_RELEASE_KEY_PASSWORD=$KEY_PASS"
+          } >> "$GITHUB_ENV"
+
+      - name: Verify checksums, architecture boundaries, dependency graphs, bytecode, manifests, 16 KB APK alignment, and assemble signed flavors
         run: |
           ./gradlew \
+            --dependency-verification=strict \
             checkArchitectureGates \
             verifyArchitectureBoundaries \
             verifyResolvedDependencies \
@@ -50,33 +100,69 @@ jobs:
             :app:processStandardReleaseManifest \
             verifyManifestPermissionsAndIsolation \
             verifyNetworkIsolation \
+            :app:assembleStandardRelease \
+            :app:assembleOfflineRelease \
             :app:assembleStandardDebug \
             :app:assembleOfflineDebug \
             :app:assembleOfflineDebugAndroidTest \
             :app:assembleStandardDebugAndroidTest \
+            verifyNative16KbAlignment \
             verifyOfflineManifestNoInternet \
             :app:verifyMergedManifestPermissions \
-            --max-workers=2 \
-            --no-daemon
+            --max-workers=2
 
-      - name: Run Lint Detector, JVM, Security/Backup, State Machine, Robolectric, and Compose UI Tests
+      - name: Verify release APK signatures, metadata stripping, offline permissions, and R8 seeds
+        run: |
+          STANDARD_APK="app/build/outputs/apk/standard/release/app-standard-release.apk"
+          OFFLINE_APK="app/build/outputs/apk/offline/release/app-offline-release.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$STANDARD_APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$OFFLINE_APK"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$STANDARD_APK"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$OFFLINE_APK"
+          for apk in "$STANDARD_APK" "$OFFLINE_APK"; do
+            if unzip -l "$apk" | grep -E "sdkDependencyData\.pb|META-INF/version-control-info\.textproto"; then
+              echo "Forbidden Play dependency or VCS metadata found in $apk" >&2
+              exit 1
+            fi
+          done
+          OFFLINE_PERMS="$("$ANDROID_HOME/build-tools/35.0.0/aapt2" dump permissions "$OFFLINE_APK")"
+          echo "$OFFLINE_PERMS"
+          if echo "$OFFLINE_PERMS" | grep -E "android\.permission\.(INTERNET|ACCESS_NETWORK_STATE)"; then
+            echo "Offline release APK must contain zero network permissions!" >&2
+            exit 1
+          fi
+          for seeds in app/build/outputs/mapping/standardRelease/seeds.txt app/build/outputs/mapping/offlineRelease/seeds.txt; do
+            test -s "$seeds"
+            if grep -E "^com\.google\.crypto\.tink\.(jwt|signature|hybrid|daead|prf)\." "$seeds"; then
+              echo "Wildcard Tink retention detected in $seeds" >&2
+              exit 1
+            fi
+          done
+
+      - name: Run debug and release unit, Robolectric, and Compose UI tests
         run: |
           ./gradlew \
-            :lint-checks:test \
-            :domain:test \
-            :core:model:test \
-            testStandardDebugUnitTest \
-            testOfflineDebugUnitTest \
-            --max-workers=1 \
-            --no-daemon
+            --dependency-verification=strict \
+            test \
+            --max-workers=2
 
-      - name: Run Android Lint (standard & offline)
+      - name: Run release Android Lint, Detekt, license reports, and runtime CVE scan (osv-scanner)
         run: |
           ./gradlew \
-            lintStandardDebug \
-            lintOfflineDebug \
-            --max-workers=2 \
-            --no-daemon
+            --dependency-verification=strict \
+            lintRelease \
+            lintStandardRelease \
+            lintOfflineRelease \
+            detekt \
+            :app:licensee \
+            generateReleaseCycloneDxSbom \
+            --max-workers=2
+          test -s app/build/reports/licensee/androidStandardRelease/artifacts.json
+          test -s app/build/reports/licensee/androidOfflineRelease/artifacts.json
+          "$RUNNER_TEMP/security-bin/osv-scanner" scan source \
+            --sbom app/build/reports/sbom/standardRelease.cdx.json \
+            --sbom app/build/reports/sbom/offlineRelease.cdx.json
+          ./gradlew --stop
 
       - name: Self-test CI restricted-settings adb orchestration script
         run: ./scripts/ci/verify_restricted_onboarding.sh --self-test

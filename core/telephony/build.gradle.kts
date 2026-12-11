@@ -5,33 +5,6 @@ plugins {
 
 android {
     namespace = "com.mysmsapp.privatesms.core.telephony"
-
-    lint {
-        warningsAsErrors = false
-        abortOnError = true
-        checkDependencies = false
-    }
-
-    testOptions {
-        unitTests {
-            isIncludeAndroidResources = true
-            isReturnDefaultValues = false
-            all {
-                it.systemProperty(
-                    "robolectric.dependency.repo.url",
-                    System.getProperty(
-                        "robolectric.dependency.repo.url",
-                        "https://maven-central.storage-download.googleapis.com/maven2",
-                    ),
-                )
-                it.jvmArgs(
-                    "--add-opens=java.base/java.io=ALL-UNNAMED",
-                    "--add-opens=java.base/java.lang=ALL-UNNAMED",
-                    "--add-opens=java.base/java.util=ALL-UNNAMED",
-                )
-            }
-        }
-    }
 }
 
 dependencies {
@@ -43,14 +16,12 @@ dependencies {
     implementation(project(":core:security"))
     implementation(project(":core:notifications"))
     implementation(project(":core:logging"))
-    implementation(project(":core:security"))
-    implementation(project(":core:database"))
     implementation(project(":intelligence:rules"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.collection)
     implementation(libs.androidx.annotation)
     implementation(libs.androidx.datastore.preferences)
-    implementation(libs.androidx.work.runtime.ktx)
+    api(libs.androidx.work.runtime.ktx)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.android)
 
@@ -62,5 +33,4 @@ dependencies {
     testImplementation(libs.androidx.room.ktx)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)
-    testImplementation(libs.androidx.work.testing)
 }

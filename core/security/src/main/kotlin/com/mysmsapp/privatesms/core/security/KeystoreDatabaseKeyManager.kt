@@ -173,4 +173,14 @@ abstract class SecurityModule {
     @Binds
     @Singleton
     abstract fun bindBackupCredentialStore(impl: KeystoreBackupCredentialStore): BackupCredentialStore
+
+    @Binds
+    @Singleton
+    abstract fun bindVaultPinStore(impl: KeystoreVaultPinStore): VaultPinStore
+
+    @Binds
+    @Singleton
+    abstract fun bindVaultBiometricAuthenticator(
+        impl: AndroidXVaultBiometricAuthenticator,
+    ): VaultBiometricAuthenticator
 }

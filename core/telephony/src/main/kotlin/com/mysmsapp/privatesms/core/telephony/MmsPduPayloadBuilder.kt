@@ -51,8 +51,8 @@ class MmsPduPayloadBuilder(
         require(request.recipients.size <= limits.recipientLimit) {
             "Recipient count (${request.recipients.size}) exceeds carrier limit (${limits.recipientLimit})"
         }
-        if (request.recipients.size > 1 && !limits.isGroupMmsEnabled) {
-            throw IllegalArgumentException("Group MMS is not supported on the selected carrier")
+        require(request.recipients.size <= 1 || limits.isGroupMmsEnabled) {
+            "Group MMS is not supported on the selected carrier"
         }
 
         val sendReq = SendReq()
