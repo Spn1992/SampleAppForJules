@@ -23,6 +23,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -371,6 +375,9 @@ class ComposeAndInboxAcceptanceTest {
 
             // Verify All Messages chip, status card, SMS + MMS threads, badges, and >= 48dp touch targets
             composeRule.onNodeWithTag(InboxTestTags.filterChip(InboxFilterTab.ALL_MESSAGES)).assertIsDisplayed()
+            composeRule.onNodeWithTag(InboxTestTags.SORTING_STATUS_CARD)
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
             composeRule.onNodeWithText(
                 "Smart inbox up to date · 148 SMS & MMS stored in Android Telephony",
             ).assertIsDisplayed()
@@ -405,6 +412,38 @@ class ComposeAndInboxAcceptanceTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithText("AD-AIRTEL-S").assertIsDisplayed()
         }
+    }
+
+    @Test
+    fun `formatInboxSortingStatusText throttles rapid SortingInBackground counts into coarse batches`() {
+        assertEquals(
+            "Sorting inbox on-device",
+            formatInboxSortingStatusText(InboxSortingState.SortingInBackground(processedMessages = 1, totalMessages = 200)),
+        )
+        assertEquals(
+            "Sorting inbox on-device",
+            formatInboxSortingStatusText(InboxSortingState.SortingInBackground(processedMessages = 49, totalMessages = 200)),
+        )
+        assertEquals(
+            "Sorting inbox on-device · 50+ SMS & MMS scanned",
+            formatInboxSortingStatusText(InboxSortingState.SortingInBackground(processedMessages = 50, totalMessages = 200)),
+        )
+        assertEquals(
+            "Sorting inbox on-device · 50+ SMS & MMS scanned",
+            formatInboxSortingStatusText(InboxSortingState.SortingInBackground(processedMessages = 99, totalMessages = 200)),
+        )
+        assertEquals(
+            "Sorting inbox on-device · 200 SMS & MMS scanned",
+            formatInboxSortingStatusText(InboxSortingState.SortingInBackground(processedMessages = 200, totalMessages = 200)),
+        )
+        assertEquals(
+            "Setup pending · Inbox sorting waits until default SMS setup completes.",
+            formatInboxSortingStatusText(InboxSortingState.BlockedUntilOnboardingComplete),
+        )
+        assertEquals(
+            "Background inbox sorting paused · Restore default SMS access in Settings.",
+            formatInboxSortingStatusText(InboxSortingState.PausedDefaultSmsRoleLost),
+        )
     }
 
     @Test

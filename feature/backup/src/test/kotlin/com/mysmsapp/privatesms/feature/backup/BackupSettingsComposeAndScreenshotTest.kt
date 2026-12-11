@@ -5,6 +5,10 @@ import android.graphics.Canvas
 import android.view.View
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -341,6 +345,25 @@ class BackupSettingsComposeAndScreenshotTest {
         val recoveryBannerScreenshot = File("/tmp/backup_settings_recovery_notice.png")
         saveAllRootViewsScreenshot(recoveryBannerScreenshot)
         assertTrue("Recovery banner screenshot must be non-empty", recoveryBannerScreenshot.length() > 1024)
+    }
+
+    @Test
+    fun backupSettingsScreen_statusFeedbackBannerExposesPoliteLiveRegion() {
+        composeRule.setContent {
+            MySmsTheme {
+                BackupSettingsScreen(
+                    state = BackupSettingsUiState.previewMockupState().copy(
+                        statusMessage = "Encrypted backup completed cleanly.",
+                    ),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("status_feedback_text")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }
 
     private fun saveAllRootViewsScreenshot(outputFile: File) {

@@ -103,6 +103,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.mysmsapp.privatesms.core.database.LegacyDatabaseImporter
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheet
@@ -293,6 +295,11 @@ class MainActivity : FragmentActivity() {
 
     @Inject
     lateinit var telephonyThreadRepository: Lazy<TelephonyThreadRepository>
+
+    private data class ConversationDeepLinkPayload(
+        val senderAddress: String,
+        val threadId: Long,
+    )
 
     private val pendingComposeDraft = MutableStateFlow<ComposeDraftPayload?>(null)
     private val pendingConversationDeepLink = MutableStateFlow<ConversationDeepLinkPayload?>(null)
@@ -2189,53 +2196,54 @@ private fun InboxCategoryChip(
     }
 }
 
+internal const val SORTING_ANNOUNCEMENT_BATCH_SIZE = 50
+
+internal fun formatInboxSortingStatusText(
+    sortingState: InboxSortingState,
+    batchSize: Int = SORTING_ANNOUNCEMENT_BATCH_SIZE,
+): String = when (sortingState) {
+    InboxSortingState.BlockedUntilOnboardingComplete ->
+        "Setup pending · Inbox sorting waits until default SMS setup completes."
+    InboxSortingState.PausedDefaultSmsRoleLost ->
+        "Background inbox sorting paused · Restore default SMS access in Settings."
+    is InboxSortingState.SortingInBackground -> {
+        val safeProcessed = sortingState.processedMessages.coerceAtLeast(0)
+        val safeTotal = sortingState.totalMessages.coerceAtLeast(0)
+        val safeBatch = batchSize.coerceAtLeast(1)
+        when {
+            safeTotal > 0 && safeProcessed >= safeTotal ->
+                "Sorting inbox on-device · $safeTotal SMS & MMS scanned"
+            else -> {
+                val milestone = (safeProcessed / safeBatch) * safeBatch
+                if (milestone == 0) {
+                    "Sorting inbox on-device"
+                } else {
+                    "Sorting inbox on-device · $milestone+ SMS & MMS scanned"
+                }
+            }
+        }
+    }
+    is InboxSortingState.UpToDate ->
+        "Smart inbox up to date · ${sortingState.categorizedMessages} SMS & MMS stored in Android Telephony"
+}
+
 @Composable
 private fun InboxSortingStatusCard(
     sortingState: InboxSortingState,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag(InboxTestTags.SORTING_STATUS_CARD),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.VerifiedUser,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.primaryContainer,
-                )
-                val statusText = when (sortingState) {
-                    InboxSortingState.BlockedUntilOnboardingComplete ->
-                        "Setup pending · Inbox sorting waits until default SMS setup completes."
-                    InboxSortingState.PausedDefaultSmsRoleLost ->
-                        "Background inbox sorting paused · Restore default SMS access in Settings."
-                    is InboxSortingState.SortingInBackground ->
-                        "Sorting inbox on-device · ${sortingState.processedMessages} SMS & MMS scanned"
-                    is InboxSortingState.UpToDate ->
-                        "Smart inbox up to date · ${sortingState.categorizedMessages} SMS & MMS stored in Android Telephony"
-                }
-                Text(
-                    text = statusText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (sortingState is InboxSortingState.SortingInBackground) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
-        }
-    }
+    val statusText = formatInboxSortingStatusText(sortingState)
+    AccessibleStatusBanner(
+        message = statusText,
+        severity = AccessibleStatusBannerSeverity.Progress,
+        leadingIcon = Icons.Filled.VerifiedUser,
+        progressContent = if (sortingState is InboxSortingState.SortingInBackground) {
+            { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
+        } else {
+            null
+        },
+        modifier = modifier.testTag(InboxTestTags.SORTING_STATUS_CARD),
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
