@@ -1,0 +1,139 @@
+#!/usr/bin/env sh
+set -eu
+
+# Repository pre-commit guardrails (POSIX sh, fail-closed).
+# Setup: ./gradlew installGitHooks
+# Manual run against staged files: ./.githooks/pre-commit
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+
+GITLEAKS_VERSION="v8.24.2"
+GITLEAKS_LINUX_URL="https://github.com/gitleaks/gitleaks/releases/download/${GITLEAKS_VERSION}/gitleaks_8.24.2_linux_x64.tar.gz"
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+  cat >&2 <<EOF
+[pre-commit] ERROR: 'gitleaks' is not installed or not on PATH.
+Secret scanning cannot be bypassed. Install gitleaks ${GITLEAKS_VERSION} (matching .github/workflows/ci.yml):
+
+  Linux (x86_64):
+    curl -fsSL -o /tmp/gitleaks.tar.gz ${GITLEAKS_LINUX_URL}
+    tar -xzf /tmp/gitleaks.tar.gz -C /usr/local/bin gitleaks
+    chmod +x /usr/local/bin/gitleaks
+    rm -f /tmp/gitleaks.tar.gz
+
+  macOS (Homebrew):
+    brew install gitleaks
+
+  Other platforms:
+    https://github.com/gitleaks/gitleaks/releases/tag/${GITLEAKS_VERSION}
+EOF
+  exit 1
+fi
+
+echo "[pre-commit] Running gitleaks secret scan on staged changes..."
+gitleaks protect --staged --redact --verbose
+
+STAGED_EXISTING="$(git diff --cached --name-only --diff-filter=ACMR)"
+STAGED_ALL="$(git diff --cached --name-only --diff-filter=ACMRD)"
+
+if [ -z "$STAGED_ALL" ]; then
+  echo "[pre-commit] No staged files to validate."
+  exit 0
+fi
+
+validate_staged_yaml() {
+  file_path="$1"
+  tmp_yaml="$(mktemp)"
+  if ! git show ":${file_path}" > "$tmp_yaml"; then
+    rm -f "$tmp_yaml"
+    echo "[pre-commit] ERROR: Unable to read staged file '${file_path}'." >&2
+    return 1
+  fi
+
+  if command -v ruby >/dev/null 2>&1 && ruby -ryaml -e 'exit 0' >/dev/null 2>&1; then
+    if ! ruby -ryaml -e 'YAML.safe_load(File.read(ARGV[0]), aliases: true)' "$tmp_yaml"; then
+      rm -f "$tmp_yaml"
+      echo "[pre-commit] ERROR: Invalid YAML syntax in staged workflow '${file_path}'." >&2
+      return 1
+    fi
+  elif command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' >/dev/null 2>&1; then
+    if ! python3 -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1], "r", encoding="utf-8"))' "$tmp_yaml"; then
+      rm -f "$tmp_yaml"
+      echo "[pre-commit] ERROR: Invalid YAML syntax in staged workflow '${file_path}'." >&2
+      return 1
+    fi
+  else
+    rm -f "$tmp_yaml"
+    echo "[pre-commit] ERROR: Cannot validate staged YAML '${file_path}': neither 'ruby' (with stdlib yaml) nor 'python3' (with PyYAML) is available." >&2
+    return 1
+  fi
+
+  rm -f "$tmp_yaml"
+}
+
+validate_staged_bash() {
+  file_path="$1"
+  tmp_sh="$(mktemp)"
+  if ! git show ":${file_path}" > "$tmp_sh"; then
+    rm -f "$tmp_sh"
+    echo "[pre-commit] ERROR: Unable to read staged file '${file_path}'." >&2
+    return 1
+  fi
+
+  if ! bash -n "$tmp_sh"; then
+    rm -f "$tmp_sh"
+    echo "[pre-commit] ERROR: bash syntax check failed for staged script '${file_path}'." >&2
+    return 1
+  fi
+
+  rm -f "$tmp_sh"
+}
+
+validate_staged_posix_sh() {
+  file_path="$1"
+  tmp_sh="$(mktemp)"
+  if ! git show ":${file_path}" > "$tmp_sh"; then
+    rm -f "$tmp_sh"
+    echo "[pre-commit] ERROR: Unable to read staged file '${file_path}'." >&2
+    return 1
+  fi
+
+  if ! sh -n "$tmp_sh" || ! bash -n "$tmp_sh"; then
+    rm -f "$tmp_sh"
+    echo "[pre-commit] ERROR: shell syntax check failed for staged hook '${file_path}'." >&2
+    return 1
+  fi
+
+  rm -f "$tmp_sh"
+}
+
+if [ -n "$STAGED_EXISTING" ]; then
+  printf '%s\n' "$STAGED_EXISTING" | while IFS= read -r file; do
+    case "$file" in
+      .github/workflows/*.yml|.github/workflows/*.yaml)
+        echo "[pre-commit] Validating YAML syntax: ${file}"
+        validate_staged_yaml "$file"
+        ;;
+      scripts/*.sh)
+        echo "[pre-commit] Validating shell script syntax (bash -n): ${file}"
+        validate_staged_bash "$file"
+        if [ "$file" = "scripts/ci/verify_restricted_onboarding.sh" ]; then
+          echo "[pre-commit] Running self-test: ./scripts/ci/verify_restricted_onboarding.sh --self-test"
+          ./scripts/ci/verify_restricted_onboarding.sh --self-test
+        fi
+        ;;
+      .githooks/pre-commit)
+        echo "[pre-commit] Validating hook syntax (sh -n / bash -n): ${file}"
+        validate_staged_posix_sh "$file"
+        ;;
+    esac
+  done
+fi
+
+if printf '%s\n' "$STAGED_ALL" | grep -Eq '(\.kt|\.java|\.gradle|\.gradle\.kts)$'; then
+  echo "[pre-commit] Kotlin/Java/Gradle changes detected; running fast Gradle static guardrails..."
+  ./gradlew --no-daemon verifyLoggingGuardrails verifyArchitectureBoundaries detekt
+fi
+
+echo "[pre-commit] All pre-commit checks passed."

@@ -732,6 +732,45 @@ val verifyArchitectureBoundaries by tasks.registering {
     }
 }
 
+val installGitHooks by tasks.registering {
+    group = "setup"
+    description = "Configures local Git core.hooksPath to .githooks and verifies .githooks/pre-commit is executable."
+
+    val repoRoot = rootDir
+    val preCommitHook = file(".githooks/pre-commit")
+
+    doLast {
+        if (!preCommitHook.isFile) {
+            throw GradleException("Missing pre-commit hook script: ${preCommitHook.relativeTo(repoRoot)}")
+        }
+
+        if (!preCommitHook.canExecute() && !preCommitHook.setExecutable(true, false)) {
+            throw GradleException("Failed to set executable permissions on ${preCommitHook.relativeTo(repoRoot)}")
+        }
+
+        if (!preCommitHook.canExecute()) {
+            throw GradleException("${preCommitHook.relativeTo(repoRoot)} is not executable")
+        }
+
+        val process = ProcessBuilder("git", "config", "core.hooksPath", ".githooks")
+            .directory(repoRoot)
+            .redirectErrorStream(true)
+            .start()
+        val output = process.inputStream.bufferedReader().readText().trim()
+        val exitCode = process.waitFor()
+        if (exitCode != 0) {
+            throw GradleException(
+                "Failed to configure git core.hooksPath to .githooks (exit $exitCode)" +
+                    if (output.isNotEmpty()) ": $output" else ""
+            )
+        }
+
+        logger.lifecycle(
+            "Installed Git hooks: git config core.hooksPath=.githooks (${preCommitHook.relativeTo(repoRoot)} is executable)"
+        )
+    }
+}
+
 tasks.named("check") {
     dependsOn(
         verifyNative16KbAlignment,

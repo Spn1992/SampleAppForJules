@@ -52,6 +52,16 @@ All changes in this repository must follow these rules:
    - Every Passbook row preserves `sourceSmsId` linking back to `All Messages`.
 
 ## 6. Build & Verification Commands
+- Install and enable the repository-tracked Git pre-commit hooks (run once after cloning):
+  ```bash
+  ./gradlew installGitHooks
+  ```
+  - Configures `git config core.hooksPath .githooks` and ensures `.githooks/pre-commit` is executable.
+  - Requires the `gitleaks` CLI (`v8.24.2`, matching `.github/workflows/ci.yml`) on `PATH`; commits fail closed if `gitleaks` is missing.
+  - Developers and coding agents can invoke the pre-commit guardrails directly against staged files at any time:
+    ```bash
+    ./.githooks/pre-commit
+    ```
 - Assemble both flavors, build AndroidTest APKs, and run all unit/Compose/architecture tests and Lint:
   ```bash
   ./gradlew verifyNetworkIsolation verifyNative16KbAlignment :app:assembleStandardDebug :app:assembleOfflineDebug :app:assembleOfflineDebugAndroidTest :app:assembleStandardDebugAndroidTest verifyOfflineManifestNoInternet :domain:test :core:model:test testStandardDebugUnitTest testOfflineDebugUnitTest lintStandardDebug lintOfflineDebug
