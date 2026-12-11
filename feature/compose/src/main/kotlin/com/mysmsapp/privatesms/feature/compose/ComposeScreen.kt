@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.telephony.SubscriptionManager
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -40,10 +41,14 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.AudioFile
+import androidx.compose.material.icons.outlined.ContactPage
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.SimCard
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -96,6 +101,10 @@ import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
+import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetEstimator
+import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
 import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
@@ -139,6 +148,8 @@ object ComposeTestTags {
     const val SIM_PERMISSION_DIALOG = "compose_sim_permission_dialog"
     const val ATTACH_BUTTON = "compose_attach_button"
     const val ATTACHMENT_STRIP = "compose_attachment_strip"
+    const val ATTACH_MENU_MEDIA = "compose_attach_menu_media"
+    const val ATTACH_MENU_FILES = "compose_attach_menu_files"
 }
 
 enum class SchedulePresetOption {
@@ -201,6 +212,7 @@ data class ComposeUiState(
     val recipients: String = "",
     val body: String = "",
     val pendingAttachments: List<DraftMmsAttachment> = emptyList(),
+    val mmsBudget: MmsDraftBudgetState? = null,
     val isSmsRoleHeld: Boolean = true,
     val isSending: Boolean = false,
     val statusMessage: String? = null,
@@ -260,6 +272,8 @@ class ComposeViewModel(
     private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
     private val mmsTransportCoordinator: MmsTransportCoordinator? = null,
     private val mmsAttachmentUriLoader: MmsAttachmentUriLoader? = null,
+    private val mmsCarrierConfigResolver: MmsCarrierConfigResolver? = null,
+    private val mmsAttachmentPreparer: MmsAttachmentPreparer = MmsAttachmentPreparer(),
     private val scheduledSmsRadioDispatcher: ScheduledSmsRadioDispatcher? = null,
     private val scheduledMessageLedgerDao: ScheduledMessageLedgerDao? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -273,6 +287,8 @@ class ComposeViewModel(
         activeSimProvider: ActiveSimProvider,
         mmsTransportCoordinator: MmsTransportCoordinator,
         mmsAttachmentUriLoader: MmsAttachmentUriLoader,
+        mmsCarrierConfigResolver: MmsCarrierConfigResolver,
+        mmsAttachmentPreparer: MmsAttachmentPreparer,
         scheduledSmsRadioDispatcher: ScheduledSmsRadioDispatcher,
         scheduledMessageLedgerDao: ScheduledMessageLedgerDao,
     ) : this(
@@ -282,6 +298,8 @@ class ComposeViewModel(
         activeSimProvider = activeSimProvider,
         mmsTransportCoordinator = mmsTransportCoordinator,
         mmsAttachmentUriLoader = mmsAttachmentUriLoader,
+        mmsCarrierConfigResolver = mmsCarrierConfigResolver,
+        mmsAttachmentPreparer = mmsAttachmentPreparer,
         scheduledSmsRadioDispatcher = scheduledSmsRadioDispatcher,
         scheduledMessageLedgerDao = scheduledMessageLedgerDao,
         ioDispatcher = Dispatchers.IO,
@@ -378,6 +396,7 @@ class ComposeViewModel(
 
     fun onSelectSim(subscriptionId: Int) {
         _uiState.update { it.copy(selectedSubscriptionId = subscriptionId) }
+        recalculateMmsBudget()
     }
 
     fun onRequestSimPermissionRationale() {
@@ -408,7 +427,13 @@ class ComposeViewModel(
     }
 
     fun onBodyChanged(next: String) {
-        _uiState.update { it.copy(body = next, statusMessage = null) }
+        _uiState.update { current ->
+            current.copy(
+                body = next,
+                mmsBudget = current.mmsBudget?.withTextBody(next),
+                statusMessage = null,
+            )
+        }
     }
 
     fun onAddAttachment(uri: Uri) {
@@ -421,25 +446,81 @@ class ComposeViewModel(
                     displayName = uri.lastPathSegment?.substringAfterLast('/').orEmpty().ifBlank { "attachment" },
                 )
             }
+            var updatedAttachments: List<DraftMmsAttachment>? = null
             _uiState.update { current ->
                 if (current.pendingAttachments.any { it.uri == attachment.uri }) {
                     current
                 } else {
+                    val nextList = current.pendingAttachments + attachment
+                    updatedAttachments = nextList
                     current.copy(
-                        pendingAttachments = current.pendingAttachments + attachment,
+                        pendingAttachments = nextList,
                         statusMessage = null,
                     )
                 }
+            }
+            if (updatedAttachments != null) {
+                recalculateMmsBudget()
             }
         }
     }
 
     fun onRemoveAttachment(uriString: String) {
         _uiState.update { current ->
+            val remaining = current.pendingAttachments.filterNot { it.uri == uriString }
             current.copy(
-                pendingAttachments = current.pendingAttachments.filterNot { it.uri == uriString },
+                pendingAttachments = remaining,
+                mmsBudget = if (remaining.isEmpty()) null else current.mmsBudget,
                 statusMessage = null,
             )
+        }
+        if (_uiState.value.pendingAttachments.isNotEmpty()) {
+            recalculateMmsBudget()
+        }
+    }
+
+    private fun recalculateMmsBudget() {
+        val snapshot = _uiState.value
+        val attachments = snapshot.pendingAttachments
+        if (attachments.isEmpty()) {
+            _uiState.update { it.copy(mmsBudget = null) }
+            return
+        }
+        val body = snapshot.body
+        val subId = snapshot.selectedSubscriptionId
+        viewModelScope.launch {
+            val budget = withContext(ioDispatcher) {
+                val resolver = mmsCarrierConfigResolver
+                val loader = mmsAttachmentUriLoader
+                if (resolver != null && loader != null) {
+                    MmsDraftBudgetEstimator(
+                        attachmentPreparer = mmsAttachmentPreparer,
+                        carrierConfigResolver = resolver,
+                        attachmentUriLoader = loader,
+                    ).estimateBudget(
+                        attachments = attachments,
+                        textBody = body,
+                        subscriptionId = subId,
+                    )
+                } else {
+                    val maxBytes = resolver?.let { r ->
+                        val effectiveSubId = if (subId >= 0) subId else SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+                        runCatching { r.resolveForSubscription(effectiveSubId).maxMessageSizeBytes }.getOrNull()
+                    } ?: com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfig.DEFAULT_MAX_MESSAGE_SIZE_BYTES
+                    MmsDraftBudgetState.fromFallbackSizes(
+                        attachments = attachments,
+                        textBody = body,
+                        maxMessageSizeBytes = maxBytes,
+                    )
+                }
+            }
+            _uiState.update { current ->
+                if (current.pendingAttachments == attachments) {
+                    current.copy(mmsBudget = budget.withTextBody(current.body))
+                } else {
+                    current
+                }
+            }
         }
     }
 
@@ -691,6 +772,7 @@ class ComposeViewModel(
                             isSending = false,
                             sentSuccessfully = true,
                             pendingAttachments = emptyList(),
+                            mmsBudget = null,
                             statusMessage = "MMS queued in outbox for sending.",
                         )
                     }
@@ -755,7 +837,15 @@ fun ComposeRoute(
         viewModel.onSimPermissionResult(granted)
     }
 
-    val mediaPickerLauncher = rememberLauncherForActivityResult(
+    val visualMediaPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.onAddAttachment(uri)
+        }
+    }
+
+    val documentPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) {
@@ -767,9 +857,14 @@ fun ComposeRoute(
         uiState = uiState,
         onRecipientsChanged = viewModel::onRecipientsChanged,
         onBodyChanged = viewModel::onBodyChanged,
-        onAttachClick = {
-            mediaPickerLauncher.launch(
-                arrayOf("image/*", "video/*", "audio/*", "text/x-vcard", "application/pdf"),
+        onAttachVisualMediaClick = {
+            visualMediaPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
+            )
+        },
+        onAttachDocumentClick = {
+            documentPickerLauncher.launch(
+                arrayOf("audio/*", "text/x-vcard", "text/vcard", "application/pdf"),
             )
         },
         onRemoveAttachment = viewModel::onRemoveAttachment,
@@ -798,6 +893,8 @@ fun ComposeScreen(
     onSendClick: () -> Unit,
     onBackClick: () -> Unit,
     onAttachClick: () -> Unit = {},
+    onAttachVisualMediaClick: (() -> Unit)? = null,
+    onAttachDocumentClick: (() -> Unit)? = null,
     onRemoveAttachment: (String) -> Unit = {},
     onSelectSim: (Int) -> Unit = {},
     onRequestSimPermissionRationale: () -> Unit = {},
@@ -811,6 +908,7 @@ fun ComposeScreen(
     modifier: Modifier = Modifier,
 ) {
     var simMenuExpanded by remember { mutableStateOf(false) }
+    var attachMenuExpanded by remember { mutableStateOf(false) }
 
     if (uiState.showSimPermissionRationale) {
         AlertDialog(
@@ -948,6 +1046,7 @@ fun ComposeScreen(
                                 shape = CircleShape,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier
+                                    .heightIn(min = 48.dp)
                                     .testTag(ComposeTestTags.SIM_CHIP)
                                     .clickable {
                                         when {
@@ -957,7 +1056,7 @@ fun ComposeScreen(
                                     },
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
@@ -986,46 +1085,108 @@ fun ComposeScreen(
                                             simMenuExpanded = false
                                             onSelectSim(sim.subscriptionId)
                                         },
+                                        modifier = Modifier.heightIn(min = 48.dp),
                                     )
                                 }
                             }
                         }
 
-                        OutlinedButton(
-                            onClick = onAttachClick,
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag(ComposeTestTags.ATTACH_BUTTON),
-                            shape = CircleShape,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.AttachFile,
-                                contentDescription = "Attach media",
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.size(4.dp))
-                            Text("Attach", style = MaterialTheme.typography.labelMedium)
+                        Box {
+                            val hasSplitPickers = onAttachVisualMediaClick != null || onAttachDocumentClick != null
+                            OutlinedButton(
+                                onClick = {
+                                    if (hasSplitPickers) {
+                                        attachMenuExpanded = true
+                                    } else {
+                                        onAttachClick()
+                                    }
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag(ComposeTestTags.ATTACH_BUTTON),
+                                shape = CircleShape,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.AttachFile,
+                                    contentDescription = "Attach media",
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.size(4.dp))
+                                Text("Attach", style = MaterialTheme.typography.labelMedium)
+                            }
+
+                            if (hasSplitPickers) {
+                                DropdownMenu(
+                                    expanded = attachMenuExpanded,
+                                    onDismissRequest = { attachMenuExpanded = false },
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Photos & videos") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Outlined.PhotoLibrary,
+                                                contentDescription = null,
+                                            )
+                                        },
+                                        onClick = {
+                                            attachMenuExpanded = false
+                                            (onAttachVisualMediaClick ?: onAttachClick).invoke()
+                                        },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag(ComposeTestTags.ATTACH_MENU_MEDIA),
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Audio & contact card") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Description,
+                                                contentDescription = null,
+                                            )
+                                        },
+                                        onClick = {
+                                            attachMenuExpanded = false
+                                            (onAttachDocumentClick ?: onAttachClick).invoke()
+                                        },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag(ComposeTestTags.ATTACH_MENU_FILES),
+                                    )
+                                }
+                            }
                         }
                     }
 
-                    val statusCounterText = if (uiState.isMmsMode) {
-                        val count = uiState.pendingAttachments.size
-                        when {
-                            count == 1 -> "MMS · 1 attachment"
-                            count > 1 -> "MMS · $count attachments"
-                            else -> "Group MMS"
+                    val effectiveMmsBudget = if (uiState.pendingAttachments.isNotEmpty()) {
+                        uiState.mmsBudget ?: remember(uiState.pendingAttachments, uiState.body) {
+                            MmsDraftBudgetState.fromFallbackSizes(
+                                attachments = uiState.pendingAttachments,
+                                textBody = uiState.body,
+                            )
                         }
                     } else {
-                        val segmentMetrics = remember(uiState.body) {
-                            SmsSegmentCounter.calculate(uiState.body)
+                        null
+                    }
+                    val statusCounterText = when {
+                        effectiveMmsBudget != null -> effectiveMmsBudget.formatBudgetLabel()
+                        uiState.isMmsMode -> "Group MMS"
+                        else -> {
+                            val segmentMetrics = remember(uiState.body) {
+                                SmsSegmentCounter.calculate(uiState.body)
+                            }
+                            segmentMetrics.formatSummary()
                         }
-                        segmentMetrics.formatSummary()
+                    }
+                    val counterColor = if (effectiveMmsBudget?.isOverBudget == true) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
                     }
                     Text(
                         text = statusCounterText,
                         modifier = Modifier.testTag(ComposeTestTags.SEGMENT_COUNTER),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = counterColor,
                     )
                 }
 
@@ -1353,67 +1514,93 @@ private fun ComposeAttachmentStrip(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(top = 6.dp, bottom = 2.dp)
+            .padding(top = 4.dp, bottom = 2.dp)
             .testTag(ComposeTestTags.ATTACHMENT_STRIP),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         attachments.forEachIndexed { index, attachment ->
-            Box(modifier = Modifier.padding(top = 6.dp, end = 6.dp)) {
-                if (attachment.isImage) {
+            if (attachment.isImage) {
+                Box(
+                    modifier = Modifier.size(56.dp),
+                ) {
                     ComposeLocalThumbnail(
                         uriString = attachment.uri,
                         contentDescription = attachment.displayName,
                         modifier = Modifier
-                            .size(56.dp)
-                            .clip(RoundedCornerShape(10.dp)),
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(12.dp)),
                     )
-                } else {
-                    Surface(
-                        color = colors.surfaceContainerLow,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, colors.outlineVariant),
-                        modifier = Modifier.heightIn(min = 56.dp),
+                    IconButton(
+                        onClick = { onRemoveAttachment(attachment.uri) },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 12.dp, y = (-12).dp)
+                            .size(48.dp)
+                            .testTag("compose_remove_attachment_$index"),
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(colors.inverseSurface.copy(alpha = 0.85f)),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Description,
-                                contentDescription = null,
-                                tint = colors.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = attachment.displayName,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Remove ${attachment.displayName}",
+                                tint = colors.inverseOnSurface,
+                                modifier = Modifier.size(14.dp),
                             )
                         }
                     }
                 }
-
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .offset(x = 8.dp, y = (-8).dp)
-                        .size(24.dp)
-                        .clip(CircleShape)
-                        .background(colors.inverseSurface)
-                        .clickable { onRemoveAttachment(attachment.uri) }
-                        .testTag("compose_remove_attachment_$index"),
-                    contentAlignment = Alignment.Center,
+            } else {
+                val chipIcon = when {
+                    attachment.isVCard -> Icons.Outlined.ContactPage
+                    attachment.isAudio -> Icons.Outlined.AudioFile
+                    attachment.isVideo -> Icons.Outlined.Videocam
+                    else -> Icons.Outlined.Description
+                }
+                Surface(
+                    color = colors.surfaceContainerLow,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.7f)),
+                    modifier = Modifier.heightIn(min = 56.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Remove attachment",
-                        tint = colors.inverseOnSurface,
-                        modifier = Modifier.size(14.dp),
-                    )
+                    Row(
+                        modifier = Modifier.padding(start = 12.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = chipIcon,
+                            contentDescription = null,
+                            tint = colors.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = attachment.displayName,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.sizeIn(maxWidth = 140.dp),
+                        )
+                        IconButton(
+                            onClick = { onRemoveAttachment(attachment.uri) },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("compose_remove_attachment_$index"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Remove ${attachment.displayName}",
+                                tint = colors.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
