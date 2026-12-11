@@ -378,12 +378,7 @@ fun DefaultSmsOffboardingScreen(
 
                 Button(
                     onClick = {
-                        if (vaultAuthRequired && selectedKeys.isEmpty()) {
-                            blockedRestoreNotice = blockedNoticeText
-                            onRequestBiometricUnlock()
-                        } else {
-                            onRestoreSelectedAndLaunchSystemPicker(selectedKeys)
-                        }
+                        onRestoreSelectedAndLaunchSystemPicker(selectedKeys)
                     },
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
@@ -764,7 +759,7 @@ fun RecycleBinReviewScreen(
                             Text(
                                 text = stringResource(R.string.bin_detail_empty_action),
                                 style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.secondary,
+                                color = MaterialTheme.colorScheme.error,
                             )
                         }
                     }

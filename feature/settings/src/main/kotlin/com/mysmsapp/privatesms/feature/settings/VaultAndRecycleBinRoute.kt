@@ -20,6 +20,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.security.AndroidXVaultBiometricAuthenticator
@@ -70,6 +71,7 @@ fun VaultAndRecycleBinStatefulRoute(
     var destination by remember { mutableStateOf(VaultSettingsDestination.HUB) }
     var statusBanner by remember { mutableStateOf<String?>(null) }
     var showPinSheet by remember { mutableStateOf(false) }
+    var pendingEmptyBinSource by remember { mutableStateOf<VaultSettingsDestination?>(null) }
     var authFeedbackMessage by remember { mutableStateOf<String?>(null) }
     var isVerifyingPin by remember { mutableStateOf(false) }
 
@@ -299,28 +301,7 @@ fun VaultAndRecycleBinStatefulRoute(
                 },
                 onEmptyRecycleBinClick = {
                     authSessionManager.onUserInteraction()
-                    scope.launch {
-                        if (authSessionManager.isUnlocked.value) {
-                            val purged = stateMachine.emptyRecycleBin()
-                            statusBanner = "Permanently purged $purged Recycle Bin items."
-                        } else {
-                            val allTrash = dao.getMessagesByState(MessageStorageState.TRASH_OWNED)
-                            val nonVaultIds = allTrash
-                                .filter { it.originBeforeTrash != MessageStorageState.VAULT_OWNED }
-                                .map { it.messageMetaId }
-                            val preservedVaultCount = allTrash.size - nonVaultIds.size
-                            val purged = if (nonVaultIds.isNotEmpty()) {
-                                stateMachine.emptyRecycleBin(specificMessageIds = nonVaultIds)
-                            } else {
-                                0
-                            }
-                            statusBanner = if (preservedVaultCount > 0) {
-                                "Permanently purged $purged standard Recycle Bin items. Unlock Private Vault to purge $preservedVaultCount private item(s)."
-                            } else {
-                                "Permanently purged $purged Recycle Bin items."
-                            }
-                        }
-                    }
+                    pendingEmptyBinSource = VaultSettingsDestination.HUB
                 },
                 onRestoreOrBackupBeforeSwitchingClick = {
                     authSessionManager.onUserInteraction()
@@ -436,32 +417,14 @@ fun VaultAndRecycleBinStatefulRoute(
                 },
                 onEmptyBinClick = {
                     authSessionManager.onUserInteraction()
-                    scope.launch {
-                        if (authSessionManager.isUnlocked.value) {
-                            val purged = stateMachine.emptyRecycleBin()
-                            statusBanner = "Permanently purged $purged Recycle Bin items."
-                            destination = VaultSettingsDestination.HUB
-                        } else {
-                            val allTrash = dao.getMessagesByState(MessageStorageState.TRASH_OWNED)
-                            val nonVaultIds = allTrash
-                                .filter { it.originBeforeTrash != MessageStorageState.VAULT_OWNED }
-                                .map { it.messageMetaId }
-                            val preservedVaultCount = allTrash.size - nonVaultIds.size
-                            if (nonVaultIds.isNotEmpty()) {
-                                val purged = stateMachine.emptyRecycleBin(specificMessageIds = nonVaultIds)
-                                statusBanner = if (preservedVaultCount > 0) {
-                                    "Permanently purged $purged standard Recycle Bin items. Unlock Private Vault to purge $preservedVaultCount private item(s)."
-                                } else {
-                                    "Permanently purged $purged Recycle Bin items."
-                                }
-                                if (preservedVaultCount == 0) {
-                                    destination = VaultSettingsDestination.HUB
-                                }
-                            } else if (preservedVaultCount > 0) {
-                                authFeedbackMessage = lockedPurgeRequiresUnlockMsg
-                                launchBiometricPrompt(allowDeviceCredentialFallback = true)
-                            }
-                        }
+                    val nonVaultCount = trashEntities.count {
+                        it.originBeforeTrash != MessageStorageState.VAULT_OWNED
+                    }
+                    if (!authSessionManager.isUnlocked.value && nonVaultCount == 0 && lockedVaultTrashCount > 0) {
+                        authFeedbackMessage = lockedPurgeRequiresUnlockMsg
+                        launchBiometricPrompt(allowDeviceCredentialFallback = true)
+                    } else {
+                        pendingEmptyBinSource = VaultSettingsDestination.RECYCLE_BIN
                     }
                 },
                 isVaultUnlocked = isVaultUnlocked,
@@ -541,6 +504,79 @@ fun VaultAndRecycleBinStatefulRoute(
                 modifier = modifier,
             )
         }
+    }
+
+    val confirmSource = pendingEmptyBinSource
+    if (confirmSource != null) {
+        val totalTrashCount = maxOf(trashEntities.size, inventory.recycleBinMessageCount)
+        val nonVaultCount = trashEntities.count {
+            it.originBeforeTrash != MessageStorageState.VAULT_OWNED
+        }
+        val lockedVaultCount = if (isVaultUnlocked) {
+            0
+        } else {
+            trashEntities.size - nonVaultCount
+        }
+        val impactSummary = when {
+            !isVaultUnlocked && lockedVaultCount > 0 && nonVaultCount == 1 ->
+                stringResource(
+                    R.string.recycle_bin_empty_confirm_body_locked_partial_singular,
+                    nonVaultCount,
+                    lockedVaultCount,
+                )
+            !isVaultUnlocked && lockedVaultCount > 0 && nonVaultCount > 1 ->
+                stringResource(
+                    R.string.recycle_bin_empty_confirm_body_locked_partial_plural,
+                    nonVaultCount,
+                    lockedVaultCount,
+                )
+            totalTrashCount == 1 ->
+                stringResource(R.string.recycle_bin_empty_confirm_body_singular)
+            else ->
+                stringResource(R.string.recycle_bin_empty_confirm_body_plural, totalTrashCount)
+        }
+        DestructiveActionConfirmDialog(
+            title = stringResource(R.string.recycle_bin_empty_confirm_title),
+            impactSummary = impactSummary,
+            confirmLabel = stringResource(R.string.recycle_bin_empty_confirm_cta),
+            cancelLabel = stringResource(R.string.recycle_bin_empty_cancel_cta),
+            onDismiss = {
+                pendingEmptyBinSource = null
+            },
+            onConfirm = {
+                pendingEmptyBinSource = null
+                authSessionManager.onUserInteraction()
+                scope.launch {
+                    if (authSessionManager.isUnlocked.value) {
+                        val purged = stateMachine.emptyRecycleBin()
+                        statusBanner = "Permanently purged $purged Recycle Bin items."
+                        if (confirmSource == VaultSettingsDestination.RECYCLE_BIN) {
+                            destination = VaultSettingsDestination.HUB
+                        }
+                    } else {
+                        val allTrash = dao.getMessagesByState(MessageStorageState.TRASH_OWNED)
+                        val nonVaultIds = allTrash
+                            .filter { it.originBeforeTrash != MessageStorageState.VAULT_OWNED }
+                            .map { it.messageMetaId }
+                        val preservedVaultCount = allTrash.size - nonVaultIds.size
+                        if (nonVaultIds.isNotEmpty()) {
+                            val purged = stateMachine.emptyRecycleBin(specificMessageIds = nonVaultIds)
+                            statusBanner = if (preservedVaultCount > 0) {
+                                "Permanently purged $purged standard Recycle Bin items. Unlock Private Vault to purge $preservedVaultCount private item(s)."
+                            } else {
+                                "Permanently purged $purged Recycle Bin items."
+                            }
+                            if (confirmSource == VaultSettingsDestination.RECYCLE_BIN && preservedVaultCount == 0) {
+                                destination = VaultSettingsDestination.HUB
+                            }
+                        } else if (preservedVaultCount > 0) {
+                            authFeedbackMessage = lockedPurgeRequiresUnlockMsg
+                            launchBiometricPrompt(allowDeviceCredentialFallback = true)
+                        }
+                    }
+                }
+            },
+        )
     }
 }
 
