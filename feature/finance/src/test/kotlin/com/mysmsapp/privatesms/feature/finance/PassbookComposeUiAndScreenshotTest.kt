@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,7 +32,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -39,7 +47,9 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -157,6 +167,31 @@ class PassbookComposeUiAndScreenshotTest {
         composeRule.onNodeWithTag("txn_row_SMS-11").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("transaction_detail_sheet").assertIsDisplayed()
+
+        // Verify 48.dp touch bounds, selected/role semantics, and zero overlap on all state_chip_* FilterChips
+        composeRule.onNodeWithTag("state_chip_INTERNAL_TRANSFER").assertIsSelected()
+        composeRule.onNodeWithTag("state_chip_POSTED_EXPENSE").assertIsNotSelected()
+        val stateChipBounds = FinancialTransactionState.entries.map { option ->
+            val tag = "state_chip_${option.name}"
+            val node = composeRule.onNodeWithTag(tag)
+            node.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Role))
+            val bounds = node.fetchSemanticsNode().touchBoundsInRoot
+            val widthDp = with(composeRule.density) { bounds.width.toDp() }
+            val heightDp = with(composeRule.density) { bounds.height.toDp() }
+            assertTrue("$tag touch width ($widthDp) must be >= 48.dp", widthDp >= 48.dp)
+            assertTrue("$tag touch height ($heightDp) must be >= 48.dp", heightDp >= 48.dp)
+            tag to bounds
+        }
+        for (i in stateChipBounds.indices) {
+            for (j in i + 1 until stateChipBounds.size) {
+                val (tagA, rectA) = stateChipBounds[i]
+                val (tagB, rectB) = stateChipBounds[j]
+                assertFalse(
+                    "State chips $tagA ($rectA) and $tagB ($rectB) must not overlap",
+                    rectA.overlaps(rectB),
+                )
+            }
+        }
 
         // Capture Transaction Detail & 5-State Reclassification Sheet screenshot
         composeRule.saveScreenshot("/tmp/passbook_detail_reclassify.png")
@@ -394,6 +429,74 @@ class PassbookComposeUiAndScreenshotTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Smart Reminders").assertIsDisplayed()
         composeRule.saveScreenshot("/tmp/passbook_reminders_sync.png")
+    }
+
+    @Test
+    fun `state chips keep 48dp touch bounds and zero overlap at 200 percent font scale`() {
+        val viewModel = createSeededViewModel()
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = baseDensity.density, fontScale = 2.0f),
+            ) {
+                MySmsTheme {
+                    val uiState by viewModel.uiState.collectAsState()
+                    Column(
+                        modifier = Modifier
+                            .width(390.dp)
+                            .height(1180.dp)
+                            .background(MaterialTheme.colorScheme.surface)
+                    ) {
+                        PassbookScreen(
+                            state = uiState,
+                            onToggleHideBalances = viewModel::toggleHideBalances,
+                            onHeaderLockClick = viewModel::enableFinanceLock,
+                            onUnlockWithBiometrics = {},
+                            onUnlockWithPin = {},
+                            onSelectTransaction = viewModel::selectTransaction,
+                            onApplyOverride = viewModel::applyTransactionOverride,
+                            onOpenSourceSms = {},
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("txn_row_SMS-11").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("transaction_detail_sheet").assertIsDisplayed()
+
+        val unclippedChipBounds = FinancialTransactionState.entries.map { option ->
+            val tag = "state_chip_${option.name}"
+            tag to composeRule.onNodeWithTag(tag).getUnclippedBoundsInRoot()
+        }
+        for (i in unclippedChipBounds.indices) {
+            for (j in i + 1 until unclippedChipBounds.size) {
+                val (tagA, rectA) = unclippedChipBounds[i]
+                val (tagB, rectB) = unclippedChipBounds[j]
+                val overlapsHorizontally = rectA.left < rectB.right && rectB.left < rectA.right
+                val overlapsVertically = rectA.top < rectB.bottom && rectB.top < rectA.bottom
+                assertFalse(
+                    "State chips $tagA ($rectA) and $tagB ($rectB) must not overlap at 200% font scale",
+                    overlapsHorizontally && overlapsVertically,
+                )
+            }
+        }
+        FinancialTransactionState.entries.forEach { option ->
+            val tag = "state_chip_${option.name}"
+            val node = composeRule.onNodeWithTag(tag)
+            node.performScrollTo()
+            val bounds = node.fetchSemanticsNode().touchBoundsInRoot
+            val widthDp = with(composeRule.density) { bounds.width.toDp() }
+            val heightDp = with(composeRule.density) { bounds.height.toDp() }
+            assertTrue("$tag touch width ($widthDp) at 200% font scale must be >= 48.dp", widthDp >= 48.dp)
+            assertTrue("$tag touch height ($heightDp) at 200% font scale must be >= 48.dp", heightDp >= 48.dp)
+        }
+
+        composeRule.saveScreenshot("/tmp/passbook_detail_reclassify_font200.png")
     }
 
     private fun ComposeContentTestRule.saveScreenshot(targetPath: String) {

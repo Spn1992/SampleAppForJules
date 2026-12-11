@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -52,7 +53,6 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.outlined.SimCard
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -60,6 +60,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -70,6 +72,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -89,12 +92,14 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mysmsapp.privatesms.core.designsystem.component.SimSelectorChip
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -978,25 +983,23 @@ private fun OutboundSmsBubble(
 
                         Spacer(modifier = Modifier.width(8.dp))
 
-                        Surface(
-                            color = colors.error.copy(alpha = 0.12f),
+                        OutlinedButton(
+                            onClick = onRetryClick,
                             shape = CircleShape,
                             border = BorderStroke(1.dp, colors.error),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = colors.error.copy(alpha = 0.12f),
+                                contentColor = colors.error,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                             modifier = Modifier
-                                .heightIn(min = 32.dp)
-                                .clickable(onClick = onRetryClick)
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                                 .testTag("retry_sms_${item.sms.messageId}"),
                         ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                            ) {
-                                Text(
-                                    text = "Retry",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colors.error,
-                                )
-                            }
+                            Text(
+                                text = "Retry",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            )
                         }
                     }
                 } else {
@@ -1257,37 +1260,16 @@ private fun ConversationReplyBar(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box {
-                        Surface(
-                            color = colors.secondaryContainer,
-                            shape = CircleShape,
-                            border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.5f)),
-                            modifier = Modifier
-                                .testTag("conversation_sim_chip")
-                                .clickable {
-                                    when {
-                                        !hasReadPhoneStatePermission -> onRequestSimPermissionRationale()
-                                        availableSims.size > 1 -> simMenuExpanded = true
-                                    }
-                                },
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.SimCard,
-                                    contentDescription = "Active SIM",
-                                    tint = colors.onSecondaryContainer,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Text(
-                                    text = selectedSimLabel,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colors.onSecondaryContainer,
-                                )
-                            }
-                        }
+                        SimSelectorChip(
+                            label = selectedSimLabel,
+                            onClick = {
+                                when {
+                                    !hasReadPhoneStatePermission -> onRequestSimPermissionRationale()
+                                    availableSims.size > 1 -> simMenuExpanded = true
+                                }
+                            },
+                            modifier = Modifier.testTag("conversation_sim_chip"),
+                        )
 
                         DropdownMenu(
                             expanded = simMenuExpanded,
@@ -1654,41 +1636,50 @@ private fun DestinationChip(
     onClick: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
-    val containerColor = if (isSelected) colors.secondaryContainer else colors.surfaceContainerLow
-    val contentColor = if (isSelected) colors.onSecondaryContainer else colors.onSurfaceVariant
-    val border = if (isSelected) null else BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.65f))
-
-    Surface(
-        color = containerColor,
-        contentColor = contentColor,
-        shape = CircleShape,
-        border = border,
-        modifier = Modifier
-            .heightIn(min = 36.dp)
-            .clickable(role = Role.RadioButton, onClick = onClick)
-            .semantics { selected = isSelected }
-            .testTag("dest_chip_${category.name}")
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            if (isSelected) {
-                Icon(
-                    imageVector = Icons.Default.Check,
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(17.dp)
-                )
-            }
+    FilterChip(
+        selected = isSelected,
+        onClick = onClick,
+        label = {
             Text(
                 text = category.displayName,
                 style = MaterialTheme.typography.labelLarge,
-                color = contentColor
             )
-        }
-    }
+        },
+        leadingIcon = if (isSelected) {
+            {
+                Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(FilterChipDefaults.IconSize),
+                )
+            }
+        } else {
+            null
+        },
+        shape = CircleShape,
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = colors.surfaceContainerLow,
+            labelColor = colors.onSurfaceVariant,
+            iconColor = colors.onSurfaceVariant,
+            selectedContainerColor = colors.secondaryContainer,
+            selectedLabelColor = colors.onSecondaryContainer,
+            selectedLeadingIconColor = colors.onSecondaryContainer,
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = isSelected,
+            borderColor = colors.outlineVariant.copy(alpha = 0.65f),
+            selectedBorderColor = Color.Transparent,
+            selectedBorderWidth = 0.dp,
+        ),
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .semantics {
+                role = Role.RadioButton
+                selected = isSelected
+            }
+            .testTag("dest_chip_${category.name}")
+    )
 }
 
 @Composable
@@ -1815,7 +1806,6 @@ fun WhyIsThisHereSheetContent(
                 )
                 IconButton(
                     onClick = onCloseClick,
-                    modifier = Modifier.size(40.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Close,
@@ -1910,7 +1900,7 @@ fun WhyIsThisHereSheetContent(
                     onClick = { onRemoveRuleClick(why.appliedScopedRule!!.ruleId) },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 44.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("why_remove_rule_button")
                 ) {
                     Text(
