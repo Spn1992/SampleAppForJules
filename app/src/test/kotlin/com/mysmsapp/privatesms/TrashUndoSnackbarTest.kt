@@ -1,5 +1,8 @@
 package com.mysmsapp.privatesms
 
+import android.content.Context
+import android.content.pm.ActivityInfo
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -17,20 +20,38 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class TrashUndoSnackbarTest {
 
-    @get:Rule
+    // Application release manifests exclude compose-ui-test-manifest; register ComponentActivity
+    // before createComposeRule() launches it in StandardRelease/OfflineRelease Robolectric tests.
+    @get:Rule(order = 0)
+    val registerComponentActivityRule = object : TestWatcher() {
+        override fun starting(description: Description) {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val componentActivityInfo = ActivityInfo().apply {
+                name = ComponentActivity::class.java.name
+                packageName = context.packageName
+            }
+            shadowOf(context.packageManager).addOrUpdateActivity(componentActivityInfo)
+        }
+    }
+
+    @get:Rule(order = 1)
     val composeRule = createComposeRule()
 
     @Test
