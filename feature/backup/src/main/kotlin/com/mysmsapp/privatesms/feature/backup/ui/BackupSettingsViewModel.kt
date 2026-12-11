@@ -503,6 +503,16 @@ class BackupSettingsViewModel(
                             )
                         }
                     }
+                    is RestoreOutcome.RoleRequired -> {
+                        _uiState.update {
+                            it.copy(
+                                isRestoring = false,
+                                pendingRestoreUnlock = null,
+                                pendingRestoreConfirmation = null,
+                                statusMessage = outcome.reason,
+                            )
+                        }
+                    }
                 }
             } catch (e: Exception) {
                 val message = e.message ?: "Archive verification failed"
@@ -529,7 +539,6 @@ class BackupSettingsViewModel(
         } else {
             ConflictResolutionPolicy.KEEP_EXISTING
         }
-
         _uiState.update {
             it.copy(
                 pendingRestoreConfirmation = null,
@@ -539,6 +548,7 @@ class BackupSettingsViewModel(
         }
 
         viewModelScope.launch {
+            var keepCredentialForConflict = false
             try {
                 val outcome = withContext(ioDispatcher) {
                     restoreManager.restoreFromArchiveBytes(
@@ -547,17 +557,40 @@ class BackupSettingsViewModel(
                         conflictPolicy = policy,
                     )
                 }
-                if (outcome is RestoreOutcome.Completed) {
-                    _uiState.update {
-                        it.copy(
-                            isRestoring = false,
-                            pendingRestoreConfirmation = null,
-                            lastRestoreSummary = outcome.summary,
-                            statusMessage = "Restored ${outcome.summary.messagesInserted} messages (${outcome.summary.duplicatesSkipped} duplicates skipped)",
-                        )
+                when (outcome) {
+                    is RestoreOutcome.Completed -> {
+                        _uiState.update {
+                            it.copy(
+                                isRestoring = false,
+                                pendingRestoreConfirmation = null,
+                                lastRestoreSummary = outcome.summary,
+                                statusMessage = "Restored ${outcome.summary.messagesInserted} messages (${outcome.summary.duplicatesSkipped} duplicates skipped)",
+                            )
+                        }
                     }
-                } else {
-                    _uiState.update { it.copy(isRestoring = false) }
+                    is RestoreOutcome.RoleRequired -> {
+                        _uiState.update {
+                            it.copy(
+                                isRestoring = false,
+                                pendingRestoreConfirmation = null,
+                                statusMessage = outcome.reason,
+                            )
+                        }
+                    }
+                    is RestoreOutcome.ConfirmationRequired -> {
+                        keepCredentialForConflict = true
+                        _uiState.update {
+                            it.copy(
+                                isRestoring = false,
+                                pendingRestoreConfirmation = PendingRestoreConfirmation(
+                                    archiveBytes = pending.archiveBytes,
+                                    conflictingMessageCount = outcome.conflictingMessageCount,
+                                    totalArchiveMessages = outcome.totalArchiveMessages,
+                                    credential = pending.credential,
+                                ),
+                            )
+                        }
+                    }
                 }
             } catch (e: Exception) {
                 _uiState.update {
@@ -567,7 +600,9 @@ class BackupSettingsViewModel(
                     )
                 }
             } finally {
-                zeroizeCredential(pending.credential)
+                if (!keepCredentialForConflict) {
+                    zeroizeCredential(pending.credential)
+                }
             }
         }
     }
