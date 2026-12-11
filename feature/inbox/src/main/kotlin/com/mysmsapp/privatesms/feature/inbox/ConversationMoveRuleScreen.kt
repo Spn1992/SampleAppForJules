@@ -1,7 +1,11 @@
 package com.mysmsapp.privatesms.feature.inbox
 
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.telephony.SubscriptionManager
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -35,14 +40,20 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.AudioFile
+import androidx.compose.material.icons.outlined.ContactPage
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SimCard
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -62,15 +73,22 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -85,12 +103,18 @@ import java.util.Locale
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.MessageLabel
+import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.PhishingBanner
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.TraiHeaderInfo
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
+import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
+import kotlin.math.max
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 enum class ActiveSheetMode {
     NONE,
@@ -115,6 +139,19 @@ data class OutboundMessageMeta(
     val subscriptionId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
 )
 
+/**
+ * MMS media parts and inbound download state metadata associated with a conversation bubble.
+ */
+data class MmsMessageMeta(
+    val mmsId: Long,
+    val parts: List<ThreadMmsPart> = emptyList(),
+    val downloadState: MmsDownloadState = MmsDownloadState.DOWNLOADED,
+    val contentLocation: String? = null,
+    val transactionId: String? = null,
+    val messageSizeBytes: Long = 0L,
+    val subscriptionId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+)
+
 data class ConversationMoveUiState(
     val threadHeader: TraiHeaderInfo,
     val dateLabel: String = "Today",
@@ -124,7 +161,10 @@ data class ConversationMoveUiState(
     val selectedDestination: SmsCategory = SmsCategory.PROMOTIONS,
     val selectedScope: RuleScope = RuleScope.SIMILAR_MESSAGES,
     val outboundMetaByMessageId: Map<String, OutboundMessageMeta> = emptyMap(),
+    val mmsMetaByMessageId: Map<String, MmsMessageMeta> = emptyMap(),
     val replyDraft: String = "",
+    val pendingAttachments: List<DraftMmsAttachment> = emptyList(),
+    val mmsStatusMessage: String? = null,
     val availableSims: List<ActiveSimSlot> = emptyList(),
     val selectedSubscriptionId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
     val hasReadPhoneStatePermission: Boolean = false,
@@ -144,8 +184,11 @@ data class ConversationMoveUiState(
     val selectedSimChipLabel: String
         get() = selectedSim?.chipLabel ?: "Default SIM"
 
+    val isMmsReply: Boolean
+        get() = pendingAttachments.isNotEmpty()
+
     val canSendReply: Boolean
-        get() = isSmsRoleHeld && !isSendingReply && replyDraft.isNotBlank()
+        get() = isSmsRoleHeld && !isSendingReply && (replyDraft.isNotBlank() || pendingAttachments.isNotEmpty())
 }
 
 @Composable
@@ -164,6 +207,10 @@ fun ConversationMoveRuleScreen(
     onReplyDraftChanged: (String) -> Unit = {},
     onSendReply: () -> Unit = {},
     onRetryFailedMessage: (String) -> Unit = {},
+    onRetryMmsDownload: (Long) -> Unit = {},
+    onAttachClick: () -> Unit = {},
+    onRemoveAttachment: (String) -> Unit = {},
+    onDismissMmsStatus: () -> Unit = {},
     onSelectSim: (Int) -> Unit = {},
     onRequestSimPermissionRationale: () -> Unit = {},
     onConfirmSimPermissionRequest: () -> Unit = {},
@@ -266,10 +313,12 @@ fun ConversationMoveRuleScreen(
                         }
 
                         val outboundMeta = entry.outboundMeta
+                        val mmsMeta = state.mmsMetaByMessageId[entry.item.sms.messageId]
                         if (outboundMeta != null) {
                             OutboundSmsBubble(
                                 item = entry.item,
                                 meta = outboundMeta,
+                                mmsMeta = mmsMeta,
                                 isFirstInGroup = entry.isFirstInGroup,
                                 onRetryClick = { onRetryFailedMessage(outboundMeta.providerUri) },
                             )
@@ -278,10 +327,45 @@ fun ConversationMoveRuleScreen(
                                 entry.item.sms.messageId == selectedItem?.sms?.messageId
                             IncomingSmsBubble(
                                 item = entry.item,
+                                mmsMeta = mmsMeta,
                                 isHighlighted = isHighlighted,
                                 isFirstInGroup = entry.isFirstInGroup,
                                 onClick = { onSelectMessage(entry.item.sms.messageId) },
+                                onRetryMmsDownload = {
+                                    if (mmsMeta != null) onRetryMmsDownload(mmsMeta.mmsId)
+                                },
                             )
+                        }
+                    }
+                }
+            }
+
+            state.mmsStatusMessage?.let { statusText ->
+                Surface(
+                    color = colors.errorContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("conversation_mms_status_banner")
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onErrorContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = onDismissMmsStatus,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text("Dismiss", color = colors.error)
                         }
                     }
                 }
@@ -289,12 +373,15 @@ fun ConversationMoveRuleScreen(
 
             ConversationReplyBar(
                 draft = state.replyDraft,
+                pendingAttachments = state.pendingAttachments,
                 selectedSimLabel = state.selectedSimChipLabel,
                 availableSims = state.availableSims,
                 hasReadPhoneStatePermission = state.hasReadPhoneStatePermission,
                 canSend = state.canSendReply,
                 onDraftChanged = onReplyDraftChanged,
                 onSendClick = onSendReply,
+                onAttachClick = onAttachClick,
+                onRemoveAttachment = onRemoveAttachment,
                 onSelectSim = onSelectSim,
                 onRequestSimPermissionRationale = onRequestSimPermissionRationale,
             )
@@ -619,9 +706,11 @@ fun PromotionalPhishingWarningBanner(
 @Composable
 private fun IncomingSmsBubble(
     item: EvaluatedSmsMessage,
+    mmsMeta: MmsMessageMeta? = null,
     isHighlighted: Boolean,
     isFirstInGroup: Boolean,
     onClick: () -> Unit,
+    onRetryMmsDownload: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(
@@ -630,6 +719,79 @@ private fun IncomingSmsBubble(
         bottomEnd = 18.dp,
         bottomStart = 18.dp,
     )
+
+    if (mmsMeta != null &&
+        (mmsMeta.downloadState == MmsDownloadState.RETRYABLE_FAILURE ||
+            mmsMeta.downloadState == MmsDownloadState.DOWNLOADING)
+    ) {
+        val isDownloading = mmsMeta.downloadState == MmsDownloadState.DOWNLOADING
+        val sizeSuffix = formatAttachmentSizeSuffix(mmsMeta.messageSizeBytes)
+        Surface(
+            color = colors.errorContainer,
+            shape = shape,
+            border = BorderStroke(1.dp, colors.error),
+            modifier = Modifier
+                .widthIn(max = 315.dp)
+                .testTag("mms_download_failed_bubble_${mmsMeta.mmsId}")
+                .semantics { liveRegion = LiveRegionMode.Polite },
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.WarningAmber,
+                        contentDescription = if (isDownloading) "Downloading MMS" else "MMS download failed",
+                        tint = colors.error,
+                        modifier = Modifier
+                            .size(22.dp)
+                            .padding(top = 1.dp),
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = if (isDownloading) "Downloading MMS…" else "MMS download failed",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.onErrorContainer,
+                        )
+                        Text(
+                            text = if (isDownloading) {
+                                "Downloading over mobile data$sizeSuffix"
+                            } else {
+                                "Tap to retry over mobile data$sizeSuffix"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onErrorContainer,
+                        )
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = onRetryMmsDownload,
+                    enabled = !isDownloading,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, colors.error),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = colors.error,
+                        disabledContentColor = colors.onErrorContainer.copy(alpha = 0.7f),
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("retry_mms_download_${mmsMeta.mmsId}"),
+                ) {
+                    Text(
+                        text = if (isDownloading) "Downloading…" else "Retry download",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    )
+                }
+            }
+        }
+        return
+    }
+
     val bgColor = if (isHighlighted) {
         colors.secondaryContainer
     } else {
@@ -651,6 +813,7 @@ private fun IncomingSmsBubble(
         modifier = Modifier.fillMaxWidth(),
         contentAlignment = Alignment.CenterStart,
     ) {
+        val hasMmsParts = mmsMeta != null && mmsMeta.parts.isNotEmpty()
         Surface(
             color = bgColor,
             shape = shape,
@@ -662,15 +825,24 @@ private fun IncomingSmsBubble(
         ) {
             Column(
                 modifier = Modifier
-                    .width(IntrinsicSize.Max)
+                    .then(if (hasMmsParts) Modifier.fillMaxWidth() else Modifier.width(IntrinsicSize.Max))
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(
-                    text = item.sms.body,
-                    style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 23.sp),
-                    color = textColor,
-                )
+                if (hasMmsParts) {
+                    MmsPartsBlock(
+                        parts = mmsMeta.parts,
+                        isOutbound = false,
+                    )
+                }
+
+                if (item.sms.body.isNotBlank()) {
+                    Text(
+                        text = item.sms.body,
+                        style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 23.sp),
+                        color = textColor,
+                    )
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -716,6 +888,7 @@ private fun IncomingSmsBubble(
 private fun OutboundSmsBubble(
     item: EvaluatedSmsMessage,
     meta: OutboundMessageMeta,
+    mmsMeta: MmsMessageMeta? = null,
     isFirstInGroup: Boolean,
     onRetryClick: () -> Unit,
 ) {
@@ -744,17 +917,33 @@ private fun OutboundSmsBubble(
                 .widthIn(max = if (isFailed) 296.dp else 288.dp)
                 .testTag("outbound_sms_bubble_${item.sms.messageId}"),
         ) {
+            val hasMmsParts = mmsMeta != null && mmsMeta.parts.isNotEmpty()
             Column(
                 modifier = Modifier
-                    .then(if (isFailed) Modifier else Modifier.width(IntrinsicSize.Max))
+                    .then(
+                        when {
+                            isFailed -> Modifier
+                            hasMmsParts -> Modifier.fillMaxWidth()
+                            else -> Modifier.width(IntrinsicSize.Max)
+                        },
+                    )
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(
-                    text = item.sms.body,
-                    style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 23.sp),
-                    color = bodyColor,
-                )
+                if (hasMmsParts) {
+                    MmsPartsBlock(
+                        parts = mmsMeta.parts,
+                        isOutbound = true,
+                    )
+                }
+
+                if (item.sms.body.isNotBlank()) {
+                    Text(
+                        text = item.sms.body,
+                        style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 23.sp),
+                        color = bodyColor,
+                    )
+                }
 
                 if (isFailed) {
                     Row(
@@ -838,20 +1027,205 @@ private fun OutboundSmsBubble(
 }
 
 @Composable
+private fun MmsPartsBlock(
+    parts: List<ThreadMmsPart>,
+    isOutbound: Boolean,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        for (part in parts) {
+            if (part.isImage) {
+                LocalMmsImageThumbnail(
+                    uriString = part.partUri.toString(),
+                    contentDescription = part.filename ?: "MMS photo",
+                    maxDimensionPx = 640,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(160.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .testTag("mms_image_part_${part.partId}"),
+                )
+            } else {
+                MmsAttachmentFileChip(
+                    part = part,
+                    isOutbound = isOutbound,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MmsAttachmentFileChip(
+    part: ThreadMmsPart,
+    isOutbound: Boolean,
+) {
+    val colors = MaterialTheme.colorScheme
+    val chipBg = if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.10f) else colors.surfaceContainerLow
+    val chipFg = if (isOutbound) colors.onPrimaryContainer else colors.onSurface
+    val subFg = if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.78f) else colors.onSurfaceVariant
+    val icon = when {
+        part.isAudio -> Icons.Outlined.AudioFile
+        part.isVideo -> Icons.Outlined.Videocam
+        part.isVCard -> Icons.Outlined.ContactPage
+        else -> Icons.Outlined.Description
+    }
+    val typeLabel = when {
+        part.isAudio -> "Audio attachment"
+        part.isVideo -> "Video attachment"
+        part.isVCard -> "Contact card"
+        else -> part.contentType
+    }
+
+    Surface(
+        color = chipBg,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.25f) else colors.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("mms_attachment_chip_${part.partId}"),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = typeLabel,
+                tint = chipFg,
+                modifier = Modifier.size(20.dp),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = part.filename ?: typeLabel,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                    color = chipFg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = typeLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = subFg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalMmsImageThumbnail(
+    uriString: String,
+    contentDescription: String,
+    maxDimensionPx: Int,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = uriString, key2 = maxDimensionPx) {
+        value = withContext(Dispatchers.IO) {
+            decodeSampledLocalImage(context, uriString, maxDimensionPx)
+        }
+    }
+
+    val loaded = bitmap
+    if (loaded != null) {
+        Image(
+            bitmap = loaded,
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            modifier = modifier,
+        )
+    } else {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = modifier,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Outlined.Image,
+                    contentDescription = contentDescription,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(28.dp),
+                )
+            }
+        }
+    }
+}
+
+private fun decodeSampledLocalImage(
+    context: Context,
+    uriString: String,
+    maxDimensionPx: Int,
+): ImageBitmap? {
+    val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
+    val resolver = context.contentResolver
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    val boundsOk = runCatching {
+        resolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, bounds)
+        }
+        bounds.outWidth > 0 && bounds.outHeight > 0
+    }.getOrDefault(false)
+    if (!boundsOk) return null
+
+    var sampleSize = 1
+    while (bounds.outWidth / (sampleSize * 2) >= maxDimensionPx &&
+        bounds.outHeight / (sampleSize * 2) >= maxDimensionPx
+    ) {
+        sampleSize *= 2
+    }
+
+    val decodeOpts = BitmapFactory.Options().apply {
+        inSampleSize = max(1, sampleSize)
+    }
+    return runCatching {
+        resolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, decodeOpts)?.asImageBitmap()
+        }
+    }.getOrNull()
+}
+
+private fun formatAttachmentSizeSuffix(sizeBytes: Long): String = when {
+    sizeBytes >= 1024L -> " (${sizeBytes / 1024L} KB)"
+    sizeBytes > 0L -> " ($sizeBytes B)"
+    else -> ""
+}
+
+@Composable
 private fun ConversationReplyBar(
     draft: String,
+    pendingAttachments: List<DraftMmsAttachment>,
     selectedSimLabel: String,
     availableSims: List<ActiveSimSlot>,
     hasReadPhoneStatePermission: Boolean,
     canSend: Boolean,
     onDraftChanged: (String) -> Unit,
     onSendClick: () -> Unit,
+    onAttachClick: () -> Unit,
+    onRemoveAttachment: (String) -> Unit,
     onSelectSim: (Int) -> Unit,
     onRequestSimPermissionRationale: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     var simMenuExpanded by remember { mutableStateOf(false) }
+    val isMms = pendingAttachments.isNotEmpty()
     val segmentMetrics = remember(draft) { SmsSegmentCounter.calculate(draft) }
+    val statusText = if (isMms) {
+        if (pendingAttachments.size == 1) {
+            "MMS · 1 attachment"
+        } else {
+            "MMS · ${pendingAttachments.size} attachments"
+        }
+    } else {
+        segmentMetrics.formatSummary()
+    }
 
     Surface(
         color = colors.surfaceContainerLow,
@@ -932,19 +1306,106 @@ private fun ConversationReplyBar(
                     }
 
                     Text(
-                        text = segmentMetrics.formatSummary(),
+                        text = statusText,
                         style = MaterialTheme.typography.labelMedium,
                         color = colors.onSurfaceVariant,
                         modifier = Modifier.testTag("conversation_segment_counter"),
                     )
                 }
 
-                // Input Row: multi-line SMS input + circular Send button
+                // Middle Strip: Removable draft attachment thumbnails / file chips
+                if (pendingAttachments.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(top = 4.dp)
+                            .testTag("conversation_attachment_strip"),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        pendingAttachments.forEachIndexed { index, attachment ->
+                            Box(modifier = Modifier.padding(top = 6.dp, end = 6.dp)) {
+                                if (attachment.isImage) {
+                                    LocalMmsImageThumbnail(
+                                        uriString = attachment.uri,
+                                        contentDescription = attachment.displayName,
+                                        maxDimensionPx = 192,
+                                        modifier = Modifier
+                                            .size(56.dp)
+                                            .clip(RoundedCornerShape(10.dp)),
+                                    )
+                                } else {
+                                    Surface(
+                                        color = colors.surfaceContainerLow,
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, colors.outlineVariant),
+                                        modifier = Modifier.heightIn(min = 56.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Description,
+                                                contentDescription = null,
+                                                tint = colors.primary,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                            Text(
+                                                text = attachment.displayName,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = colors.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 8.dp, y = (-8).dp)
+                                        .size(24.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.inverseSurface)
+                                        .clickable { onRemoveAttachment(attachment.uri) }
+                                        .testTag("remove_attachment_$index"),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Remove attachment",
+                                        tint = colors.inverseOnSurface,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Input Row: Attach icon button + multi-line SMS/MMS input + circular Send button
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.Bottom,
                 ) {
+                    IconButton(
+                        onClick = onAttachClick,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("conversation_attach_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AttachFile,
+                            contentDescription = "Attach file",
+                            tint = colors.onSurfaceVariant,
+                        )
+                    }
+
                     OutlinedTextField(
                         value = draft,
                         onValueChange = onDraftChanged,
@@ -984,7 +1445,7 @@ private fun ConversationReplyBar(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "Send SMS",
+                                contentDescription = if (isMms) "Send MMS" else "Send SMS",
                                 tint = if (canSend) colors.onPrimaryContainer else colors.onSurfaceVariant,
                                 modifier = Modifier.size(22.dp),
                             )

@@ -131,7 +131,10 @@ import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyContentObserver
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
+import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ReconcileReason
 import com.mysmsapp.privatesms.domain.GetBootstrapMetadataUseCase
@@ -216,6 +219,9 @@ object InboxTestTags {
 
     fun threadRow(threadKey: String): String =
         "inbox_thread_$threadKey"
+
+    fun retryMmsBadge(threadKey: String): String =
+        "inbox_retry_mms_badge_$threadKey"
 }
 
 enum class PrimarySectionTab(val label: String) {
@@ -275,10 +281,11 @@ class MainActivity : FragmentActivity() {
     @Inject
     lateinit var vaultBiometricAuthenticator: VaultBiometricAuthenticator
 
-    private data class ConversationDeepLinkPayload(
-        val senderAddress: String,
-        val threadId: Long,
-    )
+    @Inject
+    lateinit var mmsTransportCoordinator: Lazy<MmsTransportCoordinator>
+
+    @Inject
+    lateinit var telephonyThreadRepository: Lazy<TelephonyThreadRepository>
 
     private val pendingComposeDraft = MutableStateFlow<ComposeDraftPayload?>(null)
     private val pendingConversationDeepLink = MutableStateFlow<ConversationDeepLinkPayload?>(null)
@@ -394,7 +401,16 @@ class MainActivity : FragmentActivity() {
                             var isRoleHeld by remember { mutableStateOf(smsRoleController.isSmsRoleHeld()) }
                             var activeSection by remember { mutableStateOf(PrimarySectionTab.MESSAGES) }
                             var inboxStatusBanner by remember { mutableStateOf<String?>(null) }
+                            var retryingMmsThreadKeys by remember { mutableStateOf(setOf<String>()) }
                             val resumeScope = rememberCoroutineScope()
+
+                            LaunchedEffect(threads) {
+                                val activeRetryableKeys = threads
+                                    .filter { it.mmsDownloadState == MmsDownloadState.RETRYABLE_FAILURE }
+                                    .map { it.threadKey }
+                                    .toSet()
+                                retryingMmsThreadKeys = retryingMmsThreadKeys.intersect(activeRetryableKeys)
+                            }
 
                             val vaultInventory by produceState(initialValue = emptyVaultTrashInventory()) {
                                 val inventoryFlow = withContext(Dispatchers.IO) {
@@ -628,6 +644,43 @@ class MainActivity : FragmentActivity() {
                                         }
                                     }
                                 },
+                                retryingMmsThreadKeys = retryingMmsThreadKeys,
+                                onRetryMmsClick = { thread ->
+                                    if (thread.threadKey !in retryingMmsThreadKeys) {
+                                        retryingMmsThreadKeys = retryingMmsThreadKeys + thread.threadKey
+                                        resumeScope.launch(Dispatchers.IO) {
+                                            val pending = runCatching {
+                                                telephonyThreadRepository.get()
+                                                    .findPendingMmsNotificationForThread(
+                                                        threadId = thread.threadId,
+                                                        fallbackAddress = thread.senderAddress,
+                                                    )
+                                            }.getOrNull()
+                                            if (pending == null) {
+                                                withContext(Dispatchers.Main) {
+                                                    retryingMmsThreadKeys = retryingMmsThreadKeys - thread.threadKey
+                                                    inboxStatusBanner = "MMS notification expired or already downloaded."
+                                                }
+                                            } else {
+                                                val result = mmsTransportCoordinator.get()
+                                                    .retryDownloadNotification(
+                                                        notificationMmsId = pending.mmsId,
+                                                        contentLocation = pending.contentLocation,
+                                                        transactionId = pending.transactionId,
+                                                        subscriptionId = pending.subscriptionId,
+                                                    )
+                                                if (result is MmsSubmissionResult.Rejected) {
+                                                    withContext(Dispatchers.Main) {
+                                                        retryingMmsThreadKeys = retryingMmsThreadKeys - thread.threadKey
+                                                        inboxStatusBanner = result.error.userMessage
+                                                    }
+                                                } else {
+                                                    backgroundInboxSorter.refreshInboxIfAuthorized()
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
                             )
                         }
 
@@ -697,6 +750,13 @@ class MainActivity : FragmentActivity() {
                             ) { granted ->
                                 conversationViewModel.onSimPermissionResult(granted)
                             }
+                            val mmsAttachmentLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                                contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+                            ) { uri ->
+                                if (uri != null) {
+                                    conversationViewModel.onAddAttachment(uri)
+                                }
+                            }
 
                             LaunchedEffect(senderAddress, threadId) {
                                 conversationViewModel.bindConversation(
@@ -731,6 +791,14 @@ class MainActivity : FragmentActivity() {
                                 onDismissSheet = conversationViewModel::dismissSheet,
                                 onReplyDraftChanged = conversationViewModel::onReplyDraftChanged,
                                 onSendReply = conversationViewModel::onSendReply,
+                                onAttachClick = {
+                                    mmsAttachmentLauncher.launch(
+                                        arrayOf("image/*", "video/*", "audio/*", "text/x-vcard", "application/pdf"),
+                                    )
+                                },
+                                onRemoveAttachment = conversationViewModel::onRemoveAttachment,
+                                onRetryMmsDownload = conversationViewModel::onRetryMmsDownload,
+                                onDismissMmsStatus = conversationViewModel::onDismissMmsStatus,
                                 onRetryFailedMessage = conversationViewModel::onRetryFailedMessage,
                                 onSelectSim = conversationViewModel::onSelectSim,
                                 onRequestSimPermissionRationale = conversationViewModel::onRequestSimPermissionRationale,
@@ -1158,6 +1226,8 @@ private fun MainWorkspaceShell(
     onOpenSearchConversation: (String, Long) -> Unit = { _, _ -> },
     onLockThreadsToVault: (List<InboxThreadSummary>) -> Unit = {},
     onMoveThreadsToTrash: (List<InboxThreadSummary>) -> Unit = {},
+    retryingMmsThreadKeys: Set<String> = emptySet(),
+    onRetryMmsClick: (InboxThreadSummary) -> Unit = {},
 ) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -1220,6 +1290,8 @@ private fun MainWorkspaceShell(
                             onOpenThreadClick = onOpenThreadClick,
                             onLockThreadsToVault = onLockThreadsToVault,
                             onMoveThreadsToTrash = onMoveThreadsToTrash,
+                            retryingMmsThreadKeys = retryingMmsThreadKeys,
+                            onRetryMmsClick = onRetryMmsClick,
                             onOpenGuidedOffboarding = {
                                 onOpenVaultAndRecycleBinClick?.invoke()
                             },
@@ -1281,6 +1353,8 @@ fun InboxHomeScreen(
     onDismissStatusBanner: () -> Unit = {},
     onLockThreadsToVault: (List<InboxThreadSummary>) -> Unit = {},
     onMoveThreadsToTrash: (List<InboxThreadSummary>) -> Unit = {},
+    retryingMmsThreadKeys: Set<String> = emptySet(),
+    onRetryMmsClick: (InboxThreadSummary) -> Unit = {},
     onOpenGuidedOffboarding: () -> Unit = { onOpenVaultAndRecycleBinClick?.invoke() },
     onRequestDefaultSmsRole: () -> Unit = onOpenSettingsClick,
     modifier: Modifier = Modifier,
@@ -1571,10 +1645,12 @@ fun InboxHomeScreen(
                         key = { _, item -> item.threadKey },
                     ) { index, thread ->
                         val isThreadSelected = thread.threadKey in selectedThreadKeys
+                        val isThreadRetryingMms = thread.threadKey in retryingMmsThreadKeys
                         InboxThreadRow(
                             thread = thread,
                             paletteIndex = index,
                             isSelected = isThreadSelected,
+                            isRetryingMms = isThreadRetryingMms,
                             onClick = {
                                 if (isSelectionMode) {
                                     selectedThreadKeys = if (isThreadSelected) {
@@ -1593,6 +1669,7 @@ fun InboxHomeScreen(
                                     selectedThreadKeys + thread.threadKey
                                 }
                             },
+                            onRetryMmsClick = { onRetryMmsClick(thread) },
                         )
                         if (index < visibleThreads.lastIndex) {
                             HorizontalDivider(
@@ -2027,12 +2104,14 @@ private fun InboxSortingStatusCard(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun InboxThreadRow(
+internal fun InboxThreadRow(
     thread: InboxThreadSummary,
     paletteIndex: Int,
     isSelected: Boolean,
+    isRetryingMms: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    onRetryMmsClick: () -> Unit = {},
 ) {
     val (avatarBg, avatarFg) = avatarPaletteFor(paletteIndex)
     val rowBg = if (isSelected) {
@@ -2170,10 +2249,12 @@ private fun InboxThreadRow(
                 )
             }
 
+            val isMmsDownloading = isRetryingMms || thread.mmsDownloadState == MmsDownloadState.DOWNLOADING
+            val showMmsBadge = isMmsDownloading || thread.mmsDownloadState == MmsDownloadState.RETRYABLE_FAILURE
             val hasBadges = thread.isOtp ||
                 thread.hasAutoPayNotice ||
                 thread.simBadgeLabel != null ||
-                thread.mmsDownloadState == MmsDownloadState.RETRYABLE_FAILURE
+                showMmsBadge
             if (hasBadges) {
                 Row(
                     modifier = Modifier.padding(top = 4.dp),
@@ -2196,13 +2277,34 @@ private fun InboxThreadRow(
                             bold = true,
                         )
                     }
-                    if (thread.mmsDownloadState == MmsDownloadState.RETRYABLE_FAILURE) {
-                        InboxThreadBadge(
-                            text = "Retry MMS",
-                            backgroundColor = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                            bold = true,
-                        )
+                    if (showMmsBadge) {
+                        Box(
+                            modifier = Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .clickable(
+                                    enabled = !isMmsDownloading,
+                                    role = Role.Button,
+                                    onClickLabel = "Retry MMS download for ${thread.displayTitle}",
+                                    onClick = onRetryMmsClick,
+                                )
+                                .testTag(InboxTestTags.retryMmsBadge(thread.threadKey)),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            InboxThreadBadge(
+                                text = if (isMmsDownloading) "Downloading…" else "Retry MMS",
+                                backgroundColor = if (isMmsDownloading) {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.errorContainer
+                                },
+                                contentColor = if (isMmsDownloading) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                },
+                                bold = true,
+                            )
+                        }
                     }
                     thread.simBadgeLabel?.let { simLabel ->
                         InboxThreadBadge(
