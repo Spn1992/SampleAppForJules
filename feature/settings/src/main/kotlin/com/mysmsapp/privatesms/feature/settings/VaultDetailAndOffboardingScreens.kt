@@ -27,7 +27,6 @@ import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -52,6 +51,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.ToggleableChecklistRow
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.HiddenThreadSummary
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
@@ -425,46 +425,55 @@ private fun OffboardingHiddenThreadRow(
     } else {
         thread.displayTitle
     }
+    val msgLabel = if (thread.messageCount == 1) "1 message" else "${thread.messageCount} messages"
+    val attLabel = if (thread.mmsAttachmentCount == 1) "1 attachment" else "${thread.mmsAttachmentCount} attachments"
+    val subtitle = "$badgeText · $msgLabel · $attLabel"
+    val rowTag = "offboarding_thread_row_${thread.storageState.name}_${thread.threadId}"
+
+    if (!isLockedVaultRow) {
+        ToggleableChecklistRow(
+            title = visibleTitle,
+            subtitle = subtitle,
+            checked = checked,
+            onCheckedChange = { onToggle() },
+            containerColor = extended.surfaceLowest,
+            borderColor = if (checked) MaterialTheme.colorScheme.primary else extended.cardBorder,
+            modifier = Modifier.testTag(rowTag),
+        )
+        return
+    }
+
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = extended.surfaceLowest,
         border = BorderStroke(
             width = 1.dp,
-            color = if (checked) MaterialTheme.colorScheme.primary else extended.cardBorder,
+            color = extended.cardBorder,
         ),
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onToggle)
-            .testTag("offboarding_thread_row_${thread.storageState.name}_${thread.threadId}"),
+            .testTag(rowTag),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (isLockedVaultRow) {
-                Icon(
-                    imageVector = Icons.Outlined.Lock,
-                    contentDescription = stringResource(R.string.offboarding_locked_vault_thread_title),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(12.dp),
-                )
-            } else {
-                Checkbox(
-                    checked = checked,
-                    onCheckedChange = { onToggle() },
-                )
-            }
+            Icon(
+                imageVector = Icons.Outlined.Lock,
+                contentDescription = stringResource(R.string.offboarding_locked_vault_thread_title),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(12.dp),
+            )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = visibleTitle,
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                val msgLabel = if (thread.messageCount == 1) "1 message" else "${thread.messageCount} messages"
-                val attLabel = if (thread.mmsAttachmentCount == 1) "1 attachment" else "${thread.mmsAttachmentCount} attachments"
                 Text(
-                    text = "$badgeText · $msgLabel · $attLabel",
+                    text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
