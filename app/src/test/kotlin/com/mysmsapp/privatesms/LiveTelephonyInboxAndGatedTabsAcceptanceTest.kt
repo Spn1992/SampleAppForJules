@@ -27,8 +27,6 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.telephony.DataStoreOnboardingStateStore
 import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
 import com.mysmsapp.privatesms.feature.reminders.RemindersTestTags
-import java.io.File
-import java.io.FileOutputStream
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -43,12 +41,13 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSubscriptionManager
+import java.io.File
+import java.io.FileOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h844dp-xxhdpi")
 class LiveTelephonyInboxAndGatedTabsAcceptanceTest {
-
     @get:Rule
     val composeRule = createEmptyComposeRule()
 
@@ -78,23 +77,27 @@ class LiveTelephonyInboxAndGatedTabsAcceptanceTest {
 
     @Test
     fun `production src main contains zero SamplePassbookCorpus references and PassbookViewModel never defaults to Nov 2026`() {
-        val repoRoot = generateSequence(File(System.getProperty("user.dir") ?: ".")) { it.parentFile }
-            .firstOrNull { File(it, "settings.gradle.kts").exists() }
-            ?: error("Could not locate repository root")
+        val repoRoot =
+            generateSequence(File(System.getProperty("user.dir") ?: ".")) { it.parentFile }
+                .firstOrNull { File(it, "settings.gradle.kts").exists() }
+                ?: error("Could not locate repository root")
 
-        val mainDirs = listOf("app", "domain", "core", "intelligence", "feature")
-            .map { File(repoRoot, it) }
-            .filter { it.exists() }
-            .flatMap { top ->
-                top.walkTopDown()
-                    .onEnter { it.name != "build" }
-                    .filter { it.isDirectory && it.invariantSeparatorsPath.endsWith("/src/main") }
-                    .toList()
-            }
+        val mainDirs =
+            listOf("app", "domain", "core", "intelligence", "feature")
+                .map { File(repoRoot, it) }
+                .filter { it.exists() }
+                .flatMap { top ->
+                    top
+                        .walkTopDown()
+                        .onEnter { it.name != "build" }
+                        .filter { it.isDirectory && it.invariantSeparatorsPath.endsWith("/src/main") }
+                        .toList()
+                }
 
         val violations = mutableListOf<String>()
         for (dir in mainDirs) {
-            dir.walkTopDown()
+            dir
+                .walkTopDown()
                 .filter { it.isFile && it.extension == "kt" }
                 .forEach { file ->
                     val text = file.readText()
@@ -134,7 +137,9 @@ class LiveTelephonyInboxAndGatedTabsAcceptanceTest {
         insertSms(
             threadId = 202L,
             sender = "AD-SBIINB-T",
-            body = "Pre-debit notification: INR 649.00 will be debited on 14 Dec 2026 from SBI Bank A/c XX9012 towards Netflix AutoPay. Mandate Ref: UMN8822@oksbi.",
+            body =
+                "Pre-debit notification: INR 649.00 will be debited on 14 Dec 2026 " +
+                    "from SBI Bank A/c XX9012 towards Netflix AutoPay. Mandate Ref: UMN8822@oksbi.",
             timestampMs = nowMs - 180_000L,
             read = 0,
         )
@@ -173,14 +178,17 @@ class LiveTelephonyInboxAndGatedTabsAcceptanceTest {
             composeRule.onNodeWithText("JD-FAKEBK-P").performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule.onAllNodesWithText("JD-FAKEBK-P").fetchSemanticsNodes().isNotEmpty() &&
-                    composeRule.onAllNodesWithText("URGENT: Your bank KYC expired!", substring = true)
-                        .fetchSemanticsNodes().isNotEmpty()
+                    composeRule
+                        .onAllNodesWithText("URGENT: Your bank KYC expired!", substring = true)
+                        .fetchSemanticsNodes()
+                        .isNotEmpty()
             }
             composeRule.waitForIdle()
-            composeRule.onNodeWithText(
-                "Suspicious bank or OTP text on Promotional (-P) sender",
-                substring = true,
-            ).assertIsDisplayed()
+            composeRule
+                .onNodeWithText(
+                    "Suspicious bank or OTP text on Promotional (-P) sender",
+                    substring = true,
+                ).assertIsDisplayed()
             saveScreenshot(scenario, "/tmp/live_conversation_phishing_and_rules.png")
 
             // Return to Inbox
@@ -215,10 +223,13 @@ class LiveTelephonyInboxAndGatedTabsAcceptanceTest {
             // Search tab queries SQLCipher directly
             composeRule.onNodeWithTag("nav_tab_SEARCH").performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithText("Offline Search (RRN, UMN, Merchant, Sender)")
-                    .fetchSemanticsNodes().isNotEmpty()
+                composeRule
+                    .onAllNodesWithText("Offline Search (RRN, UMN, Merchant, Sender)")
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
             }
-            composeRule.onNodeWithText("Offline Search (RRN, UMN, Merchant, Sender)")
+            composeRule
+                .onNodeWithText("Offline Search (RRN, UMN, Merchant, Sender)")
                 .performTextInput("Swiggy")
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule.onAllNodesWithText("AX-HDFCBK-S").fetchSemanticsNodes().isNotEmpty() &&
@@ -279,7 +290,10 @@ class LiveTelephonyInboxAndGatedTabsAcceptanceTest {
         )
     }
 
-    private fun saveScreenshot(scenario: ActivityScenario<MainActivity>, path: String) {
+    private fun saveScreenshot(
+        scenario: ActivityScenario<MainActivity>,
+        path: String,
+    ) {
         val outputFile = File(path)
         scenario.onActivity { activity ->
             val rootView = activity.window.decorView.rootView
@@ -301,7 +315,10 @@ class LiveFakeSmsProvider : ContentProvider() {
 
     override fun onCreate(): Boolean = true
 
-    override fun insert(uri: Uri, values: ContentValues?): Uri {
+    override fun insert(
+        uri: Uri,
+        values: ContentValues?,
+    ): Uri {
         val copy = ContentValues(values ?: ContentValues())
         val id = nextId++
         copy.put(Telephony.Sms._ID, id)
@@ -316,47 +333,63 @@ class LiveFakeSmsProvider : ContentProvider() {
         selectionArgs: Array<out String>?,
         sortOrder: String?,
     ): Cursor {
-        val cols = projection ?: arrayOf(
-            Telephony.Sms._ID,
-            Telephony.Sms.THREAD_ID,
-            Telephony.Sms.ADDRESS,
-            Telephony.Sms.BODY,
-            Telephony.Sms.DATE,
-            Telephony.Sms.DATE_SENT,
-            Telephony.Sms.READ,
-            Telephony.Sms.TYPE,
-            Telephony.Sms.SUBSCRIPTION_ID,
-        )
+        val cols =
+            projection ?: arrayOf(
+                Telephony.Sms._ID,
+                Telephony.Sms.THREAD_ID,
+                Telephony.Sms.ADDRESS,
+                Telephony.Sms.BODY,
+                Telephony.Sms.DATE,
+                Telephony.Sms.DATE_SENT,
+                Telephony.Sms.READ,
+                Telephony.Sms.TYPE,
+                Telephony.Sms.SUBSCRIPTION_ID,
+            )
         val cursor = MatrixCursor(cols)
         for (row in rows.sortedByDescending { it.getAsLong(Telephony.Sms.DATE) ?: 0L }) {
-            val rowValues: Array<Any?> = Array(cols.size) { index ->
-                when (cols[index]) {
-                    Telephony.Sms._ID -> row.getAsLong(Telephony.Sms._ID) ?: 0L
-                    Telephony.Sms.THREAD_ID -> row.getAsLong(Telephony.Sms.THREAD_ID) ?: 0L
-                    Telephony.Sms.ADDRESS -> row.getAsString(Telephony.Sms.ADDRESS).orEmpty()
-                    Telephony.Sms.BODY -> row.getAsString(Telephony.Sms.BODY).orEmpty()
-                    Telephony.Sms.DATE -> row.getAsLong(Telephony.Sms.DATE) ?: 0L
-                    Telephony.Sms.DATE_SENT -> row.getAsLong(Telephony.Sms.DATE_SENT)
-                        ?: row.getAsLong(Telephony.Sms.DATE) ?: 0L
-                    Telephony.Sms.READ -> row.getAsInteger(Telephony.Sms.READ) ?: 1
-                    Telephony.Sms.TYPE -> row.getAsInteger(Telephony.Sms.TYPE)
-                        ?: Telephony.Sms.MESSAGE_TYPE_INBOX
-                    Telephony.Sms.SUBSCRIPTION_ID -> row.getAsInteger(Telephony.Sms.SUBSCRIPTION_ID) ?: 1
-                    else -> null
+            val rowValues: Array<Any?> =
+                Array(cols.size) { index ->
+                    when (cols[index]) {
+                        Telephony.Sms._ID -> row.getAsLong(Telephony.Sms._ID) ?: 0L
+                        Telephony.Sms.THREAD_ID -> row.getAsLong(Telephony.Sms.THREAD_ID) ?: 0L
+                        Telephony.Sms.ADDRESS -> row.getAsString(Telephony.Sms.ADDRESS).orEmpty()
+                        Telephony.Sms.BODY -> row.getAsString(Telephony.Sms.BODY).orEmpty()
+                        Telephony.Sms.DATE -> row.getAsLong(Telephony.Sms.DATE) ?: 0L
+                        Telephony.Sms.DATE_SENT ->
+                            row.getAsLong(Telephony.Sms.DATE_SENT)
+                                ?: row.getAsLong(Telephony.Sms.DATE) ?: 0L
+                        Telephony.Sms.READ -> row.getAsInteger(Telephony.Sms.READ) ?: 1
+                        Telephony.Sms.TYPE ->
+                            row.getAsInteger(Telephony.Sms.TYPE)
+                                ?: Telephony.Sms.MESSAGE_TYPE_INBOX
+                        Telephony.Sms.SUBSCRIPTION_ID -> row.getAsInteger(Telephony.Sms.SUBSCRIPTION_ID) ?: 1
+                        else -> null
+                    }
                 }
-            }
             cursor.addRow(rowValues)
         }
         return cursor
     }
 
     override fun getType(uri: Uri): String? = null
-    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
-    override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
+
+    override fun delete(
+        uri: Uri,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = 0
+
+    override fun update(
+        uri: Uri,
+        values: ContentValues?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = 0
 }
 
 class LiveFakeMmsProvider : ContentProvider() {
     override fun onCreate(): Boolean = true
+
     override fun query(
         uri: Uri,
         projection: Array<out String>?,
@@ -366,7 +399,22 @@ class LiveFakeMmsProvider : ContentProvider() {
     ): Cursor = MatrixCursor(projection ?: arrayOf("_id"))
 
     override fun getType(uri: Uri): String? = null
-    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
-    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
-    override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
+
+    override fun insert(
+        uri: Uri,
+        values: ContentValues?,
+    ): Uri? = null
+
+    override fun delete(
+        uri: Uri,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = 0
+
+    override fun update(
+        uri: Uri,
+        values: ContentValues?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = 0
 }

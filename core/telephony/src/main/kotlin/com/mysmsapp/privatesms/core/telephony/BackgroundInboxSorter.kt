@@ -15,15 +15,6 @@ import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.NotificationChannelRouter
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import dagger.hilt.android.qualifiers.ApplicationContext
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +26,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import javax.inject.Inject
+import javax.inject.Singleton
 
 /**
  * Enforces decoupled Telephony custody vs historical read access:
@@ -47,21 +47,20 @@ import kotlinx.coroutines.withContext
  *    background sorting and inbox rendering (`docs/PERMISSIONS.md`).
  */
 @Singleton
-class TelephonyAccessGuard @Inject constructor(
-    private val onboardingStateStore: OnboardingStateStore,
-    private val smsRoleController: SmsRoleController,
-) {
-    fun canAcceptInboundCustody(): Boolean {
-        return smsRoleController.isSmsRoleHeld()
-    }
+class TelephonyAccessGuard
+    @Inject
+    constructor(
+        private val onboardingStateStore: OnboardingStateStore,
+        private val smsRoleController: SmsRoleController,
+    ) {
+        fun canAcceptInboundCustody(): Boolean = smsRoleController.isSmsRoleHeld()
 
-    fun canReadHistoricalTelephony(): Boolean {
-        return onboardingStateStore.completionStateSync() == OnboardingCompletionState.Completed &&
-            smsRoleController.isSmsRoleHeld()
-    }
+        fun canReadHistoricalTelephony(): Boolean =
+            onboardingStateStore.completionStateSync() == OnboardingCompletionState.Completed &&
+                smsRoleController.isSmsRoleHeld()
 
-    fun canAccessTelephonyProvider(): Boolean = canReadHistoricalTelephony()
-}
+        fun canAccessTelephonyProvider(): Boolean = canReadHistoricalTelephony()
+    }
 
 interface TelephonyInboxCounter {
     suspend fun countInboxMessagesReadOnly(): Int
@@ -73,7 +72,6 @@ class ContentResolverTelephonyInboxCounter(
     private val accessGuard: TelephonyAccessGuard,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : TelephonyInboxCounter {
-
     @Inject
     constructor(
         @ApplicationContext context: Context,
@@ -84,32 +82,33 @@ class ContentResolverTelephonyInboxCounter(
         ioDispatcher = Dispatchers.IO,
     )
 
-    override suspend fun countInboxMessagesReadOnly(): Int = withContext(ioDispatcher) {
-        if (!accessGuard.canReadHistoricalTelephony()) {
-            throw IllegalStateException(
-                "Blocked Telephony provider query while onboarding is incomplete or ROLE_SMS is not held",
-            )
+    override suspend fun countInboxMessagesReadOnly(): Int =
+        withContext(ioDispatcher) {
+            if (!accessGuard.canReadHistoricalTelephony()) {
+                throw IllegalStateException(
+                    "Blocked Telephony provider query while onboarding is incomplete or ROLE_SMS is not held",
+                )
+            }
+            val smsCount = queryUriCountSafely(Telephony.Sms.CONTENT_URI)
+            val mmsCount = queryUriCountSafely(Telephony.Mms.CONTENT_URI)
+            smsCount + mmsCount
         }
-        val smsCount = queryUriCountSafely(Telephony.Sms.CONTENT_URI)
-        val mmsCount = queryUriCountSafely(Telephony.Mms.CONTENT_URI)
-        smsCount + mmsCount
-    }
 
-    private fun queryUriCountSafely(uri: Uri): Int {
-        return try {
-            context.contentResolver.query(
-                uri,
-                arrayOf(BaseColumns._ID),
-                null,
-                null,
-                null,
-            )?.use { cursor -> cursor.count } ?: 0
+    private fun queryUriCountSafely(uri: Uri): Int =
+        try {
+            context.contentResolver
+                .query(
+                    uri,
+                    arrayOf(BaseColumns._ID),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor -> cursor.count } ?: 0
         } catch (_: SecurityException) {
             0
         } catch (_: IllegalArgumentException) {
             0
         }
-    }
 }
 
 data class IngestedTelephonyMessage(
@@ -130,9 +129,13 @@ data class IngestedTelephonyMessage(
  */
 interface TelephonySyncWatermarkStore {
     fun getLastSmsId(): Long
+
     fun getLastMmsId(): Long
+
     fun setLastSmsId(id: Long)
+
     fun setLastMmsId(id: Long)
+
     fun reset()
 }
 
@@ -144,6 +147,7 @@ class InMemoryTelephonySyncWatermarkStore(
     private val lastMmsId = AtomicLong(initialMmsId.coerceAtLeast(0L))
 
     override fun getLastSmsId(): Long = lastSmsId.get()
+
     override fun getLastMmsId(): Long = lastMmsId.get()
 
     override fun setLastSmsId(id: Long) {
@@ -165,52 +169,52 @@ class InMemoryTelephonySyncWatermarkStore(
 }
 
 @Singleton
-class SharedPreferencesTelephonySyncWatermarkStore @Inject constructor(
-    @ApplicationContext context: Context,
-) : TelephonySyncWatermarkStore {
+class SharedPreferencesTelephonySyncWatermarkStore
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+    ) : TelephonySyncWatermarkStore {
+        private val prefs by lazy {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        }
 
-    private val prefs by lazy {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    }
+        override fun getLastSmsId(): Long = prefs.getLong(KEY_LAST_SMS_ID, 0L).coerceAtLeast(0L)
 
-    override fun getLastSmsId(): Long = prefs.getLong(KEY_LAST_SMS_ID, 0L).coerceAtLeast(0L)
+        override fun getLastMmsId(): Long = prefs.getLong(KEY_LAST_MMS_ID, 0L).coerceAtLeast(0L)
 
-    override fun getLastMmsId(): Long = prefs.getLong(KEY_LAST_MMS_ID, 0L).coerceAtLeast(0L)
+        override fun setLastSmsId(id: Long) {
+            if (id > getLastSmsId()) {
+                prefs.edit().putLong(KEY_LAST_SMS_ID, id).apply()
+            }
+        }
 
-    override fun setLastSmsId(id: Long) {
-        if (id > getLastSmsId()) {
-            prefs.edit().putLong(KEY_LAST_SMS_ID, id).apply()
+        override fun setLastMmsId(id: Long) {
+            if (id > getLastMmsId()) {
+                prefs.edit().putLong(KEY_LAST_MMS_ID, id).apply()
+            }
+        }
+
+        override fun reset() {
+            prefs
+                .edit()
+                .putLong(KEY_LAST_SMS_ID, 0L)
+                .putLong(KEY_LAST_MMS_ID, 0L)
+                .apply()
+        }
+
+        companion object {
+            private const val PREFS_NAME = "mysms_telephony_sync_watermarks"
+            private const val KEY_LAST_SMS_ID = "last_sms_id"
+            private const val KEY_LAST_MMS_ID = "last_mms_id"
         }
     }
-
-    override fun setLastMmsId(id: Long) {
-        if (id > getLastMmsId()) {
-            prefs.edit().putLong(KEY_LAST_MMS_ID, id).apply()
-        }
-    }
-
-    override fun reset() {
-        prefs.edit()
-            .putLong(KEY_LAST_SMS_ID, 0L)
-            .putLong(KEY_LAST_MMS_ID, 0L)
-            .apply()
-    }
-
-    companion object {
-        private const val PREFS_NAME = "mysms_telephony_sync_watermarks"
-        private const val KEY_LAST_SMS_ID = "last_sms_id"
-        private const val KEY_LAST_MMS_ID = "last_mms_id"
-    }
-}
 
 /**
  * Persists batched Telephony SMS/MMS snapshots into SQLCipher and scores them against
  * persisted user scoped rules.
  */
 interface TelephonySmsBatchIngestor {
-    suspend fun ingestBatch(
-        messages: List<IngestedTelephonyMessage>,
-    ): Map<String, ClassificationDecision>
+    suspend fun ingestBatch(messages: List<IngestedTelephonyMessage>): Map<String, ClassificationDecision>
 
     /**
      * Reconciles stored Telephony-backed IDs (`sms:*`, `mms:*`) in chunks against live provider
@@ -225,21 +229,15 @@ interface TelephonySmsBatchIngestor {
 }
 
 object NoOpTelephonySmsBatchIngestor : TelephonySmsBatchIngestor {
-    override suspend fun ingestBatch(
-        messages: List<IngestedTelephonyMessage>,
-    ): Map<String, ClassificationDecision> = emptyMap()
+    override suspend fun ingestBatch(messages: List<IngestedTelephonyMessage>): Map<String, ClassificationDecision> = emptyMap()
 }
 
 interface TelephonyInboxThreadLoader {
-    suspend fun loadThreadsReadOnly(
-        onBatchProgress: (processed: Int, total: Int) -> Unit = { _, _ -> },
-    ): List<InboxThreadSummary>
+    suspend fun loadThreadsReadOnly(onBatchProgress: (processed: Int, total: Int) -> Unit = { _, _ -> }): List<InboxThreadSummary>
 }
 
 object EmptyTelephonyInboxThreadLoader : TelephonyInboxThreadLoader {
-    override suspend fun loadThreadsReadOnly(
-        onBatchProgress: (processed: Int, total: Int) -> Unit,
-    ): List<InboxThreadSummary> = emptyList()
+    override suspend fun loadThreadsReadOnly(onBatchProgress: (processed: Int, total: Int) -> Unit): List<InboxThreadSummary> = emptyList()
 }
 
 @Singleton
@@ -252,7 +250,6 @@ class ContentResolverTelephonyInboxThreadLoader(
     private val batchSize: Int = DEFAULT_BATCH_SIZE,
     private val watermarkStore: TelephonySyncWatermarkStore = InMemoryTelephonySyncWatermarkStore(),
 ) : TelephonyInboxThreadLoader {
-
     @Inject
     constructor(
         @ApplicationContext context: Context,
@@ -272,78 +269,80 @@ class ContentResolverTelephonyInboxThreadLoader(
     private val threadCacheLock = Any()
     private val threadAccumulators = LinkedHashMap<String, ThreadAccumulator>()
 
-    override suspend fun loadThreadsReadOnly(
-        onBatchProgress: (processed: Int, total: Int) -> Unit,
-    ): List<InboxThreadSummary> = withContext(ioDispatcher) {
-        if (!accessGuard.canReadHistoricalTelephony()) {
-            return@withContext emptyList()
-        }
-
-        val nowMs = System.currentTimeMillis()
-        val effectivePageSize = batchSize.coerceAtLeast(1)
-        var processed = 0
-        var estimatedTotal = 0
-
-        val smsCompleted = streamSmsPages(
-            startAfterId = watermarkStore.getLastSmsId(),
-            pageSize = effectivePageSize,
-        ) { page, observedTotal ->
-            if (observedTotal > estimatedTotal) {
-                estimatedTotal = observedTotal
-            }
-            processPage(page = page, ingestIntoStore = true, nowMs = nowMs)
-            val maxRowId = page.maxOfOrNull { it.rowId } ?: 0L
-            if (maxRowId > 0L) {
-                watermarkStore.setLastSmsId(maxRowId)
-            }
-            processed += page.size
-            onBatchProgress(processed, maxOf(estimatedTotal, processed))
-        }
-        if (!smsCompleted || !accessGuard.canReadHistoricalTelephony()) {
-            return@withContext emptyList()
-        }
-
-        val mmsCompleted = streamMmsPages(
-            startAfterId = watermarkStore.getLastMmsId(),
-            pageSize = effectivePageSize,
-        ) { page, observedTotal ->
-            if (observedTotal > estimatedTotal) {
-                estimatedTotal = observedTotal
-            }
-            processPage(page = page, ingestIntoStore = true, nowMs = nowMs)
-            val maxRowId = page.maxOfOrNull { it.rowId } ?: 0L
-            if (maxRowId > 0L) {
-                watermarkStore.setLastMmsId(maxRowId)
-            }
-            processed += page.size
-            onBatchProgress(processed, maxOf(estimatedTotal, processed))
-        }
-        if (!mmsCompleted || !accessGuard.canReadHistoricalTelephony()) {
-            return@withContext emptyList()
-        }
-
-        val prunedCount = batchIngestor.reconcileDeletedTelephonyIds(
-            pageSize = effectivePageSize,
-            findPresentIds = { chunk -> queryPresentTelephonyIds(chunk) },
-        )
-        if (!accessGuard.canReadHistoricalTelephony()) {
-            return@withContext emptyList()
-        }
-
-        if (prunedCount > 0) {
-            rebuildThreadAccumulatorsFromProvider(
-                pageSize = effectivePageSize,
-                nowMs = nowMs,
-            )
+    override suspend fun loadThreadsReadOnly(onBatchProgress: (processed: Int, total: Int) -> Unit): List<InboxThreadSummary> =
+        withContext(ioDispatcher) {
             if (!accessGuard.canReadHistoricalTelephony()) {
                 return@withContext emptyList()
             }
+
+            val nowMs = System.currentTimeMillis()
+            val effectivePageSize = batchSize.coerceAtLeast(1)
+            var processed = 0
+            var estimatedTotal = 0
+
+            val smsCompleted =
+                streamSmsPages(
+                    startAfterId = watermarkStore.getLastSmsId(),
+                    pageSize = effectivePageSize,
+                ) { page, observedTotal ->
+                    if (observedTotal > estimatedTotal) {
+                        estimatedTotal = observedTotal
+                    }
+                    processPage(page = page, ingestIntoStore = true, nowMs = nowMs)
+                    val maxRowId = page.maxOfOrNull { it.rowId } ?: 0L
+                    if (maxRowId > 0L) {
+                        watermarkStore.setLastSmsId(maxRowId)
+                    }
+                    processed += page.size
+                    onBatchProgress(processed, maxOf(estimatedTotal, processed))
+                }
+            if (!smsCompleted || !accessGuard.canReadHistoricalTelephony()) {
+                return@withContext emptyList()
+            }
+
+            val mmsCompleted =
+                streamMmsPages(
+                    startAfterId = watermarkStore.getLastMmsId(),
+                    pageSize = effectivePageSize,
+                ) { page, observedTotal ->
+                    if (observedTotal > estimatedTotal) {
+                        estimatedTotal = observedTotal
+                    }
+                    processPage(page = page, ingestIntoStore = true, nowMs = nowMs)
+                    val maxRowId = page.maxOfOrNull { it.rowId } ?: 0L
+                    if (maxRowId > 0L) {
+                        watermarkStore.setLastMmsId(maxRowId)
+                    }
+                    processed += page.size
+                    onBatchProgress(processed, maxOf(estimatedTotal, processed))
+                }
+            if (!mmsCompleted || !accessGuard.canReadHistoricalTelephony()) {
+                return@withContext emptyList()
+            }
+
+            val prunedCount =
+                batchIngestor.reconcileDeletedTelephonyIds(
+                    pageSize = effectivePageSize,
+                    findPresentIds = { chunk -> queryPresentTelephonyIds(chunk) },
+                )
+            if (!accessGuard.canReadHistoricalTelephony()) {
+                return@withContext emptyList()
+            }
+
+            if (prunedCount > 0) {
+                rebuildThreadAccumulatorsFromProvider(
+                    pageSize = effectivePageSize,
+                    nowMs = nowMs,
+                )
+                if (!accessGuard.canReadHistoricalTelephony()) {
+                    return@withContext emptyList()
+                }
+            }
+
+            batchIngestor.finalizePassbookSnapshot()
+
+            snapshotSortedThreads(nowMs)
         }
-
-        batchIngestor.finalizePassbookSnapshot()
-
-        snapshotSortedThreads(nowMs)
-    }
 
     private suspend fun processPage(
         page: List<RawProviderMessage>,
@@ -351,43 +350,47 @@ class ContentResolverTelephonyInboxThreadLoader(
         nowMs: Long,
     ) {
         if (page.isEmpty()) return
-        val ingestedBatch = page.map { msg ->
-            val senderTitle = msg.sender.ifBlank { "Unknown sender" }
-            IngestedTelephonyMessage(
-                smsId = msg.stableSmsId,
-                threadId = msg.threadId,
-                senderAddress = senderTitle,
-                body = msg.snippet,
-                timestampEpochMs = msg.timestampEpochMs,
-                formattedTime = formatRelativeThreadTime(msg.timestampEpochMs, nowMs),
-                simSlot = if (msg.subId >= 0) msg.subId else 0,
-                isMms = msg.isMms,
-            )
-        }
-        val persistedDecisions = if (ingestIntoStore) {
-            batchIngestor.ingestBatch(ingestedBatch)
-        } else {
-            emptyMap()
-        }
+        val ingestedBatch =
+            page.map { msg ->
+                val senderTitle = msg.sender.ifBlank { "Unknown sender" }
+                IngestedTelephonyMessage(
+                    smsId = msg.stableSmsId,
+                    threadId = msg.threadId,
+                    senderAddress = senderTitle,
+                    body = msg.snippet,
+                    timestampEpochMs = msg.timestampEpochMs,
+                    formattedTime = formatRelativeThreadTime(msg.timestampEpochMs, nowMs),
+                    simSlot = if (msg.subId >= 0) msg.subId else 0,
+                    isMms = msg.isMms,
+                )
+            }
+        val persistedDecisions =
+            if (ingestIntoStore) {
+                batchIngestor.ingestBatch(ingestedBatch)
+            } else {
+                emptyMap()
+            }
         val pageDecisions = HashMap<String, ClassificationDecision>(ingestedBatch.size)
         for (item in ingestedBatch) {
-            val decision = persistedDecisions[item.smsId] ?: scorer.classify(
-                IncomingSms(
-                    messageId = item.smsId,
-                    sender = item.senderAddress,
-                    body = item.body,
-                    timestampEpochMs = item.timestampEpochMs,
-                    formattedTime = item.formattedTime,
-                ),
-            )
+            val decision =
+                persistedDecisions[item.smsId] ?: scorer.classify(
+                    IncomingSms(
+                        messageId = item.smsId,
+                        sender = item.senderAddress,
+                        body = item.body,
+                        timestampEpochMs = item.timestampEpochMs,
+                        formattedTime = item.formattedTime,
+                    ),
+                )
             pageDecisions[item.smsId] = decision
         }
         synchronized(threadCacheLock) {
             for (msg in page) {
                 val decision = pageDecisions[msg.stableSmsId]
-                val acc = threadAccumulators.getOrPut(msg.groupingKey) {
-                    ThreadAccumulator(threadKey = msg.groupingKey)
-                }
+                val acc =
+                    threadAccumulators.getOrPut(msg.groupingKey) {
+                        ThreadAccumulator(threadKey = msg.groupingKey)
+                    }
                 acc.merge(msg, decision)
             }
         }
@@ -400,12 +403,13 @@ class ContentResolverTelephonyInboxThreadLoader(
         synchronized(threadCacheLock) {
             threadAccumulators.clear()
         }
-        val smsOk = streamSmsPages(
-            startAfterId = 0L,
-            pageSize = pageSize,
-        ) { page, _ ->
-            processPage(page = page, ingestIntoStore = false, nowMs = nowMs)
-        }
+        val smsOk =
+            streamSmsPages(
+                startAfterId = 0L,
+                pageSize = pageSize,
+            ) { page, _ ->
+                processPage(page = page, ingestIntoStore = false, nowMs = nowMs)
+            }
         if (!smsOk) return
         streamMmsPages(
             startAfterId = 0L,
@@ -416,9 +420,10 @@ class ContentResolverTelephonyInboxThreadLoader(
     }
 
     private fun snapshotSortedThreads(nowMs: Long): List<InboxThreadSummary> {
-        val snapshot = synchronized(threadCacheLock) {
-            threadAccumulators.values.mapNotNull { it.toSummary(nowMs) }
-        }
+        val snapshot =
+            synchronized(threadCacheLock) {
+                threadAccumulators.values.mapNotNull { it.toSummary(nowMs) }
+            }
         return snapshot.sortedByDescending { it.timestampEpochMs }
     }
 
@@ -497,13 +502,14 @@ class ContentResolverTelephonyInboxThreadLoader(
         pageSize: Int,
     ): CursorPageResult {
         try {
-            val cursor = context.contentResolver.query(
-                Telephony.Sms.CONTENT_URI,
-                SMS_PROJECTION,
-                "${Telephony.Sms._ID} > ?",
-                arrayOf(lastSeenId.toString()),
-                "${Telephony.Sms._ID} ASC LIMIT $pageSize",
-            ) ?: return CursorPageResult(emptyList(), hasMorePages = false, observedTotal = 0)
+            val cursor =
+                context.contentResolver.query(
+                    Telephony.Sms.CONTENT_URI,
+                    SMS_PROJECTION,
+                    "${Telephony.Sms._ID} > ?",
+                    arrayOf(lastSeenId.toString()),
+                    "${Telephony.Sms._ID} ASC LIMIT $pageSize",
+                ) ?: return CursorPageResult(emptyList(), hasMorePages = false, observedTotal = 0)
 
             cursor.use { c ->
                 val cursorCount = c.count
@@ -519,24 +525,26 @@ class ContentResolverTelephonyInboxThreadLoader(
                     val address = c.getStringOrEmpty(Telephony.Sms.ADDRESS).trim()
                     val body = c.getStringOrEmpty(Telephony.Sms.BODY)
                     val timestamps = c.readSmsTimestamps()
-                    val effectiveDate = if (timestamps.date.value > 0L) {
-                        timestamps.date.value
-                    } else {
-                        timestamps.dateSent.value
-                    }
+                    val effectiveDate =
+                        if (timestamps.date.value > 0L) {
+                            timestamps.date.value
+                        } else {
+                            timestamps.dateSent.value
+                        }
                     val readFlag = c.getIntOrDefault(Telephony.Sms.READ, 1) != 0
                     val subId = c.getIntOrDefault(Telephony.Sms.SUBSCRIPTION_ID, -1)
-                    currentBatch += RawProviderMessage(
-                        rowId = rowId,
-                        threadId = threadId,
-                        sender = address,
-                        snippet = body,
-                        timestampEpochMs = effectiveDate,
-                        isRead = readFlag,
-                        subId = subId,
-                        isMms = false,
-                        mmsDownloadState = MmsDownloadState.NOT_APPLICABLE,
-                    )
+                    currentBatch +=
+                        RawProviderMessage(
+                            rowId = rowId,
+                            threadId = threadId,
+                            sender = address,
+                            snippet = body,
+                            timestampEpochMs = effectiveDate,
+                            isRead = readFlag,
+                            subId = subId,
+                            isMms = false,
+                            mmsDownloadState = MmsDownloadState.NOT_APPLICABLE,
+                        )
                     matchedRows += 1
                     if (currentBatch.size >= pageSize) {
                         chunks += currentBatch
@@ -578,13 +586,14 @@ class ContentResolverTelephonyInboxThreadLoader(
         pageSize: Int,
     ): CursorPageResult {
         try {
-            val cursor = context.contentResolver.query(
-                Telephony.Mms.CONTENT_URI,
-                MMS_PROJECTION,
-                "${BaseColumns._ID} > ?",
-                arrayOf(lastSeenId.toString()),
-                "${BaseColumns._ID} ASC LIMIT $pageSize",
-            ) ?: return CursorPageResult(emptyList(), hasMorePages = false, observedTotal = 0)
+            val cursor =
+                context.contentResolver.query(
+                    Telephony.Mms.CONTENT_URI,
+                    MMS_PROJECTION,
+                    "${BaseColumns._ID} > ?",
+                    arrayOf(lastSeenId.toString()),
+                    "${BaseColumns._ID} ASC LIMIT $pageSize",
+                ) ?: return CursorPageResult(emptyList(), hasMorePages = false, observedTotal = 0)
 
             cursor.use { c ->
                 val cursorCount = c.count
@@ -598,11 +607,12 @@ class ContentResolverTelephonyInboxThreadLoader(
                     if (mmsId <= 0L || mmsId <= lastSeenId) continue
                     val threadId = c.getLongOrDefault(Telephony.Mms.THREAD_ID, 0L)
                     val timestamps = c.readMmsTimestamps()
-                    val effectiveDate = if (timestamps.date.value > 0L) {
-                        timestamps.date.value
-                    } else {
-                        timestamps.dateSent.value
-                    }
+                    val effectiveDate =
+                        if (timestamps.date.value > 0L) {
+                            timestamps.date.value
+                        } else {
+                            timestamps.dateSent.value
+                        }
                     val readFlag = c.getIntOrDefault(Telephony.Mms.READ, 1) != 0
                     val subId = c.getIntOrDefault(Telephony.Mms.SUBSCRIPTION_ID, -1)
                     val subject = c.getStringOrEmpty(Telephony.Mms.SUBJECT).trim()
@@ -610,17 +620,18 @@ class ContentResolverTelephonyInboxThreadLoader(
                     val mmsType = c.getIntOrDefault(Telephony.Mms.MESSAGE_TYPE, 0)
                     val status = c.getIntOrDefault(Telephony.Mms.STATUS, 0)
 
-                    currentHeaders += RawMmsHeader(
-                        mmsId = mmsId,
-                        threadId = threadId,
-                        effectiveDate = effectiveDate,
-                        readFlag = readFlag,
-                        subId = subId,
-                        subject = subject,
-                        messageSize = messageSize,
-                        mmsType = mmsType,
-                        status = status,
-                    )
+                    currentHeaders +=
+                        RawMmsHeader(
+                            mmsId = mmsId,
+                            threadId = threadId,
+                            effectiveDate = effectiveDate,
+                            readFlag = readFlag,
+                            subId = subId,
+                            subject = subject,
+                            messageSize = messageSize,
+                            mmsType = mmsType,
+                            status = status,
+                        )
                     matchedRows += 1
                     if (currentHeaders.size >= pageSize) {
                         chunks += hydrateMmsHeadersBatch(currentHeaders)
@@ -655,12 +666,13 @@ class ContentResolverTelephonyInboxThreadLoader(
             val sender = sendersById[hdr.mmsId].orEmpty()
             val partPreview = partsById[hdr.mmsId] ?: MmsPartsPreview()
             val downloadState = resolveMmsDownloadState(hdr.mmsType, hdr.status)
-            val snippet = buildMmsSnippet(
-                subject = hdr.subject,
-                partPreview = partPreview,
-                messageSize = hdr.messageSize,
-                downloadState = downloadState,
-            )
+            val snippet =
+                buildMmsSnippet(
+                    subject = hdr.subject,
+                    partPreview = partPreview,
+                    messageSize = hdr.messageSize,
+                    downloadState = downloadState,
+                )
             RawProviderMessage(
                 rowId = hdr.mmsId,
                 threadId = hdr.threadId,
@@ -687,36 +699,37 @@ class ContentResolverTelephonyInboxThreadLoader(
         var batchReturnedRows = false
 
         try {
-            context.contentResolver.query(
-                MmsUris.allAddrUri(),
-                arrayOf(
-                    Telephony.Mms.Addr.MSG_ID,
-                    Telephony.Mms.Addr.TYPE,
-                    Telephony.Mms.Addr.ADDRESS,
-                ),
-                selection,
-                selectionArgs,
-                null,
-            )?.use { cursor ->
-                val hasMsgIdCol = cursor.getColumnIndex(Telephony.Mms.Addr.MSG_ID) >= 0
-                if (hasMsgIdCol) {
-                    while (cursor.moveToNext()) {
-                        val mmsId = cursor.getLongOrDefault(Telephony.Mms.Addr.MSG_ID, -1L)
-                        if (mmsId !in idSet) continue
-                        batchReturnedRows = true
-                        val addr = cursor.getStringOrEmpty(Telephony.Mms.Addr.ADDRESS).trim()
-                        if (addr.isEmpty() || addr.equals("insert-address-token", ignoreCase = true)) {
-                            continue
-                        }
-                        val type = cursor.getIntOrDefault(Telephony.Mms.Addr.TYPE, 0)
-                        if (type == MMS_ADDR_TYPE_FROM) {
-                            fromById.putIfAbsent(mmsId, addr)
-                        } else {
-                            fallbackById.putIfAbsent(mmsId, addr)
+            context.contentResolver
+                .query(
+                    MmsUris.allAddrUri(),
+                    arrayOf(
+                        Telephony.Mms.Addr.MSG_ID,
+                        Telephony.Mms.Addr.TYPE,
+                        Telephony.Mms.Addr.ADDRESS,
+                    ),
+                    selection,
+                    selectionArgs,
+                    null,
+                )?.use { cursor ->
+                    val hasMsgIdCol = cursor.getColumnIndex(Telephony.Mms.Addr.MSG_ID) >= 0
+                    if (hasMsgIdCol) {
+                        while (cursor.moveToNext()) {
+                            val mmsId = cursor.getLongOrDefault(Telephony.Mms.Addr.MSG_ID, -1L)
+                            if (mmsId !in idSet) continue
+                            batchReturnedRows = true
+                            val addr = cursor.getStringOrEmpty(Telephony.Mms.Addr.ADDRESS).trim()
+                            if (addr.isEmpty() || addr.equals("insert-address-token", ignoreCase = true)) {
+                                continue
+                            }
+                            val type = cursor.getIntOrDefault(Telephony.Mms.Addr.TYPE, 0)
+                            if (type == MMS_ADDR_TYPE_FROM) {
+                                fromById.putIfAbsent(mmsId, addr)
+                            } else {
+                                fallbackById.putIfAbsent(mmsId, addr)
+                            }
                         }
                     }
                 }
-            }
         } catch (_: Exception) {
             // Fall back to per-message addr URI when provider does not expose content://mms/addr.
         }
@@ -748,41 +761,44 @@ class ContentResolverTelephonyInboxThreadLoader(
         var batchReturnedRows = false
 
         try {
-            context.contentResolver.query(
-                MmsUris.allPartUri(),
-                arrayOf(
-                    BaseColumns._ID,
-                    Telephony.Mms.Part.MSG_ID,
-                    Telephony.Mms.Part.SEQ,
-                    Telephony.Mms.Part.CONTENT_TYPE,
-                    Telephony.Mms.Part.TEXT,
-                ),
-                selection,
-                selectionArgs,
-                "${Telephony.Mms.Part.SEQ} ASC",
-            )?.use { cursor ->
-                val hasMsgIdCol = cursor.getColumnIndex(Telephony.Mms.Part.MSG_ID) >= 0
-                if (hasMsgIdCol) {
-                    while (cursor.moveToNext()) {
-                        val mmsId = cursor.getLongOrDefault(Telephony.Mms.Part.MSG_ID, -1L)
-                        if (mmsId !in idSet) continue
-                        batchReturnedRows = true
-                        val contentType = cursor.getStringOrEmpty(Telephony.Mms.Part.CONTENT_TYPE)
-                            .lowercase(Locale.ROOT)
-                        if (contentType == "application/smil") continue
-                        if (contentType == "text/plain") {
-                            val txt = cursor.getStringOrEmpty(Telephony.Mms.Part.TEXT).trim()
-                            if (txt.isNotEmpty() && !captionById.containsKey(mmsId)) {
-                                captionById[mmsId] = txt
-                            }
-                        } else if (!mediaById.containsKey(mmsId)) {
-                            resolveMediaLabel(contentType)?.let { label ->
-                                mediaById[mmsId] = label
+            context.contentResolver
+                .query(
+                    MmsUris.allPartUri(),
+                    arrayOf(
+                        BaseColumns._ID,
+                        Telephony.Mms.Part.MSG_ID,
+                        Telephony.Mms.Part.SEQ,
+                        Telephony.Mms.Part.CONTENT_TYPE,
+                        Telephony.Mms.Part.TEXT,
+                    ),
+                    selection,
+                    selectionArgs,
+                    "${Telephony.Mms.Part.SEQ} ASC",
+                )?.use { cursor ->
+                    val hasMsgIdCol = cursor.getColumnIndex(Telephony.Mms.Part.MSG_ID) >= 0
+                    if (hasMsgIdCol) {
+                        while (cursor.moveToNext()) {
+                            val mmsId = cursor.getLongOrDefault(Telephony.Mms.Part.MSG_ID, -1L)
+                            if (mmsId !in idSet) continue
+                            batchReturnedRows = true
+                            val contentType =
+                                cursor
+                                    .getStringOrEmpty(Telephony.Mms.Part.CONTENT_TYPE)
+                                    .lowercase(Locale.ROOT)
+                            if (contentType == "application/smil") continue
+                            if (contentType == "text/plain") {
+                                val txt = cursor.getStringOrEmpty(Telephony.Mms.Part.TEXT).trim()
+                                if (txt.isNotEmpty() && !captionById.containsKey(mmsId)) {
+                                    captionById[mmsId] = txt
+                                }
+                            } else if (!mediaById.containsKey(mmsId)) {
+                                resolveMediaLabel(contentType)?.let { label ->
+                                    mediaById[mmsId] = label
+                                }
                             }
                         }
                     }
                 }
-            }
         } catch (_: Exception) {
             // Fall back to per-message part URI if batch query fails on a custom provider.
         }
@@ -790,10 +806,11 @@ class ContentResolverTelephonyInboxThreadLoader(
         if (batchReturnedRows) {
             val resolved = HashMap<Long, MmsPartsPreview>(mmsIds.size)
             for (mmsId in mmsIds) {
-                resolved[mmsId] = MmsPartsPreview(
-                    mediaLabel = mediaById[mmsId],
-                    captionText = captionById[mmsId],
-                )
+                resolved[mmsId] =
+                    MmsPartsPreview(
+                        mediaLabel = mediaById[mmsId],
+                        captionText = captionById[mmsId],
+                    )
             }
             return resolved
         }
@@ -820,21 +837,23 @@ class ContentResolverTelephonyInboxThreadLoader(
 
         val present = HashSet<String>(chunk.size)
         if (smsIds.isNotEmpty()) {
-            val liveSms = queryPresentRowIdsForUri(
-                uri = Telephony.Sms.CONTENT_URI,
-                idColumn = Telephony.Sms._ID,
-                ids = smsIds,
-            ) ?: return null
+            val liveSms =
+                queryPresentRowIdsForUri(
+                    uri = Telephony.Sms.CONTENT_URI,
+                    idColumn = Telephony.Sms._ID,
+                    ids = smsIds,
+                ) ?: return null
             for (id in liveSms) {
                 present += "sms:$id"
             }
         }
         if (mmsIds.isNotEmpty()) {
-            val liveMms = queryPresentRowIdsForUri(
-                uri = Telephony.Mms.CONTENT_URI,
-                idColumn = BaseColumns._ID,
-                ids = mmsIds,
-            ) ?: return null
+            val liveMms =
+                queryPresentRowIdsForUri(
+                    uri = Telephony.Mms.CONTENT_URI,
+                    idColumn = BaseColumns._ID,
+                    ids = mmsIds,
+                ) ?: return null
             for (id in liveMms) {
                 present += "mms:$id"
             }
@@ -852,13 +871,14 @@ class ContentResolverTelephonyInboxThreadLoader(
         val selection = "$idColumn IN ($placeholders)"
         val selectionArgs = ids.map { it.toString() }.toTypedArray()
         return try {
-            val cursor = context.contentResolver.query(
-                uri,
-                arrayOf(idColumn),
-                selection,
-                selectionArgs,
-                null,
-            ) ?: return null
+            val cursor =
+                context.contentResolver.query(
+                    uri,
+                    arrayOf(idColumn),
+                    selection,
+                    selectionArgs,
+                    null,
+                ) ?: return null
             cursor.use { c ->
                 val found = HashSet<Long>(ids.size)
                 while (c.moveToNext()) {
@@ -876,14 +896,15 @@ class ContentResolverTelephonyInboxThreadLoader(
         }
     }
 
-    private fun resolveMediaLabel(contentType: String): String? = when {
-        contentType.startsWith("image/") -> "MMS photo"
-        contentType.startsWith("video/") -> "MMS video"
-        contentType.startsWith("audio/") -> "MMS audio"
-        contentType.contains("vcard") -> "MMS contact card"
-        contentType.isNotEmpty() -> "MMS attachment"
-        else -> null
-    }
+    private fun resolveMediaLabel(contentType: String): String? =
+        when {
+            contentType.startsWith("image/") -> "MMS photo"
+            contentType.startsWith("video/") -> "MMS video"
+            contentType.startsWith("audio/") -> "MMS audio"
+            contentType.contains("vcard") -> "MMS contact card"
+            contentType.isNotEmpty() -> "MMS attachment"
+            else -> null
+        }
 
     private class ThreadAccumulator(
         private val threadKey: String,
@@ -894,21 +915,26 @@ class ContentResolverTelephonyInboxThreadLoader(
         private var otpDetected: Boolean = false
         private var hasAutoPay: Boolean = false
 
-        fun merge(msg: RawProviderMessage, decision: ClassificationDecision?) {
+        fun merge(
+            msg: RawProviderMessage,
+            decision: ClassificationDecision?,
+        ) {
             if (!msg.isRead) {
                 unreadCount += 1
             }
-            if (!otpDetected && (
+            if (!otpDetected &&
+                (
                     decision?.labels?.contains(MessageLabel.OTP) == true ||
                         NotificationChannelRouter.isOtpMessage(msg.snippet)
-                    )
+                )
             ) {
                 otpDetected = true
             }
-            if (!hasAutoPay && (
+            if (!hasAutoPay &&
+                (
                     decision?.labels?.contains(MessageLabel.MANDATE) == true ||
                         AUTOPAY_PRE_DEBIT_REGEX.containsMatchIn(msg.snippet)
-                    )
+                )
             ) {
                 hasAutoPay = true
             }
@@ -925,8 +951,9 @@ class ContentResolverTelephonyInboxThreadLoader(
         fun toSummary(nowMs: Long): InboxThreadSummary? {
             val latest = latestMessage ?: return null
             val senderTitle = latest.sender.ifBlank { "Unknown sender" }
-            val resolvedCategory = latestDecision?.category
-                ?: inferLightweightCategory(senderTitle, otpDetected)
+            val resolvedCategory =
+                latestDecision?.category
+                    ?: inferLightweightCategory(senderTitle, otpDetected)
             return InboxThreadSummary(
                 threadKey = threadKey,
                 threadId = latest.threadId,
@@ -951,27 +978,28 @@ class ContentResolverTelephonyInboxThreadLoader(
         val addrUri = MmsUris.addrUriForMessage(mmsId)
         var fallbackAddress = ""
         try {
-            context.contentResolver.query(
-                addrUri,
-                arrayOf(Telephony.Mms.Addr.TYPE, Telephony.Mms.Addr.ADDRESS),
-                null,
-                null,
-                null,
-            )?.use { cursor ->
-                while (cursor.moveToNext()) {
-                    val addr = cursor.getStringOrEmpty(Telephony.Mms.Addr.ADDRESS).trim()
-                    if (addr.isEmpty() || addr.equals("insert-address-token", ignoreCase = true)) {
-                        continue
-                    }
-                    val type = cursor.getIntOrDefault(Telephony.Mms.Addr.TYPE, 0)
-                    if (type == MMS_ADDR_TYPE_FROM) {
-                        return addr
-                    }
-                    if (fallbackAddress.isEmpty()) {
-                        fallbackAddress = addr
+            context.contentResolver
+                .query(
+                    addrUri,
+                    arrayOf(Telephony.Mms.Addr.TYPE, Telephony.Mms.Addr.ADDRESS),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val addr = cursor.getStringOrEmpty(Telephony.Mms.Addr.ADDRESS).trim()
+                        if (addr.isEmpty() || addr.equals("insert-address-token", ignoreCase = true)) {
+                            continue
+                        }
+                        val type = cursor.getIntOrDefault(Telephony.Mms.Addr.TYPE, 0)
+                        if (type == MMS_ADDR_TYPE_FROM) {
+                            return addr
+                        }
+                        if (fallbackAddress.isEmpty()) {
+                            fallbackAddress = addr
+                        }
                     }
                 }
-            }
         } catch (_: Exception) {
             // Ignore missing child addr provider support.
         }
@@ -988,47 +1016,54 @@ class ContentResolverTelephonyInboxThreadLoader(
         var mediaLabel: String? = null
         var captionText: String? = null
         try {
-            context.contentResolver.query(
-                partUri,
-                arrayOf(
-                    BaseColumns._ID,
-                    Telephony.Mms.Part.SEQ,
-                    Telephony.Mms.Part.CONTENT_TYPE,
-                    Telephony.Mms.Part.TEXT,
-                ),
-                null,
-                null,
-                "${Telephony.Mms.Part.SEQ} ASC",
-            )?.use { cursor ->
-                while (cursor.moveToNext()) {
-                    val contentType = cursor.getStringOrEmpty(Telephony.Mms.Part.CONTENT_TYPE)
-                        .lowercase(Locale.ROOT)
-                    if (contentType == "application/smil") continue
-                    if (contentType == "text/plain") {
-                        val txt = cursor.getStringOrEmpty(Telephony.Mms.Part.TEXT).trim()
-                        if (txt.isNotEmpty() && captionText == null) {
-                            captionText = txt
-                        }
-                    } else if (mediaLabel == null) {
-                        mediaLabel = when {
-                            contentType.startsWith("image/") -> "MMS photo"
-                            contentType.startsWith("video/") -> "MMS video"
-                            contentType.startsWith("audio/") -> "MMS audio"
-                            contentType.contains("vcard") -> "MMS contact card"
-                            contentType.isNotEmpty() -> "MMS attachment"
-                            else -> null
+            context.contentResolver
+                .query(
+                    partUri,
+                    arrayOf(
+                        BaseColumns._ID,
+                        Telephony.Mms.Part.SEQ,
+                        Telephony.Mms.Part.CONTENT_TYPE,
+                        Telephony.Mms.Part.TEXT,
+                    ),
+                    null,
+                    null,
+                    "${Telephony.Mms.Part.SEQ} ASC",
+                )?.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val contentType =
+                            cursor
+                                .getStringOrEmpty(Telephony.Mms.Part.CONTENT_TYPE)
+                                .lowercase(Locale.ROOT)
+                        if (contentType == "application/smil") continue
+                        if (contentType == "text/plain") {
+                            val txt = cursor.getStringOrEmpty(Telephony.Mms.Part.TEXT).trim()
+                            if (txt.isNotEmpty() && captionText == null) {
+                                captionText = txt
+                            }
+                        } else if (mediaLabel == null) {
+                            mediaLabel =
+                                when {
+                                    contentType.startsWith("image/") -> "MMS photo"
+                                    contentType.startsWith("video/") -> "MMS video"
+                                    contentType.startsWith("audio/") -> "MMS audio"
+                                    contentType.contains("vcard") -> "MMS contact card"
+                                    contentType.isNotEmpty() -> "MMS attachment"
+                                    else -> null
+                                }
                         }
                     }
                 }
-            }
         } catch (_: Exception) {
             // Ignore missing child part provider support.
         }
         return MmsPartsPreview(mediaLabel = mediaLabel, captionText = captionText)
     }
 
-    private fun resolveMmsDownloadState(messageType: Int, status: Int): MmsDownloadState {
-        return when {
+    private fun resolveMmsDownloadState(
+        messageType: Int,
+        status: Int,
+    ): MmsDownloadState =
+        when {
             status == MMS_STATUS_TRANSIENT_FAILURE || status == MMS_STATUS_PERMANENT_FAILURE ->
                 MmsDownloadState.RETRYABLE_FAILURE
             messageType == MMS_MESSAGE_TYPE_NOTIFICATION_IND && status == MMS_STATUS_DOWNLOADING ->
@@ -1037,7 +1072,6 @@ class ContentResolverTelephonyInboxThreadLoader(
                 MmsDownloadState.DOWNLOADING
             else -> MmsDownloadState.DOWNLOADED
         }
-    }
 
     private fun buildMmsSnippet(
         subject: String,
@@ -1045,13 +1079,14 @@ class ContentResolverTelephonyInboxThreadLoader(
         messageSize: Long,
         downloadState: MmsDownloadState,
     ): String {
-        val sizeSuffix = if (messageSize >= 1024L) {
-            " (${messageSize / 1024L} KB)"
-        } else if (messageSize > 0L) {
-            " ($messageSize B)"
-        } else {
-            ""
-        }
+        val sizeSuffix =
+            if (messageSize >= 1024L) {
+                " (${messageSize / 1024L} KB)"
+            } else if (messageSize > 0L) {
+                " ($messageSize B)"
+            } else {
+                ""
+            }
 
         if (downloadState == MmsDownloadState.RETRYABLE_FAILURE) {
             val prefix = if (subject.isNotEmpty()) "MMS · $subject" else "MMS attachment"
@@ -1059,12 +1094,13 @@ class ContentResolverTelephonyInboxThreadLoader(
         }
 
         val label = partPreview.mediaLabel ?: "MMS message"
-        val detail = when {
-            !partPreview.captionText.isNullOrBlank() -> partPreview.captionText
-            subject.isNotEmpty() -> subject
-            downloadState == MmsDownloadState.DOWNLOADING -> "Downloading multimedia attachment"
-            else -> null
-        }
+        val detail =
+            when {
+                !partPreview.captionText.isNullOrBlank() -> partPreview.captionText
+                subject.isNotEmpty() -> subject
+                downloadState == MmsDownloadState.DOWNLOADING -> "Downloading multimedia attachment"
+                else -> null
+            }
 
         return if (detail != null) {
             "$label · $detail$sizeSuffix"
@@ -1085,11 +1121,12 @@ class ContentResolverTelephonyInboxThreadLoader(
         val mmsDownloadState: MmsDownloadState,
     ) {
         val groupingKey: String
-            get() = if (threadId > 0L) {
-                "thread:$threadId"
-            } else {
-                "sender:${normalizeSenderForGrouping(sender)}"
-            }
+            get() =
+                if (threadId > 0L) {
+                    "thread:$threadId"
+                } else {
+                    "sender:${normalizeSenderForGrouping(sender)}"
+                }
 
         val stableSmsId: String
             get() = if (isMms) "mms:$rowId" else "sms:$rowId"
@@ -1105,31 +1142,33 @@ class ContentResolverTelephonyInboxThreadLoader(
         private const val MMS_STATUS_TRANSIENT_FAILURE = 130 // 0x82
         private const val MMS_STATUS_PERMANENT_FAILURE = 135 // 0x87
 
-        private val SMS_PROJECTION = arrayOf(
-            Telephony.Sms._ID,
-            Telephony.Sms.THREAD_ID,
-            Telephony.Sms.ADDRESS,
-            Telephony.Sms.BODY,
-            Telephony.Sms.DATE,
-            Telephony.Sms.DATE_SENT,
-            Telephony.Sms.READ,
-            Telephony.Sms.TYPE,
-            Telephony.Sms.SUBSCRIPTION_ID,
-        )
+        private val SMS_PROJECTION =
+            arrayOf(
+                Telephony.Sms._ID,
+                Telephony.Sms.THREAD_ID,
+                Telephony.Sms.ADDRESS,
+                Telephony.Sms.BODY,
+                Telephony.Sms.DATE,
+                Telephony.Sms.DATE_SENT,
+                Telephony.Sms.READ,
+                Telephony.Sms.TYPE,
+                Telephony.Sms.SUBSCRIPTION_ID,
+            )
 
-        private val MMS_PROJECTION = arrayOf(
-            BaseColumns._ID,
-            Telephony.Mms.THREAD_ID,
-            Telephony.Mms.DATE,
-            Telephony.Mms.DATE_SENT,
-            Telephony.Mms.READ,
-            Telephony.Mms.MESSAGE_BOX,
-            Telephony.Mms.MESSAGE_TYPE,
-            Telephony.Mms.SUBJECT,
-            Telephony.Mms.MESSAGE_SIZE,
-            Telephony.Mms.STATUS,
-            Telephony.Mms.SUBSCRIPTION_ID,
-        )
+        private val MMS_PROJECTION =
+            arrayOf(
+                BaseColumns._ID,
+                Telephony.Mms.THREAD_ID,
+                Telephony.Mms.DATE,
+                Telephony.Mms.DATE_SENT,
+                Telephony.Mms.READ,
+                Telephony.Mms.MESSAGE_BOX,
+                Telephony.Mms.MESSAGE_TYPE,
+                Telephony.Mms.SUBJECT,
+                Telephony.Mms.MESSAGE_SIZE,
+                Telephony.Mms.STATUS,
+                Telephony.Mms.SUBSCRIPTION_ID,
+            )
 
         internal fun normalizeSenderForGrouping(sender: String): String {
             val trimmed = sender.trim()
@@ -1176,7 +1215,10 @@ class ContentResolverTelephonyInboxThreadLoader(
             }
         }
 
-        internal fun formatRelativeThreadTime(timestampMs: Long, nowMs: Long): String {
+        internal fun formatRelativeThreadTime(
+            timestampMs: Long,
+            nowMs: Long,
+        ): String {
             if (timestampMs <= 0L) return ""
             val diffMs = (nowMs - timestampMs).coerceAtLeast(0L)
             val diffMinutes = diffMs / 60_000L
@@ -1202,12 +1244,18 @@ private fun Cursor.getStringOrEmpty(column: String): String {
     return if (idx >= 0 && !isNull(idx)) getString(idx).orEmpty() else ""
 }
 
-private fun Cursor.getLongOrDefault(column: String, default: Long): Long {
+private fun Cursor.getLongOrDefault(
+    column: String,
+    default: Long,
+): Long {
     val idx = getColumnIndex(column)
     return if (idx >= 0 && !isNull(idx)) getLong(idx) else default
 }
 
-private fun Cursor.getIntOrDefault(column: String, default: Int): Int {
+private fun Cursor.getIntOrDefault(
+    column: String,
+    default: Int,
+): Int {
     val idx = getColumnIndex(column)
     return if (idx >= 0 && !isNull(idx)) getInt(idx) else default
 }
@@ -1216,9 +1264,13 @@ interface BackgroundInboxSorter {
     val sortingState: StateFlow<InboxSortingState>
     val threads: StateFlow<List<InboxThreadSummary>>
         get() = MutableStateFlow(emptyList())
+
     fun syncAuthorizationState()
+
     fun startInitialSortIfAuthorized()
+
     fun refreshInboxIfAuthorized() {}
+
     fun requestDebouncedRefreshIfAuthorized() {
         refreshInboxIfAuthorized()
     }
@@ -1234,7 +1286,6 @@ class DefaultBackgroundInboxSorter(
     private val threadLoader: TelephonyInboxThreadLoader = EmptyTelephonyInboxThreadLoader,
     private val refreshDebounceMs: Long = DEFAULT_REFRESH_DEBOUNCE_MS,
 ) : BackgroundInboxSorter {
-
     @Inject
     constructor(
         onboardingStateStore: OnboardingStateStore,
@@ -1258,9 +1309,10 @@ class DefaultBackgroundInboxSorter(
     private var activeSortJob: Job? = null
     private var debounceJob: Job? = null
 
-    private val _sortingState = MutableStateFlow<InboxSortingState>(
-        InboxSortingState.BlockedUntilOnboardingComplete,
-    )
+    private val _sortingState =
+        MutableStateFlow<InboxSortingState>(
+            InboxSortingState.BlockedUntilOnboardingComplete,
+        )
     override val sortingState: StateFlow<InboxSortingState> = _sortingState.asStateFlow()
 
     private val _threads = MutableStateFlow<List<InboxThreadSummary>>(emptyList())
@@ -1300,9 +1352,10 @@ class DefaultBackgroundInboxSorter(
                 pendingRefresh.set(true)
                 return
             }
-            activeSortJob = scope.launch {
-                runInitialSortAndDrainPending()
-            }
+            activeSortJob =
+                scope.launch {
+                    runInitialSortAndDrainPending()
+                }
         }
     }
 
@@ -1316,12 +1369,13 @@ class DefaultBackgroundInboxSorter(
                 return
             }
             debounceJob?.cancel()
-            debounceJob = scope.launch {
-                if (refreshDebounceMs > 0L) {
-                    delay(refreshDebounceMs)
+            debounceJob =
+                scope.launch {
+                    if (refreshDebounceMs > 0L) {
+                        delay(refreshDebounceMs)
+                    }
+                    refreshInboxIfAuthorized()
                 }
-                refreshInboxIfAuthorized()
-            }
         }
     }
 
@@ -1336,9 +1390,10 @@ class DefaultBackgroundInboxSorter(
                 pendingRefresh.set(true)
                 return
             }
-            activeSortJob = scope.launch {
-                runRefreshAndDrainPending()
-            }
+            activeSortJob =
+                scope.launch {
+                    runRefreshAndDrainPending()
+                }
         }
     }
 
@@ -1395,10 +1450,11 @@ class DefaultBackgroundInboxSorter(
     }
 
     private suspend fun executeInitialSortPass(): Boolean {
-        _sortingState.value = InboxSortingState.SortingInBackground(
-            processedMessages = 0,
-            totalMessages = 0,
-        )
+        _sortingState.value =
+            InboxSortingState.SortingInBackground(
+                processedMessages = 0,
+                totalMessages = 0,
+            )
         if (!accessGuard.canReadHistoricalTelephony()) {
             syncAuthorizationState()
             return false
@@ -1408,23 +1464,26 @@ class DefaultBackgroundInboxSorter(
             syncAuthorizationState()
             return false
         }
-        val loadedThreads = threadLoader.loadThreadsReadOnly { processed, batchTotal ->
-            if (accessGuard.canReadHistoricalTelephony()) {
-                _sortingState.value = InboxSortingState.SortingInBackground(
-                    processedMessages = processed,
-                    totalMessages = batchTotal.coerceAtLeast(total),
-                )
+        val loadedThreads =
+            threadLoader.loadThreadsReadOnly { processed, batchTotal ->
+                if (accessGuard.canReadHistoricalTelephony()) {
+                    _sortingState.value =
+                        InboxSortingState.SortingInBackground(
+                            processedMessages = processed,
+                            totalMessages = batchTotal.coerceAtLeast(total),
+                        )
+                }
             }
-        }
         if (!accessGuard.canReadHistoricalTelephony()) {
             syncAuthorizationState()
             return false
         }
         _threads.value = loadedThreads
-        _sortingState.value = InboxSortingState.SortingInBackground(
-            processedMessages = total,
-            totalMessages = total,
-        )
+        _sortingState.value =
+            InboxSortingState.SortingInBackground(
+                processedMessages = total,
+                totalMessages = total,
+            )
         _sortingState.value = InboxSortingState.UpToDate(categorizedMessages = total)
         return true
     }

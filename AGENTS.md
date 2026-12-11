@@ -52,6 +52,11 @@ All changes in this repository must follow these rules:
    - Every Passbook row preserves `sourceSmsId` linking back to `All Messages`.
 
 ## 6. Build & Verification Commands
+- Format and verify Kotlin (`.kt`) and Gradle Kotlin DSL (`.kts`) code style across all modules (enforced via `.editorconfig`, Spotless, and ktlint):
+  ```bash
+  ./gradlew spotlessApply
+  ./gradlew --dependency-verification=strict spotlessCheck
+  ```
 - Assemble both flavors, build AndroidTest APKs, and run all unit/Compose/architecture tests and Lint:
   ```bash
   ./gradlew verifyNetworkIsolation verifyNative16KbAlignment :app:assembleStandardDebug :app:assembleOfflineDebug :app:assembleOfflineDebugAndroidTest :app:assembleStandardDebugAndroidTest verifyOfflineManifestNoInternet :domain:test :core:model:test testStandardDebugUnitTest testOfflineDebugUnitTest lintStandardDebug lintOfflineDebug

@@ -14,8 +14,6 @@ import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduFileProvider
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsStagedFilePruneWorker
 import com.mysmsapp.privatesms.core.telephony.mms.staging.WorkManagerMmsStagedFilePruneScheduler
-import java.io.File
-import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -28,11 +26,12 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
+import java.io.IOException
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class MmsStagingAndLifecycleRobolectricTest {
-
     private lateinit var context: Context
     private lateinit var stagingStore: MmsPduStagingStore
     private var fakeClockMs: Long = 1_796_700_000_000L
@@ -41,26 +40,29 @@ class MmsStagingAndLifecycleRobolectricTest {
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         val authority = MmsPduFileProvider.authorityFor(context)
-        val providerInfo = ProviderInfo().apply {
-            this.authority = authority
-            exported = false
-            grantUriPermissions = true
-        }
-        Robolectric.buildContentProvider(MmsPduFileProvider::class.java)
+        val providerInfo =
+            ProviderInfo().apply {
+                this.authority = authority
+                exported = false
+                grantUriPermissions = true
+            }
+        Robolectric
+            .buildContentProvider(MmsPduFileProvider::class.java)
             .create(providerInfo)
 
         WorkManagerTestInitHelper.initializeTestWorkManager(context)
-        stagingStore = MmsPduStagingStore(
-            context = context,
-            uriResolver = { ctx, file ->
-                androidx.core.content.FileProvider.getUriForFile(
-                    ctx,
-                    MmsPduFileProvider.authorityFor(ctx),
-                    file,
-                )
-            },
-            clockEpochMs = { fakeClockMs },
-        )
+        stagingStore =
+            MmsPduStagingStore(
+                context = context,
+                uriResolver = { ctx, file ->
+                    androidx.core.content.FileProvider.getUriForFile(
+                        ctx,
+                        MmsPduFileProvider.authorityFor(ctx),
+                        file,
+                    )
+                },
+                clockEpochMs = { fakeClockMs },
+            )
         stagingStore.stagingDirectory().listFiles()?.forEach { it.delete() }
     }
 
@@ -104,9 +106,10 @@ class MmsStagingAndLifecycleRobolectricTest {
         assertArrayEquals(inboundBytes, readBack)
 
         // Enforces size cap before allocating buffer if carrier response exceeds maxBytes
-        val oversizedResult = runCatching {
-            stagingStore.readStagedPduBytes(downloadSlot.slotId, maxBytes = 256)
-        }
+        val oversizedResult =
+            runCatching {
+                stagingStore.readStagedPduBytes(downloadSlot.slotId, maxBytes = 256)
+            }
         assertTrue(oversizedResult.exceptionOrNull() is IOException)
 
         // Rejects path-traversal or malformed slot identifiers
@@ -117,40 +120,44 @@ class MmsStagingAndLifecycleRobolectricTest {
     }
 
     @Test
-    fun `MmsStagedFilePruneWorker sweeps orphaned files via WorkManager while preserving fresh in-flight files`() = runBlocking {
-        val orphanSlot = stagingStore.stageOutboundPdu(byteArrayOf(0x01, 0x02, 0x03))
-        val orphanFile = File(stagingStore.stagingDirectory(), "pdu_${orphanSlot.slotId}.mms")
-        assertTrue(orphanFile.setLastModified(System.currentTimeMillis() - 60L * 60L * 1000L)) // 60 mins old
+    fun `MmsStagedFilePruneWorker sweeps orphaned files via WorkManager while preserving fresh in-flight files`() =
+        runBlocking {
+            val orphanSlot = stagingStore.stageOutboundPdu(byteArrayOf(0x01, 0x02, 0x03))
+            val orphanFile = File(stagingStore.stagingDirectory(), "pdu_${orphanSlot.slotId}.mms")
+            assertTrue(orphanFile.setLastModified(System.currentTimeMillis() - 60L * 60L * 1000L)) // 60 mins old
 
-        val activeSlot = stagingStore.stageOutboundPdu(byteArrayOf(0x04, 0x05, 0x06))
-        val activeFile = File(stagingStore.stagingDirectory(), "pdu_${activeSlot.slotId}.mms")
-        assertTrue(activeFile.setLastModified(System.currentTimeMillis()))
+            val activeSlot = stagingStore.stageOutboundPdu(byteArrayOf(0x04, 0x05, 0x06))
+            val activeFile = File(stagingStore.stagingDirectory(), "pdu_${activeSlot.slotId}.mms")
+            assertTrue(activeFile.setLastModified(System.currentTimeMillis()))
 
-        val worker = TestListenableWorkerBuilder<MmsStagedFilePruneWorker>(context)
-            .setInputData(
-                workDataOf(MmsStagedFilePruneWorker.KEY_MAX_AGE_MS to MmsPduStagingStore.DEFAULT_ORPHAN_MAX_AGE_MS),
-            )
-            .build()
+            val worker =
+                TestListenableWorkerBuilder<MmsStagedFilePruneWorker>(context)
+                    .setInputData(
+                        workDataOf(MmsStagedFilePruneWorker.KEY_MAX_AGE_MS to MmsPduStagingStore.DEFAULT_ORPHAN_MAX_AGE_MS),
+                    ).build()
 
-        val result = worker.doWork()
-        assertTrue(result is ListenableWorker.Result.Success)
-        val prunedCount = (result as ListenableWorker.Result.Success)
-            .outputData
-            .getInt(MmsStagedFilePruneWorker.KEY_PRUNED_COUNT, -1)
-        assertEquals(1, prunedCount)
+            val result = worker.doWork()
+            assertTrue(result is ListenableWorker.Result.Success)
+            val prunedCount =
+                (result as ListenableWorker.Result.Success)
+                    .outputData
+                    .getInt(MmsStagedFilePruneWorker.KEY_PRUNED_COUNT, -1)
+            assertEquals(1, prunedCount)
 
-        assertFalse("Orphaned staged PDU file must be pruned", stagingStore.exists(orphanSlot.slotId))
-        assertTrue("Fresh active staged PDU file must remain intact", stagingStore.exists(activeSlot.slotId))
+            assertFalse("Orphaned staged PDU file must be pruned", stagingStore.exists(orphanSlot.slotId))
+            assertTrue("Fresh active staged PDU file must remain intact", stagingStore.exists(activeSlot.slotId))
 
-        // Also verify WorkManagerMmsStagedFilePruneScheduler schedules offline-safe work (NOT_REQUIRED network)
-        val scheduler = WorkManagerMmsStagedFilePruneScheduler(context)
-        scheduler.scheduleOrphanPrune(initialDelayMinutes = 35L)
+            // Also verify WorkManagerMmsStagedFilePruneScheduler schedules offline-safe work (NOT_REQUIRED network)
+            val scheduler = WorkManagerMmsStagedFilePruneScheduler(context)
+            scheduler.scheduleOrphanPrune(initialDelayMinutes = 35L)
 
-        val workInfos = WorkManager.getInstance(context)
-            .getWorkInfosForUniqueWork(MmsStagedFilePruneWorker.UNIQUE_WORK_NAME)
-            .get()
-        assertEquals(1, workInfos.size)
-        assertEquals(WorkInfo.State.ENQUEUED, workInfos.single().state)
-        assertEquals(NetworkType.NOT_REQUIRED, workInfos.single().constraints.requiredNetworkType)
-    }
+            val workInfos =
+                WorkManager
+                    .getInstance(context)
+                    .getWorkInfosForUniqueWork(MmsStagedFilePruneWorker.UNIQUE_WORK_NAME)
+                    .get()
+            assertEquals(1, workInfos.size)
+            assertEquals(WorkInfo.State.ENQUEUED, workInfos.single().state)
+            assertEquals(NetworkType.NOT_REQUIRED, workInfos.single().constraints.requiredNetworkType)
+        }
 }

@@ -37,18 +37,19 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class PreLockVaultPinGateTest {
-
     @get:Rule(order = 0)
-    val registerActivityRule = object : ExternalResource() {
-        override fun before() {
-            val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-            val activityInfo = ActivityInfo().apply {
-                name = ComponentActivity::class.java.name
-                packageName = context.packageName
+    val registerActivityRule =
+        object : ExternalResource() {
+            override fun before() {
+                val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+                val activityInfo =
+                    ActivityInfo().apply {
+                        name = ComponentActivity::class.java.name
+                        packageName = context.packageName
+                    }
+                Shadows.shadowOf(context.packageManager).addOrUpdateActivity(activityInfo)
             }
-            Shadows.shadowOf(context.packageManager).addOrUpdateActivity(activityInfo)
         }
-    }
 
     @get:Rule(order = 1)
     val composeRule = createAndroidComposeRule<ComponentActivity>()

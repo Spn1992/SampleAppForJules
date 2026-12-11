@@ -26,7 +26,8 @@ class CoreModelsTest {
     @Test
     fun `legacy v1 SmsMessageRecord and FinanceTransactionRecord JSON deserialize with backward-compatible defaults`() {
         val json = Json { ignoreUnknownKeys = true }
-        val legacySmsJson = """
+        val legacySmsJson =
+            """
             {
               "address": "+919876543210",
               "timestampEpochMs": 1764900001000,
@@ -38,7 +39,7 @@ class CoreModelsTest {
               "labels": ["Banking"],
               "providerMessageId": 42
             }
-        """.trimIndent()
+            """.trimIndent()
         val sms = json.decodeFromString<SmsMessageRecord>(legacySmsJson)
         assertNull(sms.smsType)
         assertTrue(sms.isRead)
@@ -46,7 +47,8 @@ class CoreModelsTest {
         assertFalse(sms.isIncoming)
         assertEquals(42L, sms.providerMessageId)
 
-        val legacyFinanceJson = """
+        val legacyFinanceJson =
+            """
             {
               "id": "tx-v1",
               "institution": "AX-HDFCBK-S",
@@ -57,7 +59,7 @@ class CoreModelsTest {
               "timestampEpochMs": 1764900001000,
               "sourceMessageFingerprint": "fp-1"
             }
-        """.trimIndent()
+            """.trimIndent()
         val finance = json.decodeFromString<FinanceTransactionRecord>(legacyFinanceJson)
         assertNull(finance.merchantOrPayee)
         assertNull(finance.availableBalancePaise)

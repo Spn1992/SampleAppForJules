@@ -4,7 +4,9 @@ package com.mysmsapp.privatesms.core.model
  * Mirrors public [android.content.pm.PackageInstaller] `PACKAGE_SOURCE_*` constants introduced in
  * Android 13 (API 33) without referencing hidden `@SystemApi` classes.
  */
-enum class PackageSourceKind(val code: Int) {
+enum class PackageSourceKind(
+    val code: Int,
+) {
     LEGACY_PRE_API_33(-1),
     UNSPECIFIED(0),
     OTHER(1),
@@ -17,14 +19,15 @@ enum class PackageSourceKind(val code: Int) {
     companion object {
         const val ANDROID_13_API_LEVEL: Int = 33
 
-        fun fromPackageSourceCode(code: Int): PackageSourceKind = when (code) {
-            0 -> UNSPECIFIED
-            1 -> OTHER
-            2 -> STORE
-            3 -> LOCAL_FILE
-            4 -> DOWNLOADED_FILE
-            else -> UNKNOWN
-        }
+        fun fromPackageSourceCode(code: Int): PackageSourceKind =
+            when (code) {
+                0 -> UNSPECIFIED
+                1 -> OTHER
+                2 -> STORE
+                3 -> LOCAL_FILE
+                4 -> DOWNLOADED_FILE
+                else -> UNKNOWN
+            }
     }
 }
 
@@ -43,8 +46,9 @@ data class InstallSourceClassification(
         get() = sdkInt >= PackageSourceKind.ANDROID_13_API_LEVEL
 
     val isSideloadPackageSource: Boolean
-        get() = sourceKind == PackageSourceKind.LOCAL_FILE ||
-            sourceKind == PackageSourceKind.DOWNLOADED_FILE
+        get() =
+            sourceKind == PackageSourceKind.LOCAL_FILE ||
+                sourceKind == PackageSourceKind.DOWNLOADED_FILE
 
     /**
      * True when the OS is Android 13+ (API 33+) and the package was installed from a local or
@@ -58,24 +62,26 @@ data class InstallSourceClassification(
         fun preAndroid13(
             sdkInt: Int,
             installingPackageName: String? = null,
-        ): InstallSourceClassification = InstallSourceClassification(
-            sdkInt = sdkInt,
-            sourceKind = PackageSourceKind.LEGACY_PRE_API_33,
-            rawPackageSource = PackageSourceKind.LEGACY_PRE_API_33.code,
-            installingPackageName = installingPackageName,
-        )
+        ): InstallSourceClassification =
+            InstallSourceClassification(
+                sdkInt = sdkInt,
+                sourceKind = PackageSourceKind.LEGACY_PRE_API_33,
+                rawPackageSource = PackageSourceKind.LEGACY_PRE_API_33.code,
+                installingPackageName = installingPackageName,
+            )
 
         fun fromApi33InstallSource(
             sdkInt: Int,
             rawPackageSource: Int,
             initiatingPackageName: String? = null,
             installingPackageName: String? = null,
-        ): InstallSourceClassification = InstallSourceClassification(
-            sdkInt = sdkInt,
-            sourceKind = PackageSourceKind.fromPackageSourceCode(rawPackageSource),
-            rawPackageSource = rawPackageSource,
-            initiatingPackageName = initiatingPackageName,
-            installingPackageName = installingPackageName,
-        )
+        ): InstallSourceClassification =
+            InstallSourceClassification(
+                sdkInt = sdkInt,
+                sourceKind = PackageSourceKind.fromPackageSourceCode(rawPackageSource),
+                rawPackageSource = rawPackageSource,
+                initiatingPackageName = initiatingPackageName,
+                installingPackageName = installingPackageName,
+            )
     }
 }

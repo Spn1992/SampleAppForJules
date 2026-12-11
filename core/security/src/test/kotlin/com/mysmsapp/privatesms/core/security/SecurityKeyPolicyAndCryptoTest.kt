@@ -22,7 +22,6 @@ import javax.crypto.KeyGenerator
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class SecurityKeyPolicyAndCryptoTest {
-
     @get:Rule
     val tempFolder = TemporaryFolder()
 
@@ -39,10 +38,11 @@ class SecurityKeyPolicyAndCryptoTest {
         assertFalse(tinkPolicy.userAuthenticationRequired)
         assertFalse(tinkPolicy.invalidatedByBiometricEnrollment)
 
-        val spec = KeystoreMasterKeyPolicy.buildKeyGenParameterSpec(
-            alias = KeystoreMasterKeyPolicy.SQLCIPHER_WRAPPER_ALIAS,
-            preferStrongBox = false,
-        )
+        val spec =
+            KeystoreMasterKeyPolicy.buildKeyGenParameterSpec(
+                alias = KeystoreMasterKeyPolicy.SQLCIPHER_WRAPPER_ALIAS,
+                preferStrongBox = false,
+            )
         assertFalse(spec.isUserAuthenticationRequired)
         assertFalse(spec.isInvalidatedByBiometricEnrollment)
     }
@@ -80,11 +80,12 @@ class SecurityKeyPolicyAndCryptoTest {
 
         // KeystoreDatabaseKeyManager falls back to the legacy wrapped key and migrates it once
         val wrappingSecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
-        val unifiedManager = KeystoreDatabaseKeyManager(
-            noBackupDir = noBackupDir,
-            wrappingKeySupplier = { wrappingSecretKey },
-            legacyKeyWrapper = wrapper,
-        )
+        val unifiedManager =
+            KeystoreDatabaseKeyManager(
+                noBackupDir = noBackupDir,
+                wrappingKeySupplier = { wrappingSecretKey },
+                legacyKeyWrapper = wrapper,
+            )
         val migratedKey = unifiedManager.getOrCreateDatabaseKey()
         assertArrayEquals(
             "Migrated key must match legacy sqlcipher_db_key_v1.bin bytes exactly",
@@ -108,11 +109,12 @@ class SecurityKeyPolicyAndCryptoTest {
         val crypto = TinkStreamingAttachmentCrypto(filesDir, EphemeralAesGcmKeyWrapper())
         val sampleMedia = ByteArray(128 * 1024) { idx -> ((idx * 31 + 7) and 0xFF).toByte() }
 
-        val metadata = crypto.encryptAndVerifyAttachment(
-            plaintextSource = ByteArrayInputStream(sampleMedia),
-            associatedData = "mms:101:pdu:55:part:1:image/jpeg",
-            attachmentFileStem = "photo_101",
-        )
+        val metadata =
+            crypto.encryptAndVerifyAttachment(
+                plaintextSource = ByteArrayInputStream(sampleMedia),
+                associatedData = "mms:101:pdu:55:part:1:image/jpeg",
+                attachmentFileStem = "photo_101",
+            )
 
         assertEquals(sampleMedia.size.toLong(), metadata.plaintextByteSize)
         assertNotEquals(metadata.plaintextSha256, metadata.ciphertextSha256)
@@ -138,13 +140,15 @@ class SecurityKeyPolicyAndCryptoTest {
     @Test
     fun tinkStreamingAttachmentCrypto_cleansUpStagingFilesOnFlushFailure() {
         val filesDir = tempFolder.newFolder("flush_fail_files")
-        val failingCrypto = TinkStreamingAttachmentCrypto(
-            appFilesDir = filesDir,
-            keyWrapper = EphemeralAesGcmKeyWrapper(),
-            diskFlushHook = AttachmentDiskFlushHook { _, _, _ ->
-                throw IOException("Injected ENOSPC during FileDescriptor.sync()")
-            },
-        )
+        val failingCrypto =
+            TinkStreamingAttachmentCrypto(
+                appFilesDir = filesDir,
+                keyWrapper = EphemeralAesGcmKeyWrapper(),
+                diskFlushHook =
+                    AttachmentDiskFlushHook { _, _, _ ->
+                        throw IOException("Injected ENOSPC during FileDescriptor.sync()")
+                    },
+            )
 
         try {
             failingCrypto.encryptAndVerifyAttachment(
@@ -166,11 +170,12 @@ class SecurityKeyPolicyAndCryptoTest {
     @Test
     fun vaultAuthSessionManager_enforcesPinHashThrottlingAndAutoLock() {
         var now = 1_000_000L
-        val session = VaultAuthSessionManager(
-            clockMillis = { now },
-            inactivityTimeoutMillis = 60_000L,
-            pbkdf2Iterations = 20_000,
-        )
+        val session =
+            VaultAuthSessionManager(
+                clockMillis = { now },
+                inactivityTimeoutMillis = 60_000L,
+                pbkdf2Iterations = 20_000,
+            )
         session.configureVaultPin("7391".toCharArray())
         assertFalse(session.isUnlocked.value)
 

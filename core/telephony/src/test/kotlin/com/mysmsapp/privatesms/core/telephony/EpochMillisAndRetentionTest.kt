@@ -7,7 +7,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class EpochMillisAndRetentionTest {
-
     @Test
     fun `fromMmsProvider multiplies positive epoch seconds below 10_000_000_000L by 1000L`() {
         val mmsSeconds = 1_796_485_331L
@@ -118,18 +117,21 @@ class EpochMillisAndRetentionTest {
 
     @Test
     fun `sortInboxDescending orders mixed SMS and normalized MMS chronologically`() {
-        val olderSms = TimestampedMessageRef(
-            id = "sms-1",
-            timestamp = EpochMillis.fromSmsProvider(1_796_485_100_500L),
-        )
-        val middleMms = TimestampedMessageRef(
-            id = "mms-2",
-            timestamp = EpochMillis.fromMmsProvider(1_796_485_200L),
-        )
-        val newestSms = TimestampedMessageRef(
-            id = "sms-3",
-            timestamp = EpochMillis.fromSmsProvider(1_796_485_300_250L),
-        )
+        val olderSms =
+            TimestampedMessageRef(
+                id = "sms-1",
+                timestamp = EpochMillis.fromSmsProvider(1_796_485_100_500L),
+            )
+        val middleMms =
+            TimestampedMessageRef(
+                id = "mms-2",
+                timestamp = EpochMillis.fromMmsProvider(1_796_485_200L),
+            )
+        val newestSms =
+            TimestampedMessageRef(
+                id = "sms-3",
+                timestamp = EpochMillis.fromSmsProvider(1_796_485_300_250L),
+            )
 
         val sorted = RetentionPolicy.sortInboxDescending(listOf(olderSms, newestSms, middleMms))
         assertEquals(listOf("sms-3", "mms-2", "sms-1"), sorted.map { it.id })

@@ -22,15 +22,13 @@ class DatabaseTypeConverters {
     fun fromStorageState(state: MessageStorageState?): String? = state?.name
 
     @TypeConverter
-    fun toStorageState(value: String?): MessageStorageState? =
-        value?.let { MessageStorageState.valueOf(it) }
+    fun toStorageState(value: String?): MessageStorageState? = value?.let { MessageStorageState.valueOf(it) }
 
     @TypeConverter
     fun fromProtocol(protocol: MessageProtocol?): String? = protocol?.name
 
     @TypeConverter
-    fun toProtocol(value: String?): MessageProtocol? =
-        value?.let { MessageProtocol.valueOf(it) }
+    fun toProtocol(value: String?): MessageProtocol? = value?.let { MessageProtocol.valueOf(it) }
 }
 
 /**
@@ -87,23 +85,24 @@ data class MessageMetaEntity(
     @ColumnInfo(name = "updated_at_millis")
     val updatedAtMillis: Long,
 ) {
-    fun toDomainModel(): MessageMetaRecord = MessageMetaRecord(
-        messageMetaId = messageMetaId,
-        threadId = threadId,
-        address = address,
-        protocol = protocol,
-        providerMessageId = providerMessageId,
-        storageState = storageState,
-        originBeforeTrash = originBeforeTrash,
-        timestampMillis = timestampMillis,
-        isRead = isRead,
-        displayTitle = displayTitle,
-        previewSummary = previewSummary,
-        attachmentCount = attachmentCount,
-        mmsPhotoCount = mmsPhotoCount,
-        trashedAtMillis = trashedAtMillis,
-        purgeEligibleAtMillis = purgeEligibleAtMillis,
-    )
+    fun toDomainModel(): MessageMetaRecord =
+        MessageMetaRecord(
+            messageMetaId = messageMetaId,
+            threadId = threadId,
+            address = address,
+            protocol = protocol,
+            providerMessageId = providerMessageId,
+            storageState = storageState,
+            originBeforeTrash = originBeforeTrash,
+            timestampMillis = timestampMillis,
+            isRead = isRead,
+            displayTitle = displayTitle,
+            previewSummary = previewSummary,
+            attachmentCount = attachmentCount,
+            mmsPhotoCount = mmsPhotoCount,
+            trashedAtMillis = trashedAtMillis,
+            purgeEligibleAtMillis = purgeEligibleAtMillis,
+        )
 }
 
 /**
@@ -165,30 +164,34 @@ data class ArchivedSmsEnvelopeEntity(
     @ColumnInfo(name = "person")
     val person: Int?,
 ) {
-    fun toDomainEnvelope(): SmsEnvelope = SmsEnvelope(
-        originalProviderId = originalProviderId,
-        originalThreadId = originalThreadId,
-        address = address,
-        body = body,
-        dateMillis = dateMillis,
-        dateSentMillis = dateSentMillis,
-        smsType = smsType,
-        read = read,
-        seen = seen,
-        status = status,
-        subject = subject,
-        serviceCenter = serviceCenter,
-        protocolId = protocolId,
-        replyPathPresent = replyPathPresent,
-        locked = locked,
-        subId = subId,
-        errorCode = errorCode,
-        creator = creator,
-        person = person,
-    )
+    fun toDomainEnvelope(): SmsEnvelope =
+        SmsEnvelope(
+            originalProviderId = originalProviderId,
+            originalThreadId = originalThreadId,
+            address = address,
+            body = body,
+            dateMillis = dateMillis,
+            dateSentMillis = dateSentMillis,
+            smsType = smsType,
+            read = read,
+            seen = seen,
+            status = status,
+            subject = subject,
+            serviceCenter = serviceCenter,
+            protocolId = protocolId,
+            replyPathPresent = replyPathPresent,
+            locked = locked,
+            subId = subId,
+            errorCode = errorCode,
+            creator = creator,
+            person = person,
+        )
 
     companion object {
-        fun fromDomain(messageMetaId: Long, envelope: SmsEnvelope): ArchivedSmsEnvelopeEntity =
+        fun fromDomain(
+            messageMetaId: Long,
+            envelope: SmsEnvelope,
+        ): ArchivedSmsEnvelopeEntity =
             ArchivedSmsEnvelopeEntity(
                 messageMetaId = messageMetaId,
                 originalProviderId = envelope.originalProviderId,
@@ -305,46 +308,50 @@ data class ArchivedMmsPduEntity(
     @ColumnInfo(name = "creator")
     val creator: String?,
 ) {
-    fun toDomainHeader(): MmsPduHeader = MmsPduHeader(
-        originalPduId = originalPduId,
-        originalThreadId = originalThreadId,
-        msgBox = msgBox,
-        dateSeconds = dateSeconds,
-        dateSentSeconds = dateSentSeconds,
-        read = read,
-        seen = seen,
-        messageIdHeader = messageIdHeader,
-        subject = subject,
-        subjectCharset = subjectCharset,
-        contentType = contentType,
-        contentLocation = contentLocation,
-        expiry = expiry,
-        messageClass = messageClass,
-        pduMessageType = pduMessageType,
-        mmsVersion = mmsVersion,
-        messageSize = messageSize,
-        priority = priority,
-        readReport = readReport,
-        reportAllowed = reportAllowed,
-        responseStatus = responseStatus,
-        status = status,
-        transactionId = transactionId,
-        retrieveStatus = retrieveStatus,
-        retrieveText = retrieveText,
-        retrieveTextCharset = retrieveTextCharset,
-        readStatus = readStatus,
-        contentClass = contentClass,
-        responseText = responseText,
-        deliveryTime = deliveryTime,
-        deliveryReport = deliveryReport,
-        locked = locked,
-        subId = subId,
-        textOnly = textOnly,
-        creator = creator,
-    )
+    fun toDomainHeader(): MmsPduHeader =
+        MmsPduHeader(
+            originalPduId = originalPduId,
+            originalThreadId = originalThreadId,
+            msgBox = msgBox,
+            dateSeconds = dateSeconds,
+            dateSentSeconds = dateSentSeconds,
+            read = read,
+            seen = seen,
+            messageIdHeader = messageIdHeader,
+            subject = subject,
+            subjectCharset = subjectCharset,
+            contentType = contentType,
+            contentLocation = contentLocation,
+            expiry = expiry,
+            messageClass = messageClass,
+            pduMessageType = pduMessageType,
+            mmsVersion = mmsVersion,
+            messageSize = messageSize,
+            priority = priority,
+            readReport = readReport,
+            reportAllowed = reportAllowed,
+            responseStatus = responseStatus,
+            status = status,
+            transactionId = transactionId,
+            retrieveStatus = retrieveStatus,
+            retrieveText = retrieveText,
+            retrieveTextCharset = retrieveTextCharset,
+            readStatus = readStatus,
+            contentClass = contentClass,
+            responseText = responseText,
+            deliveryTime = deliveryTime,
+            deliveryReport = deliveryReport,
+            locked = locked,
+            subId = subId,
+            textOnly = textOnly,
+            creator = creator,
+        )
 
     companion object {
-        fun fromDomain(messageMetaId: Long, header: MmsPduHeader): ArchivedMmsPduEntity =
+        fun fromDomain(
+            messageMetaId: Long,
+            header: MmsPduHeader,
+        ): ArchivedMmsPduEntity =
             ArchivedMmsPduEntity(
                 messageMetaId = messageMetaId,
                 originalPduId = header.originalPduId,
@@ -416,12 +423,13 @@ data class ArchivedMmsAddrEntity(
     @ColumnInfo(name = "charset")
     val charset: Int,
 ) {
-    fun toDomainAddr(): MmsAddressEntry = MmsAddressEntry(
-        seqOrder = seqOrder,
-        address = address,
-        addrType = addrType,
-        charset = charset,
-    )
+    fun toDomainAddr(): MmsAddressEntry =
+        MmsAddressEntry(
+            seqOrder = seqOrder,
+            address = address,
+            addrType = addrType,
+            charset = charset,
+        )
 }
 
 /**
@@ -481,37 +489,39 @@ data class ArchivedMmsPartEntity(
     @ColumnInfo(name = "associated_data")
     val associatedData: String?,
 ) {
-    fun toDomainPart(): MmsPartEntry = MmsPartEntry(
-        seqOrder = seqOrder,
-        seq = seq,
-        contentType = contentType,
-        name = name,
-        charset = charset,
-        contentDisposition = contentDisposition,
-        fileName = fileName,
-        contentId = contentId,
-        contentLocation = contentLocation,
-        contentTransferEncoding = contentTransferEncoding,
-        textContent = textContent,
-        originalPartId = originalPartId,
-        encryptedAttachment = if (
-            encryptedFileRelativePath != null &&
-            plaintextSha256 != null &&
-            ciphertextSha256 != null &&
-            plaintextByteSize != null &&
-            associatedData != null
-        ) {
-            EncryptedAttachmentMetadata(
-                relativeFilePath = encryptedFileRelativePath,
-                plaintextSha256 = plaintextSha256,
-                ciphertextSha256 = ciphertextSha256,
-                plaintextByteSize = plaintextByteSize,
-                associatedData = associatedData,
-            )
-        } else {
-            null
-        },
-    )
+    fun toDomainPart(): MmsPartEntry =
+        MmsPartEntry(
+            seqOrder = seqOrder,
+            seq = seq,
+            contentType = contentType,
+            name = name,
+            charset = charset,
+            contentDisposition = contentDisposition,
+            fileName = fileName,
+            contentId = contentId,
+            contentLocation = contentLocation,
+            contentTransferEncoding = contentTransferEncoding,
+            textContent = textContent,
+            originalPartId = originalPartId,
+            encryptedAttachment =
+                if (
+                    encryptedFileRelativePath != null &&
+                    plaintextSha256 != null &&
+                    ciphertextSha256 != null &&
+                    plaintextByteSize != null &&
+                    associatedData != null
+                ) {
+                    EncryptedAttachmentMetadata(
+                        relativeFilePath = encryptedFileRelativePath,
+                        plaintextSha256 = plaintextSha256,
+                        ciphertextSha256 = ciphertextSha256,
+                        plaintextByteSize = plaintextByteSize,
+                        associatedData = associatedData,
+                    )
+                } else {
+                    null
+                },
+        )
 }
 
 /**
@@ -594,8 +604,9 @@ fun buildMmsDomainEnvelope(
     pdu: ArchivedMmsPduEntity,
     addrs: List<ArchivedMmsAddrEntity>,
     parts: List<ArchivedMmsPartEntity>,
-): MmsEnvelope = MmsEnvelope(
-    pdu = pdu.toDomainHeader(),
-    addresses = addrs.sortedBy { it.seqOrder }.map { it.toDomainAddr() },
-    parts = parts.sortedBy { it.seqOrder }.map { it.toDomainPart() },
-)
+): MmsEnvelope =
+    MmsEnvelope(
+        pdu = pdu.toDomainHeader(),
+        addresses = addrs.sortedBy { it.seqOrder }.map { it.toDomainAddr() },
+        parts = parts.sortedBy { it.seqOrder }.map { it.toDomainPart() },
+    )

@@ -187,7 +187,11 @@ class MmsPduStagingStore(
     }
 
     private fun generateSlotId(): String =
-        UUID.randomUUID().toString().replace("-", "").lowercase(Locale.ROOT)
+        UUID
+            .randomUUID()
+            .toString()
+            .replace("-", "")
+            .lowercase(Locale.ROOT)
 
     companion object {
         const val STAGING_SUBDIR: String = "mms_pdu_staging"

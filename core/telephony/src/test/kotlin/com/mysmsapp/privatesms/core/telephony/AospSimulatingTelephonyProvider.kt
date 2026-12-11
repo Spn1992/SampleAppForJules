@@ -28,7 +28,6 @@ import java.util.concurrent.atomic.AtomicLong
 class AospSimulatingTelephonyProvider(
     private val providerMediaDir: File,
 ) : TelephonyProviderGateway {
-
     private val nextSmsId = AtomicLong(1000L)
     private val nextPduId = AtomicLong(5000L)
     private val nextPartId = AtomicLong(9000L)
@@ -61,26 +60,27 @@ class AospSimulatingTelephonyProvider(
     ): Long {
         val threadId = resolveThread(setOf(address))
         val id = nextSmsId.incrementAndGet()
-        smsRows[id] = SmsEnvelope(
-            originalProviderId = id,
-            originalThreadId = threadId,
-            address = address,
-            body = body,
-            dateMillis = dateMillis,
-            dateSentMillis = dateMillis - 1000L,
-            smsType = smsType,
-            read = true,
-            seen = true,
-            status = 0,
-            subject = null,
-            serviceCenter = serviceCenter,
-            protocolId = 0,
-            replyPathPresent = false,
-            locked = false,
-            subId = subId,
-            errorCode = 0,
-            creator = "com.google.android.apps.messaging",
-        )
+        smsRows[id] =
+            SmsEnvelope(
+                originalProviderId = id,
+                originalThreadId = threadId,
+                address = address,
+                body = body,
+                dateMillis = dateMillis,
+                dateSentMillis = dateMillis - 1000L,
+                smsType = smsType,
+                read = true,
+                seen = true,
+                status = 0,
+                subject = null,
+                serviceCenter = serviceCenter,
+                protocolId = 0,
+                replyPathPresent = false,
+                locked = false,
+                subId = subId,
+                errorCode = 0,
+                creator = "com.google.android.apps.messaging",
+            )
         return id
     }
 
@@ -107,51 +107,54 @@ class AospSimulatingTelephonyProvider(
         val threadId = resolveThread(participants)
         val pduId = nextPduId.incrementAndGet()
 
-        mmsPduRows[pduId] = MmsPduHeader(
-            originalPduId = pduId,
-            originalThreadId = threadId,
-            msgBox = 1,
-            dateSeconds = dateSeconds,
-            dateSentSeconds = dateSeconds - 2L,
-            read = true,
-            seen = true,
-            messageIdHeader = messageIdHeader,
-            subject = subject,
-            subjectCharset = 106,
-            contentType = "application/vnd.wap.multipart.related",
-            pduMessageType = 132,
-            mmsVersion = 18,
-            priority = 129,
-            transactionId = transactionId,
-            subId = 1,
-            textOnly = parts.none { it.binaryBytes != null },
-        )
+        mmsPduRows[pduId] =
+            MmsPduHeader(
+                originalPduId = pduId,
+                originalThreadId = threadId,
+                msgBox = 1,
+                dateSeconds = dateSeconds,
+                dateSentSeconds = dateSeconds - 2L,
+                read = true,
+                seen = true,
+                messageIdHeader = messageIdHeader,
+                subject = subject,
+                subjectCharset = 106,
+                contentType = "application/vnd.wap.multipart.related",
+                pduMessageType = 132,
+                mmsVersion = 18,
+                priority = 129,
+                transactionId = transactionId,
+                subId = 1,
+                textOnly = parts.none { it.binaryBytes != null },
+            )
         mmsAddrRows[pduId] = addresses.mapIndexed { idx, entry -> entry.copy(seqOrder = idx) }
 
-        val descriptors = parts.mapIndexed { idx, spec ->
-            val partId = nextPartId.incrementAndGet()
-            val dataPath = if (spec.binaryBytes != null) {
-                val diskFile = File(providerMediaDir, "PART_${pduId}_${partId}_${spec.fileName ?: "blob.bin"}")
-                diskFile.writeBytes(spec.binaryBytes)
-                partFilesById[partId] = diskFile
-                diskFile.absolutePath
-            } else {
-                null
+        val descriptors =
+            parts.mapIndexed { idx, spec ->
+                val partId = nextPartId.incrementAndGet()
+                val dataPath =
+                    if (spec.binaryBytes != null) {
+                        val diskFile = File(providerMediaDir, "PART_${pduId}_${partId}_${spec.fileName ?: "blob.bin"}")
+                        diskFile.writeBytes(spec.binaryBytes)
+                        partFilesById[partId] = diskFile
+                        diskFile.absolutePath
+                    } else {
+                        null
+                    }
+                ProviderMmsPartDescriptor(
+                    partId = partId,
+                    seqOrder = idx,
+                    seq = spec.seq,
+                    contentType = spec.contentType,
+                    name = spec.fileName,
+                    charset = if (spec.binaryBytes == null) 106 else null,
+                    fileName = spec.fileName,
+                    contentId = spec.contentId,
+                    contentLocation = spec.contentLocation ?: spec.fileName,
+                    textContent = spec.textContent,
+                    dataPath = dataPath,
+                )
             }
-            ProviderMmsPartDescriptor(
-                partId = partId,
-                seqOrder = idx,
-                seq = spec.seq,
-                contentType = spec.contentType,
-                name = spec.fileName,
-                charset = if (spec.binaryBytes == null) 106 else null,
-                fileName = spec.fileName,
-                contentId = spec.contentId,
-                contentLocation = spec.contentLocation ?: spec.fileName,
-                textContent = spec.textContent,
-                dataPath = dataPath,
-            )
-        }
         mmsPartRows[pduId] = descriptors
         return pduId
     }
@@ -159,16 +162,23 @@ class AospSimulatingTelephonyProvider(
     fun readPartBytes(partId: Long): ByteArray? = partFilesById[partId]?.takeIf { it.exists() }?.readBytes()
 
     fun currentSmsCount(): Int = smsRows.size
-    fun currentMmsPduCount(): Int = mmsPduRows.size
-    fun currentMmsAddrTotalCount(): Int = mmsAddrRows.values.sumOf { it.size }
-    fun currentMmsPartTotalCount(): Int = mmsPartRows.values.sumOf { it.size }
-    fun currentProviderMediaFilesOnDisk(): List<File> =
-        providerMediaDir.listFiles()?.filter { it.isFile }.orEmpty()
 
-    override fun canonicalUri(protocol: MessageProtocol, providerId: Long): String = when (protocol) {
-        MessageProtocol.SMS -> "content://sms/$providerId"
-        MessageProtocol.MMS -> "content://mms/$providerId"
-    }
+    fun currentMmsPduCount(): Int = mmsPduRows.size
+
+    fun currentMmsAddrTotalCount(): Int = mmsAddrRows.values.sumOf { it.size }
+
+    fun currentMmsPartTotalCount(): Int = mmsPartRows.values.sumOf { it.size }
+
+    fun currentProviderMediaFilesOnDisk(): List<File> = providerMediaDir.listFiles()?.filter { it.isFile }.orEmpty()
+
+    override fun canonicalUri(
+        protocol: MessageProtocol,
+        providerId: Long,
+    ): String =
+        when (protocol) {
+            MessageProtocol.SMS -> "content://sms/$providerId"
+            MessageProtocol.MMS -> "content://mms/$providerId"
+        }
 
     override fun readSmsEnvelope(providerSmsId: Long): SmsEnvelope? {
         totalInteractionsCount += 1
@@ -187,8 +197,9 @@ class AospSimulatingTelephonyProvider(
 
     override fun openMmsPartInputStream(partId: Long): InputStream {
         totalInteractionsCount += 1
-        val file = partFilesById[partId]
-            ?: throw IOException("No _data file registered for MMS part $partId")
+        val file =
+            partFilesById[partId]
+                ?: throw IOException("No _data file registered for MMS part $partId")
         if (!file.exists()) {
             throw IOException("Provider _data file was unlinked: ${file.absolutePath}")
         }
@@ -235,10 +246,11 @@ class AospSimulatingTelephonyProvider(
         totalInteractionsCount += 1
         val threadId = resolveThread(setOf(envelope.address))
         val newId = nextSmsId.incrementAndGet()
-        smsRows[newId] = envelope.copy(
-            originalProviderId = newId,
-            originalThreadId = threadId,
-        )
+        smsRows[newId] =
+            envelope.copy(
+                originalProviderId = newId,
+                originalThreadId = threadId,
+            )
         val uri = "content://sms/$newId"
         notifyChange(Uri.parse(uri))
         return InsertedProviderMessage(newId, threadId, uri)
@@ -256,39 +268,42 @@ class AospSimulatingTelephonyProvider(
         val stagedPartFiles = mutableListOf<Pair<Long, File>>()
 
         try {
-            val descriptors = envelope.parts.sortedBy { it.seqOrder }.map { part ->
-                val partId = nextPartId.incrementAndGet()
-                val diskPath = if (part.isBinaryMediaPart) {
-                    val buffer = ByteArrayOutputStream()
-                    writeBinaryPart(part, buffer)
-                    val diskFile = File(providerMediaDir, "PART_${newPduId}_${partId}_${part.fileName ?: "restored.bin"}")
-                    diskFile.writeBytes(buffer.toByteArray())
-                    stagedPartFiles += partId to diskFile
-                    diskFile.absolutePath
-                } else {
-                    null
+            val descriptors =
+                envelope.parts.sortedBy { it.seqOrder }.map { part ->
+                    val partId = nextPartId.incrementAndGet()
+                    val diskPath =
+                        if (part.isBinaryMediaPart) {
+                            val buffer = ByteArrayOutputStream()
+                            writeBinaryPart(part, buffer)
+                            val diskFile = File(providerMediaDir, "PART_${newPduId}_${partId}_${part.fileName ?: "restored.bin"}")
+                            diskFile.writeBytes(buffer.toByteArray())
+                            stagedPartFiles += partId to diskFile
+                            diskFile.absolutePath
+                        } else {
+                            null
+                        }
+                    ProviderMmsPartDescriptor(
+                        partId = partId,
+                        seqOrder = part.seqOrder,
+                        seq = part.seq,
+                        contentType = part.contentType,
+                        name = part.name,
+                        charset = part.charset,
+                        contentDisposition = part.contentDisposition,
+                        fileName = part.fileName,
+                        contentId = part.contentId,
+                        contentLocation = part.contentLocation,
+                        contentTransferEncoding = part.contentTransferEncoding,
+                        textContent = if (part.isBinaryMediaPart) null else part.textContent,
+                        dataPath = diskPath,
+                    )
                 }
-                ProviderMmsPartDescriptor(
-                    partId = partId,
-                    seqOrder = part.seqOrder,
-                    seq = part.seq,
-                    contentType = part.contentType,
-                    name = part.name,
-                    charset = part.charset,
-                    contentDisposition = part.contentDisposition,
-                    fileName = part.fileName,
-                    contentId = part.contentId,
-                    contentLocation = part.contentLocation,
-                    contentTransferEncoding = part.contentTransferEncoding,
-                    textContent = if (part.isBinaryMediaPart) null else part.textContent,
-                    dataPath = diskPath,
-                )
-            }
 
-            mmsPduRows[newPduId] = envelope.pdu.copy(
-                originalPduId = newPduId,
-                originalThreadId = threadId,
-            )
+            mmsPduRows[newPduId] =
+                envelope.pdu.copy(
+                    originalPduId = newPduId,
+                    originalThreadId = threadId,
+                )
             mmsAddrRows[newPduId] = envelope.addresses.sortedBy { it.seqOrder }
             mmsPartRows[newPduId] = descriptors
             stagedPartFiles.forEach { (pid, file) -> partFilesById[pid] = file }
@@ -303,7 +318,12 @@ class AospSimulatingTelephonyProvider(
     }
 
     private fun resolveThread(participants: Set<String>): Long {
-        val key = participants.map { it.trim() }.filter { it.isNotEmpty() }.sorted().joinToString("|")
+        val key =
+            participants
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .sorted()
+                .joinToString("|")
         return threadIdsByParticipantKey.getOrPut(key) { nextThreadId.incrementAndGet() }
     }
 

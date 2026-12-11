@@ -1,10 +1,5 @@
 package com.mysmsapp.privatesms
 
-import java.io.File
-import java.io.StringReader
-import java.util.Properties
-import javax.xml.XMLConstants
-import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -12,9 +7,13 @@ import org.junit.jupiter.api.Test
 import org.w3c.dom.Document
 import org.w3c.dom.Element
 import org.xml.sax.InputSource
+import java.io.File
+import java.io.StringReader
+import java.util.Properties
+import javax.xml.XMLConstants
+import javax.xml.parsers.DocumentBuilderFactory
 
 class ArchitectureBootstrapVerificationTest {
-
     private val repoRoot: File by lazy {
         generateSequence(File(System.getProperty("user.dir") ?: ".")) { it.parentFile }
             .firstOrNull { File(it, "settings.gradle.kts").exists() && File(it, "SPEC.md").exists() }
@@ -34,9 +33,10 @@ class ArchitectureBootstrapVerificationTest {
 
     @Test
     fun `gradle properties defines lowercase permanent applicationId and single-source branding`() {
-        val props = Properties().apply {
-            File(repoRoot, "gradle.properties").inputStream().use(::load)
-        }
+        val props =
+            Properties().apply {
+                File(repoRoot, "gradle.properties").inputStream().use(::load)
+            }
         val appId = props.getProperty("applicationId")?.trim()?.removeSurrounding("\"")
         val appName = props.getProperty("appName")?.trim()?.removeSurrounding("\"")
 
@@ -48,16 +48,36 @@ class ArchitectureBootstrapVerificationTest {
     @Test
     fun `settings gradle registers all 27 planned modules`() {
         val settingsContent = File(repoRoot, "settings.gradle.kts").readText()
-        val expectedModules = listOf(
-            ":app",
-            ":core:model", ":core:common", ":core:database", ":core:telephony",
-            ":core:security", ":core:notifications", ":core:designsystem", ":core:logging",
-            ":domain",
-            ":intelligence:rules", ":intelligence:classifier", ":intelligence:extractors", ":intelligence:scam",
-            ":feature:onboarding", ":feature:inbox", ":feature:conversation", ":feature:compose",
-            ":feature:reminders", ":feature:finance", ":feature:offers", ":feature:search",
-            ":feature:scheduler", ":feature:blocking", ":feature:backup", ":feature:settings", ":feature:applock",
-        )
+        val expectedModules =
+            listOf(
+                ":app",
+                ":core:model",
+                ":core:common",
+                ":core:database",
+                ":core:telephony",
+                ":core:security",
+                ":core:notifications",
+                ":core:designsystem",
+                ":core:logging",
+                ":domain",
+                ":intelligence:rules",
+                ":intelligence:classifier",
+                ":intelligence:extractors",
+                ":intelligence:scam",
+                ":feature:onboarding",
+                ":feature:inbox",
+                ":feature:conversation",
+                ":feature:compose",
+                ":feature:reminders",
+                ":feature:finance",
+                ":feature:offers",
+                ":feature:search",
+                ":feature:scheduler",
+                ":feature:blocking",
+                ":feature:backup",
+                ":feature:settings",
+                ":feature:applock",
+            )
         assertEquals(27, expectedModules.size)
         expectedModules.forEach { modulePath ->
             assertTrue(settingsContent.contains("\"$modulePath\""), "Missing module $modulePath in settings.gradle.kts")
@@ -68,35 +88,38 @@ class ArchitectureBootstrapVerificationTest {
 
     @Test
     fun `non-backup modules never import HTTP clients or declare INTERNET permission`() {
-        val forbiddenImports = listOf(
-            "import okhttp3.",
-            "import retrofit2.",
-            "import io.ktor.client.",
-            "import io.ktor.network.",
-            "import java.net.*",
-            "import java.net.http.",
-            "import javax.net.*",
-            "import java.net.URLConnection",
-            "import java.net.HttpURLConnection",
-            "import javax.net.ssl.HttpsURLConnection",
-            "import java.net.Socket",
-            "import java.nio.channels.SocketChannel",
-            "import com.android.volley.",
-            "import org.chromium.net.",
-            "import coil3.network.",
-            "import coil.network.",
-            "import org.apache.hc.client5.",
-            "import android.app.DownloadManager",
-            "import android.webkit.WebView",
-            "import android.net.DnsResolver",
-        )
+        val forbiddenImports =
+            listOf(
+                "import okhttp3.",
+                "import retrofit2.",
+                "import io.ktor.client.",
+                "import io.ktor.network.",
+                "import java.net.*",
+                "import java.net.http.",
+                "import javax.net.*",
+                "import java.net.URLConnection",
+                "import java.net.HttpURLConnection",
+                "import javax.net.ssl.HttpsURLConnection",
+                "import java.net.Socket",
+                "import java.nio.channels.SocketChannel",
+                "import com.android.volley.",
+                "import org.chromium.net.",
+                "import coil3.network.",
+                "import coil.network.",
+                "import org.apache.hc.client5.",
+                "import android.app.DownloadManager",
+                "import android.webkit.WebView",
+                "import android.net.DnsResolver",
+            )
         val exactJavaNetUrlImport = Regex("""^\s*import\s+java\.net\.URL\s*;?\s*$""", RegexOption.MULTILINE)
 
-        val moduleDirs = listOf("app", "domain", "core", "intelligence", "feature")
-            .map { File(repoRoot, it) }
+        val moduleDirs =
+            listOf("app", "domain", "core", "intelligence", "feature")
+                .map { File(repoRoot, it) }
 
         moduleDirs.forEach { topDir ->
-            topDir.walkTopDown()
+            topDir
+                .walkTopDown()
                 .onEnter { it.name != "build" }
                 .filter { it.isFile }
                 .forEach { file ->
@@ -120,11 +143,12 @@ class ArchitectureBootstrapVerificationTest {
 
                     if (!isTest && file.name == "AndroidManifest.xml") {
                         val isStandardBackupManifest = rel == "feature/backup/src/standard/AndroidManifest.xml"
-                        val violations = validateSourceManifestDom(
-                            doc = parseManifestXml(file.readText()),
-                            displayPath = rel,
-                            isStandardBackupManifest = isStandardBackupManifest,
-                        )
+                        val violations =
+                            validateSourceManifestDom(
+                                doc = parseManifestXml(file.readText()),
+                                displayPath = rel,
+                                isStandardBackupManifest = isStandardBackupManifest,
+                            )
                         assertTrue(
                             violations.isEmpty(),
                             "XML DOM manifest policy violations in $rel:\n${violations.joinToString("\n")}",
@@ -138,9 +162,11 @@ class ArchitectureBootstrapVerificationTest {
     fun `merged offline manifests omit INTERNET permission when assembled`() {
         val mergedRoot = File(repoRoot, "app/build/intermediates/merged_manifests")
         if (mergedRoot.exists()) {
-            val allMerged = mergedRoot.walkTopDown()
-                .filter { it.isFile && it.name == "AndroidManifest.xml" }
-                .toList()
+            val allMerged =
+                mergedRoot
+                    .walkTopDown()
+                    .filter { it.isFile && it.name == "AndroidManifest.xml" }
+                    .toList()
 
             allMerged.forEach { manifest ->
                 val rel = manifest.relativeTo(repoRoot).invariantSeparatorsPath
@@ -148,11 +174,12 @@ class ArchitectureBootstrapVerificationTest {
                 val isStandard = rel.contains("/standard")
                 if (!isOffline && !isStandard) return@forEach
 
-                val violations = validateMergedManifestDom(
-                    doc = parseManifestXml(manifest.readText()),
-                    displayPath = rel,
-                    isOfflineFlavor = isOffline,
-                )
+                val violations =
+                    validateMergedManifestDom(
+                        doc = parseManifestXml(manifest.readText()),
+                        displayPath = rel,
+                        isOfflineFlavor = isOffline,
+                    )
                 assertTrue(
                     violations.isEmpty(),
                     "Merged manifest XML DOM policy violations in $rel:\n${violations.joinToString("\n")}",
@@ -163,65 +190,71 @@ class ArchitectureBootstrapVerificationTest {
 
     @Test
     fun `XML DOM manifest checker rejects masked INTERNET beside tools node remove and all 12 unapproved permissions`() {
-        val maskedOfflineXml = """
+        val maskedOfflineXml =
+            """
             <?xml version="1.0" encoding="utf-8"?>
             <manifest xmlns:android="http://schemas.android.com/apk/res/android"
                 xmlns:tools="http://schemas.android.com/tools">
                 <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
                 <uses-permission android:name="android.permission.INTERNET" />
             </manifest>
-        """.trimIndent()
-        val maskedViolations = validateSourceManifestDom(
-            doc = parseManifestXml(maskedOfflineXml),
-            displayPath = "app/src/offline/AndroidManifest.xml",
-            isStandardBackupManifest = false,
-        )
+            """.trimIndent()
+        val maskedViolations =
+            validateSourceManifestDom(
+                doc = parseManifestXml(maskedOfflineXml),
+                displayPath = "app/src/offline/AndroidManifest.xml",
+                isStandardBackupManifest = false,
+            )
         assertTrue(
             maskedViolations.any { it.contains("android.permission.INTERNET") },
             "Expected XML DOM check to catch <uses-permission android:name='android.permission.INTERNET' /> beside a sibling tools:node='remove'",
         )
 
-        val sdk23MaskedXml = """
+        val sdk23MaskedXml =
+            """
             <?xml version="1.0" encoding="utf-8"?>
             <manifest xmlns:android="http://schemas.android.com/apk/res/android"
                 xmlns:tools="http://schemas.android.com/tools">
                 <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
                 <uses-permission-sdk-23 android:name="android.permission.INTERNET" />
             </manifest>
-        """.trimIndent()
-        val sdk23Violations = validateSourceManifestDom(
-            doc = parseManifestXml(sdk23MaskedXml),
-            displayPath = "feature/inbox/src/main/AndroidManifest.xml",
-            isStandardBackupManifest = false,
-        )
+            """.trimIndent()
+        val sdk23Violations =
+            validateSourceManifestDom(
+                doc = parseManifestXml(sdk23MaskedXml),
+                displayPath = "feature/inbox/src/main/AndroidManifest.xml",
+                isStandardBackupManifest = false,
+            )
         assertTrue(
             sdk23Violations.any { it.contains("uses-permission-sdk-23") && it.contains("android.permission.INTERNET") },
             "Expected XML DOM check to catch <uses-permission-sdk-23> INTERNET grant beside <uses-permission tools:node='remove' />",
         )
 
-        val twelveUnapprovedPermissions = listOf(
-            "android.permission.ACCESS_FINE_LOCATION",
-            "android.permission.ACCESS_COARSE_LOCATION",
-            "android.permission.ACCESS_BACKGROUND_LOCATION",
-            "android.permission.CAMERA",
-            "android.permission.RECORD_AUDIO",
-            "android.permission.READ_CALL_LOG",
-            "android.permission.WRITE_CALL_LOG",
-            "android.permission.PROCESS_OUTGOING_CALLS",
-            "android.permission.READ_EXTERNAL_STORAGE",
-            "android.permission.WRITE_EXTERNAL_STORAGE",
-            "android.permission.MANAGE_EXTERNAL_STORAGE",
-            "android.permission.NEARBY_WIFI_DEVICES",
-        )
+        val twelveUnapprovedPermissions =
+            listOf(
+                "android.permission.ACCESS_FINE_LOCATION",
+                "android.permission.ACCESS_COARSE_LOCATION",
+                "android.permission.ACCESS_BACKGROUND_LOCATION",
+                "android.permission.CAMERA",
+                "android.permission.RECORD_AUDIO",
+                "android.permission.READ_CALL_LOG",
+                "android.permission.WRITE_CALL_LOG",
+                "android.permission.PROCESS_OUTGOING_CALLS",
+                "android.permission.READ_EXTERNAL_STORAGE",
+                "android.permission.WRITE_EXTERNAL_STORAGE",
+                "android.permission.MANAGE_EXTERNAL_STORAGE",
+                "android.permission.NEARBY_WIFI_DEVICES",
+            )
         assertEquals(12, twelveUnapprovedPermissions.size)
 
         for (unapproved in twelveUnapprovedPermissions) {
-            val sourceWithUnapproved = """
+            val sourceWithUnapproved =
+                """
                 <?xml version="1.0" encoding="utf-8"?>
                 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
                     <uses-permission android:name="$unapproved" />
                 </manifest>
-            """.trimIndent()
+                """.trimIndent()
             assertTrue(
                 validateSourceManifestDom(
                     doc = parseManifestXml(sourceWithUnapproved),
@@ -232,7 +265,8 @@ class ArchitectureBootstrapVerificationTest {
             )
 
             for (isOffline in listOf(true, false)) {
-                val mergedXml = """
+                val mergedXml =
+                    """
                     <?xml version="1.0" encoding="utf-8"?>
                     <manifest xmlns:android="http://schemas.android.com/apk/res/android"
                         package="com.mysmsapp.privatesms${if (isOffline) ".offline" else ""}">
@@ -241,14 +275,18 @@ class ArchitectureBootstrapVerificationTest {
                         <uses-permission android:name="android.permission.RECEIVE_SMS" />
                         <uses-permission android:name="android.permission.RECEIVE_MMS" />
                         <uses-permission android:name="android.permission.RECEIVE_WAP_PUSH" />
-                        ${if (!isOffline) """
+                        ${if (!isOffline) {
+                        """
                         <uses-permission android:name="android.permission.INTERNET" />
                         <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-                        """ else ""}
+                        """
+                    } else {
+                        ""
+                    }}
                         <uses-permission android:name="com.mysmsapp.privatesms${if (isOffline) ".offline" else ""}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" />
                         <uses-permission android:name="$unapproved" />
                     </manifest>
-                """.trimIndent()
+                    """.trimIndent()
                 assertTrue(
                     validateMergedManifestDom(
                         doc = parseManifestXml(mergedXml),
@@ -263,26 +301,27 @@ class ArchitectureBootstrapVerificationTest {
 
     @Test
     fun `all 18 required Phase 1 documents from Section 13 exist`() {
-        val requiredDocs = listOf(
-            "README.md",
-            "SECURITY.md",
-            "CHANGELOG.md",
-            "docs/ARCHITECTURE.md",
-            "docs/DATABASE_SCHEMA.md",
-            "docs/PRIVACY.md",
-            "docs/PRIVACY_POLICY.md",
-            "docs/PERMISSIONS.md",
-            "docs/FEATURE_MATRIX.md",
-            "docs/DEVELOPMENT_ROADMAP.md",
-            "docs/DEVELOPMENT_STATUS.md",
-            "docs/TEST_PLAN.md",
-            "docs/COMPATIBILITY.md",
-            "docs/BACKUP_AND_RESTORE.md",
-            "docs/DEPENDENCIES.md",
-            "docs/UI_SPEC.md",
-            "docs/RELEASE_GUIDE.md",
-            "docs/TROUBLESHOOTING.md",
-        )
+        val requiredDocs =
+            listOf(
+                "README.md",
+                "SECURITY.md",
+                "CHANGELOG.md",
+                "docs/ARCHITECTURE.md",
+                "docs/DATABASE_SCHEMA.md",
+                "docs/PRIVACY.md",
+                "docs/PRIVACY_POLICY.md",
+                "docs/PERMISSIONS.md",
+                "docs/FEATURE_MATRIX.md",
+                "docs/DEVELOPMENT_ROADMAP.md",
+                "docs/DEVELOPMENT_STATUS.md",
+                "docs/TEST_PLAN.md",
+                "docs/COMPATIBILITY.md",
+                "docs/BACKUP_AND_RESTORE.md",
+                "docs/DEPENDENCIES.md",
+                "docs/UI_SPEC.md",
+                "docs/RELEASE_GUIDE.md",
+                "docs/TROUBLESHOOTING.md",
+            )
         assertEquals(18, requiredDocs.size)
         requiredDocs.forEach { docPath ->
             val docFile = File(repoRoot, docPath)
@@ -316,15 +355,16 @@ class ArchitectureBootstrapVerificationTest {
             .joinToString("\n")
 
     private fun parseManifestXml(xmlContent: String): Document {
-        val factory = DocumentBuilderFactory.newInstance().apply {
-            isNamespaceAware = true
-            isXIncludeAware = false
-            isExpandEntityReferences = false
-            setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
-            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-            setFeature("http://xml.org/sax/features/external-general-entities", false)
-            setFeature("http://xml.org/sax/features/external-parameter-entities", false)
-        }
+        val factory =
+            DocumentBuilderFactory.newInstance().apply {
+                isNamespaceAware = true
+                isXIncludeAware = false
+                isExpandEntityReferences = false
+                setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
+                setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+                setFeature("http://xml.org/sax/features/external-general-entities", false)
+                setFeature("http://xml.org/sax/features/external-parameter-entities", false)
+            }
         return factory.newDocumentBuilder().parse(InputSource(StringReader(xmlContent)))
     }
 
@@ -340,15 +380,20 @@ class ArchitectureBootstrapVerificationTest {
             val tag = el.localName ?: el.tagName
             if (tag != "uses-permission" && tag != "uses-permission-sdk-23") continue
 
-            val perm = el.getAttributeNS(ANDROID_NS, "name")
-                .ifBlank { el.getAttribute("android:name") }
-                .trim()
-            val toolsNode = el.getAttributeNS(TOOLS_NS, "node")
-                .ifBlank { el.getAttribute("tools:node") }
-                .trim()
-            val isRemove = toolsNode.split(',').map { it.trim() }.any {
-                it.equals("remove", ignoreCase = true) || it.equals("removeAll", ignoreCase = true)
-            }
+            val perm =
+                el
+                    .getAttributeNS(ANDROID_NS, "name")
+                    .ifBlank { el.getAttribute("android:name") }
+                    .trim()
+            val toolsNode =
+                el
+                    .getAttributeNS(TOOLS_NS, "node")
+                    .ifBlank { el.getAttribute("tools:node") }
+                    .trim()
+            val isRemove =
+                toolsNode.split(',').map { it.trim() }.any {
+                    it.equals("remove", ignoreCase = true) || it.equals("removeAll", ignoreCase = true)
+                }
 
             if (perm.isEmpty() && !toolsNode.equals("removeAll", ignoreCase = true)) {
                 violations += "$displayPath: <$tag> missing android:name"
@@ -376,10 +421,15 @@ class ArchitectureBootstrapVerificationTest {
         isOfflineFlavor: Boolean,
     ): List<String> {
         val violations = mutableListOf<String>()
-        val manifestPkg = doc.documentElement?.getAttribute("package")?.trim().orEmpty()
-        val dynamicPermRegex = Regex(
-            "^com\\.mysmsapp\\.privatesms(\\.[a-z][a-z0-9_]*)*\\.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION$",
-        )
+        val manifestPkg =
+            doc.documentElement
+                ?.getAttribute("package")
+                ?.trim()
+                .orEmpty()
+        val dynamicPermRegex =
+            Regex(
+                "^com\\.mysmsapp\\.privatesms(\\.[a-z][a-z0-9_]*)*\\.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION$",
+            )
 
         val granted = mutableSetOf<String>()
         val allNodes = doc.getElementsByTagName("*")
@@ -388,23 +438,28 @@ class ArchitectureBootstrapVerificationTest {
             val tag = el.localName ?: el.tagName
             if (tag != "uses-permission" && tag != "uses-permission-sdk-23") continue
 
-            val perm = el.getAttributeNS(ANDROID_NS, "name")
-                .ifBlank { el.getAttribute("android:name") }
-                .trim()
-            val toolsNode = el.getAttributeNS(TOOLS_NS, "node")
-                .ifBlank { el.getAttribute("tools:node") }
-                .trim()
+            val perm =
+                el
+                    .getAttributeNS(ANDROID_NS, "name")
+                    .ifBlank { el.getAttribute("android:name") }
+                    .trim()
+            val toolsNode =
+                el
+                    .getAttributeNS(TOOLS_NS, "node")
+                    .ifBlank { el.getAttribute("tools:node") }
+                    .trim()
             if (toolsNode.split(',').any { it.trim().equals("remove", ignoreCase = true) }) {
                 violations += "$displayPath: merged manifest contains unmerged tools:node='$toolsNode' on '$perm'"
                 continue
             }
             granted += perm
 
-            val isDynamicPerm = if (manifestPkg.isNotEmpty()) {
-                perm == "$manifestPkg.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" && dynamicPermRegex.matches(perm)
-            } else {
-                dynamicPermRegex.matches(perm)
-            }
+            val isDynamicPerm =
+                if (manifestPkg.isNotEmpty()) {
+                    perm == "$manifestPkg.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" && dynamicPermRegex.matches(perm)
+                } else {
+                    dynamicPermRegex.matches(perm)
+                }
             if (isDynamicPerm) continue
 
             if (perm in STANDARD_BACKUP_NETWORK_PERMISSIONS) {
@@ -433,30 +488,33 @@ class ArchitectureBootstrapVerificationTest {
         private const val ANDROID_NS = "http://schemas.android.com/apk/res/android"
         private const val TOOLS_NS = "http://schemas.android.com/tools"
 
-        private val BASE_APPROVED_PERMISSIONS = setOf(
-            "android.permission.READ_SMS",
-            "android.permission.SEND_SMS",
-            "android.permission.RECEIVE_SMS",
-            "android.permission.RECEIVE_MMS",
-            "android.permission.RECEIVE_WAP_PUSH",
-            "android.permission.POST_NOTIFICATIONS",
-            "android.permission.READ_CONTACTS",
-            "android.permission.READ_PHONE_STATE",
-            "android.permission.READ_PHONE_NUMBERS",
-            "android.permission.SCHEDULE_EXACT_ALARM",
-            "android.permission.RECEIVE_BOOT_COMPLETED",
-            "android.permission.VIBRATE",
-            "android.permission.USE_BIOMETRIC",
-            "android.permission.FOREGROUND_SERVICE",
-        )
+        private val BASE_APPROVED_PERMISSIONS =
+            setOf(
+                "android.permission.READ_SMS",
+                "android.permission.SEND_SMS",
+                "android.permission.RECEIVE_SMS",
+                "android.permission.RECEIVE_MMS",
+                "android.permission.RECEIVE_WAP_PUSH",
+                "android.permission.POST_NOTIFICATIONS",
+                "android.permission.READ_CONTACTS",
+                "android.permission.READ_PHONE_STATE",
+                "android.permission.READ_PHONE_NUMBERS",
+                "android.permission.SCHEDULE_EXACT_ALARM",
+                "android.permission.RECEIVE_BOOT_COMPLETED",
+                "android.permission.VIBRATE",
+                "android.permission.USE_BIOMETRIC",
+                "android.permission.FOREGROUND_SERVICE",
+            )
 
-        private val MERGED_TRANSITIVE_PERMISSIONS = setOf(
-            "android.permission.WAKE_LOCK",
-        )
+        private val MERGED_TRANSITIVE_PERMISSIONS =
+            setOf(
+                "android.permission.WAKE_LOCK",
+            )
 
-        private val STANDARD_BACKUP_NETWORK_PERMISSIONS = setOf(
-            "android.permission.INTERNET",
-            "android.permission.ACCESS_NETWORK_STATE",
-        )
+        private val STANDARD_BACKUP_NETWORK_PERMISSIONS =
+            setOf(
+                "android.permission.INTERNET",
+                "android.permission.ACCESS_NETWORK_STATE",
+            )
     }
 }

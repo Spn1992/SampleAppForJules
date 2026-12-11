@@ -16,7 +16,6 @@ data class RestoreMergePlan<out T>(
 class RestoreDeduplicator(
     private val fingerprinter: RestoreFingerprinter = RestoreFingerprinter(),
 ) {
-
     fun <T> planMerge(
         existingFingerprints: Set<RestoreFingerprint>,
         incomingItems: Iterable<T>,

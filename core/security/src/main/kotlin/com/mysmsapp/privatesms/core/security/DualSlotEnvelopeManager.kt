@@ -24,7 +24,9 @@ import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
-enum class UnlockSlot(val slotNumber: Int) {
+enum class UnlockSlot(
+    val slotNumber: Int,
+) {
     PASSPHRASE_SLOT_1(1),
     RECOVERY_KEY_SLOT_2(2),
 }
@@ -80,80 +82,90 @@ class DualSlotEnvelopeManager(
     ): CreatedBackupEnvelope {
         TinkInitializer.ensureRegistered()
 
-        val dekKeysetHandle = KeysetHandle.newBuilder()
-            .addEntry(
-                KeysetHandle.generateEntryFromParameters(PredefinedStreamingAeadParameters.AES256_GCM_HKDF_1MB)
-                    .withRandomId()
-                    .makePrimary()
-            )
-            .build()
+        val dekKeysetHandle =
+            KeysetHandle
+                .newBuilder()
+                .addEntry(
+                    KeysetHandle
+                        .generateEntryFromParameters(PredefinedStreamingAeadParameters.AES256_GCM_HKDF_1MB)
+                        .withRandomId()
+                        .makePrimary(),
+                ).build()
 
         val slot1Salt = randomSalt()
         val slot2Salt = randomSalt()
 
-        val derivedSlot1 = keyDerivation.deriveNewSlot1PassphraseKek(
-            passphrase = passphrase,
-            salt = slot1Salt,
-            argon2Config = argon2Config,
-            kdfFallbackPolicy = kdfFallbackPolicy,
-        )
+        val derivedSlot1 =
+            keyDerivation.deriveNewSlot1PassphraseKek(
+                passphrase = passphrase,
+                salt = slot1Salt,
+                argon2Config = argon2Config,
+                kdfFallbackPolicy = kdfFallbackPolicy,
+            )
         var slot2KekBytes: ByteArray? = null
         try {
             val slot1Aead = buildKekAead(derivedSlot1.kekBytes, UnlockSlot.PASSPHRASE_SLOT_1)
-            val slot1Aad = buildSlotAssociatedData(
-                backupId = backupId,
-                createdAtEpochMillis = createdAtEpochMillis,
-                slot = UnlockSlot.PASSPHRASE_SLOT_1,
-                slotSalt = slot1Salt,
-                slot1KdfSpec = derivedSlot1.kdfSpec,
-            )
-            val slot1WrappedKeyset = TinkProtoKeysetFormat.serializeEncryptedKeyset(
-                dekKeysetHandle,
-                slot1Aead,
-                slot1Aad,
-                RegistryConfiguration.get(),
-            )
+            val slot1Aad =
+                buildSlotAssociatedData(
+                    backupId = backupId,
+                    createdAtEpochMillis = createdAtEpochMillis,
+                    slot = UnlockSlot.PASSPHRASE_SLOT_1,
+                    slotSalt = slot1Salt,
+                    slot1KdfSpec = derivedSlot1.kdfSpec,
+                )
+            val slot1WrappedKeyset =
+                TinkProtoKeysetFormat.serializeEncryptedKeyset(
+                    dekKeysetHandle,
+                    slot1Aead,
+                    slot1Aad,
+                    RegistryConfiguration.get(),
+                )
 
-            slot2KekBytes = keyDerivation.deriveSlot2RecoveryKek(
-                recoveryKey = recoveryKey,
-                salt = slot2Salt,
-                backupId = backupId,
-            )
+            slot2KekBytes =
+                keyDerivation.deriveSlot2RecoveryKek(
+                    recoveryKey = recoveryKey,
+                    salt = slot2Salt,
+                    backupId = backupId,
+                )
             val slot2Aead = buildKekAead(slot2KekBytes, UnlockSlot.RECOVERY_KEY_SLOT_2)
-            val slot2Aad = buildSlotAssociatedData(
-                backupId = backupId,
-                createdAtEpochMillis = createdAtEpochMillis,
-                slot = UnlockSlot.RECOVERY_KEY_SLOT_2,
-                slotSalt = slot2Salt,
-                slot1KdfSpec = null,
-            )
-            val slot2WrappedKeyset = TinkProtoKeysetFormat.serializeEncryptedKeyset(
-                dekKeysetHandle,
-                slot2Aead,
-                slot2Aad,
-                RegistryConfiguration.get(),
-            )
+            val slot2Aad =
+                buildSlotAssociatedData(
+                    backupId = backupId,
+                    createdAtEpochMillis = createdAtEpochMillis,
+                    slot = UnlockSlot.RECOVERY_KEY_SLOT_2,
+                    slotSalt = slot2Salt,
+                    slot1KdfSpec = null,
+                )
+            val slot2WrappedKeyset =
+                TinkProtoKeysetFormat.serializeEncryptedKeyset(
+                    dekKeysetHandle,
+                    slot2Aead,
+                    slot2Aad,
+                    RegistryConfiguration.get(),
+                )
 
             val headerMac = buildHeaderCommitmentMac(dekKeysetHandle, backupId)
             val expectedMacLength = PredefinedMacParameters.HMAC_SHA256_256BITTAG.totalTagSizeBytes
 
-            val header = BackupEnvelopeHeader.assemble(
-                backupId = backupId,
-                createdAtEpochMillis = createdAtEpochMillis,
-                slot1KdfSpec = derivedSlot1.kdfSpec,
-                slot1Salt = slot1Salt,
-                slot1WrappedKeyset = slot1WrappedKeyset,
-                slot2KdfAlgorithm = Slot2KdfAlgorithm.HKDF_SHA256,
-                slot2Salt = slot2Salt,
-                slot2WrappedKeyset = slot2WrappedKeyset,
-                expectedMacTagLength = expectedMacLength,
-                computeHeaderMac = { prefixBytes -> headerMac.computeMac(prefixBytes) },
-            )
+            val header =
+                BackupEnvelopeHeader.assemble(
+                    backupId = backupId,
+                    createdAtEpochMillis = createdAtEpochMillis,
+                    slot1KdfSpec = derivedSlot1.kdfSpec,
+                    slot1Salt = slot1Salt,
+                    slot1WrappedKeyset = slot1WrappedKeyset,
+                    slot2KdfAlgorithm = Slot2KdfAlgorithm.HKDF_SHA256,
+                    slot2Salt = slot2Salt,
+                    slot2WrappedKeyset = slot2WrappedKeyset,
+                    expectedMacTagLength = expectedMacLength,
+                    computeHeaderMac = { prefixBytes -> headerMac.computeMac(prefixBytes) },
+                )
 
-            val streamingAead = dekKeysetHandle.getPrimitive(
-                RegistryConfiguration.get(),
-                StreamingAead::class.java,
-            )
+            val streamingAead =
+                dekKeysetHandle.getPrimitive(
+                    RegistryConfiguration.get(),
+                    StreamingAead::class.java,
+                )
             return CreatedBackupEnvelope(
                 header = header,
                 streamingAead = streamingAead,
@@ -171,31 +183,35 @@ class DualSlotEnvelopeManager(
     ): OpenedBackupEnvelope {
         TinkInitializer.ensureRegistered()
         val slot1Salt = header.slot1Salt
-        val slot1KekBytes = keyDerivation.deriveSlot1KekFromHeader(
-            passphrase = passphrase,
-            salt = slot1Salt,
-            spec = header.slot1KdfSpec,
-        )
+        val slot1KekBytes =
+            keyDerivation.deriveSlot1KekFromHeader(
+                passphrase = passphrase,
+                salt = slot1Salt,
+                spec = header.slot1KdfSpec,
+            )
         try {
             val slot1Aead = buildKekAead(slot1KekBytes, UnlockSlot.PASSPHRASE_SLOT_1)
-            val slot1Aad = buildSlotAssociatedData(
-                backupId = header.backupId,
-                createdAtEpochMillis = header.createdAtEpochMillis,
-                slot = UnlockSlot.PASSPHRASE_SLOT_1,
-                slotSalt = slot1Salt,
-                slot1KdfSpec = header.slot1KdfSpec,
-            )
-            val dekKeysetHandle = TinkProtoKeysetFormat.parseEncryptedKeyset(
-                header.slot1WrappedKeyset,
-                slot1Aead,
-                slot1Aad,
-                RegistryConfiguration.get(),
-            )
+            val slot1Aad =
+                buildSlotAssociatedData(
+                    backupId = header.backupId,
+                    createdAtEpochMillis = header.createdAtEpochMillis,
+                    slot = UnlockSlot.PASSPHRASE_SLOT_1,
+                    slotSalt = slot1Salt,
+                    slot1KdfSpec = header.slot1KdfSpec,
+                )
+            val dekKeysetHandle =
+                TinkProtoKeysetFormat.parseEncryptedKeyset(
+                    header.slot1WrappedKeyset,
+                    slot1Aead,
+                    slot1Aad,
+                    RegistryConfiguration.get(),
+                )
             verifyDekParametersAndHeaderMac(dekKeysetHandle, header)
-            val streamingAead = dekKeysetHandle.getPrimitive(
-                RegistryConfiguration.get(),
-                StreamingAead::class.java,
-            )
+            val streamingAead =
+                dekKeysetHandle.getPrimitive(
+                    RegistryConfiguration.get(),
+                    StreamingAead::class.java,
+                )
             return OpenedBackupEnvelope(
                 header = header,
                 streamingAead = streamingAead,
@@ -212,31 +228,35 @@ class DualSlotEnvelopeManager(
     ): OpenedBackupEnvelope {
         TinkInitializer.ensureRegistered()
         val slot2Salt = header.slot2Salt
-        val slot2KekBytes = keyDerivation.deriveSlot2RecoveryKek(
-            recoveryKey = recoveryKey,
-            salt = slot2Salt,
-            backupId = header.backupId,
-        )
+        val slot2KekBytes =
+            keyDerivation.deriveSlot2RecoveryKek(
+                recoveryKey = recoveryKey,
+                salt = slot2Salt,
+                backupId = header.backupId,
+            )
         try {
             val slot2Aead = buildKekAead(slot2KekBytes, UnlockSlot.RECOVERY_KEY_SLOT_2)
-            val slot2Aad = buildSlotAssociatedData(
-                backupId = header.backupId,
-                createdAtEpochMillis = header.createdAtEpochMillis,
-                slot = UnlockSlot.RECOVERY_KEY_SLOT_2,
-                slotSalt = slot2Salt,
-                slot1KdfSpec = null,
-            )
-            val dekKeysetHandle = TinkProtoKeysetFormat.parseEncryptedKeyset(
-                header.slot2WrappedKeyset,
-                slot2Aead,
-                slot2Aad,
-                RegistryConfiguration.get(),
-            )
+            val slot2Aad =
+                buildSlotAssociatedData(
+                    backupId = header.backupId,
+                    createdAtEpochMillis = header.createdAtEpochMillis,
+                    slot = UnlockSlot.RECOVERY_KEY_SLOT_2,
+                    slotSalt = slot2Salt,
+                    slot1KdfSpec = null,
+                )
+            val dekKeysetHandle =
+                TinkProtoKeysetFormat.parseEncryptedKeyset(
+                    header.slot2WrappedKeyset,
+                    slot2Aead,
+                    slot2Aad,
+                    RegistryConfiguration.get(),
+                )
             verifyDekParametersAndHeaderMac(dekKeysetHandle, header)
-            val streamingAead = dekKeysetHandle.getPrimitive(
-                RegistryConfiguration.get(),
-                StreamingAead::class.java,
-            )
+            val streamingAead =
+                dekKeysetHandle.getPrimitive(
+                    RegistryConfiguration.get(),
+                    StreamingAead::class.java,
+                )
             return OpenedBackupEnvelope(
                 header = header,
                 streamingAead = streamingAead,
@@ -259,7 +279,7 @@ class DualSlotEnvelopeManager(
             primaryKey.parameters != PredefinedStreamingAeadParameters.AES256_GCM_HKDF_1MB
         ) {
             throw GeneralSecurityException(
-                "Unwrapped backup DEK does not match required AES256_GCM_HKDF_1MB parameters"
+                "Unwrapped backup DEK does not match required AES256_GCM_HKDF_1MB parameters",
             )
         }
 
@@ -267,44 +287,62 @@ class DualSlotEnvelopeManager(
         headerMac.verifyMac(header.headerMacTag, header.headerPrefixForMac)
     }
 
-    private fun buildKekAead(kekBytes: ByteArray, slot: UnlockSlot): Aead {
-        val aesGcmKey = AesGcmKey.builder()
-            .setParameters(PredefinedAeadParameters.AES256_GCM)
-            .setKeyBytes(SecretBytes.copyFrom(kekBytes, InsecureSecretKeyAccess.get()))
-            .setIdRequirement(slot.slotNumber)
-            .build()
-        val kekHandle = KeysetHandle.newBuilder()
-            .addEntry(KeysetHandle.importKey(aesGcmKey).withFixedId(slot.slotNumber).makePrimary())
-            .build()
+    private fun buildKekAead(
+        kekBytes: ByteArray,
+        slot: UnlockSlot,
+    ): Aead {
+        val aesGcmKey =
+            AesGcmKey
+                .builder()
+                .setParameters(PredefinedAeadParameters.AES256_GCM)
+                .setKeyBytes(SecretBytes.copyFrom(kekBytes, InsecureSecretKeyAccess.get()))
+                .setIdRequirement(slot.slotNumber)
+                .build()
+        val kekHandle =
+            KeysetHandle
+                .newBuilder()
+                .addEntry(KeysetHandle.importKey(aesGcmKey).withFixedId(slot.slotNumber).makePrimary())
+                .build()
         return kekHandle.getPrimitive(RegistryConfiguration.get(), Aead::class.java)
     }
 
-    private fun buildHeaderCommitmentMac(dekKeysetHandle: KeysetHandle, backupId: UUID): Mac {
-        val dekKey = dekKeysetHandle.primary.key as? AesGcmHkdfStreamingKey
-            ?: throw GeneralSecurityException("Primary backup DEK must be AesGcmHkdfStreamingKey")
+    private fun buildHeaderCommitmentMac(
+        dekKeysetHandle: KeysetHandle,
+        backupId: UUID,
+    ): Mac {
+        val dekKey =
+            dekKeysetHandle.primary.key as? AesGcmHkdfStreamingKey
+                ?: throw GeneralSecurityException("Primary backup DEK must be AesGcmHkdfStreamingKey")
         val dekRawBytes = dekKey.initialKeyMaterial.toByteArray(InsecureSecretKeyAccess.get())
         var macKeyBytes: ByteArray? = null
         try {
-            val backupIdSalt = ByteBuffer.allocate(16)
-                .order(ByteOrder.BIG_ENDIAN)
-                .putLong(backupId.mostSignificantBits)
-                .putLong(backupId.leastSignificantBits)
-                .array()
-            macKeyBytes = Hkdf.computeHkdf(
-                HKDF_HMAC_SHA256,
-                dekRawBytes,
-                backupIdSalt,
-                HEADER_MAC_HKDF_INFO,
-                 MAC_KEY_BYTES,
-            )
-            val hmacKey = HmacKey.builder()
-                .setParameters(PredefinedMacParameters.HMAC_SHA256_256BITTAG)
-                .setKeyBytes(SecretBytes.copyFrom(macKeyBytes, InsecureSecretKeyAccess.get()))
-                .setIdRequirement(HEADER_MAC_KEY_ID)
-                .build()
-            val macHandle = KeysetHandle.newBuilder()
-                .addEntry(KeysetHandle.importKey(hmacKey).withFixedId(HEADER_MAC_KEY_ID).makePrimary())
-                .build()
+            val backupIdSalt =
+                ByteBuffer
+                    .allocate(16)
+                    .order(ByteOrder.BIG_ENDIAN)
+                    .putLong(backupId.mostSignificantBits)
+                    .putLong(backupId.leastSignificantBits)
+                    .array()
+            macKeyBytes =
+                Hkdf.computeHkdf(
+                    HKDF_HMAC_SHA256,
+                    dekRawBytes,
+                    backupIdSalt,
+                    HEADER_MAC_HKDF_INFO,
+                    MAC_KEY_BYTES,
+                )
+            val hmacKey =
+                HmacKey
+                    .builder()
+                    .setParameters(PredefinedMacParameters.HMAC_SHA256_256BITTAG)
+                    .setKeyBytes(SecretBytes.copyFrom(macKeyBytes, InsecureSecretKeyAccess.get()))
+                    .setIdRequirement(HEADER_MAC_KEY_ID)
+                    .build()
+            val macHandle =
+                KeysetHandle
+                    .newBuilder()
+                    .addEntry(KeysetHandle.importKey(hmacKey).withFixedId(HEADER_MAC_KEY_ID).makePrimary())
+                    .build()
             return macHandle.getPrimitive(RegistryConfiguration.get(), Mac::class.java)
         } finally {
             SecretMemory.zeroize(dekRawBytes)
@@ -341,8 +379,7 @@ class DualSlotEnvelopeManager(
         return out
     }
 
-    private fun randomSalt(): ByteArray =
-        ByteArray(BackupKeyDerivation.SALT_LENGTH_BYTES).also { secureRandom.nextBytes(it) }
+    private fun randomSalt(): ByteArray = ByteArray(BackupKeyDerivation.SALT_LENGTH_BYTES).also { secureRandom.nextBytes(it) }
 
     companion object {
         private const val HKDF_HMAC_SHA256 = "HMACSHA256"

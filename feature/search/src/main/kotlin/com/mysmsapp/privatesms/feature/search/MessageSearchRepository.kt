@@ -13,22 +13,26 @@ import javax.inject.Singleton
  * `TRASH_OWNED` items. Search terms are never logged.
  */
 @Singleton
-class MessageSearchRepository @Inject constructor(
-    private val dao: VaultTrashDao,
-) {
-    suspend fun searchInboxMessages(rawQuery: String): List<MessageMetaRecord> {
-        val tokens = rawQuery
-            .trim()
-            .split(Regex("\\s+"))
-            .map { it.replace(Regex("[^\\p{L}\\p{N}_+-]"), "") }
-            .filter { it.isNotBlank() }
-        if (tokens.isEmpty()) return emptyList()
+class MessageSearchRepository
+    @Inject
+    constructor(
+        private val dao: VaultTrashDao,
+    ) {
+        suspend fun searchInboxMessages(rawQuery: String): List<MessageMetaRecord> {
+            val tokens =
+                rawQuery
+                    .trim()
+                    .split(Regex("\\s+"))
+                    .map { it.replace(Regex("[^\\p{L}\\p{N}_+-]"), "") }
+                    .filter { it.isNotBlank() }
+            if (tokens.isEmpty()) return emptyList()
 
-        val ftsMatchExpression = tokens.joinToString(" ") { "$it*" }
-        return dao.searchProviderBackedMessages(ftsMatchExpression)
-            .asSequence()
-            .filter { it.storageState == MessageStorageState.PROVIDER_BACKED }
-            .map { it.toDomainModel() }
-            .toList()
+            val ftsMatchExpression = tokens.joinToString(" ") { "$it*" }
+            return dao
+                .searchProviderBackedMessages(ftsMatchExpression)
+                .asSequence()
+                .filter { it.storageState == MessageStorageState.PROVIDER_BACKED }
+                .map { it.toDomainModel() }
+                .toList()
+        }
     }
-}

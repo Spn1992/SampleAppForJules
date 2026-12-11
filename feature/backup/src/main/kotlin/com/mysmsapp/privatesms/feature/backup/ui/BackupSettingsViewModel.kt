@@ -21,9 +21,6 @@ import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import dagger.hilt.android.lifecycle.HiltViewModel
-import java.io.IOException
-import java.util.Locale
-import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,6 +29,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.util.Locale
+import javax.inject.Inject
 
 fun interface BackupScheduleApplier {
     fun apply(schedule: BackupScheduleConfig)
@@ -47,15 +47,15 @@ class BackupSettingsViewModel(
     private val orchestrator: BackupOrchestrator,
     private val restoreManager: BackupRestoreManager,
     private val driveOAuthAuthenticator: DriveOAuthAuthenticator = NoOpDriveOAuthAuthenticator,
-    private val archiveReader: BackupArchiveReader = BackupArchiveReader {
-        throw IOException("Backup archive reader is not configured")
-    },
+    private val archiveReader: BackupArchiveReader =
+        BackupArchiveReader {
+            throw IOException("Backup archive reader is not configured")
+        },
     private val onScheduleUpdated: (BackupScheduleConfig) -> Unit = {},
     private val clockEpochMs: () -> Long = { System.currentTimeMillis() },
     private val isDriveSupportedOverride: Boolean? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
-
     @Inject
     constructor(
         configRepository: BackupConfigRepository,
@@ -94,11 +94,12 @@ class BackupSettingsViewModel(
             lastVerifiedLabel = formatSafMetadata(saf),
             isDriveSupportedInFlavor = driveSupported,
             driveStatus = if (driveSupported) drive else drive.copy(enabled = false),
-            driveBannerAlert = if (driveSupported) {
-                DriveOAuthTokenTracker.evaluateAlert(drive, now)
-            } else {
-                null
-            },
+            driveBannerAlert =
+                if (driveSupported) {
+                    DriveOAuthTokenTracker.evaluateAlert(drive, now)
+                } else {
+                    null
+                },
             printableRecoveryKey = "",
             scheduleConfig = schedule,
         )
@@ -107,19 +108,19 @@ class BackupSettingsViewModel(
     private fun loadCredentialsAsync() {
         viewModelScope.launch {
             try {
-                val (recoveryKey, wasRecovered) = withContext(ioDispatcher) {
-                    val key = configRepository.getPrintableRecoveryKey()
-                    val recovered = configRepository.consumeCredentialRecoveryNotice()
-                    key to recovered
-                }
+                val wasRecovered =
+                    withContext(ioDispatcher) {
+                        configRepository.getPrintableRecoveryKey()
+                        configRepository.consumeCredentialRecoveryNotice()
+                    }
                 _uiState.update { current ->
                     current.copy(
-                        printableRecoveryKey = recoveryKey,
-                        credentialRecoveryNotice = if (wasRecovered) {
-                            CREDENTIAL_RECOVERY_NOTICE_TEXT
-                        } else {
-                            current.credentialRecoveryNotice
-                        },
+                        credentialRecoveryNotice =
+                            if (wasRecovered) {
+                                CREDENTIAL_RECOVERY_NOTICE_TEXT
+                            } else {
+                                current.credentialRecoveryNotice
+                            },
                     )
                 }
             } catch (e: Exception) {
@@ -147,11 +148,12 @@ class BackupSettingsViewModel(
                 safFolder = saf,
                 lastVerifiedLabel = formatSafMetadata(saf),
                 driveStatus = if (current.isDriveSupportedInFlavor) drive else drive.copy(enabled = false),
-                driveBannerAlert = if (current.isDriveSupportedInFlavor) {
-                    DriveOAuthTokenTracker.evaluateAlert(drive, now)
-                } else {
-                    null
-                },
+                driveBannerAlert =
+                    if (current.isDriveSupportedInFlavor) {
+                        DriveOAuthTokenTracker.evaluateAlert(drive, now)
+                    } else {
+                        null
+                    },
                 scheduleConfig = schedule,
             )
         }
@@ -170,11 +172,12 @@ class BackupSettingsViewModel(
             try {
                 val report = orchestrator.runBackupNow(clockEpochMs())
                 refreshState()
-                val msgLabel = if (report.messageCount == 1) {
-                    "1 message"
-                } else {
-                    "${report.messageCount} messages"
-                }
+                val msgLabel =
+                    if (report.messageCount == 1) {
+                        "1 message"
+                    } else {
+                        "${report.messageCount} messages"
+                    }
                 _uiState.update {
                     it.copy(
                         isBackingUp = false,
@@ -186,8 +189,9 @@ class BackupSettingsViewModel(
                 _uiState.update {
                     it.copy(
                         isBackingUp = false,
-                        statusMessage = e.message
-                            ?: "SMS read permission (READ_SMS) is required to back up messages",
+                        statusMessage =
+                            e.message
+                                ?: "SMS read permission (READ_SMS) is required to back up messages",
                     )
                 }
             } catch (e: Exception) {
@@ -265,14 +269,15 @@ class BackupSettingsViewModel(
             )
         }
         viewModelScope.launch {
-            val result = try {
-                driveOAuthAuthenticator.authorize(scopeMode)
-            } catch (e: Exception) {
-                DriveOAuthResult.Failed(
-                    errorType = DriveOAuthErrorType.INVALID_GRANT,
-                    message = e.message ?: "Google Drive sign-in failed",
-                )
-            }
+            val result =
+                try {
+                    driveOAuthAuthenticator.authorize(scopeMode)
+                } catch (e: Exception) {
+                    DriveOAuthResult.Failed(
+                        errorType = DriveOAuthErrorType.INVALID_GRANT,
+                        message = e.message ?: "Google Drive sign-in failed",
+                    )
+                }
             handleDriveOAuthResult(result)
         }
     }
@@ -281,16 +286,20 @@ class BackupSettingsViewModel(
         _uiState.update { it.copy(pendingDriveOAuthIntentSender = null) }
     }
 
-    fun onDriveOAuthResolutionResult(resultCode: Int, data: Intent?) {
+    fun onDriveOAuthResolutionResult(
+        resultCode: Int,
+        data: Intent?,
+    ) {
         viewModelScope.launch {
-            val result = try {
-                driveOAuthAuthenticator.handleResolutionResult(resultCode, data)
-            } catch (e: Exception) {
-                DriveOAuthResult.Failed(
-                    errorType = DriveOAuthErrorType.INVALID_GRANT,
-                    message = e.message ?: "Google Drive sign-in failed",
-                )
-            }
+            val result =
+                try {
+                    driveOAuthAuthenticator.handleResolutionResult(resultCode, data)
+                } catch (e: Exception) {
+                    DriveOAuthResult.Failed(
+                        errorType = DriveOAuthErrorType.INVALID_GRANT,
+                        message = e.message ?: "Google Drive sign-in failed",
+                    )
+                }
             handleDriveOAuthResult(result)
         }
     }
@@ -303,11 +312,12 @@ class BackupSettingsViewModel(
                     configRepository.updateDriveAccessToken(result.accessToken)
                 }
                 val current = configRepository.getDriveSyncStatus()
-                val updated = current.copy(
-                    enabled = true,
-                    tokenIssuedAtEpochMs = now,
-                    lastErrorType = DriveOAuthErrorType.NONE,
-                )
+                val updated =
+                    current.copy(
+                        enabled = true,
+                        tokenIssuedAtEpochMs = now,
+                        lastErrorType = DriveOAuthErrorType.NONE,
+                    )
                 configRepository.updateDriveSyncStatus(updated)
                 refreshState()
                 _uiState.update {
@@ -359,10 +369,11 @@ class BackupSettingsViewModel(
         frequency: ScheduleFrequency,
         wifiOnlyForDriveMirror: Boolean,
     ) {
-        val updated = configRepository.getScheduleConfig().copy(
-            frequency = frequency,
-            wifiOnlyForDriveMirror = wifiOnlyForDriveMirror,
-        )
+        val updated =
+            configRepository.getScheduleConfig().copy(
+                frequency = frequency,
+                wifiOnlyForDriveMirror = wifiOnlyForDriveMirror,
+            )
         configRepository.updateScheduleConfig(updated)
         onScheduleUpdated(updated)
         _uiState.update { it.copy(showScheduleDialog = false) }
@@ -407,17 +418,19 @@ class BackupSettingsViewModel(
         uriString: String,
         displayName: String? = null,
     ) {
-        val resolvedName = displayName?.takeIf { it.isNotBlank() }
-            ?: uriString.substringAfterLast('/').substringAfterLast("%2F").takeIf { it.isNotBlank() }
-            ?: "archive.psmsbak"
+        val resolvedName =
+            displayName?.takeIf { it.isNotBlank() }
+                ?: uriString.substringAfterLast('/').substringAfterLast("%2F").takeIf { it.isNotBlank() }
+                ?: "archive.psmsbak"
         _uiState.update {
             it.copy(
-                pendingRestoreUnlock = PendingRestoreUnlock(
-                    archiveUriString = uriString,
-                    archiveBytes = null,
-                    displayName = resolvedName,
-                    errorMessage = null,
-                ),
+                pendingRestoreUnlock =
+                    PendingRestoreUnlock(
+                        archiveUriString = uriString,
+                        archiveBytes = null,
+                        displayName = resolvedName,
+                        errorMessage = null,
+                    ),
                 statusMessage = null,
             )
         }
@@ -429,12 +442,13 @@ class BackupSettingsViewModel(
     ) {
         _uiState.update {
             it.copy(
-                pendingRestoreUnlock = PendingRestoreUnlock(
-                    archiveUriString = null,
-                    archiveBytes = archiveBytes,
-                    displayName = displayName,
-                    errorMessage = null,
-                ),
+                pendingRestoreUnlock =
+                    PendingRestoreUnlock(
+                        archiveUriString = null,
+                        archiveBytes = archiveBytes,
+                        displayName = displayName,
+                        errorMessage = null,
+                    ),
                 statusMessage = null,
             )
         }
@@ -452,17 +466,19 @@ class BackupSettingsViewModel(
             return
         }
 
-        val isEmpty = when (credential) {
-            is BackupUnlockCredential.Passphrase -> credential.value.isEmpty()
-            is BackupUnlockCredential.RecoveryKey -> credential.formattedKey.isBlank()
-        }
+        val isEmpty =
+            when (credential) {
+                is BackupUnlockCredential.Passphrase -> credential.value.isEmpty()
+                is BackupUnlockCredential.RecoveryKey -> credential.formattedKey.isBlank()
+            }
         if (isEmpty) {
             zeroizeCredential(credential)
             _uiState.update {
                 it.copy(
-                    pendingRestoreUnlock = pendingUnlock.copy(
-                        errorMessage = "Enter a passphrase or recovery key to unlock this archive",
-                    ),
+                    pendingRestoreUnlock =
+                        pendingUnlock.copy(
+                            errorMessage = "Enter a passphrase or recovery key to unlock this archive",
+                        ),
                 )
             }
             return
@@ -479,17 +495,20 @@ class BackupSettingsViewModel(
         viewModelScope.launch {
             var keepCredentialForConflict = false
             try {
-                val (archiveBytes, outcome) = withContext(ioDispatcher) {
-                    val bytes = pendingUnlock.archiveBytes
-                        ?: pendingUnlock.archiveUriString?.let { archiveReader.readBytes(it) }
-                        ?: throw IOException("No archive source available")
-                    val restoreOutcome = restoreManager.restoreFromArchiveBytes(
-                        archiveBytes = bytes,
-                        credential = credential,
-                        conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
-                    )
-                    bytes to restoreOutcome
-                }
+                val (archiveBytes, outcome) =
+                    withContext(ioDispatcher) {
+                        val bytes =
+                            pendingUnlock.archiveBytes
+                                ?: pendingUnlock.archiveUriString?.let { archiveReader.readBytes(it) }
+                                ?: throw IOException("No archive source available")
+                        val restoreOutcome =
+                            restoreManager.restoreFromArchiveBytes(
+                                archiveBytes = bytes,
+                                credential = credential,
+                                conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
+                            )
+                        bytes to restoreOutcome
+                    }
 
                 when (outcome) {
                     is RestoreOutcome.Completed -> {
@@ -499,7 +518,9 @@ class BackupSettingsViewModel(
                                 pendingRestoreUnlock = null,
                                 pendingRestoreConfirmation = null,
                                 lastRestoreSummary = outcome.summary,
-                                statusMessage = "Restored ${outcome.summary.messagesInserted} messages (${outcome.summary.duplicatesSkipped} duplicates skipped)",
+                                statusMessage =
+                                    "Restored ${outcome.summary.messagesInserted} messages " +
+                                        "(${outcome.summary.duplicatesSkipped} duplicates skipped)",
                             )
                         }
                     }
@@ -509,12 +530,13 @@ class BackupSettingsViewModel(
                             it.copy(
                                 isRestoring = false,
                                 pendingRestoreUnlock = null,
-                                pendingRestoreConfirmation = PendingRestoreConfirmation(
-                                    archiveBytes = archiveBytes,
-                                    conflictingMessageCount = outcome.conflictingMessageCount,
-                                    totalArchiveMessages = outcome.totalArchiveMessages,
-                                    credential = credential,
-                                ),
+                                pendingRestoreConfirmation =
+                                    PendingRestoreConfirmation(
+                                        archiveBytes = archiveBytes,
+                                        conflictingMessageCount = outcome.conflictingMessageCount,
+                                        totalArchiveMessages = outcome.totalArchiveMessages,
+                                        credential = credential,
+                                    ),
                             )
                         }
                     }
@@ -549,11 +571,12 @@ class BackupSettingsViewModel(
     fun onResolveRestoreConflict(overwriteExisting: Boolean) {
         val pending = _uiState.value.pendingRestoreConfirmation ?: return
         if (_uiState.value.isRestoring) return
-        val policy = if (overwriteExisting) {
-            ConflictResolutionPolicy.OVERWRITE_CONFIRMED
-        } else {
-            ConflictResolutionPolicy.KEEP_EXISTING
-        }
+        val policy =
+            if (overwriteExisting) {
+                ConflictResolutionPolicy.OVERWRITE_CONFIRMED
+            } else {
+                ConflictResolutionPolicy.KEEP_EXISTING
+            }
         _uiState.update {
             it.copy(
                 pendingRestoreConfirmation = null,
@@ -565,13 +588,14 @@ class BackupSettingsViewModel(
         viewModelScope.launch {
             var keepCredentialForConflict = false
             try {
-                val outcome = withContext(ioDispatcher) {
-                    restoreManager.restoreFromArchiveBytes(
-                        archiveBytes = pending.archiveBytes,
-                        credential = pending.credential,
-                        conflictPolicy = policy,
-                    )
-                }
+                val outcome =
+                    withContext(ioDispatcher) {
+                        restoreManager.restoreFromArchiveBytes(
+                            archiveBytes = pending.archiveBytes,
+                            credential = pending.credential,
+                            conflictPolicy = policy,
+                        )
+                    }
                 when (outcome) {
                     is RestoreOutcome.Completed -> {
                         _uiState.update {
@@ -579,7 +603,9 @@ class BackupSettingsViewModel(
                                 isRestoring = false,
                                 pendingRestoreConfirmation = null,
                                 lastRestoreSummary = outcome.summary,
-                                statusMessage = "Restored ${outcome.summary.messagesInserted} messages (${outcome.summary.duplicatesSkipped} duplicates skipped)",
+                                statusMessage =
+                                    "Restored ${outcome.summary.messagesInserted} messages " +
+                                        "(${outcome.summary.duplicatesSkipped} duplicates skipped)",
                             )
                         }
                     }
@@ -597,12 +623,13 @@ class BackupSettingsViewModel(
                         _uiState.update {
                             it.copy(
                                 isRestoring = false,
-                                pendingRestoreConfirmation = PendingRestoreConfirmation(
-                                    archiveBytes = pending.archiveBytes,
-                                    conflictingMessageCount = outcome.conflictingMessageCount,
-                                    totalArchiveMessages = outcome.totalArchiveMessages,
-                                    credential = pending.credential,
-                                ),
+                                pendingRestoreConfirmation =
+                                    PendingRestoreConfirmation(
+                                        archiveBytes = pending.archiveBytes,
+                                        conflictingMessageCount = outcome.conflictingMessageCount,
+                                        totalArchiveMessages = outcome.totalArchiveMessages,
+                                        credential = pending.credential,
+                                    ),
                             )
                         }
                     }
@@ -651,11 +678,12 @@ class BackupSettingsViewModel(
             return "Ready · Encrypted .psmsbak archives rotate automatically"
         }
         val sizeMb = sizeBytes.toDouble() / (1024.0 * 1024.0)
-        val formattedSize = if (sizeMb >= 0.1) {
-            String.format(Locale.US, "%.1f MB", sizeMb)
-        } else {
-            String.format(Locale.US, "%.1f KB", sizeBytes.toDouble() / 1024.0)
-        }
+        val formattedSize =
+            if (sizeMb >= 0.1) {
+                String.format(Locale.US, "%.1f MB", sizeMb)
+            } else {
+                String.format(Locale.US, "%.1f KB", sizeBytes.toDouble() / 1024.0)
+            }
         return "Last verified · $formattedSize (.psmsbak)"
     }
 

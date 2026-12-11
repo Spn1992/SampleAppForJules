@@ -34,11 +34,7 @@ import com.mysmsapp.privatesms.feature.backup.ui.BackupArchiveReader
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsScreen
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsUiState
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
-import com.mysmsapp.privatesms.feature.backup.ui.PendingRestoreUnlock
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
-import java.io.File
-import java.io.FileOutputStream
-import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -49,12 +45,14 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h920dp-xxhdpi")
 class BackupSettingsComposeAndScreenshotTest {
-
     @get:Rule
     val composeRule = createComposeRule()
 
@@ -93,45 +91,52 @@ class BackupSettingsComposeAndScreenshotTest {
         val day5Now = issuedAt + 5 * DriveOAuthTokenTracker.MILLIS_PER_DAY
         val safDir = tempFolder.newFolder("ui_saf")
         val syncthingUri = "content://com.nutomic.syncthingandroid.documents/tree/Documents%2FSMSBackups"
-        val safGateway = DirectoryBackedSafTreeGateway(safDir).apply {
-            grantPersistablePermission(syncthingUri)
-        }
+        val safGateway =
+            DirectoryBackedSafTreeGateway(safDir).apply {
+                grantPersistablePermission(syncthingUri)
+            }
         val logger = PrivacySafeLogger()
-        val repo = FakeBackupConfigRepository(
-            safFolderConfig = SafFolderConfig(
-                treeUri = syncthingUri,
-                displayPath = "Documents/SMSBackups",
-                providerType = SafProviderType.SYNCTHING,
-                hasPersistedReadWritePermission = true,
-                lastVerifiedEpochMs = day5Now,
-                lastArchiveSizeBytes = 15_518_924L,
-                lastArchiveFileName = "sms-backup-20261205-020000.psmsbak",
-            ),
-            driveSyncStatus = DriveSyncStatus(
-                enabled = true,
-                scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
-                publishingMode = OAuthPublishingMode.TESTING,
-                tokenIssuedAtEpochMs = issuedAt,
-            ),
-        )
+        val repo =
+            FakeBackupConfigRepository(
+                safFolderConfig =
+                    SafFolderConfig(
+                        treeUri = syncthingUri,
+                        displayPath = "Documents/SMSBackups",
+                        providerType = SafProviderType.SYNCTHING,
+                        hasPersistedReadWritePermission = true,
+                        lastVerifiedEpochMs = day5Now,
+                        lastArchiveSizeBytes = 15_518_924L,
+                        lastArchiveFileName = "sms-backup-20261205-020000.psmsbak",
+                    ),
+                driveSyncStatus =
+                    DriveSyncStatus(
+                        enabled = true,
+                        scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                        publishingMode = OAuthPublishingMode.TESTING,
+                        tokenIssuedAtEpochMs = issuedAt,
+                    ),
+            )
 
-        val viewModel = BackupSettingsViewModel(
-            configRepository = repo,
-            orchestrator = BackupOrchestrator(
+        val viewModel =
+            BackupSettingsViewModel(
                 configRepository = repo,
-                safStorage = SafBackupStorage(safGateway, logger),
-                driveSyncClient = DriveSyncClientFactory.create(logger),
-                logger = logger,
-                argon2Config = Argon2idConfig(
-                    memoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
-                    iterations = Argon2idConfig.MIN_ITERATIONS,
-                    parallelism = 1,
-                ),
-            ),
-            restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),
-            clockEpochMs = { day5Now },
-            isDriveSupportedOverride = true,
-        )
+                orchestrator =
+                    BackupOrchestrator(
+                        configRepository = repo,
+                        safStorage = SafBackupStorage(safGateway, logger),
+                        driveSyncClient = DriveSyncClientFactory.create(logger),
+                        logger = logger,
+                        argon2Config =
+                            Argon2idConfig(
+                                memoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
+                                iterations = Argon2idConfig.MIN_ITERATIONS,
+                                parallelism = 1,
+                            ),
+                    ),
+                restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),
+                clockEpochMs = { day5Now },
+                isDriveSupportedOverride = true,
+            )
 
         composeRule.setContent {
             val state by viewModel.uiState.collectAsState()
@@ -181,9 +186,10 @@ class BackupSettingsComposeAndScreenshotTest {
         viewModel.refreshState()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText(
-            "Drive OAuth token expired or revoked (invalid_grant). Primary SAF backups continue.",
-        ).assertIsDisplayed()
+        composeRule
+            .onNodeWithText(
+                "Drive OAuth token expired or revoked (invalid_grant). Primary SAF backups continue.",
+            ).assertIsDisplayed()
         composeRule.onNodeWithText("Active · No Google Auth Needed").assertIsDisplayed()
 
         val errorBannerScreenshot = File("/tmp/backup_settings_oauth_error.png")
@@ -195,30 +201,36 @@ class BackupSettingsComposeAndScreenshotTest {
     fun restoreFromPsmsbak_opensUnlockDialog_acceptsPassphraseAndRecoveryKeyFromAnotherDevice_withoutCallingLocalPassphrase() {
         val otherDevicePassphrase = "other-device-passphrase-99"
         val otherDeviceRecoveryKey = RecoveryKey.generate()
-        val argon2Config = Argon2idConfig(
-            memoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
-            iterations = Argon2idConfig.MIN_ITERATIONS,
-            parallelism = 1,
-        )
+        val argon2Config =
+            Argon2idConfig(
+                memoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
+                iterations = Argon2idConfig.MIN_ITERATIONS,
+                parallelism = 1,
+            )
         val archiveFile = File(tempFolder.root, "other-device-ui.psmsbak")
         val backupId = java.util.UUID.randomUUID()
-        val payload = BackupPayload(
-            createdAtEpochMs = 1_764_928_800_000L,
-            messages = listOf(
-                SmsMessageRecord(
-                    address = "+919800001122",
-                    timestampEpochMs = 1_764_920_000_000L,
-                    body = "Restored from old phone",
-                    isIncoming = true,
-                ),
-            ),
-        )
+        val payload =
+            BackupPayload(
+                createdAtEpochMs = 1_764_928_800_000L,
+                messages =
+                    listOf(
+                        SmsMessageRecord(
+                            address = "+919800001122",
+                            timestampEpochMs = 1_764_920_000_000L,
+                            body = "Restored from old phone",
+                            isIncoming = true,
+                        ),
+                    ),
+            )
         StreamingBackupEngine().createAndVerifyBackup(
-            destinationStore = object : BackupArtifactStore {
-                override val storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF
-                override fun openOutputStream() = archiveFile.outputStream()
-                override fun openInputStream() = archiveFile.inputStream()
-            },
+            destinationStore =
+                object : BackupArtifactStore {
+                    override val storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF
+
+                    override fun openOutputStream() = archiveFile.outputStream()
+
+                    override fun openInputStream() = archiveFile.inputStream()
+                },
             passphrase = otherDevicePassphrase.toCharArray(),
             recoveryKey = otherDeviceRecoveryKey,
             argon2Config = argon2Config,
@@ -244,28 +256,31 @@ class BackupSettingsComposeAndScreenshotTest {
         val logger = PrivacySafeLogger()
         val restoreStore = InMemorySmsRestoreStore()
         val getPassphraseCalls = AtomicInteger(0)
-        val repo = object : FakeBackupConfigRepository(
-            passphrase = "completely-different-local-pass".toCharArray(),
-        ) {
-            override fun getPassphraseChars(): CharArray {
-                getPassphraseCalls.incrementAndGet()
-                return super.getPassphraseChars()
+        val repo =
+            object : FakeBackupConfigRepository(
+                passphrase = "completely-different-local-pass".toCharArray(),
+            ) {
+                override fun getPassphraseChars(): CharArray {
+                    getPassphraseCalls.incrementAndGet()
+                    return super.getPassphraseChars()
+                }
             }
-        }
 
-        val viewModel = BackupSettingsViewModel(
-            configRepository = repo,
-            orchestrator = BackupOrchestrator(
+        val viewModel =
+            BackupSettingsViewModel(
                 configRepository = repo,
-                safStorage = SafBackupStorage(DirectoryBackedSafTreeGateway(safDir), logger),
-                driveSyncClient = DriveSyncClientFactory.create(logger),
-                logger = logger,
-                argon2Config = argon2Config,
-            ),
-            restoreManager = BackupRestoreManager(restoreStore, logger),
-            archiveReader = BackupArchiveReader { archiveBytes },
-            ioDispatcher = Dispatchers.Unconfined,
-        )
+                orchestrator =
+                    BackupOrchestrator(
+                        configRepository = repo,
+                        safStorage = SafBackupStorage(DirectoryBackedSafTreeGateway(safDir), logger),
+                        driveSyncClient = DriveSyncClientFactory.create(logger),
+                        logger = logger,
+                        argon2Config = argon2Config,
+                    ),
+                restoreManager = BackupRestoreManager(restoreStore, logger),
+                archiveReader = BackupArchiveReader { archiveBytes },
+                ioDispatcher = Dispatchers.Unconfined,
+            )
 
         composeRule.setContent {
             val state by viewModel.uiState.collectAsState()
@@ -327,9 +342,10 @@ class BackupSettingsComposeAndScreenshotTest {
         composeRule.setContent {
             MySmsTheme {
                 BackupSettingsScreen(
-                    state = BackupSettingsUiState.previewMockupState(
-                        credentialRecoveryNotice = BackupSettingsViewModel.CREDENTIAL_RECOVERY_NOTICE_TEXT,
-                    ),
+                    state =
+                        BackupSettingsUiState.previewMockupState(
+                            credentialRecoveryNotice = BackupSettingsViewModel.CREDENTIAL_RECOVERY_NOTICE_TEXT,
+                        ),
                 )
             }
         }
@@ -372,12 +388,11 @@ class BackupSettingsComposeAndScreenshotTest {
     }
 
     @Suppress("UNCHECKED_CAST")
-    private fun getWindowRootViews(): List<View> {
-        return runCatching {
+    private fun getWindowRootViews(): List<View> =
+        runCatching {
             val wmgClass = Class.forName("android.view.WindowManagerGlobal")
             val instance = wmgClass.getMethod("getInstance").invoke(null)
             val mViewsField = wmgClass.getDeclaredField("mViews").apply { isAccessible = true }
             (mViewsField.get(instance) as List<View>).filter { it.isShown && it.width > 0 && it.height > 0 }
         }.getOrElse { emptyList() }
-    }
 }

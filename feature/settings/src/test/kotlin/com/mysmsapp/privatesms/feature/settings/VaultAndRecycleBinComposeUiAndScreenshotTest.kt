@@ -50,13 +50,6 @@ import com.mysmsapp.privatesms.core.telephony.ProviderMmsRecord
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
-import java.io.File
-import java.io.IOException
-import java.io.InputStream
-import java.io.OutputStream
-import javax.crypto.KeyGenerator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -69,74 +62,87 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import javax.crypto.KeyGenerator
 
 @OptIn(ExperimentalRoborazziApi::class)
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = RobolectricDeviceQualifiers.Pixel7)
 class VaultAndRecycleBinComposeUiAndScreenshotTest {
-
     private val tempFolder = TemporaryFolder()
     private lateinit var db: PrivateSmsDatabase
 
-    private val databaseRule = object : ExternalResource() {
-        override fun before() {
-            val context = ApplicationProvider.getApplicationContext<Context>()
-            db = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
-                .allowMainThreadQueries()
-                .build()
-        }
+    private val databaseRule =
+        object : ExternalResource() {
+            override fun before() {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                db =
+                    Room
+                        .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                        .allowMainThreadQueries()
+                        .build()
+            }
 
-        override fun after() {
-            db.close()
+            override fun after() {
+                db.close()
+            }
         }
-    }
 
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @get:Rule
-    val ruleChain: RuleChain = RuleChain
-        .outerRule(tempFolder)
-        .around(databaseRule)
-        .around(composeRule)
+    val ruleChain: RuleChain =
+        RuleChain
+            .outerRule(tempFolder)
+            .around(databaseRule)
+            .around(composeRule)
 
-    private val recordScreenshotOptions = RoborazziOptions(
-        taskType = RoborazziTaskType.Record,
-    )
+    private val recordScreenshotOptions =
+        RoborazziOptions(
+            taskType = RoborazziTaskType.Record,
+        )
 
     @Test
     fun vaultAndRecycleBinScreen_matchesApprovedStitchDesignAndCapturesScreenshot() {
-        val sampleInventory = VaultTrashInventory(
-            vaultConversationCount = 4,
-            vaultMessageCount = 9,
-            vaultMmsPhotoCount = 3,
-            isVaultBiometricLocked = true,
-            recycleBinMessageCount = 12,
-            recycleBinMmsCount = 2,
-            recycleBinLeadItemTitle = "Clinic Lab Report (MMS)",
-            hiddenThreads = listOf(
-                HiddenThreadSummary(
-                    threadId = 1L,
-                    displayTitle = "Dr. Sharma Cardiology",
-                    addressSummary = "+919811122233",
-                    storageState = MessageStorageState.VAULT_OWNED,
-                    messageIds = listOf(1L, 2L),
-                    messageCount = 2,
-                    mmsAttachmentCount = 2,
-                    latestTimestampMillis = 1_730_000_000_000L,
-                ),
-                HiddenThreadSummary(
-                    threadId = 2L,
-                    displayTitle = "Clinic Lab Report (MMS)",
-                    addressSummary = "+919844455566",
-                    storageState = MessageStorageState.TRASH_OWNED,
-                    messageIds = listOf(3L),
-                    messageCount = 1,
-                    mmsAttachmentCount = 1,
-                    latestTimestampMillis = 1_729_900_000_000L,
-                ),
-            ),
-        )
+        val sampleInventory =
+            VaultTrashInventory(
+                vaultConversationCount = 4,
+                vaultMessageCount = 9,
+                vaultMmsPhotoCount = 3,
+                isVaultBiometricLocked = true,
+                recycleBinMessageCount = 12,
+                recycleBinMmsCount = 2,
+                recycleBinLeadItemTitle = "Clinic Lab Report (MMS)",
+                hiddenThreads =
+                    listOf(
+                        HiddenThreadSummary(
+                            threadId = 1L,
+                            displayTitle = "Dr. Sharma Cardiology",
+                            addressSummary = "+919811122233",
+                            storageState = MessageStorageState.VAULT_OWNED,
+                            messageIds = listOf(1L, 2L),
+                            messageCount = 2,
+                            mmsAttachmentCount = 2,
+                            latestTimestampMillis = 1_730_000_000_000L,
+                        ),
+                        HiddenThreadSummary(
+                            threadId = 2L,
+                            displayTitle = "Clinic Lab Report (MMS)",
+                            addressSummary = "+919844455566",
+                            storageState = MessageStorageState.TRASH_OWNED,
+                            messageIds = listOf(3L),
+                            messageCount = 1,
+                            mmsAttachmentCount = 1,
+                            latestTimestampMillis = 1_729_900_000_000L,
+                        ),
+                    ),
+            )
 
         composeRule.setContent {
             MySmsTheme(darkTheme = false) {
@@ -227,7 +233,8 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         composeRule.waitForIdle()
 
         // Navigate into Guided Default-SMS Offboarding Flow
-        composeRule.onNodeWithTag("restore_or_backup_before_switching_button")
+        composeRule
+            .onNodeWithTag("restore_or_backup_before_switching_button")
             .performScrollTo()
             .performClick()
         composeRule.waitForIdle()
@@ -237,9 +244,11 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
             "FLAG_SECURE must be active on DefaultSmsOffboardingScreen",
             FlagSecureWindowController.isFlagSecureActive(composeRule.activity.window),
         )
-        composeRule.onNodeWithText("Restore hidden messages before switching default SMS app")
+        composeRule
+            .onNodeWithText("Restore hidden messages before switching default SMS app")
             .assertIsDisplayed()
-        composeRule.onNodeWithText("Hidden inventory: 2 Private Vault threads (1 MMS photo) · 1 Recycle Bin message")
+        composeRule
+            .onNodeWithText("Hidden inventory: 2 Private Vault threads (1 MMS photo) · 1 Recycle Bin message")
             .assertIsDisplayed()
 
         // While locked, VAULT_OWNED thread titles MUST be masked and auth gate displayed
@@ -283,10 +292,12 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         )
 
         // Uncheck the Recycle Bin item so only the 2 Private Vault threads are chosen for restoration
-        val trashMeta = kotlinx.coroutines.runBlocking {
-            dao.getMessagesByState(MessageStorageState.TRASH_OWNED).single()
-        }
-        composeRule.onNodeWithTag("offboarding_thread_row_TRASH_OWNED_${trashMeta.threadId}")
+        val trashMeta =
+            kotlinx.coroutines.runBlocking {
+                dao.getMessagesByState(MessageStorageState.TRASH_OWNED).single()
+            }
+        composeRule
+            .onNodeWithTag("offboarding_thread_row_TRASH_OWNED_${trashMeta.threadId}")
             .performClick()
         composeRule.waitForIdle()
 
@@ -304,9 +315,10 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         )
         assertEquals(1, provider.smsRows.size)
         assertEquals(1, provider.mmsRows.size)
-        val remainingTrash = kotlinx.coroutines.runBlocking {
-            dao.getMessagesByState(MessageStorageState.TRASH_OWNED)
-        }
+        val remainingTrash =
+            kotlinx.coroutines.runBlocking {
+                dao.getMessagesByState(MessageStorageState.TRASH_OWNED)
+            }
         assertEquals(1, remainingTrash.size)
     }
 
@@ -423,12 +435,13 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         val pinDir = tempFolder.newFolder("persisted_pin_dir")
         val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
         var now = 5_000_000L
-        val authSession = VaultAuthSessionManager(
-            pinStore = KeystoreVaultPinStore(noBackupDir = pinDir, wrappingKeyProvider = { wrappingKey }),
-            clockMillis = { now },
-            inactivityTimeoutMillis = 5L * 60L * 1000L,
-            pbkdf2Iterations = 10_000,
-        )
+        val authSession =
+            VaultAuthSessionManager(
+                pinStore = KeystoreVaultPinStore(noBackupDir = pinDir, wrappingKeyProvider = { wrappingKey }),
+                clockMillis = { now },
+                inactivityTimeoutMillis = 5L * 60L * 1000L,
+                pbkdf2Iterations = 10_000,
+            )
         val fakeBiometric = FakeVaultBiometricAuthenticator(nextResult = VaultBiometricAuthResult.Unavailable)
         val roleController = DefaultSmsRoleController(context)
 
@@ -520,7 +533,8 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         // Advance clock past 2s backoff and wait for the UI throttle countdown ticker to clear
         now += 3_000L
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithText("Try again in", substring = true)
+            composeRule
+                .onAllNodesWithText("Try again in", substring = true)
                 .fetchSemanticsNodes()
                 .isEmpty()
         }
@@ -540,11 +554,12 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         assertFalse(authSession.isUnlocked.value)
 
         // Verify persisted PIN survives fresh VaultAuthSessionManager instance (app restart)
-        val restartedSession = VaultAuthSessionManager(
-            pinStore = KeystoreVaultPinStore(noBackupDir = pinDir, wrappingKeyProvider = { wrappingKey }),
-            clockMillis = { now },
-            pbkdf2Iterations = 10_000,
-        )
+        val restartedSession =
+            VaultAuthSessionManager(
+                pinStore = KeystoreVaultPinStore(noBackupDir = pinDir, wrappingKeyProvider = { wrappingKey }),
+                clockMillis = { now },
+                pbkdf2Iterations = 10_000,
+            )
         assertTrue(restartedSession.isPinConfigured.value)
         assertTrue(restartedSession.unlockWithPin("2580".toCharArray()))
     }
@@ -685,9 +700,10 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
             }
         }
         composeRule.waitForIdle()
-        val remainingAfterLockedEmpty = kotlinx.coroutines.runBlocking {
-            dao.getMessagesByState(MessageStorageState.TRASH_OWNED)
-        }
+        val remainingAfterLockedEmpty =
+            kotlinx.coroutines.runBlocking {
+                dao.getMessagesByState(MessageStorageState.TRASH_OWNED)
+            }
         assertEquals(2, remainingAfterLockedEmpty.size)
         assertTrue(remainingAfterLockedEmpty.all { it.originBeforeTrash == MessageStorageState.VAULT_OWNED })
 
@@ -744,7 +760,8 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("restore_or_backup_before_switching_button")
+        composeRule
+            .onNodeWithTag("restore_or_backup_before_switching_button")
             .performScrollTo()
             .performClick()
         composeRule.waitForIdle()
@@ -796,59 +813,76 @@ private class UiTestTelephonyProvider : TelephonyProviderGateway {
     val mmsRows = linkedMapOf<Long, ProviderMmsRecord>()
     val partData = linkedMapOf<Long, ByteArray>()
 
-    fun seedSms(address: String, body: String): Long {
+    fun seedSms(
+        address: String,
+        body: String,
+    ): Long {
         val id = ++idGen
-        smsRows[id] = SmsEnvelope(
-            originalProviderId = id,
-            originalThreadId = id,
-            address = address,
-            body = body,
-            dateMillis = 1_730_000_000_000L + id,
-            dateSentMillis = 1_730_000_000_000L + id,
-            smsType = 1,
-            read = true,
-            seen = true,
-        )
+        smsRows[id] =
+            SmsEnvelope(
+                originalProviderId = id,
+                originalThreadId = id,
+                address = address,
+                body = body,
+                dateMillis = 1_730_000_000_000L + id,
+                dateSentMillis = 1_730_000_000_000L + id,
+                smsType = 1,
+                read = true,
+                seen = true,
+            )
         return id
     }
 
-    fun seedMms(subject: String, sender: String, imageBytes: ByteArray): Long {
+    fun seedMms(
+        subject: String,
+        sender: String,
+        imageBytes: ByteArray,
+    ): Long {
         val pduId = ++idGen
         val partId = ++idGen
         partData[partId] = imageBytes
-        mmsRows[pduId] = ProviderMmsRecord(
-            pdu = MmsPduHeader(
-                originalPduId = pduId,
-                originalThreadId = pduId,
-                msgBox = 1,
-                dateSeconds = 1_730_000_000L + pduId,
-                dateSentSeconds = 1_730_000_000L + pduId,
-                read = true,
-                seen = true,
-                subject = subject,
-            ),
-            addresses = listOf(MmsAddressEntry(0, sender, MmsAddressEntry.PDU_HEADER_FROM)),
-            parts = listOf(
-                ProviderMmsPartDescriptor(
-                    partId = partId,
-                    seqOrder = 0,
-                    seq = 0,
-                    contentType = "image/jpeg",
-                    fileName = "photo.jpg",
-                    dataPath = "/virtual/$partId",
-                )
-            ),
-        )
+        mmsRows[pduId] =
+            ProviderMmsRecord(
+                pdu =
+                    MmsPduHeader(
+                        originalPduId = pduId,
+                        originalThreadId = pduId,
+                        msgBox = 1,
+                        dateSeconds = 1_730_000_000L + pduId,
+                        dateSentSeconds = 1_730_000_000L + pduId,
+                        read = true,
+                        seen = true,
+                        subject = subject,
+                    ),
+                addresses = listOf(MmsAddressEntry(0, sender, MmsAddressEntry.PDU_HEADER_FROM)),
+                parts =
+                    listOf(
+                        ProviderMmsPartDescriptor(
+                            partId = partId,
+                            seqOrder = 0,
+                            seq = 0,
+                            contentType = "image/jpeg",
+                            fileName = "photo.jpg",
+                            dataPath = "/virtual/$partId",
+                        ),
+                    ),
+            )
         return pduId
     }
 
     override fun readSmsEnvelope(providerSmsId: Long): SmsEnvelope? = smsRows[providerSmsId]
+
     override fun readMmsRecord(providerPduId: Long): ProviderMmsRecord? = mmsRows[providerPduId]
+
     override fun openMmsPartInputStream(partId: Long): InputStream =
         ByteArrayInputStream(partData[partId] ?: throw IOException("No part $partId"))
+
     override fun listAllSmsEnvelopes(): List<SmsEnvelope> = smsRows.values.toList()
+
     override fun listAllMmsRecords(): List<ProviderMmsRecord> = mmsRows.values.toList()
+
     override fun deleteSms(providerSmsId: Long): Boolean = smsRows.remove(providerSmsId) != null
+
     override fun deleteMms(providerPduId: Long): Boolean {
         val rec = mmsRows.remove(providerPduId) ?: return false
         rec.parts.forEach { partData.remove(it.partId) }
@@ -866,31 +900,35 @@ private class UiTestTelephonyProvider : TelephonyProviderGateway {
         writeBinaryPart: (MmsPartEntry, OutputStream) -> Unit,
     ): InsertedProviderMessage {
         val pduId = ++idGen
-        val parts = envelope.parts.map { p ->
-            val pid = ++idGen
-            if (p.isBinaryMediaPart) {
-                val out = ByteArrayOutputStream()
-                writeBinaryPart(p, out)
-                partData[pid] = out.toByteArray()
+        val parts =
+            envelope.parts.map { p ->
+                val pid = ++idGen
+                if (p.isBinaryMediaPart) {
+                    val out = ByteArrayOutputStream()
+                    writeBinaryPart(p, out)
+                    partData[pid] = out.toByteArray()
+                }
+                ProviderMmsPartDescriptor(
+                    partId = pid,
+                    seqOrder = p.seqOrder,
+                    seq = p.seq,
+                    contentType = p.contentType,
+                    fileName = p.fileName,
+                    textContent = p.textContent,
+                    dataPath = if (p.isBinaryMediaPart) "/virtual/$pid" else null,
+                )
             }
-            ProviderMmsPartDescriptor(
-                partId = pid,
-                seqOrder = p.seqOrder,
-                seq = p.seq,
-                contentType = p.contentType,
-                fileName = p.fileName,
-                textContent = p.textContent,
-                dataPath = if (p.isBinaryMediaPart) "/virtual/$pid" else null,
+        mmsRows[pduId] =
+            ProviderMmsRecord(
+                pdu = envelope.pdu.copy(originalPduId = pduId),
+                addresses = envelope.addresses,
+                parts = parts,
             )
-        }
-        mmsRows[pduId] = ProviderMmsRecord(
-            pdu = envelope.pdu.copy(originalPduId = pduId),
-            addresses = envelope.addresses,
-            parts = parts,
-        )
         return InsertedProviderMessage(pduId, envelope.pdu.originalThreadId, "content://mms/$pduId")
     }
 
-    override fun canonicalUri(protocol: MessageProtocol, providerId: Long): String =
-        if (protocol == MessageProtocol.SMS) "content://sms/$providerId" else "content://mms/$providerId"
+    override fun canonicalUri(
+        protocol: MessageProtocol,
+        providerId: Long,
+    ): String = if (protocol == MessageProtocol.SMS) "content://sms/$providerId" else "content://mms/$providerId"
 }

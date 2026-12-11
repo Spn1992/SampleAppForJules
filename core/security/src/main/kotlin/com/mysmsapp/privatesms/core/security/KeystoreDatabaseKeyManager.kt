@@ -56,12 +56,16 @@ data class DatabaseMasterKeyPolicy(
         fun generateRandomDatabaseKey(secureRandom: SecureRandom = SecureRandom()): ByteArray =
             ByteArray(RAW_DB_KEY_BYTES).also(secureRandom::nextBytes)
 
-        fun wrapWithSecretKey(secretKey: SecretKey, rawKey: ByteArray): ByteArray {
+        fun wrapWithSecretKey(
+            secretKey: SecretKey,
+            rawKey: ByteArray,
+        ): ByteArray {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, secretKey)
             val iv = cipher.iv
             val ciphertext = cipher.doFinal(rawKey)
-            return ByteBuffer.allocate(2 + iv.size + ciphertext.size)
+            return ByteBuffer
+                .allocate(2 + iv.size + ciphertext.size)
                 .put(ENVELOPE_VERSION)
                 .put(iv.size.toByte())
                 .put(iv)
@@ -69,7 +73,10 @@ data class DatabaseMasterKeyPolicy(
                 .array()
         }
 
-        fun unwrapWithSecretKey(secretKey: SecretKey, envelope: ByteArray): ByteArray {
+        fun unwrapWithSecretKey(
+            secretKey: SecretKey,
+            envelope: ByteArray,
+        ): ByteArray {
             require(envelope.size > 2 + 12 + 16) { "Encrypted database key envelope is truncated." }
             val buffer = ByteBuffer.wrap(envelope)
             val version = buffer.get()
@@ -87,6 +94,7 @@ data class DatabaseMasterKeyPolicy(
 
 interface DatabaseKeyProvider {
     val policy: DatabaseMasterKeyPolicy
+
     fun getOrCreateDatabaseKey(): ByteArray
 }
 
@@ -96,7 +104,6 @@ class KeystoreDatabaseKeyManager internal constructor(
     private val wrappingKeySupplier: () -> SecretKey,
     private val legacyKeyWrapper: MasterKeyWrapper,
 ) : DatabaseKeyProvider {
-
     @Inject
     constructor(
         @ApplicationContext context: Context,
@@ -110,32 +117,34 @@ class KeystoreDatabaseKeyManager internal constructor(
 
     private val lock = Any()
 
-    override fun getOrCreateDatabaseKey(): ByteArray = synchronized(lock) {
-        val wrappingKey = wrappingKeySupplier()
-        val envelopeFile = File(noBackupDir, ENVELOPE_FILE_NAME)
-        if (envelopeFile.exists()) {
-            return DatabaseMasterKeyPolicy.unwrapWithSecretKey(wrappingKey, envelopeFile.readBytes())
-        }
+    override fun getOrCreateDatabaseKey(): ByteArray =
+        synchronized(lock) {
+            val wrappingKey = wrappingKeySupplier()
+            val envelopeFile = File(noBackupDir, ENVELOPE_FILE_NAME)
+            if (envelopeFile.exists()) {
+                return DatabaseMasterKeyPolicy.unwrapWithSecretKey(wrappingKey, envelopeFile.readBytes())
+            }
 
-        val legacyFile = File(File(noBackupDir, LEGACY_KEY_DIR_NAME), LEGACY_KEY_FILE_NAME)
-        val rawDbKey = if (legacyFile.exists()) {
-            legacyKeyWrapper.unwrap(legacyFile.readBytes(), LEGACY_ASSOCIATED_DATA)
-        } else {
-            DatabaseMasterKeyPolicy.generateRandomDatabaseKey()
-        }
+            val legacyFile = File(File(noBackupDir, LEGACY_KEY_DIR_NAME), LEGACY_KEY_FILE_NAME)
+            val rawDbKey =
+                if (legacyFile.exists()) {
+                    legacyKeyWrapper.unwrap(legacyFile.readBytes(), LEGACY_ASSOCIATED_DATA)
+                } else {
+                    DatabaseMasterKeyPolicy.generateRandomDatabaseKey()
+                }
 
-        val wrapped = DatabaseMasterKeyPolicy.wrapWithSecretKey(wrappingKey, rawDbKey)
-        if (!noBackupDir.exists()) {
-            noBackupDir.mkdirs()
+            val wrapped = DatabaseMasterKeyPolicy.wrapWithSecretKey(wrappingKey, rawDbKey)
+            if (!noBackupDir.exists()) {
+                noBackupDir.mkdirs()
+            }
+            val tmpFile = File(noBackupDir, "$ENVELOPE_FILE_NAME.tmp")
+            tmpFile.writeBytes(wrapped)
+            if (!tmpFile.renameTo(envelopeFile)) {
+                envelopeFile.writeBytes(wrapped)
+                tmpFile.delete()
+            }
+            rawDbKey
         }
-        val tmpFile = File(noBackupDir, "$ENVELOPE_FILE_NAME.tmp")
-        tmpFile.writeBytes(wrapped)
-        if (!tmpFile.renameTo(envelopeFile)) {
-            envelopeFile.writeBytes(wrapped)
-            tmpFile.delete()
-        }
-        rawDbKey
-    }
 
     companion object {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
@@ -154,9 +163,10 @@ class KeystoreDatabaseKeyManager internal constructor(
                 return existing
             }
 
-            val canTryStrongBox = policy.preferStrongBoxWhenAvailable &&
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
-                context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
+            val canTryStrongBox =
+                policy.preferStrongBoxWhenAvailable &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                    context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
 
             if (canTryStrongBox) {
                 runCatching { return generateWrappingKey(policy, strongBoxBacked = true) }
@@ -169,15 +179,16 @@ class KeystoreDatabaseKeyManager internal constructor(
             strongBoxBacked: Boolean,
         ): SecretKey {
             val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-            val specBuilder = KeyGenParameterSpec.Builder(
-                policy.keystoreAlias,
-                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-            )
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(policy.keySizeBits)
-                // CRITICAL: Never bind DB master key to biometrics or user authentication (SPEC 5.1.2)
-                .setUserAuthenticationRequired(false)
+            val specBuilder =
+                KeyGenParameterSpec
+                    .Builder(
+                        policy.keystoreAlias,
+                        KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+                    ).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(policy.keySizeBits)
+                    // CRITICAL: Never bind DB master key to biometrics or user authentication (SPEC 5.1.2)
+                    .setUserAuthenticationRequired(false)
 
             if (strongBoxBacked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 specBuilder.setIsStrongBoxBacked(true)
@@ -206,9 +217,7 @@ abstract class SecurityModule {
 
     @Binds
     @Singleton
-    abstract fun bindVaultBiometricAuthenticator(
-        impl: AndroidXVaultBiometricAuthenticator,
-    ): VaultBiometricAuthenticator
+    abstract fun bindVaultBiometricAuthenticator(impl: AndroidXVaultBiometricAuthenticator): VaultBiometricAuthenticator
 
     companion object {
         @Provides
@@ -216,11 +225,12 @@ abstract class SecurityModule {
         fun provideTinkStreamingAttachmentCrypto(
             @ApplicationContext context: Context,
         ): TinkStreamingAttachmentCrypto {
-            val wrapper: MasterKeyWrapper = if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
-                EphemeralAesGcmKeyWrapper()
-            } else {
-                AndroidKeystoreMasterKeyWrapper(KeystoreMasterKeyPolicy.TINK_KEYSET_WRAPPER_ALIAS)
-            }
+            val wrapper: MasterKeyWrapper =
+                if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
+                    EphemeralAesGcmKeyWrapper()
+                } else {
+                    AndroidKeystoreMasterKeyWrapper(KeystoreMasterKeyPolicy.TINK_KEYSET_WRAPPER_ALIAS)
+                }
             return TinkStreamingAttachmentCrypto(
                 appFilesDir = context.filesDir,
                 keyWrapper = wrapper,

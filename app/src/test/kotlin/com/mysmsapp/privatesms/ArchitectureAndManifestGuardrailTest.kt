@@ -6,7 +6,6 @@ import org.junit.Test
 import java.io.File
 
 class ArchitectureAndManifestGuardrailTest {
-
     private fun repoRoot(): File {
         var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
         while (dir != null && !File(dir, "settings.gradle.kts").exists()) {
@@ -18,15 +17,16 @@ class ArchitectureAndManifestGuardrailTest {
     @Test
     fun httpClients_areScopedStrictlyToFeatureBackupStandardFlavor() {
         val root = repoRoot()
-        val nonBackupBuildFiles = listOf(
-            File(root, "app/build.gradle.kts"),
-            File(root, "core/model/build.gradle.kts"),
-            File(root, "core/security/build.gradle.kts"),
-            File(root, "core/designsystem/build.gradle.kts"),
-            File(root, "core/telephony/build.gradle.kts"),
-            File(root, "feature/onboarding/build.gradle.kts"),
-            File(root, "feature/settings/build.gradle.kts"),
-        )
+        val nonBackupBuildFiles =
+            listOf(
+                File(root, "app/build.gradle.kts"),
+                File(root, "core/model/build.gradle.kts"),
+                File(root, "core/security/build.gradle.kts"),
+                File(root, "core/designsystem/build.gradle.kts"),
+                File(root, "core/telephony/build.gradle.kts"),
+                File(root, "feature/onboarding/build.gradle.kts"),
+                File(root, "feature/settings/build.gradle.kts"),
+            )
         for (file in nonBackupBuildFiles) {
             val content = file.readText()
             assertFalse("${file.path} must not depend on okhttp", content.contains("okhttp"))
@@ -54,10 +54,11 @@ class ArchitectureAndManifestGuardrailTest {
         assertTrue(standardManifest.contains("android.permission.INTERNET"))
 
         // If merged manifests have already been built, verify them as well.
-        val mergedOffline = File(
-            root,
-            "app/build/intermediates/merged_manifests/offlineDebug/processOfflineDebugManifest/AndroidManifest.xml",
-        )
+        val mergedOffline =
+            File(
+                root,
+                "app/build/intermediates/merged_manifests/offlineDebug/processOfflineDebugManifest/AndroidManifest.xml",
+            )
         if (mergedOffline.exists()) {
             val mergedText = mergedOffline.readText()
             assertFalse(
@@ -71,21 +72,23 @@ class ArchitectureAndManifestGuardrailTest {
         }
 
         // Scan Kotlin & XML sources to guarantee no MANAGE_EXTERNAL_STORAGE or broad drive scope exists.
-        val sourceRoots = listOf(
-            File(root, "app/src/main"),
-            File(root, "core/model/src/main"),
-            File(root, "core/security/src/main"),
-            File(root, "core/designsystem/src/main"),
-            File(root, "core/telephony/src/main"),
-            File(root, "feature/onboarding/src/main"),
-            File(root, "feature/settings/src/main"),
-            File(root, "feature/backup/src/main"),
-            File(root, "feature/backup/src/standard"),
-            File(root, "feature/backup/src/offline"),
-        )
+        val sourceRoots =
+            listOf(
+                File(root, "app/src/main"),
+                File(root, "core/model/src/main"),
+                File(root, "core/security/src/main"),
+                File(root, "core/designsystem/src/main"),
+                File(root, "core/telephony/src/main"),
+                File(root, "feature/onboarding/src/main"),
+                File(root, "feature/settings/src/main"),
+                File(root, "feature/backup/src/main"),
+                File(root, "feature/backup/src/standard"),
+                File(root, "feature/backup/src/offline"),
+            )
         val broadDriveScopeRegex = Regex("""https://www\.googleapis\.com/auth/drive(?![.\w])""")
         for (srcRoot in sourceRoots) {
-            srcRoot.walkTopDown()
+            srcRoot
+                .walkTopDown()
                 .filter { it.isFile && (it.extension == "kt" || it.extension == "xml") }
                 .forEach { file ->
                     val text = file.readText()

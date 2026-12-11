@@ -21,7 +21,6 @@ import org.gradle.api.tasks.TaskAction
 
 @CacheableTask
 abstract class VerifyModuleDependencyGraphTask : DefaultTask() {
-
     @get:Input
     abstract val modulePath: Property<String>
 
@@ -40,10 +39,11 @@ abstract class VerifyModuleDependencyGraphTask : DefaultTask() {
     fun verify() {
         val mod = modulePath.get()
         val edges = serializedGraphEdges.get()
-        val violations = DependencyIsolationRules.evaluateSerializedEdges(
-            modulePath = mod,
-            serializedEdges = edges,
-        )
+        val violations =
+            DependencyIsolationRules.evaluateSerializedEdges(
+                modulePath = mod,
+                serializedEdges = edges,
+            )
 
         val outFile = reportFile.get().asFile
         outFile.parentFile.mkdirs()
@@ -65,14 +65,13 @@ abstract class VerifyModuleDependencyGraphTask : DefaultTask() {
     }
 
     companion object {
-        fun collectSerializedEdgesProvider(
-            configurationProvider: Provider<Configuration>,
-        ): Provider<List<String>> = configurationProvider.flatMap { configuration ->
-            val configName = configuration.name
-            configuration.incoming.resolutionResult.rootComponent.map { root ->
-                extractSerializedEdges(configName, root)
+        fun collectSerializedEdgesProvider(configurationProvider: Provider<Configuration>): Provider<List<String>> =
+            configurationProvider.flatMap { configuration ->
+                val configName = configuration.name
+                configuration.incoming.resolutionResult.rootComponent.map { root ->
+                    extractSerializedEdges(configName, root)
+                }
             }
-        }
 
         private fun extractSerializedEdges(
             configName: String,
@@ -95,7 +94,8 @@ abstract class VerifyModuleDependencyGraphTask : DefaultTask() {
                             val selected = dep.selected
                             when (val selectedId = selected.id) {
                                 is ModuleComponentIdentifier -> {
-                                    edges += "$configName|RESOLVED|$fromToken|${selectedId.group}:${selectedId.module}:${selectedId.version}"
+                                    edges +=
+                                        "$configName|RESOLVED|$fromToken|${selectedId.group}:${selectedId.module}:${selectedId.version}"
                                 }
                                 is ProjectComponentIdentifier -> {
                                     // Still traverse into project dependencies to inspect transitive external libraries.
@@ -120,16 +120,16 @@ abstract class VerifyModuleDependencyGraphTask : DefaultTask() {
             return edges.toList()
         }
 
-        private fun formatComponentId(id: ComponentIdentifier): String = when (id) {
-            is ProjectComponentIdentifier -> "PROJECT:${id.projectPath}"
-            is ModuleComponentIdentifier -> "MODULE:${id.group}:${id.module}:${id.version}"
-            else -> "OTHER:${id.displayName}"
-        }
+        private fun formatComponentId(id: ComponentIdentifier): String =
+            when (id) {
+                is ProjectComponentIdentifier -> "PROJECT:${id.projectPath}"
+                is ModuleComponentIdentifier -> "MODULE:${id.group}:${id.module}:${id.version}"
+                else -> "OTHER:${id.displayName}"
+            }
     }
 }
 
 object DependencyIsolationRules {
-
     private const val BACKUP_MODULE = ":feature:backup"
     private const val APP_MODULE = ":app"
     private const val APPROVED_OKHTTP_COORDINATE = "com.squareup.okhttp3:okhttp"
@@ -156,7 +156,8 @@ object DependencyIsolationRules {
             // 1. Globally banned ad, analytics, crash-tracking, and cloud AI libraries across ALL modules & flavors.
             val globalBanReason = classifyGloballyBannedCoordinate(group, artifact, groupArtifact)
             if (globalBanReason != null) {
-                violations += "Module $modulePath [configuration=$configName] resolves globally forbidden $globalBanReason '$coordinate' (via $fromToken)"
+                violations +=
+                    "Module $modulePath [configuration=$configName] resolves globally forbidden $globalBanReason '$coordinate' (via $fromToken)"
                 continue
             }
 
@@ -167,17 +168,19 @@ object DependencyIsolationRules {
                 val isStandardConfig = configName.startsWith("standard", ignoreCase = true)
                 val isRuntimeConfig = configName.endsWith("RuntimeClasspath", ignoreCase = true)
 
-                val allowed = when {
-                    isOfflineConfig -> false
-                    modulePath == BACKUP_MODULE && isStandardConfig ->
-                        groupArtifact == APPROVED_OKHTTP_COORDINATE
-                    modulePath == APP_MODULE && isStandardConfig && isRuntimeConfig ->
-                        groupArtifact == APPROVED_OKHTTP_COORDINATE && fromToken == "PROJECT:$BACKUP_MODULE"
-                    else -> false
-                }
+                val allowed =
+                    when {
+                        isOfflineConfig -> false
+                        modulePath == BACKUP_MODULE && isStandardConfig ->
+                            groupArtifact == APPROVED_OKHTTP_COORDINATE
+                        modulePath == APP_MODULE && isStandardConfig && isRuntimeConfig ->
+                            groupArtifact == APPROVED_OKHTTP_COORDINATE && fromToken == "PROJECT:$BACKUP_MODULE"
+                        else -> false
+                    }
 
                 if (!allowed) {
-                    violations += "Module $modulePath [configuration=$configName] resolves unauthorized HTTP/network dependency ($httpCategory) '$coordinate' (via $fromToken)"
+                    violations +=
+                        "Module $modulePath [configuration=$configName] resolves unauthorized HTTP/network dependency ($httpCategory) '$coordinate' (via $fromToken)"
                     continue
                 }
             }
@@ -275,29 +278,37 @@ object DependencyIsolationRules {
         group: String,
         artifact: String,
         groupArtifact: String = "$group:$artifact",
-    ): String? = when {
-        group == "com.squareup.okhttp3" || group.startsWith("com.squareup.okhttp") -> "okhttp3"
-        group == "com.squareup.retrofit2" || group.startsWith("com.squareup.retrofit") -> "retrofit2"
-        group == "io.ktor" && (
-            artifact.startsWith("ktor-client") ||
-                artifact.startsWith("ktor-network") ||
-                artifact.startsWith("ktor-http-cio")
+    ): String? =
+        when {
+            group == "com.squareup.okhttp3" || group.startsWith("com.squareup.okhttp") -> "okhttp3"
+            group == "com.squareup.retrofit2" || group.startsWith("com.squareup.retrofit") -> "retrofit2"
+            group == "io.ktor" && (
+                artifact.startsWith("ktor-client") ||
+                    artifact.startsWith("ktor-network") ||
+                    artifact.startsWith("ktor-http-cio")
             ) -> "ktor-client"
-        group == "com.android.volley" || artifact == "volley" -> "volley"
-        group == "org.chromium.net" ||
-            artifact.startsWith("cronet") ||
-            groupArtifact.startsWith("com.google.android.gms:play-services-cronet") -> "cronet"
-        (group == "io.coil-kt.coil3" && artifact.startsWith("coil-network")) ||
-            (group == "io.coil-kt" && (artifact == "coil" || artifact == "coil-base" || artifact.startsWith("coil-network"))) -> "coil-network"
-        group.startsWith("org.apache.httpcomponents.client5") ||
-            artifact.startsWith("httpclient5") ||
-            (group == "org.apache.httpcomponents" && artifact.startsWith("http")) -> "httpclient5"
-        group.startsWith("com.google.http-client") ||
-            group.startsWith("com.google.api-client") ||
-            group.startsWith("org.asynchttpclient") ||
-            group.startsWith("com.github.kittinunf.fuel") ||
-            group == "io.grpc" ||
-            group.startsWith("io.grpc.") -> "http-client"
-        else -> null
-    }
+            group == "com.android.volley" || artifact == "volley" -> "volley"
+            group == "org.chromium.net" ||
+                artifact.startsWith("cronet") ||
+                groupArtifact.startsWith("com.google.android.gms:play-services-cronet") -> "cronet"
+            (group == "io.coil-kt.coil3" && artifact.startsWith("coil-network")) ||
+                (
+                    group == "io.coil-kt" && (
+                        artifact == "coil" || artifact == "coil-base" ||
+                            artifact.startsWith(
+                                "coil-network",
+                            )
+                    )
+                ) -> "coil-network"
+            group.startsWith("org.apache.httpcomponents.client5") ||
+                artifact.startsWith("httpclient5") ||
+                (group == "org.apache.httpcomponents" && artifact.startsWith("http")) -> "httpclient5"
+            group.startsWith("com.google.http-client") ||
+                group.startsWith("com.google.api-client") ||
+                group.startsWith("org.asynchttpclient") ||
+                group.startsWith("com.github.kittinunf.fuel") ||
+                group == "io.grpc" ||
+                group.startsWith("io.grpc.") -> "http-client"
+            else -> null
+        }
 }

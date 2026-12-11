@@ -6,21 +6,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class InstallSourceAndOemSkinTest {
-
     @Test
     fun `API 33+ local and downloaded package sources are flagged as restricted-settings guarded`() {
-        val local33 = InstallSourceClassification.fromApi33InstallSource(
-            sdkInt = 33,
-            rawPackageSource = 3,
-        )
-        val downloaded34 = InstallSourceClassification.fromApi33InstallSource(
-            sdkInt = 34,
-            rawPackageSource = 4,
-        )
-        val downloaded35 = InstallSourceClassification.fromApi33InstallSource(
-            sdkInt = 35,
-            rawPackageSource = 4,
-        )
+        val local33 =
+            InstallSourceClassification.fromApi33InstallSource(
+                sdkInt = 33,
+                rawPackageSource = 3,
+            )
+        val downloaded34 =
+            InstallSourceClassification.fromApi33InstallSource(
+                sdkInt = 34,
+                rawPackageSource = 4,
+            )
+        val downloaded35 =
+            InstallSourceClassification.fromApi33InstallSource(
+                sdkInt = 35,
+                rawPackageSource = 4,
+            )
 
         assertTrue(local33.isRestrictedSettingsGuarded)
         assertEquals(PackageSourceKind.LOCAL_FILE, local33.sourceKind)
@@ -33,14 +35,16 @@ class InstallSourceAndOemSkinTest {
 
     @Test
     fun `store, unspecified, and API 26-32 installs are not flagged as restricted-settings guarded`() {
-        val store34 = InstallSourceClassification.fromApi33InstallSource(
-            sdkInt = 34,
-            rawPackageSource = 2,
-        )
-        val defaultAdb35 = InstallSourceClassification.fromApi33InstallSource(
-            sdkInt = 35,
-            rawPackageSource = 0,
-        )
+        val store34 =
+            InstallSourceClassification.fromApi33InstallSource(
+                sdkInt = 34,
+                rawPackageSource = 2,
+            )
+        val defaultAdb35 =
+            InstallSourceClassification.fromApi33InstallSource(
+                sdkInt = 35,
+                rawPackageSource = 0,
+            )
         val legacy32 = InstallSourceClassification.preAndroid13(sdkInt = 32)
         val legacy26 = InstallSourceClassification.preAndroid13(sdkInt = 26)
 

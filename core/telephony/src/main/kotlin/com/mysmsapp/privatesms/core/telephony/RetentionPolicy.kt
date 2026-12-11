@@ -18,7 +18,6 @@ data class TimestampedMessageRef<out T>(
  * immediately purged by OTP or Promotions/Blocked cleanup jobs.
  */
 object RetentionPolicy {
-
     /** Milliseconds in 24 hours, used by OTP (`1/3/7/30` days) and folder (`7/30/365` days) rules. */
     const val MILLIS_PER_DAY: Long = 24L * 60L * 60L * 1_000L
 
@@ -32,7 +31,10 @@ object RetentionPolicy {
      * Computes the inclusive retention cutoff (`now - retentionWindowMillis`) when retention is
      * enabled (`retentionWindowMillis > 0L`), or returns `null` when auto-delete is turned off.
      */
-    fun computeCutoff(now: EpochMillis, retentionWindowMillis: Long): EpochMillis? {
+    fun computeCutoff(
+        now: EpochMillis,
+        retentionWindowMillis: Long,
+    ): EpochMillis? {
         if (retentionWindowMillis <= 0L) {
             return null
         }
@@ -43,8 +45,10 @@ object RetentionPolicy {
      * Converts the retention cutoff to whole epoch seconds (`cutoff.value / 1000L`) for direct
      * SQL selection clauses against `content://mms` (`Telephony.Mms.DATE <= ?`).
      */
-    fun computeMmsProviderCutoffSeconds(now: EpochMillis, retentionWindowMillis: Long): Long? =
-        computeCutoff(now, retentionWindowMillis)?.toMmsProviderSeconds()
+    fun computeMmsProviderCutoffSeconds(
+        now: EpochMillis,
+        retentionWindowMillis: Long,
+    ): Long? = computeCutoff(now, retentionWindowMillis)?.toMmsProviderSeconds()
 
     /**
      * Evaluates whether a message is eligible for automatic retention cleanup:
@@ -73,20 +77,19 @@ object RetentionPolicy {
         candidates: Iterable<TimestampedMessageRef<T>>,
         now: EpochMillis,
         retentionWindowMillis: Long,
-    ): List<TimestampedMessageRef<T>> = candidates.filter { candidate ->
-        isEligibleForCleanup(
-            messageTimestamp = candidate.timestamp,
-            now = now,
-            retentionWindowMillis = retentionWindowMillis,
-            isStarred = candidate.isStarred,
-        )
-    }
+    ): List<TimestampedMessageRef<T>> =
+        candidates.filter { candidate ->
+            isEligibleForCleanup(
+                messageTimestamp = candidate.timestamp,
+                now = now,
+                retentionWindowMillis = retentionWindowMillis,
+                isStarred = candidate.isStarred,
+            )
+        }
 
     /**
      * Sorts mixed SMS and MMS [TimestampedMessageRef] items newest-first using normalized [EpochMillis].
      */
-    fun <T> sortInboxDescending(
-        messages: Iterable<TimestampedMessageRef<T>>,
-    ): List<TimestampedMessageRef<T>> =
+    fun <T> sortInboxDescending(messages: Iterable<TimestampedMessageRef<T>>): List<TimestampedMessageRef<T>> =
         messages.sortedWith(compareByDescending<TimestampedMessageRef<T>> { it.timestamp.value })
 }

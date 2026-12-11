@@ -12,59 +12,91 @@ import kotlin.math.abs
  * and user merchant link overrides.
  */
 object MerchantNormalizer {
-    private val CORPORATE_TOKENS = setOf(
-        "pvt", "ltd", "limited", "private", "india", "ind", "inc", "llp",
-        "autopay", "emandate", "mandate", "services", "service", "payments",
-        "payment", "online", "entertainment", "retail", "avenues", "supermarts",
-        "supermart", "billdesk", "razorpay", "payu", "upi"
-    )
+    private val CORPORATE_TOKENS =
+        setOf(
+            "pvt",
+            "ltd",
+            "limited",
+            "private",
+            "india",
+            "ind",
+            "inc",
+            "llp",
+            "autopay",
+            "emandate",
+            "mandate",
+            "services",
+            "service",
+            "payments",
+            "payment",
+            "online",
+            "entertainment",
+            "retail",
+            "avenues",
+            "supermarts",
+            "supermart",
+            "billdesk",
+            "razorpay",
+            "payu",
+            "upi",
+        )
 
     private val NON_ALPHANUM = Regex("[^a-z0-9 ]")
     private val MULTI_SPACE = Regex("\\s+")
 
-    private val BRAND_ALIASES = mapOf(
-        "netflixcom" to "netflix",
-        "netflixentertainment" to "netflix",
-        "bescomblr" to "bescom",
-        "bangaloreelectricity" to "bescom",
-        "bescomelectricity" to "bescom",
-        "avenuesupermarts" to "dmart",
-        "dmartindia" to "dmart",
-        "innovativeretail" to "bigbasket",
-        "bigbasketcom" to "bigbasket",
-        "sbicardbill" to "sbicard",
-        "sbicards" to "sbicard",
-        "paytmwallet" to "paytmwallet",
-        "one97paytm" to "paytmwallet",
-        "cultfitgym" to "annualgymplan",
-        "annualgym" to "annualgymplan"
-    )
+    private val BRAND_ALIASES =
+        mapOf(
+            "netflixcom" to "netflix",
+            "netflixentertainment" to "netflix",
+            "bescomblr" to "bescom",
+            "bangaloreelectricity" to "bescom",
+            "bescomelectricity" to "bescom",
+            "avenuesupermarts" to "dmart",
+            "dmartindia" to "dmart",
+            "innovativeretail" to "bigbasket",
+            "bigbasketcom" to "bigbasket",
+            "sbicardbill" to "sbicard",
+            "sbicards" to "sbicard",
+            "paytmwallet" to "paytmwallet",
+            "one97paytm" to "paytmwallet",
+            "cultfitgym" to "annualgymplan",
+            "annualgym" to "annualgymplan",
+        )
 
     fun normalize(rawMerchant: String): String {
-        val withoutVpaDomain = rawMerchant
-            .trim()
-            .lowercase(Locale.ENGLISH)
-            .substringBefore("@")
-            .replace('.', ' ')
-            .replace('-', ' ')
-            .replace('_', ' ')
+        val withoutVpaDomain =
+            rawMerchant
+                .trim()
+                .lowercase(Locale.ENGLISH)
+                .substringBefore("@")
+                .replace('.', ' ')
+                .replace('-', ' ')
+                .replace('_', ' ')
 
-        val cleaned = NON_ALPHANUM.replace(withoutVpaDomain, " ")
-            .replace(MULTI_SPACE, " ")
-            .trim()
+        val cleaned =
+            NON_ALPHANUM
+                .replace(withoutVpaDomain, " ")
+                .replace(MULTI_SPACE, " ")
+                .trim()
 
         if (cleaned.isEmpty()) return "unknown"
 
-        val filteredTokens = cleaned.split(" ")
-            .filter { it.isNotBlank() && it !in CORPORATE_TOKENS }
+        val filteredTokens =
+            cleaned
+                .split(" ")
+                .filter { it.isNotBlank() && it !in CORPORATE_TOKENS }
 
-        val joined = (if (filteredTokens.isEmpty()) cleaned.split(" ") else filteredTokens)
-            .joinToString("")
+        val joined =
+            (if (filteredTokens.isEmpty()) cleaned.split(" ") else filteredTokens)
+                .joinToString("")
 
         return BRAND_ALIASES[joined] ?: joined
     }
 
-    fun areEquivalent(first: String, second: String): Boolean {
+    fun areEquivalent(
+        first: String,
+        second: String,
+    ): Boolean {
         val n1 = normalize(first)
         val n2 = normalize(second)
         if (n1 == n2) return true
@@ -85,16 +117,23 @@ object MerchantNormalizer {
             lower.contains("paytm wallet") || lower.contains("paytmaddmoney") || lower.contains("paytm") -> "Paytm Wallet Load"
             lower.contains("swiggy") -> "Swiggy"
             lower.contains("namma metro") || lower.contains("bmrc") || lower.contains("metro") -> "Namma Metro"
-            else -> trimmed.split(Regex("\\s+")).joinToString(" ") { token ->
-                if (token.length <= 3 && token.all { it.isUpperCase() }) token
-                else token.lowercase(Locale.ENGLISH).replaceFirstChar { it.titlecase(Locale.ENGLISH) }
-            }
+            else ->
+                trimmed.split(Regex("\\s+")).joinToString(" ") { token ->
+                    if (token.length <= 3 && token.all { it.isUpperCase() }) {
+                        token
+                    } else {
+                        token.lowercase(Locale.ENGLISH).replaceFirstChar { it.titlecase(Locale.ENGLISH) }
+                    }
+                }
         }
     }
 }
 
 object InrCurrencyFormatter {
-    fun formatRupeesFromPaise(paise: Long, showNegativeSign: Boolean = false): String {
+    fun formatRupeesFromPaise(
+        paise: Long,
+        showNegativeSign: Boolean = false,
+    ): String {
         val negative = paise < 0 || showNegativeSign
         val absPaise = abs(paise)
         val wholeRupees = absPaise / 100L
@@ -105,7 +144,11 @@ object InrCurrencyFormatter {
         return "$prefix$formattedWhole$suffix"
     }
 
-    fun formatMaskedOrValue(paise: Long, hideBalances: Boolean, showNegativeSign: Boolean = false): String {
+    fun formatMaskedOrValue(
+        paise: Long,
+        hideBalances: Boolean,
+        showNegativeSign: Boolean = false,
+    ): String {
         if (hideBalances) return "₹•••••"
         return formatRupeesFromPaise(paise, showNegativeSign = showNegativeSign)
     }
@@ -132,10 +175,15 @@ object SmsDateFormatter {
     private val SHORT_DAY_MONTH_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
     private val MONTH_YEAR_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH)
 
-    fun formatAsPerLastSms(epochMillis: Long, compactPrefix: Boolean = false): String {
-        val dateText = Instant.ofEpochMilli(epochMillis)
-            .atZone(INDIA_ZONE)
-            .format(SHORT_DAY_MONTH_FMT)
+    fun formatAsPerLastSms(
+        epochMillis: Long,
+        compactPrefix: Boolean = false,
+    ): String {
+        val dateText =
+            Instant
+                .ofEpochMilli(epochMillis)
+                .atZone(INDIA_ZONE)
+                .format(SHORT_DAY_MONTH_FMT)
         return if (compactPrefix) {
             "as per SMS on $dateText"
         } else {
@@ -143,43 +191,56 @@ object SmsDateFormatter {
         }
     }
 
-    fun formatDayMonth(epochMillis: Long): String =
-        Instant.ofEpochMilli(epochMillis).atZone(INDIA_ZONE).format(SHORT_DAY_MONTH_FMT)
+    fun formatDayMonth(epochMillis: Long): String = Instant.ofEpochMilli(epochMillis).atZone(INDIA_ZONE).format(SHORT_DAY_MONTH_FMT)
 
-    fun formatMonthYear(epochMillis: Long): String =
-        Instant.ofEpochMilli(epochMillis).atZone(INDIA_ZONE).format(MONTH_YEAR_FMT)
+    fun formatMonthYear(epochMillis: Long): String = Instant.ofEpochMilli(epochMillis).atZone(INDIA_ZONE).format(MONTH_YEAR_FMT)
 
-    fun parseIndianDateToEpochMillis(dateToken: String, defaultYear: Int = 2026): Long? {
-        val cleaned = dateToken.trim()
-            .replace('/', '-')
-            .replace(',', ' ')
-            .replace(Regex("\\s+"), " ")
+    fun parseIndianDateToEpochMillis(
+        dateToken: String,
+        defaultYear: Int = 2026,
+    ): Long? {
+        val cleaned =
+            dateToken
+                .trim()
+                .replace('/', '-')
+                .replace(',', ' ')
+                .replace(Regex("\\s+"), " ")
 
-        val patterns = listOf(
-            DateTimeFormatter.ofPattern("dd-MM-yyyy", Locale.ENGLISH),
-            DateTimeFormatter.ofPattern("d-M-yyyy", Locale.ENGLISH),
-            DateTimeFormatter.ofPattern("dd-MMM-yyyy", Locale.ENGLISH),
-            DateTimeFormatter.ofPattern("d-MMM-yyyy", Locale.ENGLISH),
-            DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.ENGLISH),
-            DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH),
-            DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.ENGLISH)
-        )
+        val patterns =
+            listOf(
+                DateTimeFormatter.ofPattern("dd-MM-yyyy", Locale.ENGLISH),
+                DateTimeFormatter.ofPattern("d-M-yyyy", Locale.ENGLISH),
+                DateTimeFormatter.ofPattern("dd-MMM-yyyy", Locale.ENGLISH),
+                DateTimeFormatter.ofPattern("d-MMM-yyyy", Locale.ENGLISH),
+                DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.ENGLISH),
+                DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH),
+                DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.ENGLISH),
+            )
         for (fmt in patterns) {
             runCatching {
                 val ld = LocalDate.parse(cleaned, fmt)
-                return ld.atTime(9, 0).atZone(INDIA_ZONE).toInstant().toEpochMilli()
+                return ld
+                    .atTime(9, 0)
+                    .atZone(INDIA_ZONE)
+                    .toInstant()
+                    .toEpochMilli()
             }
         }
-        val withoutYearPatterns = listOf(
-            DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.ENGLISH),
-            DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH),
-            DateTimeFormatter.ofPattern("dd-MMM-yyyy", Locale.ENGLISH),
-            DateTimeFormatter.ofPattern("d-MMM-yyyy", Locale.ENGLISH)
-        )
+        val withoutYearPatterns =
+            listOf(
+                DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.ENGLISH),
+                DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH),
+                DateTimeFormatter.ofPattern("dd-MMM-yyyy", Locale.ENGLISH),
+                DateTimeFormatter.ofPattern("d-MMM-yyyy", Locale.ENGLISH),
+            )
         for (fmt in withoutYearPatterns) {
             runCatching {
                 val ld = LocalDate.parse("$cleaned $defaultYear".replace(" ", if ('-' in cleaned) "-" else " "), fmt)
-                return ld.atTime(9, 0).atZone(INDIA_ZONE).toInstant().toEpochMilli()
+                return ld
+                    .atTime(9, 0)
+                    .atZone(INDIA_ZONE)
+                    .toInstant()
+                    .toEpochMilli()
             }
         }
         return null

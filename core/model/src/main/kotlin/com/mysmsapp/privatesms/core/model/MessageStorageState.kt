@@ -15,7 +15,8 @@ package com.mysmsapp.privatesms.core.model
 enum class MessageStorageState {
     PROVIDER_BACKED,
     VAULT_OWNED,
-    TRASH_OWNED;
+    TRASH_OWNED,
+    ;
 
     val isAppOwnedEncryptedOnly: Boolean
         get() = this == VAULT_OWNED || this == TRASH_OWNED
@@ -26,5 +27,5 @@ enum class MessageStorageState {
 
 enum class MessageProtocol {
     SMS,
-    MMS
+    MMS,
 }

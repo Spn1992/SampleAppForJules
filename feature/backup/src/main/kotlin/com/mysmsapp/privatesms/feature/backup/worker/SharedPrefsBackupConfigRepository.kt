@@ -19,12 +19,16 @@ class SharedPrefsBackupConfigRepository(
     private val context: Context,
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
     private val credentialStore: BackupCredentialStore = KeystoreBackupCredentialStore(context),
-    private val payloadProvider: BackupPayloadProvider = BackupPayloadProvider { now ->
-        BackupPayload(createdAtEpochMs = now, messages = emptyList())
-    },
+    private val payloadProvider: BackupPayloadProvider =
+        BackupPayloadProvider { now ->
+            BackupPayload(createdAtEpochMs = now, messages = emptyList())
+        },
 ) : BackupConfigRepository {
-
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val json =
+        Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
     private val secretLock = Any()
 
     override fun getSafFolderConfig(): SafFolderConfig? {
@@ -33,10 +37,15 @@ class SharedPrefsBackupConfigRepository(
     }
 
     override fun updateSafFolderConfig(config: SafFolderConfig?) {
-        prefs.edit().apply {
-            if (config == null) remove(KEY_SAF_CONFIG)
-            else putString(KEY_SAF_CONFIG, json.encodeToString(config))
-        }.apply()
+        prefs
+            .edit()
+            .apply {
+                if (config == null) {
+                    remove(KEY_SAF_CONFIG)
+                } else {
+                    putString(KEY_SAF_CONFIG, json.encodeToString(config))
+                }
+            }.apply()
     }
 
     override fun getDriveSyncStatus(): DriveSyncStatus {
@@ -57,40 +66,46 @@ class SharedPrefsBackupConfigRepository(
         prefs.edit().putString(KEY_SCHEDULE_CONFIG, json.encodeToString(config)).apply()
     }
 
-    override fun getPassphraseChars(): CharArray = synchronized(secretLock) {
-        migrateLegacySecretsIfNeeded()
-        credentialStore.getPassphraseChars()?.let { return it }
-        val generated = RecoveryKey.generate().printableCode.toCharArray()
-        credentialStore.setPassphraseChars(generated)
-        generated
-    }
+    override fun getPassphraseChars(): CharArray =
+        synchronized(secretLock) {
+            migrateLegacySecretsIfNeeded()
+            credentialStore.getPassphraseChars()?.let { return it }
+            val generated = RecoveryKey.generate().printableCode.toCharArray()
+            credentialStore.setPassphraseChars(generated)
+            generated
+        }
 
-    fun updatePassphraseChars(passphrase: CharArray) = synchronized(secretLock) {
-        migrateLegacySecretsIfNeeded()
-        credentialStore.setPassphraseChars(passphrase)
-    }
+    fun updatePassphraseChars(passphrase: CharArray) =
+        synchronized(secretLock) {
+            migrateLegacySecretsIfNeeded()
+            credentialStore.setPassphraseChars(passphrase)
+        }
 
-    override fun getPrintableRecoveryKey(): String = synchronized(secretLock) {
-        migrateLegacySecretsIfNeeded()
-        credentialStore.getPrintableRecoveryKey()?.let { return it }
-        val generated = RecoveryKey.generate().printableCode
-        credentialStore.setPrintableRecoveryKey(generated)
-        generated
-    }
+    override fun getPrintableRecoveryKey(): String =
+        synchronized(secretLock) {
+            migrateLegacySecretsIfNeeded()
+            credentialStore.getPrintableRecoveryKey()?.let { return it }
+            val generated = RecoveryKey.generate().printableCode
+            credentialStore.setPrintableRecoveryKey(generated)
+            generated
+        }
 
-    override fun getDriveAccessToken(): String? = synchronized(secretLock) {
-        migrateLegacySecretsIfNeeded()
-        credentialStore.getDriveAccessToken()
-    }
+    override fun getDriveAccessToken(): String? =
+        synchronized(secretLock) {
+            migrateLegacySecretsIfNeeded()
+            credentialStore.getDriveAccessToken()
+        }
 
-    override fun updateDriveAccessToken(token: String?) = synchronized(secretLock) {
-        migrateLegacySecretsIfNeeded()
-        credentialStore.setDriveAccessToken(token)
-    }
+    override fun updateDriveAccessToken(token: String?) =
+        synchronized(secretLock) {
+            migrateLegacySecretsIfNeeded()
+            credentialStore.setDriveAccessToken(token)
+        }
 
-    override fun consumeCredentialRecoveryNotice(): Boolean = synchronized(secretLock) {
-        credentialStore.consumeCredentialRecoverySignal()
-    }
+    override fun consumeCredentialRecoveryNotice(): Boolean =
+        synchronized(secretLock) {
+            credentialStore.consumeCredentialRecoverySignal()
+        }
 
     private fun migrateLegacySecretsIfNeeded() {
         val hasLegacyPassphrase = prefs.contains(KEY_DEFAULT_PASSPHRASE)
@@ -100,13 +115,15 @@ class SharedPrefsBackupConfigRepository(
             return
         }
 
-        val snapshot = BackupCredentialsSnapshot(
-            passphrase = prefs.getString(KEY_DEFAULT_PASSPHRASE, null),
-            printableRecoveryKey = prefs.getString(KEY_RECOVERY_KEY, null),
-            driveAccessToken = prefs.getString(KEY_OAUTH_ACCESS_TOKEN, null),
-        )
+        val snapshot =
+            BackupCredentialsSnapshot(
+                passphrase = prefs.getString(KEY_DEFAULT_PASSPHRASE, null),
+                printableRecoveryKey = prefs.getString(KEY_RECOVERY_KEY, null),
+                driveAccessToken = prefs.getString(KEY_OAUTH_ACCESS_TOKEN, null),
+            )
         credentialStore.migrateIfAbsent(snapshot)
-        prefs.edit()
+        prefs
+            .edit()
             .remove(KEY_DEFAULT_PASSPHRASE)
             .remove(KEY_RECOVERY_KEY)
             .remove(KEY_OAUTH_ACCESS_TOKEN)
@@ -114,8 +131,9 @@ class SharedPrefsBackupConfigRepository(
     }
 
     override fun isUnmeteredWifiConnected(): Boolean {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return false
+        val cm =
+            context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
         val network = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(network) ?: return false
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
@@ -123,15 +141,15 @@ class SharedPrefsBackupConfigRepository(
     }
 
     override fun isNetworkAvailable(): Boolean {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return false
+        val cm =
+            context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
         val network = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(network) ?: return false
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
-    override fun collectCurrentPayload(nowEpochMs: Long): BackupPayload =
-        payloadProvider.collectPayload(nowEpochMs)
+    override fun collectCurrentPayload(nowEpochMs: Long): BackupPayload = payloadProvider.collectPayload(nowEpochMs)
 
     companion object {
         const val PREFS_NAME = "privatesms_backup_prefs"

@@ -27,13 +27,18 @@ class AttachmentCryptoException(
  */
 fun interface AttachmentDiskFlushHook {
     @Throws(IOException::class)
-    fun syncAndFlush(outputStream: FileOutputStream, fd: FileDescriptor, bytesWrittenPlaintext: Long)
+    fun syncAndFlush(
+        outputStream: FileOutputStream,
+        fd: FileDescriptor,
+        bytesWrittenPlaintext: Long,
+    )
 
     companion object {
-        val DEFAULT = AttachmentDiskFlushHook { outputStream, fd, _ ->
-            outputStream.flush()
-            fd.sync()
-        }
+        val DEFAULT =
+            AttachmentDiskFlushHook { outputStream, fd, _ ->
+                outputStream.flush()
+                fd.sync()
+            }
     }
 }
 
@@ -71,29 +76,31 @@ class TinkStreamingAttachmentCrypto(
         if (!appFilesDir.exists() && !appFilesDir.mkdirs()) {
             throw AttachmentCryptoException("Unable to initialize app-private crypto directory.")
         }
-        val handle: KeysetHandle = if (keysetFile.exists()) {
-            val unwrappedBytes = try {
-                keyWrapper.unwrap(keysetFile.readBytes(), keysetAssociatedData)
-            } catch (e: Exception) {
-                throw AttachmentCryptoException("Failed to unwrap Tink StreamingAead keyset.", e)
+        val handle: KeysetHandle =
+            if (keysetFile.exists()) {
+                val unwrappedBytes =
+                    try {
+                        keyWrapper.unwrap(keysetFile.readBytes(), keysetAssociatedData)
+                    } catch (e: Exception) {
+                        throw AttachmentCryptoException("Failed to unwrap Tink StreamingAead keyset.", e)
+                    }
+                TinkProtoKeysetFormat.parseKeyset(unwrappedBytes, InsecureSecretKeyAccess.get())
+            } else {
+                val generated = KeysetHandle.generateNew(PredefinedStreamingAeadParameters.AES256_GCM_HKDF_1MB)
+                val serialized = TinkProtoKeysetFormat.serializeKeyset(generated, InsecureSecretKeyAccess.get())
+                val wrapped = keyWrapper.wrap(serialized, keysetAssociatedData)
+                val tmpKeyset = File(appFilesDir, "$KEYSET_FILE_NAME.tmp")
+                FileOutputStream(tmpKeyset).use { fos ->
+                    fos.write(wrapped)
+                    fos.flush()
+                    fos.fd.sync()
+                }
+                if (!tmpKeyset.renameTo(keysetFile)) {
+                    tmpKeyset.copyTo(keysetFile, overwrite = true)
+                    tmpKeyset.delete()
+                }
+                generated
             }
-            TinkProtoKeysetFormat.parseKeyset(unwrappedBytes, InsecureSecretKeyAccess.get())
-        } else {
-            val generated = KeysetHandle.generateNew(PredefinedStreamingAeadParameters.AES256_GCM_HKDF_1MB)
-            val serialized = TinkProtoKeysetFormat.serializeKeyset(generated, InsecureSecretKeyAccess.get())
-            val wrapped = keyWrapper.wrap(serialized, keysetAssociatedData)
-            val tmpKeyset = File(appFilesDir, "$KEYSET_FILE_NAME.tmp")
-            FileOutputStream(tmpKeyset).use { fos ->
-                fos.write(wrapped)
-                fos.flush()
-                fos.fd.sync()
-            }
-            if (!tmpKeyset.renameTo(keysetFile)) {
-                tmpKeyset.copyTo(keysetFile, overwrite = true)
-                tmpKeyset.delete()
-            }
-            generated
-        }
         return handle.getPrimitive(StreamingAead::class.java).also {
             cachedStreamingAead = it
         }
@@ -124,12 +131,20 @@ class TinkStreamingAttachmentCrypto(
             var totalPlaintextBytes = 0L
 
             FileOutputStream(stagingFile).use { rawFos ->
-                val nonClosingOut = object : OutputStream() {
-                    override fun write(b: Int) = rawFos.write(b)
-                    override fun write(b: ByteArray, off: Int, len: Int) = rawFos.write(b, off, len)
-                    override fun flush() = rawFos.flush()
-                    override fun close() = rawFos.flush()
-                }
+                val nonClosingOut =
+                    object : OutputStream() {
+                        override fun write(b: Int) = rawFos.write(b)
+
+                        override fun write(
+                            b: ByteArray,
+                            off: Int,
+                            len: Int,
+                        ) = rawFos.write(b, off, len)
+
+                        override fun flush() = rawFos.flush()
+
+                        override fun close() = rawFos.flush()
+                    }
                 streamingAead.newEncryptingStream(nonClosingOut, aadBytes).use { encryptingOut ->
                     val buffer = ByteArray(DEFAULT_BUFFER_SIZE_BYTES)
                     while (true) {
@@ -175,7 +190,7 @@ class TinkStreamingAttachmentCrypto(
             val actualPlaintextSha256 = verifyDigest.digest().toHexLower()
             if (verifiedBytes != totalPlaintextBytes || actualPlaintextSha256 != expectedPlaintextSha256) {
                 throw AttachmentCryptoException(
-                    "Post-encryption checksum verification failed for attachment $attachmentFileStem."
+                    "Post-encryption checksum verification failed for attachment $attachmentFileStem.",
                 )
             }
 
@@ -210,11 +225,12 @@ class TinkStreamingAttachmentCrypto(
         if (!ciphertextFile.exists()) {
             throw AttachmentCryptoException("Encrypted attachment file missing: ${metadata.relativeFilePath}")
         }
-        val actualCiphertextSha256 = try {
-            sha256OfFile(ciphertextFile)
-        } catch (e: IOException) {
-            throw AttachmentCryptoException("Unable to read encrypted attachment for checksum check.", e)
-        }
+        val actualCiphertextSha256 =
+            try {
+                sha256OfFile(ciphertextFile)
+            } catch (e: IOException) {
+                throw AttachmentCryptoException("Unable to read encrypted attachment for checksum check.", e)
+            }
         if (actualCiphertextSha256 != metadata.ciphertextSha256) {
             throw AttachmentCryptoException("Ciphertext SHA-256 mismatch; file may be corrupted or tampered.")
         }
@@ -247,7 +263,7 @@ class TinkStreamingAttachmentCrypto(
         val actualPlaintextSha256 = digest.digest().toHexLower()
         if (totalWritten != metadata.plaintextByteSize || actualPlaintextSha256 != metadata.plaintextSha256) {
             throw AttachmentCryptoException(
-                "Decrypted attachment checksum mismatch for ${metadata.relativeFilePath}."
+                "Decrypted attachment checksum mismatch for ${metadata.relativeFilePath}.",
             )
         }
         return totalWritten
@@ -258,13 +274,12 @@ class TinkStreamingAttachmentCrypto(
         return !target.exists() || target.delete()
     }
 
-    fun ciphertextAttachmentExists(relativeFilePath: String): Boolean {
-        return resolveAttachmentFile(relativeFilePath).exists()
-    }
+    fun ciphertextAttachmentExists(relativeFilePath: String): Boolean = resolveAttachmentFile(relativeFilePath).exists()
 
     fun listStoredCiphertextFiles(): List<File> {
         if (!vaultAttachmentsDir.exists()) return emptyList()
-        return vaultAttachmentsDir.listFiles { f -> f.isFile && f.name.endsWith(".tink") }
+        return vaultAttachmentsDir
+            .listFiles { f -> f.isFile && f.name.endsWith(".tink") }
             ?.toList()
             .orEmpty()
     }
@@ -298,6 +313,7 @@ class TinkStreamingAttachmentCrypto(
     }
 }
 
-fun ByteArray.toHexLower(): String = joinToString(separator = "") { b ->
-    "%02x".format(b.toInt() and 0xFF)
-}
+fun ByteArray.toHexLower(): String =
+    joinToString(separator = "") { b ->
+        "%02x".format(b.toInt() and 0xFF)
+    }

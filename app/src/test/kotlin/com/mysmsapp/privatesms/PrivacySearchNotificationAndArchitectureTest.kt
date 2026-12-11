@@ -37,7 +37,6 @@ import java.io.OutputStream
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class PrivacySearchNotificationAndArchitectureTest {
-
     @get:Rule
     val tempFolder = TemporaryFolder()
 
@@ -46,9 +45,11 @@ class PrivacySearchNotificationAndArchitectureTest {
     @Before
     fun setUp() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        db = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
-            .allowMainThreadQueries()
-            .build()
+        db =
+            Room
+                .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                .allowMainThreadQueries()
+                .build()
     }
 
     @After
@@ -57,94 +58,118 @@ class PrivacySearchNotificationAndArchitectureTest {
     }
 
     @Test
-    fun inboxSearchAndNotifications_strictlyExcludeVaultOwnedAndTrashOwnedMessages() = runTest {
-        val provider = SimpleSmsOnlyProvider()
-        val s1 = provider.addSms("+919800000010", "Project emerald launch schedule confirmed")
-        val s2 = provider.addSms("+919800000020", "Project emerald secret acquisition terms")
-        val s3 = provider.addSms("+919800000030", "Project emerald obsolete draft")
+    fun inboxSearchAndNotifications_strictlyExcludeVaultOwnedAndTrashOwnedMessages() =
+        runTest {
+            val provider = SimpleSmsOnlyProvider()
+            val s1 = provider.addSms("+919800000010", "Project emerald launch schedule confirmed")
+            val s2 = provider.addSms("+919800000020", "Project emerald secret acquisition terms")
+            val s3 = provider.addSms("+919800000030", "Project emerald obsolete draft")
 
-        val crypto = TinkStreamingAttachmentCrypto(tempFolder.newFolder("files"), EphemeralAesGcmKeyWrapper())
-        val dao = db.vaultTrashDao()
-        val stateMachine = VaultTrashStateMachine(dao, provider, crypto)
-        val reconciler = TelephonySyncReconciler(dao, provider, stateMachine)
-        val searchRepo = MessageSearchRepository(dao)
-        val inboxRepo = InboxMessagesRepository(dao)
-        val notificationFilter = MessageNotificationPrivacyFilter(dao)
+            val crypto = TinkStreamingAttachmentCrypto(tempFolder.newFolder("files"), EphemeralAesGcmKeyWrapper())
+            val dao = db.vaultTrashDao()
+            val stateMachine = VaultTrashStateMachine(dao, provider, crypto)
+            val reconciler = TelephonySyncReconciler(dao, provider, stateMachine)
+            val searchRepo = MessageSearchRepository(dao)
+            val inboxRepo = InboxMessagesRepository(dao)
+            val notificationFilter = MessageNotificationPrivacyFilter(dao)
 
-        reconciler.reconcileWithProvider()
-        assertEquals(3, searchRepo.searchInboxMessages("emerald").size)
-        assertEquals(3, inboxRepo.getVisibleInboxMessages().size)
+            reconciler.reconcileWithProvider()
+            assertEquals(3, searchRepo.searchInboxMessages("emerald").size)
+            assertEquals(3, inboxRepo.getVisibleInboxMessages().size)
 
-        val meta1 = dao.findByProviderMessage(MessageProtocol.SMS, s1)!!
-        val meta2 = dao.findByProviderMessage(MessageProtocol.SMS, s2)!!
-        val meta3 = dao.findByProviderMessage(MessageProtocol.SMS, s3)!!
+            val meta1 = dao.findByProviderMessage(MessageProtocol.SMS, s1)!!
+            val meta2 = dao.findByProviderMessage(MessageProtocol.SMS, s2)!!
+            val meta3 = dao.findByProviderMessage(MessageProtocol.SMS, s3)!!
 
-        // Move s2 -> VAULT_OWNED and s3 -> TRASH_OWNED
-        stateMachine.lockToVault(listOf(meta2.messageMetaId))
-        stateMachine.moveToTrash(listOf(meta3.messageMetaId))
+            // Move s2 -> VAULT_OWNED and s3 -> TRASH_OWNED
+            stateMachine.lockToVault(listOf(meta2.messageMetaId))
+            stateMachine.moveToTrash(listOf(meta3.messageMetaId))
 
-        // Search for shared keyword "emerald" or unique keywords must NEVER return VAULT_OWNED or TRASH_OWNED!
-        val emeraldResults = searchRepo.searchInboxMessages("emerald")
-        assertEquals(1, emeraldResults.size)
-        assertEquals(meta1.messageMetaId, emeraldResults.single().messageMetaId)
-        assertTrue(searchRepo.searchInboxMessages("acquisition").isEmpty())
-        assertTrue(searchRepo.searchInboxMessages("obsolete").isEmpty())
+            // Search for shared keyword "emerald" or unique keywords must NEVER return VAULT_OWNED or TRASH_OWNED!
+            val emeraldResults = searchRepo.searchInboxMessages("emerald")
+            assertEquals(1, emeraldResults.size)
+            assertEquals(meta1.messageMetaId, emeraldResults.single().messageMetaId)
+            assertTrue(searchRepo.searchInboxMessages("acquisition").isEmpty())
+            assertTrue(searchRepo.searchInboxMessages("obsolete").isEmpty())
 
-        // Inbox visible list contains only PROVIDER_BACKED
-        val visibleInbox = inboxRepo.getVisibleInboxMessages()
-        assertEquals(1, visibleInbox.size)
-        assertEquals(meta1.messageMetaId, visibleInbox.single().messageMetaId)
+            // Inbox visible list contains only PROVIDER_BACKED
+            val visibleInbox = inboxRepo.getVisibleInboxMessages()
+            assertEquals(1, visibleInbox.size)
+            assertEquals(meta1.messageMetaId, visibleInbox.single().messageMetaId)
 
-        // Notification filter suppresses VAULT_OWNED and TRASH_OWNED
-        val updatedMeta1 = dao.getMessageMetaById(meta1.messageMetaId)!!.toDomainModel()
-        val updatedMeta2 = dao.getMessageMetaById(meta2.messageMetaId)!!.toDomainModel()
-        val updatedMeta3 = dao.getMessageMetaById(meta3.messageMetaId)!!.toDomainModel()
-        assertTrue(notificationFilter.shouldPostNotification(updatedMeta1))
-        assertFalse(notificationFilter.shouldPostNotification(updatedMeta2))
-        assertFalse(notificationFilter.shouldPostNotification(updatedMeta3))
+            // Notification filter suppresses VAULT_OWNED and TRASH_OWNED
+            val updatedMeta1 = dao.getMessageMetaById(meta1.messageMetaId)!!.toDomainModel()
+            val updatedMeta2 = dao.getMessageMetaById(meta2.messageMetaId)!!.toDomainModel()
+            val updatedMeta3 = dao.getMessageMetaById(meta3.messageMetaId)!!.toDomainModel()
+            assertTrue(notificationFilter.shouldPostNotification(updatedMeta1))
+            assertFalse(notificationFilter.shouldPostNotification(updatedMeta2))
+            assertFalse(notificationFilter.shouldPostNotification(updatedMeta3))
 
-        val filteredBatch = notificationFilter.filterEligibleNotifications(
-            listOf(
-                NotificationPayloadCandidate(updatedMeta1.messageMetaId, updatedMeta1.threadId, "A", "1", updatedMeta1.storageState),
-                NotificationPayloadCandidate(updatedMeta2.messageMetaId, updatedMeta2.threadId, "B", "2", updatedMeta2.storageState),
-                NotificationPayloadCandidate(updatedMeta3.messageMetaId, updatedMeta3.threadId, "C", "3", updatedMeta3.storageState),
-            )
-        )
-        assertEquals(listOf(updatedMeta1.messageMetaId), filteredBatch.map { it.messageMetaId })
+            val filteredBatch =
+                notificationFilter.filterEligibleNotifications(
+                    listOf(
+                        NotificationPayloadCandidate(
+                            updatedMeta1.messageMetaId,
+                            updatedMeta1.threadId,
+                            "A",
+                            "1",
+                            updatedMeta1.storageState,
+                        ),
+                        NotificationPayloadCandidate(
+                            updatedMeta2.messageMetaId,
+                            updatedMeta2.threadId,
+                            "B",
+                            "2",
+                            updatedMeta2.storageState,
+                        ),
+                        NotificationPayloadCandidate(
+                            updatedMeta3.messageMetaId,
+                            updatedMeta3.threadId,
+                            "C",
+                            "3",
+                            updatedMeta3.storageState,
+                        ),
+                    ),
+                )
+            assertEquals(listOf(updatedMeta1.messageMetaId), filteredBatch.map { it.messageMetaId })
 
-        // Restoring s2 and s3 back to PROVIDER_BACKED re-indexes them in FTS search!
-        stateMachine.unvaultToInbox(listOf(meta2.messageMetaId))
-        stateMachine.restoreFromTrash(listOf(meta3.messageMetaId), MessageStorageState.PROVIDER_BACKED)
-        assertEquals(3, searchRepo.searchInboxMessages("emerald").size)
-        assertEquals(1, searchRepo.searchInboxMessages("acquisition").size)
-    }
+            // Restoring s2 and s3 back to PROVIDER_BACKED re-indexes them in FTS search!
+            stateMachine.unvaultToInbox(listOf(meta2.messageMetaId))
+            stateMachine.restoreFromTrash(listOf(meta3.messageMetaId), MessageStorageState.PROVIDER_BACKED)
+            assertEquals(3, searchRepo.searchInboxMessages("emerald").size)
+            assertEquals(1, searchRepo.searchInboxMessages("acquisition").size)
+        }
 
     @Test
     fun architectureGuardrails_zeroNetworkCallsOutsideFeatureBackupAndStrictPermissions() {
-        val repoRoot = generateSequence(File(System.getProperty("user.dir") ?: ".")) { it.parentFile }
-            .firstOrNull { File(it, "settings.gradle.kts").exists() }
-            ?: error("Could not locate repository root containing settings.gradle.kts")
+        val repoRoot =
+            generateSequence(File(System.getProperty("user.dir") ?: ".")) { it.parentFile }
+                .firstOrNull { File(it, "settings.gradle.kts").exists() }
+                ?: error("Could not locate repository root containing settings.gradle.kts")
 
-        val forbiddenNetworkPatterns = listOf(
-            Regex("""\bjava\.net\.(URL|HttpURLConnection|Socket|InetAddress)\b"""),
-            Regex("""\bjavax\.net\.ssl\.HttpsURLConnection\b"""),
-            Regex("""\bokhttp3\."""),
-            Regex("""\bretrofit2\."""),
-            Regex("""\bio\.ktor\.client\."""),
-        )
+        val forbiddenNetworkPatterns =
+            listOf(
+                Regex("""\bjava\.net\.(URL|HttpURLConnection|Socket|InetAddress)\b"""),
+                Regex("""\bjavax\.net\.ssl\.HttpsURLConnection\b"""),
+                Regex("""\bokhttp3\."""),
+                Regex("""\bretrofit2\."""),
+                Regex("""\bio\.ktor\.client\."""),
+            )
 
-        val moduleRootsToScan = listOf(
-            File(repoRoot, "app/src/main"),
-            File(repoRoot, "core"),
-            File(repoRoot, "feature/onboarding/src/main"),
-            File(repoRoot, "feature/inbox/src/main"),
-            File(repoRoot, "feature/search/src/main"),
-            File(repoRoot, "feature/settings/src/main"),
-        )
+        val moduleRootsToScan =
+            listOf(
+                File(repoRoot, "app/src/main"),
+                File(repoRoot, "core"),
+                File(repoRoot, "feature/onboarding/src/main"),
+                File(repoRoot, "feature/inbox/src/main"),
+                File(repoRoot, "feature/search/src/main"),
+                File(repoRoot, "feature/settings/src/main"),
+            )
 
         val violations = mutableListOf<String>()
         moduleRootsToScan.filter { it.exists() }.forEach { root ->
-            root.walkTopDown()
+            root
+                .walkTopDown()
                 .filter { it.isFile && (it.extension == "kt" || it.name.endsWith(".gradle.kts")) }
                 .filter { "/src/test/" !in it.invariantSeparatorsPath }
                 .forEach { file ->
@@ -167,30 +192,32 @@ class PrivacySearchNotificationAndArchitectureTest {
             mainManifest.contains("android.permission.INTERNET"),
         )
 
-        val allowedPermissions = setOf(
-            "android.permission.READ_SMS",
-            "android.permission.SEND_SMS",
-            "android.permission.RECEIVE_SMS",
-            "android.permission.RECEIVE_MMS",
-            "android.permission.RECEIVE_WAP_PUSH",
-            "android.permission.READ_CONTACTS",
-            "android.permission.READ_PHONE_STATE",
-            "android.permission.READ_PHONE_NUMBERS",
-            "android.permission.POST_NOTIFICATIONS",
-            "android.permission.SCHEDULE_EXACT_ALARM",
-            "android.permission.RECEIVE_BOOT_COMPLETED",
-            "android.permission.VIBRATE",
-            "android.permission.USE_BIOMETRIC",
-            "android.permission.INTERNET",
-            "android.permission.ACCESS_NETWORK_STATE",
-            "android.permission.FOREGROUND_SERVICE",
-        )
-        val declaredPermissions = Regex("""<uses-permission\b([^>]*)>""")
-            .findAll(mainManifest)
-            .map { it.groupValues[1] }
-            .filterNot { attrs -> attrs.contains("""tools:node="remove"""") }
-            .mapNotNull { attrs -> Regex("""android:name="([^"]+)"""").find(attrs)?.groupValues?.get(1) }
-            .toList()
+        val allowedPermissions =
+            setOf(
+                "android.permission.READ_SMS",
+                "android.permission.SEND_SMS",
+                "android.permission.RECEIVE_SMS",
+                "android.permission.RECEIVE_MMS",
+                "android.permission.RECEIVE_WAP_PUSH",
+                "android.permission.READ_CONTACTS",
+                "android.permission.READ_PHONE_STATE",
+                "android.permission.READ_PHONE_NUMBERS",
+                "android.permission.POST_NOTIFICATIONS",
+                "android.permission.SCHEDULE_EXACT_ALARM",
+                "android.permission.RECEIVE_BOOT_COMPLETED",
+                "android.permission.VIBRATE",
+                "android.permission.USE_BIOMETRIC",
+                "android.permission.INTERNET",
+                "android.permission.ACCESS_NETWORK_STATE",
+                "android.permission.FOREGROUND_SERVICE",
+            )
+        val declaredPermissions =
+            Regex("""<uses-permission\b([^>]*)>""")
+                .findAll(mainManifest)
+                .map { it.groupValues[1] }
+                .filterNot { attrs -> attrs.contains("""tools:node="remove"""") }
+                .mapNotNull { attrs -> Regex("""android:name="([^"]+)"""").find(attrs)?.groupValues?.get(1) }
+                .toList()
         val unapproved = declaredPermissions.filter { it !in allowedPermissions }
         assertTrue("Unapproved Android permissions declared: $unapproved", unapproved.isEmpty())
     }
@@ -200,37 +227,53 @@ private class SimpleSmsOnlyProvider : TelephonyProviderGateway {
     private var seq = 1L
     private val map = linkedMapOf<Long, SmsEnvelope>()
 
-    fun addSms(address: String, body: String): Long {
+    fun addSms(
+        address: String,
+        body: String,
+    ): Long {
         val id = seq++
-        map[id] = SmsEnvelope(
-            originalProviderId = id,
-            originalThreadId = id,
-            address = address,
-            body = body,
-            dateMillis = 1_730_000_000_000L + id,
-            dateSentMillis = 1_730_000_000_000L + id,
-            smsType = 1,
-            read = true,
-            seen = true,
-        )
+        map[id] =
+            SmsEnvelope(
+                originalProviderId = id,
+                originalThreadId = id,
+                address = address,
+                body = body,
+                dateMillis = 1_730_000_000_000L + id,
+                dateSentMillis = 1_730_000_000_000L + id,
+                smsType = 1,
+                read = true,
+                seen = true,
+            )
         return id
     }
 
     override fun readSmsEnvelope(providerSmsId: Long): SmsEnvelope? = map[providerSmsId]
+
     override fun readMmsRecord(providerPduId: Long): ProviderMmsRecord? = null
+
     override fun openMmsPartInputStream(partId: Long): InputStream = error("Unused")
+
     override fun listAllSmsEnvelopes(): List<SmsEnvelope> = map.values.toList()
+
     override fun listAllMmsRecords(): List<ProviderMmsRecord> = emptyList()
+
     override fun deleteSms(providerSmsId: Long): Boolean = map.remove(providerSmsId) != null
+
     override fun deleteMms(providerPduId: Long): Boolean = false
+
     override fun insertSms(envelope: SmsEnvelope): InsertedProviderMessage {
         val id = seq++
         map[id] = envelope.copy(originalProviderId = id)
         return InsertedProviderMessage(id, envelope.originalThreadId, "content://sms/$id")
     }
+
     override fun insertMms(
         envelope: com.mysmsapp.privatesms.core.model.MmsEnvelope,
         writeBinaryPart: (com.mysmsapp.privatesms.core.model.MmsPartEntry, OutputStream) -> Unit,
     ): InsertedProviderMessage = error("Unused")
-    override fun canonicalUri(protocol: MessageProtocol, providerId: Long): String = "content://sms/$providerId"
+
+    override fun canonicalUri(
+        protocol: MessageProtocol,
+        providerId: Long,
+    ): String = "content://sms/$providerId"
 }

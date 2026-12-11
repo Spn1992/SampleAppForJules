@@ -5,19 +5,21 @@ import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import okhttp3.ConnectionSpec
+import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
-import okhttp3.ConnectionSpec
-import okhttp3.OkHttpClient
 
 @Singleton
-class StandardBackupTransportPolicy @Inject constructor() : BackupTransportPolicy {
-    override val supportsLocalSafBackup: Boolean = true
-    override val supportsGoogleDriveAppDataBackup: Boolean = true
-    override val requiresNetworkPermission: Boolean = true
-    override val encryptionCipher: String = "AES-256-GCM"
-}
+class StandardBackupTransportPolicy
+    @Inject
+    constructor() : BackupTransportPolicy {
+        override val supportsLocalSafBackup: Boolean = true
+        override val supportsGoogleDriveAppDataBackup: Boolean = true
+        override val requiresNetworkPermission: Boolean = true
+        override val encryptionCipher: String = "AES-256-GCM"
+    }
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -31,7 +33,8 @@ abstract class StandardBackupTransportModule {
         @Singleton
         @DriveBackupHttpClient
         fun provideDriveBackupHttpClient(): OkHttpClient =
-            OkHttpClient.Builder()
+            OkHttpClient
+                .Builder()
                 // HTTPS TLS only; cleartext traffic strictly forbidden (SPEC Section 5.3)
                 .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))
                 .connectTimeout(30, TimeUnit.SECONDS)

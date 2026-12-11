@@ -32,7 +32,6 @@ import java.io.FileOutputStream
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
 class BackupAndRestoreScreenTest {
-
     @get:Rule
     val composeRule = createComposeRule()
 
@@ -50,19 +49,21 @@ class BackupAndRestoreScreenTest {
                 BackupAndRestoreScreen(
                     state = uiState,
                     onRetryLowMemoryArgon2id = {
-                        uiState = uiState.copy(
-                            activeKdfAlgorithm = Slot1KdfAlgorithm.ARGON2ID_V13,
-                            activeArgon2MemoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
-                            lowMemoryKdfPrompt = null,
-                            statusAnnouncement = "Retried backup with 16 MiB Argon2id",
-                        )
+                        uiState =
+                            uiState.copy(
+                                activeKdfAlgorithm = Slot1KdfAlgorithm.ARGON2ID_V13,
+                                activeArgon2MemoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
+                                lowMemoryKdfPrompt = null,
+                                statusAnnouncement = "Retried backup with 16 MiB Argon2id",
+                            )
                     },
                     onConsentPbkdf2Once = {
-                        uiState = uiState.copy(
-                            activeKdfAlgorithm = Slot1KdfAlgorithm.PBKDF2_HMAC_SHA256,
-                            lowMemoryKdfPrompt = null,
-                            statusAnnouncement = "Completed one-time PBKDF2 backup",
-                        )
+                        uiState =
+                            uiState.copy(
+                                activeKdfAlgorithm = Slot1KdfAlgorithm.PBKDF2_HMAC_SHA256,
+                                lowMemoryKdfPrompt = null,
+                                statusAnnouncement = "Completed one-time PBKDF2 backup",
+                            )
                     },
                     onCancelLowMemoryBackup = {
                         uiState = uiState.copy(lowMemoryKdfPrompt = null)
@@ -89,16 +90,20 @@ class BackupAndRestoreScreenTest {
 
         // Low-memory KDF consent sheet elements & 48dp minimum touch targets
         composeRule.onNodeWithText("Low memory for 64 MiB Argon2id").assertIsDisplayed()
-        composeRule.onNodeWithTag("retry_16mib_argon2id_btn")
+        composeRule
+            .onNodeWithTag("retry_16mib_argon2id_btn")
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
-        composeRule.onNodeWithTag("consent_pbkdf2_once_btn")
+        composeRule
+            .onNodeWithTag("consent_pbkdf2_once_btn")
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
-        composeRule.onNodeWithTag("cancel_low_memory_backup_btn")
+        composeRule
+            .onNodeWithTag("cancel_low_memory_backup_btn")
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
-        composeRule.onNodeWithTag("backup_restore_back_btn")
+        composeRule
+            .onNodeWithTag("backup_restore_back_btn")
             .assertHeightIsAtLeast(48.dp)
 
         // Capture screenshot matching approved Stitch mockup
@@ -132,10 +137,11 @@ class BackupAndRestoreScreenTest {
                 BackupAndRestoreScreen(
                     state = uiState,
                     onConsentPbkdf2Once = {
-                        uiState = uiState.copy(
-                            activeKdfAlgorithm = Slot1KdfAlgorithm.PBKDF2_HMAC_SHA256,
-                            lowMemoryKdfPrompt = null,
-                        )
+                        uiState =
+                            uiState.copy(
+                                activeKdfAlgorithm = Slot1KdfAlgorithm.PBKDF2_HMAC_SHA256,
+                                lowMemoryKdfPrompt = null,
+                            )
                     },
                 )
             }
@@ -166,12 +172,11 @@ class BackupAndRestoreScreenTest {
     }
 
     @Suppress("UNCHECKED_CAST")
-    private fun getWindowRootViews(): List<View> {
-        return runCatching {
+    private fun getWindowRootViews(): List<View> =
+        runCatching {
             val wmgClass = Class.forName("android.view.WindowManagerGlobal")
             val instance = wmgClass.getMethod("getInstance").invoke(null)
             val mViewsField = wmgClass.getDeclaredField("mViews").apply { isAccessible = true }
             (mViewsField.get(instance) as List<View>).filter { it.isShown && it.width > 0 && it.height > 0 }
         }.getOrElse { emptyList() }
-    }
 }

@@ -105,10 +105,11 @@ data class BackupAndRestoreUiState(
     val statusAnnouncement: String? = null,
 ) {
     val kdfBadgeLabel: String
-        get() = when (activeKdfAlgorithm) {
-            Slot1KdfAlgorithm.ARGON2ID_V13 -> "Argon2id (${activeArgon2MemoryKiB / 1024} MiB)"
-            Slot1KdfAlgorithm.PBKDF2_HMAC_SHA256 -> "PBKDF2 (${activePbkdf2Iterations / 1_000}k)"
-        }
+        get() =
+            when (activeKdfAlgorithm) {
+                Slot1KdfAlgorithm.ARGON2ID_V13 -> "Argon2id (${activeArgon2MemoryKiB / 1024} MiB)"
+                Slot1KdfAlgorithm.PBKDF2_HMAC_SHA256 -> "PBKDF2 (${activePbkdf2Iterations / 1_000}k)"
+            }
 
     companion object {
         fun previewMockupState(
@@ -116,26 +117,28 @@ data class BackupAndRestoreUiState(
             isDriveSupportedInFlavor: Boolean = false,
             activeKdfAlgorithm: Slot1KdfAlgorithm = Slot1KdfAlgorithm.ARGON2ID_V13,
             activeArgon2MemoryKiB: Int = Argon2idConfig.DEFAULT_MEMORY_KIB,
-        ): BackupAndRestoreUiState = BackupAndRestoreUiState(
-            folderDisplayPath = "SD Card / SMSBackups",
-            keepLastN = 3,
-            activeKdfAlgorithm = activeKdfAlgorithm,
-            activeArgon2MemoryKiB = activeArgon2MemoryKiB,
-            verifiedSnapshots = listOf(
-                VerifiedSnapshotUiModel(
-                    documentId = "doc-1",
-                    fileName = "backup-2026-12-05.psmsbak",
-                    sizeBytes = 3_670_016L,
-                ),
-                VerifiedSnapshotUiModel(
-                    documentId = "doc-2",
-                    fileName = "backup-2026-11-28.psmsbak",
-                    sizeBytes = 3_565_158L,
-                ),
-            ),
-            isDriveSupportedInFlavor = isDriveSupportedInFlavor,
-            lowMemoryKdfPrompt = if (showLowMemorySheet) LowMemoryKdfPromptState() else null,
-        )
+        ): BackupAndRestoreUiState =
+            BackupAndRestoreUiState(
+                folderDisplayPath = "SD Card / SMSBackups",
+                keepLastN = 3,
+                activeKdfAlgorithm = activeKdfAlgorithm,
+                activeArgon2MemoryKiB = activeArgon2MemoryKiB,
+                verifiedSnapshots =
+                    listOf(
+                        VerifiedSnapshotUiModel(
+                            documentId = "doc-1",
+                            fileName = "backup-2026-12-05.psmsbak",
+                            sizeBytes = 3_670_016L,
+                        ),
+                        VerifiedSnapshotUiModel(
+                            documentId = "doc-2",
+                            fileName = "backup-2026-11-28.psmsbak",
+                            sizeBytes = 3_565_158L,
+                        ),
+                    ),
+                isDriveSupportedInFlavor = isDriveSupportedInFlavor,
+                lowMemoryKdfPrompt = if (showLowMemorySheet) LowMemoryKdfPromptState() else null,
+            )
     }
 }
 
@@ -174,10 +177,11 @@ fun BackupAndRestoreScreen(
     onCancelLowMemoryBackup: () -> Unit = {},
 ) {
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(BackupRestorePalette.Surface)
-            .testTag("backup_and_restore_root"),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(BackupRestorePalette.Surface)
+                .testTag("backup_and_restore_root"),
     ) {
         Scaffold(
             containerColor = BackupRestorePalette.Surface,
@@ -189,11 +193,12 @@ fun BackupAndRestoreScreen(
             },
         ) { innerPadding ->
             Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 LocalSafFolderCard(state = state)
@@ -208,15 +213,17 @@ fun BackupAndRestoreScreen(
                         onClick = onBackUpNow,
                         enabled = !state.isBackingUp,
                         shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = BackupRestorePalette.PrimaryContainer,
-                            contentColor = BackupRestorePalette.OnPrimary,
-                        ),
+                        colors =
+                            ButtonDefaults.buttonColors(
+                                containerColor = BackupRestorePalette.PrimaryContainer,
+                                contentColor = BackupRestorePalette.OnPrimary,
+                            ),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("backup_restore_now_btn"),
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("backup_restore_now_btn"),
                     ) {
                         Text(
                             text = if (state.isBackingUp) "Backing up..." else "Back up now",
@@ -228,13 +235,15 @@ fun BackupAndRestoreScreen(
                         onClick = onChooseSafFolder,
                         shape = CircleShape,
                         border = BorderStroke(1.dp, BackupRestorePalette.Outline),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = BackupRestorePalette.Primary,
-                        ),
+                        colors =
+                            ButtonDefaults.outlinedButtonColors(
+                                contentColor = BackupRestorePalette.Primary,
+                            ),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("backup_restore_choose_folder_btn"),
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("backup_restore_choose_folder_btn"),
                     ) {
                         Text(
                             text = "Choose folder",
@@ -253,10 +262,11 @@ fun BackupAndRestoreScreen(
                         text = state.statusAnnouncement,
                         style = MaterialTheme.typography.bodySmall,
                         color = BackupRestorePalette.OnSurfaceVariant,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics { liveRegion = LiveRegionMode.Polite }
-                            .testTag("backup_restore_status_text"),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .semantics { liveRegion = LiveRegionMode.Polite }
+                                .testTag("backup_restore_status_text"),
                     )
                 }
 
@@ -267,10 +277,11 @@ fun BackupAndRestoreScreen(
         val prompt = state.lowMemoryKdfPrompt
         if (prompt != null) {
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(BackupRestorePalette.InverseSurface.copy(alpha = 0.35f))
-                    .testTag("low_memory_kdf_scrim"),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .background(BackupRestorePalette.InverseSurface.copy(alpha = 0.35f))
+                        .testTag("low_memory_kdf_scrim"),
             )
             LowMemoryKdfConsentSheet(
                 prompt = prompt,
@@ -293,11 +304,12 @@ private fun BackupAndRestoreTopBar(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .heightIn(min = 64.dp)
-                .padding(horizontal = 12.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .heightIn(min = 64.dp)
+                    .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -307,9 +319,10 @@ private fun BackupAndRestoreTopBar(
             ) {
                 IconButton(
                     onClick = onNavigateBack,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("backup_restore_back_btn"),
+                    modifier =
+                        Modifier
+                            .size(48.dp)
+                            .testTag("backup_restore_back_btn"),
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -353,15 +366,14 @@ private fun BackupAndRestoreTopBar(
 }
 
 @Composable
-private fun LocalSafFolderCard(
-    state: BackupAndRestoreUiState,
-) {
+private fun LocalSafFolderCard(state: BackupAndRestoreUiState) {
     Surface(
         color = BackupRestorePalette.SurfaceContainer,
         shape = RoundedCornerShape(16.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("local_saf_folder_card"),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("local_saf_folder_card"),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -394,11 +406,11 @@ private fun LocalSafFolderCard(
                 Surface(
                     color = BackupRestorePalette.SecondaryContainer,
                     shape = CircleShape,
-                    modifier = Modifier
-                        .semantics {
-                            contentDescription = "Key derivation algorithm ${state.kdfBadgeLabel}"
-                        }
-                        .testTag("slot1_kdf_badge"),
+                    modifier =
+                        Modifier
+                            .semantics {
+                                contentDescription = "Key derivation algorithm ${state.kdfBadgeLabel}"
+                            }.testTag("slot1_kdf_badge"),
                 ) {
                     Text(
                         text = state.kdfBadgeLabel,
@@ -451,15 +463,14 @@ private fun LocalSafFolderCard(
 }
 
 @Composable
-private fun RecentVerifiedSnapshotsCard(
-    state: BackupAndRestoreUiState,
-) {
+private fun RecentVerifiedSnapshotsCard(state: BackupAndRestoreUiState) {
     Surface(
         color = BackupRestorePalette.SurfaceContainer,
         shape = RoundedCornerShape(16.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("recent_verified_snapshots_card"),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("recent_verified_snapshots_card"),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -493,10 +504,11 @@ private fun RecentVerifiedSnapshotsCard(
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     state.verifiedSnapshots.forEachIndexed { index, snapshot ->
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 6.dp)
-                                .testTag("snapshot_row_$index"),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp)
+                                    .testTag("snapshot_row_$index"),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
@@ -533,20 +545,20 @@ private fun RecentVerifiedSnapshotsCard(
 }
 
 @Composable
-private fun GoogleDriveBackupCard(
-    onConfigureGoogleDrive: () -> Unit,
-) {
+private fun GoogleDriveBackupCard(onConfigureGoogleDrive: () -> Unit) {
     Surface(
         color = BackupRestorePalette.SurfaceContainer,
         shape = RoundedCornerShape(16.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("google_drive_backup_card"),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("google_drive_backup_card"),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -576,9 +588,10 @@ private fun GoogleDriveBackupCard(
             }
             TextButton(
                 onClick = onConfigureGoogleDrive,
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("configure_google_drive_btn"),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("configure_google_drive_btn"),
             ) {
                 Text(
                     text = "Manage",
@@ -602,34 +615,38 @@ fun LowMemoryKdfConsentSheet(
         color = BackupRestorePalette.SurfaceContainerLowest,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         shadowElevation = 12.dp,
-        modifier = modifier
-            .fillMaxWidth()
-            .semantics { liveRegion = LiveRegionMode.Polite }
-            .testTag("low_memory_kdf_sheet"),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .semantics { liveRegion = LiveRegionMode.Polite }
+                .testTag("low_memory_kdf_sheet"),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 24.dp)
-                .padding(top = 12.dp, bottom = 24.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp)
+                    .padding(top = 12.dp, bottom = 24.dp),
         ) {
             Box(
-                modifier = Modifier
-                    .width(32.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(BackupRestorePalette.OutlineVariant)
-                    .align(Alignment.CenterHorizontally),
+                modifier =
+                    Modifier
+                        .width(32.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(BackupRestorePalette.OutlineVariant)
+                        .align(Alignment.CenterHorizontally),
             )
 
             Spacer(modifier = Modifier.height(16.dp))
 
             Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(BackupRestorePalette.TertiaryFixed),
+                modifier =
+                    Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(BackupRestorePalette.TertiaryFixed),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -646,16 +663,18 @@ fun LowMemoryKdfConsentSheet(
                 text = "Low memory for ${prompt.requestedMemoryMiB} MiB Argon2id",
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = BackupRestorePalette.OnSurface,
-                modifier = Modifier
-                    .semantics { heading() }
-                    .testTag("low_memory_kdf_sheet_title"),
+                modifier =
+                    Modifier
+                        .semantics { heading() }
+                        .testTag("low_memory_kdf_sheet_title"),
             )
 
             Spacer(modifier = Modifier.height(8.dp))
 
             Text(
-                text = "Your phone ran out of memory while deriving a ${prompt.requestedMemoryMiB} MiB " +
-                    "Argon2id backup key. Your existing SAF snapshots were not modified. Choose how to protect this backup:",
+                text =
+                    "Your phone ran out of memory while deriving a ${prompt.requestedMemoryMiB} MiB " +
+                        "Argon2id backup key. Your existing SAF snapshots were not modified. Choose how to protect this backup:",
                 style = MaterialTheme.typography.bodyMedium,
                 color = BackupRestorePalette.OnSurfaceVariant,
             )
@@ -666,14 +685,16 @@ fun LowMemoryKdfConsentSheet(
                 Button(
                     onClick = onRetryLowMemoryArgon2id,
                     shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = BackupRestorePalette.PrimaryContainer,
-                        contentColor = BackupRestorePalette.OnPrimary,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("retry_16mib_argon2id_btn"),
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = BackupRestorePalette.PrimaryContainer,
+                            contentColor = BackupRestorePalette.OnPrimary,
+                        ),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("retry_16mib_argon2id_btn"),
                 ) {
                     Text(
                         text = "Retry with ${prompt.recommendedRetryMemoryMiB} MiB Argon2id (Recommended)",
@@ -685,13 +706,15 @@ fun LowMemoryKdfConsentSheet(
                     onClick = onConsentPbkdf2Once,
                     shape = CircleShape,
                     border = BorderStroke(1.dp, BackupRestorePalette.Outline),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = BackupRestorePalette.Primary,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("consent_pbkdf2_once_btn"),
+                    colors =
+                        ButtonDefaults.outlinedButtonColors(
+                            contentColor = BackupRestorePalette.Primary,
+                        ),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("consent_pbkdf2_once_btn"),
                 ) {
                     Text(
                         text = "Use PBKDF2 (${prompt.formattedPbkdf2Iterations} iterations) once",
@@ -702,13 +725,15 @@ fun LowMemoryKdfConsentSheet(
                 TextButton(
                     onClick = onCancelBackup,
                     shape = CircleShape,
-                    colors = ButtonDefaults.textButtonColors(
-                        contentColor = BackupRestorePalette.Primary,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("cancel_low_memory_backup_btn"),
+                    colors =
+                        ButtonDefaults.textButtonColors(
+                            contentColor = BackupRestorePalette.Primary,
+                        ),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("cancel_low_memory_backup_btn"),
                 ) {
                     Text(
                         text = "Cancel backup",

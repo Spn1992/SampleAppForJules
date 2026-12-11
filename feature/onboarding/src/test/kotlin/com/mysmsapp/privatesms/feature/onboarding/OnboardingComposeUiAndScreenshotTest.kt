@@ -23,9 +23,6 @@ import com.mysmsapp.privatesms.core.designsystem.component.UnlockGuideTestTags
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InstallSourceClassification
 import com.mysmsapp.privatesms.core.model.OemSkin
-import java.io.File
-import java.io.FileOutputStream
-import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -33,12 +30,14 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h844dp-xxhdpi")
 class OnboardingComposeUiAndScreenshotTest {
-
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
@@ -47,10 +46,11 @@ class OnboardingComposeUiAndScreenshotTest {
         var uiState by mutableStateOf(
             OnboardingUiState(
                 step = OnboardingStep.APP_INFO_UNLOCK,
-                installSource = InstallSourceClassification.fromApi33InstallSource(
-                    sdkInt = 34,
-                    rawPackageSource = 4,
-                ),
+                installSource =
+                    InstallSourceClassification.fromApi33InstallSource(
+                        sdkInt = 34,
+                        rawPackageSource = 4,
+                    ),
                 selectedOemSkin = OemSkin.PIXEL,
                 isOemGuideExpanded = false,
                 hasTriggeredInitialRolePrompt = true,
@@ -97,12 +97,14 @@ class OnboardingComposeUiAndScreenshotTest {
         composeRule.onNodeWithContentDescription("Go back").assertIsDisplayed()
 
         // Verify >= 48dp touch target heights (Constraint 5)
-        val openBtnBounds = composeRule
-            .onNodeWithTag(UnlockGuideTestTags.OPEN_APP_INFO_BUTTON)
-            .getUnclippedBoundsInRoot()
-        val retryBtnBounds = composeRule
-            .onNodeWithTag(UnlockGuideTestTags.RETRY_ROLE_BUTTON)
-            .getUnclippedBoundsInRoot()
+        val openBtnBounds =
+            composeRule
+                .onNodeWithTag(UnlockGuideTestTags.OPEN_APP_INFO_BUTTON)
+                .getUnclippedBoundsInRoot()
+        val retryBtnBounds =
+            composeRule
+                .onNodeWithTag(UnlockGuideTestTags.RETRY_ROLE_BUTTON)
+                .getUnclippedBoundsInRoot()
         assertTrue(
             "Open App Info height (${openBtnBounds.height}) must be >= 48.dp",
             openBtnBounds.height >= 47.5.dp,
@@ -116,17 +118,21 @@ class OnboardingComposeUiAndScreenshotTest {
         saveDecorScreenshot("onboarding_step4_unlock_restricted_settings.png")
 
         // Expand OEM guide and switch to Xiaomi / POCO
-        composeRule.onNodeWithTag(UnlockGuideTestTags.OEM_TOGGLE_BUTTON)
+        composeRule
+            .onNodeWithTag(UnlockGuideTestTags.OEM_TOGGLE_BUTTON)
             .performScrollTo()
             .performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Xiaomi / POCO")
+        composeRule
+            .onNodeWithText("Xiaomi / POCO")
             .performScrollTo()
             .performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(
-            "MIUI 14 and HyperOS display a 10-second security confirmation dialog before unlocking.",
-        ).performScrollTo().assertIsDisplayed()
+        composeRule
+            .onNodeWithText(
+                "MIUI 14 and HyperOS display a 10-second security confirmation dialog before unlocking.",
+            ).performScrollTo()
+            .assertIsDisplayed()
 
         // Capture screenshot 2: OEM-expanded instructions
         saveDecorScreenshot("onboarding_step4_oem_xiaomi_guide.png")
@@ -150,11 +156,12 @@ class OnboardingComposeUiAndScreenshotTest {
         saveDecorScreenshot("onboarding_step3_role_explanation.png")
 
         // Capture screenshot 4: Notifications screen after ROLE_SMS grant
-        uiState = uiState.copy(
-            step = OnboardingStep.NOTIFICATIONS,
-            isSmsRoleHeld = true,
-            requiresRuntimeNotificationPrompt = true,
-        )
+        uiState =
+            uiState.copy(
+                step = OnboardingStep.NOTIFICATIONS,
+                isSmsRoleHeld = true,
+                requiresRuntimeNotificationPrompt = true,
+            )
         composeRule.waitForIdle()
         saveDecorScreenshot("onboarding_step5_notifications.png")
     }

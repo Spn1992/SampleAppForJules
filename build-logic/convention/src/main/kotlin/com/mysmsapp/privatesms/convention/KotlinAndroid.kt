@@ -15,10 +15,13 @@ internal val Project.libs: VersionCatalog
     get() = extensions.getByType<VersionCatalogsExtension>().named("libs")
 
 internal fun Project.resolveBrandingProperty(name: String): String {
-    val fromGradleProps = providers.gradleProperty(name).orNull
-        ?.trim()
-        ?.removeSurrounding("\"")
-        ?.takeIf { it.isNotEmpty() }
+    val fromGradleProps =
+        providers
+            .gradleProperty(name)
+            .orNull
+            ?.trim()
+            ?.removeSurrounding("\"")
+            ?.takeIf { it.isNotEmpty() }
     val fromCatalog = libs.findVersion(name).orElse(null)?.requiredVersion
     return fromGradleProps ?: fromCatalog
         ?: error("Missing required centralized coordinate '$name' in gradle.properties / libs.versions.toml")
@@ -42,11 +45,19 @@ fun Project.configureDistributionFlavors(
     commonExtension.configureDistributionFlavors()
 }
 
-internal fun Project.configureKotlinAndroid(
-    commonExtension: CommonExtension<*, *, *, *, *, *>,
-) {
-    val compileSdkVal = libs.findVersion("compileSdk").get().requiredVersion.toInt()
-    val minSdkVal = libs.findVersion("minSdk").get().requiredVersion.toInt()
+internal fun Project.configureKotlinAndroid(commonExtension: CommonExtension<*, *, *, *, *, *>) {
+    val compileSdkVal =
+        libs
+            .findVersion("compileSdk")
+            .get()
+            .requiredVersion
+            .toInt()
+    val minSdkVal =
+        libs
+            .findVersion("minSdk")
+            .get()
+            .requiredVersion
+            .toInt()
 
     commonExtension.apply {
         compileSdk = compileSdkVal
@@ -73,16 +84,17 @@ internal fun Project.configureKotlinAndroid(
             checkReleaseBuilds = true
             warningsAsErrors = false
             // Security lint checks promoted to errors per SPEC.md Section 3
-            error += setOf(
-                "HardcodedDebugMode",
-                "TrustAllX509TrustManager",
-                "BadHostnameVerifier",
-                "ExportedReceiver",
-                "ExportedService",
-                "ExportedContentProvider",
-                "SetJavaScriptEnabled",
-                "AllowBackup",
-            )
+            error +=
+                setOf(
+                    "HardcodedDebugMode",
+                    "TrustAllX509TrustManager",
+                    "BadHostnameVerifier",
+                    "ExportedReceiver",
+                    "ExportedService",
+                    "ExportedContentProvider",
+                    "SetJavaScriptEnabled",
+                    "AllowBackup",
+                )
         }
 
         testOptions {

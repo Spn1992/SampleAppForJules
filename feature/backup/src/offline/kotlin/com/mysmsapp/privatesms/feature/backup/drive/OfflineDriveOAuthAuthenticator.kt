@@ -21,6 +21,7 @@ class OfflineDriveOAuthAuthenticator : DriveOAuthAuthenticator {
 }
 
 object DriveOAuthAuthenticatorFactory {
-    fun create(@Suppress("UNUSED_PARAMETER") context: Context): DriveOAuthAuthenticator =
-        OfflineDriveOAuthAuthenticator()
+    fun create(
+        @Suppress("UNUSED_PARAMETER") context: Context,
+    ): DriveOAuthAuthenticator = OfflineDriveOAuthAuthenticator()
 }

@@ -58,10 +58,7 @@ import com.mysmsapp.privatesms.core.telephony.MmsTimestampStore
 import com.mysmsapp.privatesms.core.telephony.MmsUris
 import com.mysmsapp.privatesms.feature.compose.ComposeDestination
 import com.mysmsapp.privatesms.feature.compose.ComposeTestTags
-import com.mysmsapp.privatesms.feature.inbox.InboxMessagesRepository
 import com.mysmsapp.privatesms.feature.search.MessageSearchRepository
-import java.io.File
-import java.io.FileOutputStream
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -76,12 +73,13 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSubscriptionManager
+import java.io.File
+import java.io.FileOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h844dp-xxhdpi")
 class ComposeAndInboxAcceptanceTest {
-
     @get:Rule
     val composeRule = createEmptyComposeRule()
 
@@ -111,10 +109,11 @@ class ComposeAndInboxAcceptanceTest {
 
         // Application release manifests exclude compose-ui-test-manifest; register ComponentActivity
         // with Robolectric so release unit tests can launch ActivityScenario<ComponentActivity>.
-        val componentActivityInfo = android.content.pm.ActivityInfo().apply {
-            name = ComponentActivity::class.java.name
-            packageName = context.packageName
-        }
+        val componentActivityInfo =
+            android.content.pm.ActivityInfo().apply {
+                name = ComponentActivity::class.java.name
+                packageName = context.packageName
+            }
         shadowOf(context.packageManager).addOrUpdateActivity(componentActivityInfo)
     }
 
@@ -125,16 +124,18 @@ class ComposeAndInboxAcceptanceTest {
         }
 
         val spamReportBody = "Unsolicited pre-approved loan spam, +919900112233, 07/12/2026"
-        val externalIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:1909")).apply {
-            putExtra(Intent.EXTRA_TEXT, spamReportBody)
-        }
+        val externalIntent =
+            Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:1909")).apply {
+                putExtra(Intent.EXTRA_TEXT, spamReportBody)
+            }
 
         lateinit var forwardedMainIntent: Intent
         ActivityScenario.launch<ComposeSmsEntryActivity>(externalIntent).use {
             val shadowApp = shadowOf(context as Application)
-            forwardedMainIntent = requireNotNull(shadowApp.nextStartedActivity) {
-                "Expected ComposeSmsEntryActivity to launch MainActivity"
-            }
+            forwardedMainIntent =
+                requireNotNull(shadowApp.nextStartedActivity) {
+                    "Expected ComposeSmsEntryActivity to launch MainActivity"
+                }
         }
 
         assertEquals(MainActivity::class.java.name, forwardedMainIntent.component?.className)
@@ -143,9 +144,10 @@ class ComposeAndInboxAcceptanceTest {
         assertEquals(spamReportBody, forwardedMainIntent.getStringExtra(ComposeDestination.EXTRA_BODY))
 
         // Verify sms_body, mms:, and mmsto: schemes parse cleanly as well
-        val mmstoIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("mmsto:+919876543210")).apply {
-            putExtra("sms_body", "Sharing receipt text via sms_body")
-        }
+        val mmstoIntent =
+            Intent(Intent.ACTION_SENDTO, Uri.parse("mmsto:+919876543210")).apply {
+                putExtra("sms_body", "Sharing receipt text via sms_body")
+            }
         ActivityScenario.launch<ComposeSmsEntryActivity>(mmstoIntent).use {
             val next = requireNotNull(shadowOf(context as Application).nextStartedActivity)
             assertEquals("+919876543210", next.getStringExtra(ComposeDestination.EXTRA_RECIPIENTS))
@@ -153,8 +155,10 @@ class ComposeAndInboxAcceptanceTest {
         }
 
         // Launch MainActivity with the forwarded smsto:1909 intent and verify user-confirmed ComposeScreen
-        val activeSmsManager = context.getSystemService(SmsManager::class.java)!!
-            .createForSubscriptionId(1)
+        val activeSmsManager =
+            context
+                .getSystemService(SmsManager::class.java)!!
+                .createForSubscriptionId(1)
         val shadowActiveSms = shadowOf(activeSmsManager)
 
         ActivityScenario.launch<MainActivity>(forwardedMainIntent).use { scenario ->
@@ -164,10 +168,12 @@ class ComposeAndInboxAcceptanceTest {
             }
             composeRule.waitForIdle()
 
-            composeRule.onNodeWithTag(ComposeTestTags.RECIPIENTS_INPUT)
+            composeRule
+                .onNodeWithTag(ComposeTestTags.RECIPIENTS_INPUT)
                 .assertIsDisplayed()
                 .assertTextContains("1909")
-            composeRule.onNodeWithTag(ComposeTestTags.BODY_INPUT)
+            composeRule
+                .onNodeWithTag(ComposeTestTags.BODY_INPUT)
                 .assertIsDisplayed()
                 .assertTextContains(spamReportBody)
 
@@ -181,9 +187,10 @@ class ComposeAndInboxAcceptanceTest {
                 smsProvider.rows.isEmpty(),
             )
 
-            val sendBtnBounds = composeRule
-                .onNodeWithTag(ComposeTestTags.SEND_BUTTON)
-                .getUnclippedBoundsInRoot()
+            val sendBtnBounds =
+                composeRule
+                    .onNodeWithTag(ComposeTestTags.SEND_BUTTON)
+                    .getUnclippedBoundsInRoot()
             assertTrue(
                 "Send button touch target (${sendBtnBounds.height}) must be >= 48.dp",
                 sendBtnBounds.height >= 47.5.dp,
@@ -203,6 +210,7 @@ class ComposeAndInboxAcceptanceTest {
     }
 
     @Test
+    @Suppress("ktlint:standard:max-line-length")
     fun `MainActivity cold-start waits for real DataStoreOnboardingStateStore Completed state and opens populated Inbox with SMS and MMS threads`() {
         // Persist onboarding completion in real DataStore on disk prior to MainActivity launch
         runBlocking {
@@ -212,50 +220,67 @@ class ComposeAndInboxAcceptanceTest {
         val nowMs = System.currentTimeMillis()
 
         // Seed Android Telephony SMS and MMS providers
-        context.contentResolver.insert(Telephony.Sms.Inbox.CONTENT_URI, ContentValues().apply {
-            put(Telephony.Sms.THREAD_ID, 101L)
-            put(Telephony.Sms.ADDRESS, "AD-AIRTEL-S")
-            put(Telephony.Sms.BODY, "Your OTP is 849201 for Airtel account login. Valid for 10 mins.")
-            put(Telephony.Sms.DATE, nowMs - 120_000L)
-            put(Telephony.Sms.READ, 0)
-            put(Telephony.Sms.SUBSCRIPTION_ID, 1)
-        })
-        val mmsUri = context.contentResolver.insert(
-            Telephony.Mms.CONTENT_URI,
-            MmsTimestampStore.buildMmsContentValues(
-                date = EpochMillis(nowMs - 840_000L),
-                messageBox = Telephony.Mms.MESSAGE_BOX_INBOX,
-                threadId = 102L,
-                transactionId = "tx-dinner-photo",
-            ).apply {
-                put(Telephony.Mms.READ, 0)
-                put(Telephony.Mms.MESSAGE_SIZE, 319_488L)
-                put(Telephony.Mms.SUBSCRIPTION_ID, 1)
+        context.contentResolver.insert(
+            Telephony.Sms.Inbox.CONTENT_URI,
+            ContentValues().apply {
+                put(Telephony.Sms.THREAD_ID, 101L)
+                put(Telephony.Sms.ADDRESS, "AD-AIRTEL-S")
+                put(Telephony.Sms.BODY, "Your OTP is 849201 for Airtel account login. Valid for 10 mins.")
+                put(Telephony.Sms.DATE, nowMs - 120_000L)
+                put(Telephony.Sms.READ, 0)
+                put(Telephony.Sms.SUBSCRIPTION_ID, 1)
             },
-        )!!
+        )
+        val mmsUri =
+            context.contentResolver.insert(
+                Telephony.Mms.CONTENT_URI,
+                MmsTimestampStore
+                    .buildMmsContentValues(
+                        date = EpochMillis(nowMs - 840_000L),
+                        messageBox = Telephony.Mms.MESSAGE_BOX_INBOX,
+                        threadId = 102L,
+                        transactionId = "tx-dinner-photo",
+                    ).apply {
+                        put(Telephony.Mms.READ, 0)
+                        put(Telephony.Mms.MESSAGE_SIZE, 319_488L)
+                        put(Telephony.Mms.SUBSCRIPTION_ID, 1)
+                    },
+            )!!
         val mmsId = ContentUris.parseId(mmsUri)
-        context.contentResolver.insert(MmsUris.addrUriForMessage(mmsId), ContentValues().apply {
-            put(Telephony.Mms.Addr.TYPE, 137)
-            put(Telephony.Mms.Addr.ADDRESS, "Aarav Sharma")
-        })
-        context.contentResolver.insert(MmsUris.partUriForMessage(mmsId), ContentValues().apply {
-            put(Telephony.Mms.Part.SEQ, 0)
-            put(Telephony.Mms.Part.CONTENT_TYPE, "image/jpeg")
-        })
-        context.contentResolver.insert(MmsUris.partUriForMessage(mmsId), ContentValues().apply {
-            put(Telephony.Mms.Part.SEQ, 1)
-            put(Telephony.Mms.Part.CONTENT_TYPE, "text/plain")
-            put(Telephony.Mms.Part.TEXT, "Family dinner photo attached")
-        })
+        context.contentResolver.insert(
+            MmsUris.addrUriForMessage(mmsId),
+            ContentValues().apply {
+                put(Telephony.Mms.Addr.TYPE, 137)
+                put(Telephony.Mms.Addr.ADDRESS, "Aarav Sharma")
+            },
+        )
+        context.contentResolver.insert(
+            MmsUris.partUriForMessage(mmsId),
+            ContentValues().apply {
+                put(Telephony.Mms.Part.SEQ, 0)
+                put(Telephony.Mms.Part.CONTENT_TYPE, "image/jpeg")
+            },
+        )
+        context.contentResolver.insert(
+            MmsUris.partUriForMessage(mmsId),
+            ContentValues().apply {
+                put(Telephony.Mms.Part.SEQ, 1)
+                put(Telephony.Mms.Part.CONTENT_TYPE, "text/plain")
+                put(Telephony.Mms.Part.TEXT, "Family dinner photo attached")
+            },
+        )
 
-        context.contentResolver.insert(Telephony.Sms.Inbox.CONTENT_URI, ContentValues().apply {
-            put(Telephony.Sms.THREAD_ID, 103L)
-            put(Telephony.Sms.ADDRESS, "VM-HDFCBK-T")
-            put(Telephony.Sms.BODY, "Rs. 1,450.00 debited via UPI to Metro Mart. Avl Bal Rs. 48,910.00.")
-            put(Telephony.Sms.DATE, nowMs - 7_200_000L)
-            put(Telephony.Sms.READ, 1)
-            put(Telephony.Sms.SUBSCRIPTION_ID, 2)
-        })
+        context.contentResolver.insert(
+            Telephony.Sms.Inbox.CONTENT_URI,
+            ContentValues().apply {
+                put(Telephony.Sms.THREAD_ID, 103L)
+                put(Telephony.Sms.ADDRESS, "VM-HDFCBK-T")
+                put(Telephony.Sms.BODY, "Rs. 1,450.00 debited via UPI to Metro Mart. Avl Bal Rs. 48,910.00.")
+                put(Telephony.Sms.DATE, nowMs - 7_200_000L)
+                put(Telephony.Sms.READ, 1)
+                put(Telephony.Sms.SUBSCRIPTION_ID, 2)
+            },
+        )
 
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { it.actionBar?.hide() }
@@ -269,7 +294,8 @@ class ComposeAndInboxAcceptanceTest {
 
             // Verify MainActivity opened AppRoutes.INBOX directly (NOT Step 5 notifications onboarding)
             assertTrue(
-                composeRule.onAllNodesWithText("Instant OTP & personal alerts")
+                composeRule
+                    .onAllNodesWithText("Instant OTP & personal alerts")
                     .fetchSemanticsNodes()
                     .isEmpty(),
             )
@@ -283,69 +309,70 @@ class ComposeAndInboxAcceptanceTest {
 
     @Test
     fun `InboxHomeScreen renders Stitch-aligned SMS and MMS threads, All Messages filter, SIM badges, and captures screenshot`() {
-        val sampleThreads = listOf(
-            InboxThreadSummary(
-                threadKey = "thread:1",
-                threadId = 1L,
-                senderAddress = "AD-AIRTEL-S",
-                displayTitle = "AD-AIRTEL-S",
-                avatarInitials = "AD",
-                snippet = "Your OTP is 849201 for Airtel account login. Valid for 10 mins.",
-                isMms = false,
-                timestampEpochMs = 1_796_485_800_000L,
-                formattedTimestamp = "2m",
-                unreadCount = 1,
-                simBadgeLabel = "SIM 1",
-                isOtp = true,
-                category = SmsCategory.TRANSACTIONS,
-            ),
-            InboxThreadSummary(
-                threadKey = "thread:2",
-                threadId = 2L,
-                senderAddress = "Aarav Sharma",
-                displayTitle = "Aarav Sharma",
-                avatarInitials = "AS",
-                snippet = "MMS photo · Family dinner photo attached (312 KB)",
-                isMms = true,
-                mmsDownloadState = MmsDownloadState.DOWNLOADED,
-                timestampEpochMs = 1_796_485_000_000L,
-                formattedTimestamp = "14m",
-                unreadCount = 1,
-                simBadgeLabel = "SIM 1",
-                isOtp = false,
-                category = SmsCategory.PERSONAL,
-            ),
-            InboxThreadSummary(
-                threadKey = "thread:3",
-                threadId = 3L,
-                senderAddress = "VM-HDFCBK-T",
-                displayTitle = "VM-HDFCBK-T",
-                avatarInitials = "VM",
-                snippet = "Rs. 1,450.00 debited via UPI to Metro Mart. Avl Bal Rs. 48,910.00.",
-                isMms = false,
-                timestampEpochMs = 1_796_470_000_000L,
-                formattedTimestamp = "11:20 AM",
-                unreadCount = 0,
-                simBadgeLabel = "SIM 2",
-                isOtp = false,
-                category = SmsCategory.TRANSACTIONS,
-            ),
-            InboxThreadSummary(
-                threadKey = "thread:4",
-                threadId = 4L,
-                senderAddress = "Priya Nair",
-                displayTitle = "Priya Nair",
-                avatarInitials = "PN",
-                snippet = "Reached the station safely, call when free.",
-                isMms = false,
-                timestampEpochMs = 1_796_395_000_000L,
-                formattedTimestamp = "Yesterday",
-                unreadCount = 0,
-                simBadgeLabel = null,
-                isOtp = false,
-                category = SmsCategory.PERSONAL,
-            ),
-        )
+        val sampleThreads =
+            listOf(
+                InboxThreadSummary(
+                    threadKey = "thread:1",
+                    threadId = 1L,
+                    senderAddress = "AD-AIRTEL-S",
+                    displayTitle = "AD-AIRTEL-S",
+                    avatarInitials = "AD",
+                    snippet = "Your OTP is 849201 for Airtel account login. Valid for 10 mins.",
+                    isMms = false,
+                    timestampEpochMs = 1_796_485_800_000L,
+                    formattedTimestamp = "2m",
+                    unreadCount = 1,
+                    simBadgeLabel = "SIM 1",
+                    isOtp = true,
+                    category = SmsCategory.TRANSACTIONS,
+                ),
+                InboxThreadSummary(
+                    threadKey = "thread:2",
+                    threadId = 2L,
+                    senderAddress = "Aarav Sharma",
+                    displayTitle = "Aarav Sharma",
+                    avatarInitials = "AS",
+                    snippet = "MMS photo · Family dinner photo attached (312 KB)",
+                    isMms = true,
+                    mmsDownloadState = MmsDownloadState.DOWNLOADED,
+                    timestampEpochMs = 1_796_485_000_000L,
+                    formattedTimestamp = "14m",
+                    unreadCount = 1,
+                    simBadgeLabel = "SIM 1",
+                    isOtp = false,
+                    category = SmsCategory.PERSONAL,
+                ),
+                InboxThreadSummary(
+                    threadKey = "thread:3",
+                    threadId = 3L,
+                    senderAddress = "VM-HDFCBK-T",
+                    displayTitle = "VM-HDFCBK-T",
+                    avatarInitials = "VM",
+                    snippet = "Rs. 1,450.00 debited via UPI to Metro Mart. Avl Bal Rs. 48,910.00.",
+                    isMms = false,
+                    timestampEpochMs = 1_796_470_000_000L,
+                    formattedTimestamp = "11:20 AM",
+                    unreadCount = 0,
+                    simBadgeLabel = "SIM 2",
+                    isOtp = false,
+                    category = SmsCategory.TRANSACTIONS,
+                ),
+                InboxThreadSummary(
+                    threadKey = "thread:4",
+                    threadId = 4L,
+                    senderAddress = "Priya Nair",
+                    displayTitle = "Priya Nair",
+                    avatarInitials = "PN",
+                    snippet = "Reached the station safely, call when free.",
+                    isMms = false,
+                    timestampEpochMs = 1_796_395_000_000L,
+                    formattedTimestamp = "Yesterday",
+                    unreadCount = 0,
+                    simBadgeLabel = null,
+                    isOtp = false,
+                    category = SmsCategory.PERSONAL,
+                ),
+            )
 
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
@@ -371,9 +398,10 @@ class ComposeAndInboxAcceptanceTest {
 
             // Verify All Messages chip, status card, SMS + MMS threads, badges, and >= 48dp touch targets
             composeRule.onNodeWithTag(InboxTestTags.filterChip(InboxFilterTab.ALL_MESSAGES)).assertIsDisplayed()
-            composeRule.onNodeWithText(
-                "Smart inbox up to date · 148 SMS & MMS stored in Android Telephony",
-            ).assertIsDisplayed()
+            composeRule
+                .onNodeWithText(
+                    "Smart inbox up to date · 148 SMS & MMS stored in Android Telephony",
+                ).assertIsDisplayed()
             composeRule.onNodeWithText("AD-AIRTEL-S").assertIsDisplayed()
             composeRule.onNodeWithText("Aarav Sharma").assertIsDisplayed()
             composeRule.onNodeWithText("MMS photo · Family dinner photo attached (312 KB)").assertIsDisplayed()
@@ -382,12 +410,14 @@ class ComposeAndInboxAcceptanceTest {
             composeRule.onNodeWithText("OTP").assertIsDisplayed()
             composeRule.onNodeWithText("SIM 2").assertIsDisplayed()
 
-            val allChipBounds = composeRule
-                .onNodeWithTag(InboxTestTags.filterChip(InboxFilterTab.ALL_MESSAGES))
-                .getUnclippedBoundsInRoot()
-            val fabBounds = composeRule
-                .onNodeWithTag(InboxTestTags.NEW_MESSAGE_FAB)
-                .getUnclippedBoundsInRoot()
+            val allChipBounds =
+                composeRule
+                    .onNodeWithTag(InboxTestTags.filterChip(InboxFilterTab.ALL_MESSAGES))
+                    .getUnclippedBoundsInRoot()
+            val fabBounds =
+                composeRule
+                    .onNodeWithTag(InboxTestTags.NEW_MESSAGE_FAB)
+                    .getUnclippedBoundsInRoot()
             assertTrue("Filter chip height must be >= 48.dp", allChipBounds.height >= 47.5.dp)
             assertTrue("Compose FAB height must be >= 48.dp", fabBounds.height >= 47.5.dp)
 
@@ -408,69 +438,71 @@ class ComposeAndInboxAcceptanceTest {
     }
 
     @Test
+    @Suppress("ktlint:standard:max-line-length")
     fun `InboxHomeScreen long-press multi-select displays contextual bar, DefaultSmsRoleBanner, invokes Vault and Trash actions, and captures screenshot`() {
-        val sampleThreads = listOf(
-            InboxThreadSummary(
-                threadKey = "thread:1",
-                threadId = 1L,
-                senderAddress = "AD-HDFCBK-T",
-                displayTitle = "AD-HDFCBK-T",
-                avatarInitials = "HD",
-                snippet = "Rs 14,500.00 debited from A/c XX4812 on 10-Dec. Avl Bal Rs 82,190.40.",
-                isMms = false,
-                timestampEpochMs = 1_796_480_000_000L,
-                formattedTimestamp = "10:42 AM",
-                unreadCount = 1,
-                simBadgeLabel = "SIM 1",
-                isOtp = false,
-                category = SmsCategory.TRANSACTIONS,
-            ),
-            InboxThreadSummary(
-                threadKey = "thread:2",
-                threadId = 2L,
-                senderAddress = "Aarav Sharma",
-                displayTitle = "Aarav Sharma",
-                avatarInitials = "AS",
-                snippet = "Sent you the tax receipts and apartment lease PDF for review.",
-                isMms = false,
-                timestampEpochMs = 1_796_476_000_000L,
-                formattedTimestamp = "9:15 AM",
-                unreadCount = 0,
-                simBadgeLabel = null,
-                isOtp = false,
-                category = SmsCategory.PERSONAL,
-            ),
-            InboxThreadSummary(
-                threadKey = "thread:3",
-                threadId = 3L,
-                senderAddress = "VM-AIRTEL-S",
-                displayTitle = "VM-AIRTEL-S",
-                avatarInitials = "AT",
-                snippet = "482910 is your Airtel Thanks verification OTP. Valid for 10 mins.",
-                isMms = false,
-                timestampEpochMs = 1_796_470_000_000L,
-                formattedTimestamp = "Yesterday",
-                unreadCount = 0,
-                simBadgeLabel = "SIM 2",
-                isOtp = true,
-                category = SmsCategory.TRANSACTIONS,
-            ),
-            InboxThreadSummary(
-                threadKey = "thread:4",
-                threadId = 4L,
-                senderAddress = "Priya Nair",
-                displayTitle = "Priya Nair",
-                avatarInitials = "PN",
-                snippet = "Dinner tonight at 8? Let me know if you are bringing dessert.",
-                isMms = false,
-                timestampEpochMs = 1_796_395_000_000L,
-                formattedTimestamp = "Mon",
-                unreadCount = 0,
-                simBadgeLabel = null,
-                isOtp = false,
-                category = SmsCategory.PERSONAL,
-            ),
-        )
+        val sampleThreads =
+            listOf(
+                InboxThreadSummary(
+                    threadKey = "thread:1",
+                    threadId = 1L,
+                    senderAddress = "AD-HDFCBK-T",
+                    displayTitle = "AD-HDFCBK-T",
+                    avatarInitials = "HD",
+                    snippet = "Rs 14,500.00 debited from A/c XX4812 on 10-Dec. Avl Bal Rs 82,190.40.",
+                    isMms = false,
+                    timestampEpochMs = 1_796_480_000_000L,
+                    formattedTimestamp = "10:42 AM",
+                    unreadCount = 1,
+                    simBadgeLabel = "SIM 1",
+                    isOtp = false,
+                    category = SmsCategory.TRANSACTIONS,
+                ),
+                InboxThreadSummary(
+                    threadKey = "thread:2",
+                    threadId = 2L,
+                    senderAddress = "Aarav Sharma",
+                    displayTitle = "Aarav Sharma",
+                    avatarInitials = "AS",
+                    snippet = "Sent you the tax receipts and apartment lease PDF for review.",
+                    isMms = false,
+                    timestampEpochMs = 1_796_476_000_000L,
+                    formattedTimestamp = "9:15 AM",
+                    unreadCount = 0,
+                    simBadgeLabel = null,
+                    isOtp = false,
+                    category = SmsCategory.PERSONAL,
+                ),
+                InboxThreadSummary(
+                    threadKey = "thread:3",
+                    threadId = 3L,
+                    senderAddress = "VM-AIRTEL-S",
+                    displayTitle = "VM-AIRTEL-S",
+                    avatarInitials = "AT",
+                    snippet = "482910 is your Airtel Thanks verification OTP. Valid for 10 mins.",
+                    isMms = false,
+                    timestampEpochMs = 1_796_470_000_000L,
+                    formattedTimestamp = "Yesterday",
+                    unreadCount = 0,
+                    simBadgeLabel = "SIM 2",
+                    isOtp = true,
+                    category = SmsCategory.TRANSACTIONS,
+                ),
+                InboxThreadSummary(
+                    threadKey = "thread:4",
+                    threadId = 4L,
+                    senderAddress = "Priya Nair",
+                    displayTitle = "Priya Nair",
+                    avatarInitials = "PN",
+                    snippet = "Dinner tonight at 8? Let me know if you are bringing dessert.",
+                    isMms = false,
+                    timestampEpochMs = 1_796_395_000_000L,
+                    formattedTimestamp = "Mon",
+                    unreadCount = 0,
+                    simBadgeLabel = null,
+                    isOtp = false,
+                    category = SmsCategory.PERSONAL,
+                ),
+            )
 
         var lockedBatches = emptyList<List<InboxThreadSummary>>()
         var trashedBatches = emptyList<List<InboxThreadSummary>>()
@@ -489,16 +521,17 @@ class ComposeAndInboxAcceptanceTest {
                                     isSmsRoleHeld = false,
                                     sortingState = InboxSortingState.UpToDate(categorizedMessages = 148),
                                     threads = sampleThreads,
-                                    vaultTrashInventory = VaultTrashInventory(
-                                        vaultConversationCount = 1,
-                                        vaultMessageCount = 2,
-                                        vaultMmsPhotoCount = 0,
-                                        isVaultBiometricLocked = true,
-                                        recycleBinMessageCount = 1,
-                                        recycleBinMmsCount = 0,
-                                        recycleBinLeadItemTitle = "Deleted SMS",
-                                        hiddenThreads = emptyList(),
-                                    ),
+                                    vaultTrashInventory =
+                                        VaultTrashInventory(
+                                            vaultConversationCount = 1,
+                                            vaultMessageCount = 2,
+                                            vaultMmsPhotoCount = 0,
+                                            isVaultBiometricLocked = true,
+                                            recycleBinMessageCount = 1,
+                                            recycleBinMmsCount = 0,
+                                            recycleBinLeadItemTitle = "Deleted SMS",
+                                            hiddenThreads = emptyList(),
+                                        ),
                                     statusBannerMessage = feedbackBanner,
                                     onDismissStatusBanner = { feedbackBanner = null },
                                     onOpenSettingsClick = {},
@@ -558,27 +591,30 @@ class ComposeAndInboxAcceptanceTest {
 
     @Test
     fun `OfflineSearchTab routes through MessageSearchRepository and excludes VAULT_OWNED and TRASH_OWNED messages`() {
-        val db = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
-            .allowMainThreadQueries()
-            .build()
+        val db =
+            Room
+                .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                .allowMainThreadQueries()
+                .build()
         try {
             val dao = db.vaultTrashDao()
             runBlocking {
-                val activeId = dao.insertMessageMeta(
-                    MessageMetaEntity(
-                        threadId = 10L,
-                        address = "AD-ACME-T",
-                        protocol = MessageProtocol.SMS,
-                        providerMessageId = 101L,
-                        storageState = MessageStorageState.PROVIDER_BACKED,
-                        timestampMillis = 1_796_480_000_000L,
-                        isRead = true,
-                        displayTitle = "AD-ACME-T",
-                        previewSummary = "Your monthly invoice #4401 is ready",
-                        createdAtMillis = 1_796_480_000_000L,
-                        updatedAtMillis = 1_796_480_000_000L,
-                    ),
-                )
+                val activeId =
+                    dao.insertMessageMeta(
+                        MessageMetaEntity(
+                            threadId = 10L,
+                            address = "AD-ACME-T",
+                            protocol = MessageProtocol.SMS,
+                            providerMessageId = 101L,
+                            storageState = MessageStorageState.PROVIDER_BACKED,
+                            timestampMillis = 1_796_480_000_000L,
+                            isRead = true,
+                            displayTitle = "AD-ACME-T",
+                            previewSummary = "Your monthly invoice #4401 is ready",
+                            createdAtMillis = 1_796_480_000_000L,
+                            updatedAtMillis = 1_796_480_000_000L,
+                        ),
+                    )
                 dao.upsertFtsEntry(
                     MessageSearchFtsEntity(
                         rowId = activeId,
@@ -587,21 +623,22 @@ class ComposeAndInboxAcceptanceTest {
                         searchableBody = "Your monthly invoice #4401 is ready",
                     ),
                 )
-                val vaultId = dao.insertMessageMeta(
-                    MessageMetaEntity(
-                        threadId = 11L,
-                        address = "VAULT-SECRET",
-                        protocol = MessageProtocol.SMS,
-                        providerMessageId = null,
-                        storageState = MessageStorageState.VAULT_OWNED,
-                        timestampMillis = 1_796_481_000_000L,
-                        isRead = true,
-                        displayTitle = "VAULT-SECRET",
-                        previewSummary = "Confidential invoice #9999 in vault",
-                        createdAtMillis = 1_796_481_000_000L,
-                        updatedAtMillis = 1_796_481_000_000L,
-                    ),
-                )
+                val vaultId =
+                    dao.insertMessageMeta(
+                        MessageMetaEntity(
+                            threadId = 11L,
+                            address = "VAULT-SECRET",
+                            protocol = MessageProtocol.SMS,
+                            providerMessageId = null,
+                            storageState = MessageStorageState.VAULT_OWNED,
+                            timestampMillis = 1_796_481_000_000L,
+                            isRead = true,
+                            displayTitle = "VAULT-SECRET",
+                            previewSummary = "Confidential invoice #9999 in vault",
+                            createdAtMillis = 1_796_481_000_000L,
+                            updatedAtMillis = 1_796_481_000_000L,
+                        ),
+                    )
                 dao.upsertFtsEntry(
                     MessageSearchFtsEntity(
                         rowId = vaultId,
@@ -610,21 +647,22 @@ class ComposeAndInboxAcceptanceTest {
                         searchableBody = "Confidential invoice #9999 in vault",
                     ),
                 )
-                val trashId = dao.insertMessageMeta(
-                    MessageMetaEntity(
-                        threadId = 12L,
-                        address = "TRASH-OLD",
-                        protocol = MessageProtocol.SMS,
-                        providerMessageId = null,
-                        storageState = MessageStorageState.TRASH_OWNED,
-                        timestampMillis = 1_796_482_000_000L,
-                        isRead = true,
-                        displayTitle = "TRASH-OLD",
-                        previewSummary = "Deleted invoice #1111 in trash",
-                        createdAtMillis = 1_796_482_000_000L,
-                        updatedAtMillis = 1_796_482_000_000L,
-                    ),
-                )
+                val trashId =
+                    dao.insertMessageMeta(
+                        MessageMetaEntity(
+                            threadId = 12L,
+                            address = "TRASH-OLD",
+                            protocol = MessageProtocol.SMS,
+                            providerMessageId = null,
+                            storageState = MessageStorageState.TRASH_OWNED,
+                            timestampMillis = 1_796_482_000_000L,
+                            isRead = true,
+                            displayTitle = "TRASH-OLD",
+                            previewSummary = "Deleted invoice #1111 in trash",
+                            createdAtMillis = 1_796_482_000_000L,
+                            updatedAtMillis = 1_796_482_000_000L,
+                        ),
+                    )
                 dao.upsertFtsEntry(
                     MessageSearchFtsEntity(
                         rowId = trashId,
@@ -727,11 +765,15 @@ class ComposeAndInboxAcceptanceTest {
 
         override fun onCreate(): Boolean = true
 
-        override fun insert(uri: Uri, values: ContentValues?): Uri {
+        override fun insert(
+            uri: Uri,
+            values: ContentValues?,
+        ): Uri {
             val id = nextId++
-            val row = ContentValues(values ?: ContentValues()).apply {
-                put(Telephony.Sms._ID, id)
-            }
+            val row =
+                ContentValues(values ?: ContentValues()).apply {
+                    put(Telephony.Sms._ID, id)
+                }
             rows += row
             return ContentUris.withAppendedId(uri, id)
         }
@@ -743,17 +785,18 @@ class ComposeAndInboxAcceptanceTest {
             selectionArgs: Array<out String>?,
             sortOrder: String?,
         ): Cursor {
-            val cols = projection ?: arrayOf(
-                Telephony.Sms._ID,
-                Telephony.Sms.THREAD_ID,
-                Telephony.Sms.ADDRESS,
-                Telephony.Sms.BODY,
-                Telephony.Sms.DATE,
-                Telephony.Sms.DATE_SENT,
-                Telephony.Sms.READ,
-                Telephony.Sms.TYPE,
-                Telephony.Sms.SUBSCRIPTION_ID,
-            )
+            val cols =
+                projection ?: arrayOf(
+                    Telephony.Sms._ID,
+                    Telephony.Sms.THREAD_ID,
+                    Telephony.Sms.ADDRESS,
+                    Telephony.Sms.BODY,
+                    Telephony.Sms.DATE,
+                    Telephony.Sms.DATE_SENT,
+                    Telephony.Sms.READ,
+                    Telephony.Sms.TYPE,
+                    Telephony.Sms.SUBSCRIPTION_ID,
+                )
             val cursor = MatrixCursor(cols)
             for (row in rows) {
                 cursor.addRow(cols.map { row.get(it) }.toTypedArray())
@@ -762,7 +805,13 @@ class ComposeAndInboxAcceptanceTest {
         }
 
         override fun getType(uri: Uri): String? = null
-        override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+
+        override fun delete(
+            uri: Uri,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+        ): Int = 0
+
         override fun update(
             uri: Uri,
             values: ContentValues?,
@@ -780,7 +829,10 @@ class ComposeAndInboxAcceptanceTest {
 
         override fun onCreate(): Boolean = true
 
-        override fun insert(uri: Uri, values: ContentValues?): Uri {
+        override fun insert(
+            uri: Uri,
+            values: ContentValues?,
+        ): Uri {
             val segs = uri.pathSegments
             return when {
                 segs.size == 2 && segs[1] == "addr" -> {
@@ -801,9 +853,10 @@ class ComposeAndInboxAcceptanceTest {
                 }
                 else -> {
                     val mmsId = nextId++
-                    mmsRows[mmsId] = ContentValues(values ?: ContentValues()).apply {
-                        put(BaseColumns._ID, mmsId)
-                    }
+                    mmsRows[mmsId] =
+                        ContentValues(values ?: ContentValues()).apply {
+                            put(BaseColumns._ID, mmsId)
+                        }
                     ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsId)
                 }
             }
@@ -858,7 +911,13 @@ class ComposeAndInboxAcceptanceTest {
         }
 
         override fun getType(uri: Uri): String? = null
-        override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+
+        override fun delete(
+            uri: Uri,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+        ): Int = 0
+
         override fun update(
             uri: Uri,
             values: ContentValues?,

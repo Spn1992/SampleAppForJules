@@ -17,12 +17,12 @@ import androidx.work.WorkerParameters
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import dagger.Lazy
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.TimeUnit
+import javax.inject.Inject
+import javax.inject.Singleton
 
 /**
  * Background `WorkManager` worker that purges expired `TRASH_OWNED` rows and Tink ciphertext
@@ -33,7 +33,6 @@ class TrashPurgeWorker(
     params: WorkerParameters,
     private val injectedStateMachine: VaultTrashStateMachine? = null,
 ) : CoroutineWorker(appContext, params) {
-
     constructor(
         appContext: Context,
         params: WorkerParameters,
@@ -66,13 +65,14 @@ class TrashPurgeWorker(
         var testCoordinatorOverride: VaultTrashStateMachine? = null
 
         fun scheduleDailyPurge(context: Context) {
-            val request = PeriodicWorkRequestBuilder<TrashPurgeWorker>(24, TimeUnit.HOURS)
-                .setConstraints(
-                    Constraints.Builder()
-                        .setRequiresBatteryNotLow(true)
-                        .build()
-                )
-                .build()
+            val request =
+                PeriodicWorkRequestBuilder<TrashPurgeWorker>(24, TimeUnit.HOURS)
+                    .setConstraints(
+                        Constraints
+                            .Builder()
+                            .setRequiresBatteryNotLow(true)
+                            .build(),
+                    ).build()
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                 UNIQUE_WORK_NAME,
                 ExistingPeriodicWorkPolicy.KEEP,
@@ -89,66 +89,76 @@ class TrashPurgeWorker(
  * `TelephonyProvider`.
  */
 @Singleton
-class TrashPurgeWorkerFactory @Inject constructor(
-    private val database: Lazy<PrivateSmsDatabase>,
-    private val attachmentCrypto: Lazy<TinkStreamingAttachmentCrypto>,
-) : WorkerFactory() {
+class TrashPurgeWorkerFactory
+    @Inject
+    constructor(
+        private val database: Lazy<PrivateSmsDatabase>,
+        private val attachmentCrypto: Lazy<TinkStreamingAttachmentCrypto>,
+    ) : WorkerFactory() {
+        private var clockMillis: () -> Long = { System.currentTimeMillis() }
 
-    private var clockMillis: () -> Long = { System.currentTimeMillis() }
-
-    internal constructor(
-        database: PrivateSmsDatabase,
-        attachmentCrypto: TinkStreamingAttachmentCrypto,
-        clockMillis: () -> Long = { System.currentTimeMillis() },
-    ) : this(
-        database = Lazy { database },
-        attachmentCrypto = Lazy { attachmentCrypto },
-    ) {
-        this.clockMillis = clockMillis
-    }
-
-    override fun createWorker(
-        appContext: Context,
-        workerClassName: String,
-        workerParameters: WorkerParameters,
-    ): ListenableWorker? {
-        if (workerClassName != TrashPurgeWorker::class.java.name) {
-            return null
+        internal constructor(
+            database: PrivateSmsDatabase,
+            attachmentCrypto: TinkStreamingAttachmentCrypto,
+            clockMillis: () -> Long = { System.currentTimeMillis() },
+        ) : this(
+            database = Lazy { database },
+            attachmentCrypto = Lazy { attachmentCrypto },
+        ) {
+            this.clockMillis = clockMillis
         }
-        val stateMachine = VaultTrashStateMachine(
-            dao = database.get().vaultTrashDao(),
-            providerGateway = NoOpReadOnlyProviderGuardGateway(),
-            attachmentCrypto = attachmentCrypto.get(),
-            clockMillis = clockMillis,
-        )
-        return TrashPurgeWorker(
-            appContext = appContext,
-            params = workerParameters,
-            injectedStateMachine = stateMachine,
-        )
+
+        override fun createWorker(
+            appContext: Context,
+            workerClassName: String,
+            workerParameters: WorkerParameters,
+        ): ListenableWorker? {
+            if (workerClassName != TrashPurgeWorker::class.java.name) {
+                return null
+            }
+            val stateMachine =
+                VaultTrashStateMachine(
+                    dao = database.get().vaultTrashDao(),
+                    providerGateway = NoOpReadOnlyProviderGuardGateway(),
+                    attachmentCrypto = attachmentCrypto.get(),
+                    clockMillis = clockMillis,
+                )
+            return TrashPurgeWorker(
+                appContext = appContext,
+                params = workerParameters,
+                injectedStateMachine = stateMachine,
+            )
+        }
     }
-}
 
 /**
  * Guard gateway used exclusively by [TrashPurgeWorker] guaranteeing at the type/runtime level
  * that 30-day Recycle Bin purges NEVER read, insert, or delete rows in `TelephonyProvider`.
  */
 internal class NoOpReadOnlyProviderGuardGateway : TelephonyProviderGateway {
-    private fun forbidden(): Nothing =
-        throw UnsupportedOperationException("TrashPurgeWorker must never touch TelephonyProvider.")
+    private fun forbidden(): Nothing = throw UnsupportedOperationException("TrashPurgeWorker must never touch TelephonyProvider.")
 
     override fun readSmsEnvelope(providerSmsId: Long) = forbidden()
+
     override fun readMmsRecord(providerPduId: Long) = forbidden()
+
     override fun openMmsPartInputStream(partId: Long) = forbidden()
+
     override fun listAllSmsEnvelopes() = forbidden()
+
     override fun listAllMmsRecords() = forbidden()
+
     override fun deleteSms(providerSmsId: Long) = forbidden()
+
     override fun deleteMms(providerPduId: Long) = forbidden()
+
     override fun insertSms(envelope: com.mysmsapp.privatesms.core.model.SmsEnvelope) = forbidden()
+
     override fun insertMms(
         envelope: com.mysmsapp.privatesms.core.model.MmsEnvelope,
         writeBinaryPart: (com.mysmsapp.privatesms.core.model.MmsPartEntry, java.io.OutputStream) -> Unit,
     ) = forbidden()
+
     override fun canonicalUri(
         protocol: com.mysmsapp.privatesms.core.model.MessageProtocol,
         providerId: Long,
@@ -171,27 +181,25 @@ class DefaultSmsRoleController(
     private val _roleState = MutableStateFlow(queryRoleState())
     val roleState: StateFlow<DefaultSmsRoleSnapshot> = _roleState.asStateFlow()
 
-    override fun currentRoleState(): DefaultSmsRoleState {
-        return if (refreshRoleState().isDefaultSmsApp) {
+    override fun currentRoleState(): DefaultSmsRoleState =
+        if (refreshRoleState().isDefaultSmsApp) {
             DefaultSmsRoleState.HELD
         } else {
             DefaultSmsRoleState.NOT_REQUESTED
         }
-    }
 
-    fun refreshRoleState(): DefaultSmsRoleSnapshot {
-        return queryRoleState().also { _roleState.value = it }
-    }
+    fun refreshRoleState(): DefaultSmsRoleSnapshot = queryRoleState().also { _roleState.value = it }
 
     private fun queryRoleState(): DefaultSmsRoleSnapshot {
         val pkg = context.packageName
         val defaultPkg = runCatching { Telephony.Sms.getDefaultSmsPackage(context) }.getOrNull()
-        val holdsRole = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val roleManager = context.getSystemService(RoleManager::class.java)
-            roleManager?.isRoleHeld(RoleManager.ROLE_SMS) ?: (defaultPkg == pkg)
-        } else {
-            defaultPkg == pkg
-        }
+        val holdsRole =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val roleManager = context.getSystemService(RoleManager::class.java)
+                roleManager?.isRoleHeld(RoleManager.ROLE_SMS) ?: (defaultPkg == pkg)
+            } else {
+                defaultPkg == pkg
+            }
         return DefaultSmsRoleSnapshot(
             isDefaultSmsApp = holdsRole,
             currentDefaultPackage = defaultPkg,
@@ -203,11 +211,10 @@ class DefaultSmsRoleController(
      * Builds the system intent allowing the user to switch their default SMS app after
      * completing the guided hidden-message restoration step.
      */
-    fun createSwitchDefaultSmsAppSettingsIntent(): Intent {
-        return Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).apply {
+    fun createSwitchDefaultSmsAppSettingsIntent(): Intent =
+        Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-    }
 
     /**
      * Builds the system `ROLE_SMS` / `ACTION_CHANGE_DEFAULT` intent to request becoming

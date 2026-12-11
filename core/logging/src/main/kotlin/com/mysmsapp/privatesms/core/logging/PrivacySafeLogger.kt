@@ -24,53 +24,62 @@ object SensitiveDataRedactor {
     // 1. 52-char Crockford Base32 RecoveryKey (13 groups of 4 separated by '-' or whitespace, or 52 contiguous symbols,
     // including Crockford transcription aliases I/L/O, plus 8-12 hyphen-separated Base32 recovery keys). Evaluated first
     // so numeric and alphanumeric OTP patterns never split a recovery key into fragments.
-    private val recoveryKeyRegex = Regex(
-        "(?:(?i:\\b[0-9A-Z]{4}(?:-[0-9A-Z]{4}){7,12}\\b)" +
-            "|\\b[0-9A-TV-Z]{4}(?:[ \\t][0-9A-TV-Z]{4}){12}\\b" +
-            "|(?i:\\b(?=[0-9A-TV-Z \\t]{0,63}\\d)[0-9A-TV-Z]{4}(?:[ \\t][0-9A-TV-Z]{4}){12}\\b)" +
-            "|(?i:\\b[0-9A-TV-Z]{52}\\b))"
-    )
+    private val recoveryKeyRegex =
+        Regex(
+            "(?:(?i:\\b[0-9A-Z]{4}(?:-[0-9A-Z]{4}){7,12}\\b)" +
+                "|\\b[0-9A-TV-Z]{4}(?:[ \\t][0-9A-TV-Z]{4}){12}\\b" +
+                "|(?i:\\b(?=[0-9A-TV-Z \\t]{0,63}\\d)[0-9A-TV-Z]{4}(?:[ \\t][0-9A-TV-Z]{4}){12}\\b)" +
+                "|(?i:\\b[0-9A-TV-Z]{52}\\b))",
+        )
 
     // 2. Standard email addresses with TLD dot.
     private val emailRegex = Regex("[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}")
 
     // 3. Indian UPI Virtual Payment Addresses (e.g. 9876543210@ibl, +919876543210@upi, grocerystore@okaxis).
     // Evaluated before phone/digit rules so mobile-number UPI handles leave no trailing @handle suffix.
-    private val upiHandleRegex = Regex(
-        "(?<![A-Za-z0-9._%+\\-])\\+?[A-Za-z0-9][A-Za-z0-9._\\-]{0,63}@[A-Za-z][A-Za-z0-9\\-]{1,31}\\b"
-    )
+    private val upiHandleRegex =
+        Regex(
+            "(?<![A-Za-z0-9._%+\\-])\\+?[A-Za-z0-9][A-Za-z0-9._\\-]{0,63}@[A-Za-z][A-Za-z0-9\\-]{1,31}\\b",
+        )
 
     // 4. Indian TRAI DLT sender headers with -P/-S/-T/-G suffix (e.g. AX-HDFCBK-S, VM-SBIINB-T, TN-SBI-T,
     // GJ-MEESHO-P, AD-UIDAIG-G, AD-IRCTCi-T) and legacy 6-8 char headers (e.g. VM-HDFCBK).
-    private val traiHeaderRegex = Regex(
-        "(?:(?i:\\b[a-z]{2}-[a-z0-9]{3,9}-[pstg]\\b)|\\b[A-Z]{2} [A-Z0-9]{3,9}-[PSTG]\\b|\\b[A-Z]{2}-(?:[A-Z][A-Za-z0-9]{5,7}|[0-9][A-Za-z][A-Za-z0-9]{4,6})\\b)"
-    )
+    private val traiHeaderRegex =
+        Regex(
+            "(?:(?i:\\b[a-z]{2}-[a-z0-9]{3,9}-[pstg]\\b)|\\b[A-Z]{2} [A-Z0-9]{3,9}-[PSTG]\\b|" +
+                "\\b[A-Z]{2}-(?:[A-Z][A-Za-z0-9]{5,7}|[0-9][A-Za-z][A-Za-z0-9]{4,6})\\b)",
+        )
 
     // 5. Linear-time currency and Indian lakh/crore amount patterns:
     //    - Leading currency tokens (Rs., INR, USD, ₹, $) with optional lakh/lac/crore/Cr/Dr and '/-'
     //    - Numeric lakh/lac/crore balances with or without currency symbols
     //    - Trailing INR / Rs. / rupees / ₹ amounts (e.g. 18,450.00 INR)
     //    - Indian comma-grouped lakh & crore balances (e.g. 1,37,510.50, 25,00,000, 1,25,00,000.00)
-    private val currencyAndBalanceRegex = Regex(
-        "(?:(?i)(?:rs\\.?|inr|usd|₹|\\$)[ \\t]*\\d[\\d,]*(?:\\.\\d{1,2})?(?:[ \\t]*(?:lakhs?|lacs?|crores?|cr\\b|dr\\b))?(?:/-)?" +
-            "|(?i)\\b\\d[\\d,]*(?:\\.\\d{1,2})?[ \\t]*(?:lakhs?|lacs?|crores?)\\b(?:[ \\t]*(?:inr\\b|rs\\.?(?!\\w)|rupees?\\b|₹))?" +
-            "|(?i)\\b\\d[\\d,]*(?:\\.\\d{1,2})?[ \\t]*(?:inr\\b|rs\\.?(?!\\w)|rupees?\\b|₹)" +
-            "|\\b\\d{1,2}(?:,\\d{2})+,\\d{3}(?:\\.\\d{1,2})?\\b)"
-    )
+    private val currencyAndBalanceRegex =
+        Regex(
+            "(?:(?i)(?:rs\\.?|inr|usd|₹|\\$)[ \\t]*\\d[\\d,]*(?:\\.\\d{1,2})?(?:[ \\t]*(?:lakhs?|lacs?|crores?|cr\\b|dr\\b))?(?:/-)?" +
+                "|(?i)\\b\\d[\\d,]*(?:\\.\\d{1,2})?[ \\t]*(?:lakhs?|lacs?|crores?)\\b(?:[ \\t]*(?:inr\\b|rs\\.?(?!\\w)|rupees?\\b|₹))?" +
+                "|(?i)\\b\\d[\\d,]*(?:\\.\\d{1,2})?[ \\t]*(?:inr\\b|rs\\.?(?!\\w)|rupees?\\b|₹)" +
+                "|\\b\\d{1,2}(?:,\\d{2})+,\\d{3}(?:\\.\\d{1,2})?\\b)",
+        )
 
     // 6. Masked bank accounts and cards (e.g. A/c XX1902, A/C X1902, Bank AC X4421, A/c ending 4821,
     // XX4821, **4321, **** 9012, 4111XXXXXXXX1234).
-    private val maskedAccountRegex = Regex(
-        "(?:(?i)\\b(?:a/c|acct|account|card)[ \\t]*(?:(?:no\\.?|number|ending(?:[ \\t]+with)?|#)[ \\t]*)?(?:[x*]{1,12}[- \\t]?)?\\d{2,6}\\b" +
-            "|(?i)\\bac[ \\t]*(?:[x*]{1,12}[- \\t]?|(?:no\\.?|number|ending(?:[ \\t]+with)?|#)[ \\t]*[x*]{0,12})\\d{2,6}\\b" +
-            "|(?<![A-Za-z0-9])(?:[xX]{2,12}|\\*{1,12})[- \\t]?\\d{2,6}\\b" +
-            "|(?i)\\b[A-Z0-9]{2,6}[x*]{2,12}\\d{2,6}\\b)"
-    )
+    private val maskedAccountRegex =
+        Regex(
+            "(?:(?i)\\b(?:a/c|acct|account|card)[ \\t]*" +
+                "(?:(?:no\\.?|number|ending(?:[ \\t]+with)?|#)[ \\t]*)?(?:[x*]{1,12}[- \\t]?)?\\d{2,6}\\b" +
+                "|(?i)\\bac[ \\t]*(?:[x*]{1,12}[- \\t]?|(?:no\\.?|number|ending(?:[ \\t]+with)?|#)[ \\t]*[x*]{0,12})\\d{2,6}\\b" +
+                "|(?<![A-Za-z0-9])(?:[xX]{2,12}|\\*{1,12})[- \\t]?\\d{2,6}\\b" +
+                "|(?i)\\b[A-Z0-9]{2,6}[x*]{2,12}\\d{2,6}\\b)",
+        )
 
     // 7. Linear-time phone numbers and 9+ digit identifiers (mobile numbers, UTRs, Aadhaar/SRN, PNRs, cards).
-    private val phoneOrLongDigitsRegex = Regex(
-        "(?<![A-Za-z0-9])(?:(?:\\+\\d{1,3}[ \\t\\-]?(?:\\(\\d{2,5}\\)[ \\t\\-]?)?|\\(\\d{2,5}\\)[ \\t\\-]?)\\d(?:[ \\t\\-]?\\d){6,18}|\\d(?:[ \\t\\-]?\\d){8,24})\\b"
-    )
+    private val phoneOrLongDigitsRegex =
+        Regex(
+            "(?<![A-Za-z0-9])(?:(?:\\+\\d{1,3}[ \\t\\-]?(?:\\(\\d{2,5}\\)[ \\t\\-]?)?|" +
+                "\\(\\d{2,5}\\)[ \\t\\-]?)\\d(?:[ \\t\\-]?\\d){6,18}|\\d(?:[ \\t\\-]?\\d){8,24})\\b",
+        )
 
     // 8. OTP codes (4-8 chars):
     //    - Prefixed OTPs (e.g. G-482910, FB-192834)
@@ -79,14 +88,15 @@ object SensitiveDataRedactor {
     //      preserving plain English words and underscore identifiers in diagnostic output.
     private val otpPrefixedRegex = Regex("\\b[A-Za-z]{1,3}-\\d{4,8}\\b")
     private val otpNumericRegex = Regex("\\b\\d{4,8}\\b")
-    private val otpAlphanumericRegex = Regex(
-        "(?<![A-Za-z0-9_])(?=[A-Za-z0-9]{4,8}(?![A-Za-z0-9_]))(?:" +
-            "[A-Z]+[0-9][A-Z0-9]*" +
-            "|[0-9]+[A-Za-z][A-Za-z0-9]*" +
-            "|[A-Za-z]+[0-9]+[A-Za-z][A-Za-z0-9]*" +
-            "|[a-z]{1,4}[0-9]{4,7}" +
-            ")"
-    )
+    private val otpAlphanumericRegex =
+        Regex(
+            "(?<![A-Za-z0-9_])(?=[A-Za-z0-9]{4,8}(?![A-Za-z0-9_]))(?:" +
+                "[A-Z]+[0-9][A-Z0-9]*" +
+                "|[0-9]+[A-Za-z][A-Za-z0-9]*" +
+                "|[A-Za-z]+[0-9]+[A-Za-z][A-Za-z0-9]*" +
+                "|[a-z]{1,4}[0-9]{4,7}" +
+                ")",
+        )
 
     private const val SENSITIVE_FIELD_NAMES =
         "sms_?body|mms_?body|raw_?body|message_?body|msg_?body|message_?text|sms_?text|raw_?text|" +
@@ -94,50 +104,54 @@ object SensitiveDataRedactor {
             "search_?query|search_?terms?|fts_?query|raw_?query|filter_?query|query|" +
             "passphrase|password|printable_?code|recovery_?key|secret"
 
-    private val jsonFreeTextFieldRegex = Regex(
-        "(?i)\"($SENSITIVE_FIELD_NAMES)\"([ \\t]*:[ \\t]*)\"(?:\\\\.|[^\"\\\\])*\""
-    )
+    private val jsonFreeTextFieldRegex =
+        Regex(
+            "(?i)\"($SENSITIVE_FIELD_NAMES)\"([ \\t]*:[ \\t]*)\"(?:\\\\.|[^\"\\\\])*\"",
+        )
 
-    private val keyValueFreeTextSuffixRegex = Regex(
-        "(?i)\\b($SENSITIVE_FIELD_NAMES)\\b([ \\t]*[:=][ \\t]*)(?:\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|[^\\r\\n]*)"
-    )
+    private val keyValueFreeTextSuffixRegex =
+        Regex(
+            "(?i)\\b($SENSITIVE_FIELD_NAMES)\\b([ \\t]*[:=][ \\t]*)(?:\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|[^\\r\\n]*)",
+        )
 
-    private val forbiddenKeyFragments = listOf(
-        "body",
-        "message",
-        "sms",
-        "text",
-        "phone",
-        "address",
-        "sender",
-        "recipient",
-        "otp",
-        "code",
-        "balance",
-        "amount",
-        "limit",
-        "merchant",
-        "payee",
-        "account",
-        "card",
-        "pan",
-        "passphrase",
-        "password",
-        "secret",
-        "recovery",
-        "token",
-    )
+    private val forbiddenKeyFragments =
+        listOf(
+            "body",
+            "message",
+            "sms",
+            "text",
+            "phone",
+            "address",
+            "sender",
+            "recipient",
+            "otp",
+            "code",
+            "balance",
+            "amount",
+            "limit",
+            "merchant",
+            "payee",
+            "account",
+            "card",
+            "pan",
+            "passphrase",
+            "password",
+            "secret",
+            "recovery",
+            "token",
+        )
 
-    private val allowedNumericKeys = setOf(
-        "archiveCount",
-        "rotatedCount",
-        "sizeBytes",
-        "daysRemaining",
-        "statusCode",
-        "schemaVersion",
-        "insertedCount",
-        "duplicatesSkipped",
-    )
+    private val allowedNumericKeys =
+        setOf(
+            "archiveCount",
+            "rotatedCount",
+            "sizeBytes",
+            "daysRemaining",
+            "statusCode",
+            "schemaVersion",
+            "insertedCount",
+            "duplicatesSkipped",
+        )
 
     fun redact(raw: String): String =
         raw
@@ -152,7 +166,10 @@ object SensitiveDataRedactor {
             .replace(otpNumericRegex, "[REDACTED_CODE]")
             .replace(otpAlphanumericRegex, "[REDACTED_CODE]")
 
-    fun redactAttribute(key: String, rawValue: String): String {
+    fun redactAttribute(
+        key: String,
+        rawValue: String,
+    ): String {
         val lowerKey = key.lowercase(Locale.ROOT)
         if (forbiddenKeyFragments.any { lowerKey.contains(it) }) {
             return "[REDACTED]"
@@ -170,17 +187,16 @@ object SensitiveDataRedactor {
      */
     fun scrubDiagnosticLine(line: String): String {
         val singleLine = line.trimEnd('\r', '\n')
-        val withoutFreeText = singleLine
-            .replace(jsonFreeTextFieldRegex, "\"$1\"$2\"[REDACTED_TEXT]\"")
-            .replace(keyValueFreeTextSuffixRegex, "$1$2[REDACTED_TEXT]")
+        val withoutFreeText =
+            singleLine
+                .replace(jsonFreeTextFieldRegex, "\"$1\"$2\"[REDACTED_TEXT]\"")
+                .replace(keyValueFreeTextSuffixRegex, "$1$2[REDACTED_TEXT]")
         return redact(withoutFreeText)
     }
 
-    fun scrubDiagnosticLines(lines: Iterable<String>): List<String> =
-        lines.map(::scrubDiagnosticLine)
+    fun scrubDiagnosticLines(lines: Iterable<String>): List<String> = lines.map(::scrubDiagnosticLine)
 
-    fun scrubDiagnosticExport(rawExport: String): String =
-        rawExport.lineSequence().joinToString("\n", transform = ::scrubDiagnosticLine)
+    fun scrubDiagnosticExport(rawExport: String): String = rawExport.lineSequence().joinToString("\n", transform = ::scrubDiagnosticLine)
 }
 
 data class SafeLogEntry(
@@ -195,7 +211,9 @@ data class SafeLogEntry(
  * Allowlisted structured log events. Prevents free-text SMS content, phone numbers, search queries,
  * or recovery keys from being passed as log event strings.
  */
-enum class LogEvent(val code: String) {
+enum class LogEvent(
+    val code: String,
+) {
     APP_BOOTSTRAP("app_bootstrap"),
     SMS_ROLE_CHANGED("sms_role_changed"),
     INBOUND_SMS_PERSISTED("inbound_sms_persisted"),
@@ -233,15 +251,21 @@ enum class LogEvent(val code: String) {
 sealed interface LogAttributeValue {
     fun render(): String
 
-    data class IntValue(val value: Int) : LogAttributeValue {
+    data class IntValue(
+        val value: Int,
+    ) : LogAttributeValue {
         override fun render(): String = value.toString()
     }
 
-    data class LongValue(val value: Long) : LogAttributeValue {
+    data class LongValue(
+        val value: Long,
+    ) : LogAttributeValue {
         override fun render(): String = value.toString()
     }
 
-    data class DoubleValue(val value: Double) : LogAttributeValue {
+    data class DoubleValue(
+        val value: Double,
+    ) : LogAttributeValue {
         override fun render(): String =
             if (value.isFinite()) {
                 String.format(Locale.US, "%.4f", value).trimEnd('0').trimEnd('.')
@@ -250,19 +274,27 @@ sealed interface LogAttributeValue {
             }
     }
 
-    data class BooleanValue(val value: Boolean) : LogAttributeValue {
+    data class BooleanValue(
+        val value: Boolean,
+    ) : LogAttributeValue {
         override fun render(): String = value.toString()
     }
 
-    data class EnumValue(val value: Enum<*>) : LogAttributeValue {
+    data class EnumValue(
+        val value: Enum<*>,
+    ) : LogAttributeValue {
         override fun render(): String = value.name
     }
 
     companion object {
         fun of(value: Int): LogAttributeValue = IntValue(value)
+
         fun of(value: Long): LogAttributeValue = LongValue(value)
+
         fun of(value: Double): LogAttributeValue = DoubleValue(value)
+
         fun of(value: Boolean): LogAttributeValue = BooleanValue(value)
+
         fun of(value: Enum<*>): LogAttributeValue = EnumValue(value)
     }
 }
@@ -281,7 +313,7 @@ data class ClassificationAuditLogEntry(
     val normalizedTemplateHash: String,
     val phishingFlagged: Boolean,
     val passbookEligible: Boolean,
-    val latencyMicros: Long
+    val latencyMicros: Long,
 ) {
     fun formatLine(): String =
         "rule=${sanitizeId(winningRuleId)} pack=${sanitizeId(rulePackVersion)} " +
@@ -294,8 +326,7 @@ data class ClassificationAuditLogEntry(
         private val SAFE_ID_REGEX = Regex("[^A-Za-z0-9_.:-]")
         private val HEX_HASH_REGEX = Regex("^[a-fA-F0-9]{16,64}$")
 
-        fun sanitizeId(raw: String): String =
-            raw.replace(SAFE_ID_REGEX, "_").take(64)
+        fun sanitizeId(raw: String): String = raw.replace(SAFE_ID_REGEX, "_").take(64)
 
         fun sanitizeHexHash(hash: String): String {
             require(HEX_HASH_REGEX.matches(hash)) {
@@ -339,209 +370,265 @@ interface AppLogger {
         )
     }
 
-    fun info(tag: String, event: String)
-    fun warn(tag: String, event: String)
-    fun error(tag: String, event: String, throwableClass: String? = null)
+    fun info(
+        tag: String,
+        event: String,
+    )
 
-    fun info(event: String, attributes: Map<String, String> = emptyMap()) {
+    fun warn(
+        tag: String,
+        event: String,
+    )
+
+    fun error(
+        tag: String,
+        event: String,
+        throwableClass: String? = null,
+    )
+
+    fun info(
+        event: String,
+        attributes: Map<String, String> = emptyMap(),
+    ) {
         val safeAttrs = attributes.mapValues { (k, v) -> SensitiveDataRedactor.redactAttribute(k, v) }
         info("MySMSApp", if (safeAttrs.isEmpty()) event else "$event attrs=$safeAttrs")
     }
 
-    fun warn(event: String, attributes: Map<String, String> = emptyMap()) {
+    fun warn(
+        event: String,
+        attributes: Map<String, String> = emptyMap(),
+    ) {
         val safeAttrs = attributes.mapValues { (k, v) -> SensitiveDataRedactor.redactAttribute(k, v) }
         warn("MySMSApp", if (safeAttrs.isEmpty()) event else "$event attrs=$safeAttrs")
     }
 
-    fun error(event: String, attributes: Map<String, String> = emptyMap()) {
+    fun error(
+        event: String,
+        attributes: Map<String, String> = emptyMap(),
+    ) {
         val safeAttrs = attributes.mapValues { (k, v) -> SensitiveDataRedactor.redactAttribute(k, v) }
         error("MySMSApp", if (safeAttrs.isEmpty()) event else "$event attrs=$safeAttrs", null)
     }
 }
 
 interface DiagnosticLogger {
-    fun recordClassification(decision: ClassificationDecision, latencyMicros: Long)
+    fun recordClassification(
+        decision: ClassificationDecision,
+        latencyMicros: Long,
+    )
+
     fun entries(): List<ClassificationAuditLogEntry>
+
     fun formattedLines(): List<String>
+
     fun clear()
 }
 
 @Singleton
-class PrivacySafeLogger @Inject constructor() : AppLogger, DiagnosticLogger {
-    private val buffer = CopyOnWriteArrayList<ClassificationAuditLogEntry>()
-    private val structuredEntries = CopyOnWriteArrayList<SafeLogEntry>()
+class PrivacySafeLogger
+    @Inject
+    constructor() :
+    AppLogger,
+        DiagnosticLogger {
+        private val buffer = CopyOnWriteArrayList<ClassificationAuditLogEntry>()
+        private val structuredEntries = CopyOnWriteArrayList<SafeLogEntry>()
 
-    override fun info(
-        tag: String,
-        event: LogEvent,
-        attributes: Map<String, LogAttributeValue>,
-    ) {
-        runCatching { Log.i(sanitizeTag(tag), formatLogMessage(event = event, attributes = attributes)) }
-    }
-
-    override fun warn(
-        tag: String,
-        event: LogEvent,
-        attributes: Map<String, LogAttributeValue>,
-    ) {
-        runCatching { Log.w(sanitizeTag(tag), formatLogMessage(event = event, attributes = attributes)) }
-    }
-
-    override fun error(
-        tag: String,
-        event: LogEvent,
-        throwable: Throwable?,
-        attributes: Map<String, LogAttributeValue>,
-    ) {
-        runCatching {
-            Log.e(
-                sanitizeTag(tag),
-                formatLogMessage(event = event, attributes = attributes, throwable = throwable),
-            )
+        override fun info(
+            tag: String,
+            event: LogEvent,
+            attributes: Map<String, LogAttributeValue>,
+        ) {
+            runCatching { Log.i(sanitizeTag(tag), formatLogMessage(event = event, attributes = attributes)) }
         }
-    }
 
-    override fun info(tag: String, event: String) {
-        runCatching { Log.i(sanitizeTag(tag), SensitiveDataRedactor.redact(event)) }
-    }
-
-    override fun warn(tag: String, event: String) {
-        runCatching { Log.w(sanitizeTag(tag), SensitiveDataRedactor.redact(event)) }
-    }
-
-    override fun error(tag: String, event: String, throwableClass: String?) {
-        val suffix = throwableClass?.let { " (exception=$it)" }.orEmpty()
-        runCatching { Log.e(sanitizeTag(tag), SensitiveDataRedactor.redact(event) + suffix) }
-    }
-
-    override fun info(event: String, attributes: Map<String, String>) {
-        val entry = recordStructured(SafeLogEntry.LogLevel.INFO, event, attributes)
-        runCatching { Log.i(STRUCTURED_TAG, "${entry.event} attrs=${entry.attributes}") }
-    }
-
-    override fun warn(event: String, attributes: Map<String, String>) {
-        val entry = recordStructured(SafeLogEntry.LogLevel.WARN, event, attributes)
-        runCatching { Log.w(STRUCTURED_TAG, "${entry.event} attrs=${entry.attributes}") }
-    }
-
-    override fun error(event: String, attributes: Map<String, String>) {
-        val entry = recordStructured(SafeLogEntry.LogLevel.ERROR, event, attributes)
-        runCatching { Log.e(STRUCTURED_TAG, "${entry.event} attrs=${entry.attributes}") }
-    }
-
-    fun recordedEntries(): List<SafeLogEntry> = structuredEntries.toList()
-
-    private fun recordStructured(
-        level: SafeLogEntry.LogLevel,
-        event: String,
-        attributes: Map<String, String>,
-    ): SafeLogEntry {
-        val safeEvent = SensitiveDataRedactor.redact(event)
-        val safeAttributes = attributes.mapValues { (key, value) ->
-            SensitiveDataRedactor.redactAttribute(key, value)
+        override fun warn(
+            tag: String,
+            event: LogEvent,
+            attributes: Map<String, LogAttributeValue>,
+        ) {
+            runCatching { Log.w(sanitizeTag(tag), formatLogMessage(event = event, attributes = attributes)) }
         }
-        val entry = SafeLogEntry(level = level, event = safeEvent, attributes = safeAttributes)
-        structuredEntries.add(entry)
-        return entry
-    }
 
-    internal fun formatLogMessage(
-        event: LogEvent,
-        attributes: Map<String, LogAttributeValue> = emptyMap(),
-        throwable: Throwable? = null,
-    ): String {
-        val rawFormatted = buildString {
-            append("event=").append(event.code)
-            for ((rawKey, attrValue) in attributes) {
-                val safeKey = sanitizeAttributeKey(rawKey)
-                val rendered = if (isForbiddenAttributeKey(rawKey)) {
-                    "[REDACTED]"
-                } else {
-                    attrValue.render()
+        override fun error(
+            tag: String,
+            event: LogEvent,
+            throwable: Throwable?,
+            attributes: Map<String, LogAttributeValue>,
+        ) {
+            runCatching {
+                Log.e(
+                    sanitizeTag(tag),
+                    formatLogMessage(event = event, attributes = attributes, throwable = throwable),
+                )
+            }
+        }
+
+        override fun info(
+            tag: String,
+            event: String,
+        ) {
+            runCatching { Log.i(sanitizeTag(tag), SensitiveDataRedactor.redact(event)) }
+        }
+
+        override fun warn(
+            tag: String,
+            event: String,
+        ) {
+            runCatching { Log.w(sanitizeTag(tag), SensitiveDataRedactor.redact(event)) }
+        }
+
+        override fun error(
+            tag: String,
+            event: String,
+            throwableClass: String?,
+        ) {
+            val suffix = throwableClass?.let { " (exception=$it)" }.orEmpty()
+            runCatching { Log.e(sanitizeTag(tag), SensitiveDataRedactor.redact(event) + suffix) }
+        }
+
+        override fun info(
+            event: String,
+            attributes: Map<String, String>,
+        ) {
+            val entry = recordStructured(SafeLogEntry.LogLevel.INFO, event, attributes)
+            runCatching { Log.i(STRUCTURED_TAG, "${entry.event} attrs=${entry.attributes}") }
+        }
+
+        override fun warn(
+            event: String,
+            attributes: Map<String, String>,
+        ) {
+            val entry = recordStructured(SafeLogEntry.LogLevel.WARN, event, attributes)
+            runCatching { Log.w(STRUCTURED_TAG, "${entry.event} attrs=${entry.attributes}") }
+        }
+
+        override fun error(
+            event: String,
+            attributes: Map<String, String>,
+        ) {
+            val entry = recordStructured(SafeLogEntry.LogLevel.ERROR, event, attributes)
+            runCatching { Log.e(STRUCTURED_TAG, "${entry.event} attrs=${entry.attributes}") }
+        }
+
+        fun recordedEntries(): List<SafeLogEntry> = structuredEntries.toList()
+
+        private fun recordStructured(
+            level: SafeLogEntry.LogLevel,
+            event: String,
+            attributes: Map<String, String>,
+        ): SafeLogEntry {
+            val safeEvent = SensitiveDataRedactor.redact(event)
+            val safeAttributes =
+                attributes.mapValues { (key, value) ->
+                    SensitiveDataRedactor.redactAttribute(key, value)
                 }
-                append(' ').append(safeKey).append('=').append(rendered)
+            val entry = SafeLogEntry(level = level, event = safeEvent, attributes = safeAttributes)
+            structuredEntries.add(entry)
+            return entry
+        }
+
+        internal fun formatLogMessage(
+            event: LogEvent,
+            attributes: Map<String, LogAttributeValue> = emptyMap(),
+            throwable: Throwable? = null,
+        ): String {
+            val rawFormatted =
+                buildString {
+                    append("event=").append(event.code)
+                    for ((rawKey, attrValue) in attributes) {
+                        val safeKey = sanitizeAttributeKey(rawKey)
+                        val rendered =
+                            if (isForbiddenAttributeKey(rawKey)) {
+                                "[REDACTED]"
+                            } else {
+                                attrValue.render()
+                            }
+                        append(' ').append(safeKey).append('=').append(rendered)
+                    }
+                    if (throwable != null) {
+                        val exceptionClass = throwable::class.simpleName ?: "Throwable"
+                        append(" exception=").append(sanitizeIdentifier(exceptionClass))
+                    }
+                }
+            return SensitiveDataRedactor.redact(rawFormatted)
+        }
+
+        override fun recordClassification(
+            decision: ClassificationDecision,
+            latencyMicros: Long,
+        ) {
+            val entry =
+                ClassificationAuditLogEntry(
+                    category = decision.category,
+                    traiSuffix = decision.traiHeader.suffix,
+                    winningRuleId = ClassificationAuditLogEntry.sanitizeId(decision.winningRuleId),
+                    rulePackVersion = ClassificationAuditLogEntry.sanitizeId(decision.rulePackVersion),
+                    transactionScoreRounded = String.format(Locale.US, "%.2f", decision.transactionScore),
+                    promotionScoreRounded = String.format(Locale.US, "%.2f", decision.promotionScore),
+                    normalizedTemplateHash = ClassificationAuditLogEntry.sanitizeHexHash(decision.normalizedTemplateHash),
+                    phishingFlagged = decision.phishingBanner != null,
+                    passbookEligible = decision.passbookEligible,
+                    latencyMicros = latencyMicros.coerceAtLeast(0L),
+                )
+            buffer.add(entry)
+        }
+
+        override fun entries(): List<ClassificationAuditLogEntry> = buffer.toList()
+
+        override fun formattedLines(): List<String> = buffer.map { SensitiveDataRedactor.scrubDiagnosticLine(it.formatLine()) }
+
+        override fun clear() {
+            buffer.clear()
+            structuredEntries.clear()
+        }
+
+        internal fun sanitizeTag(tag: String): String = tag.take(MAX_LOGCAT_TAG_LENGTH)
+
+        companion object {
+            private const val STRUCTURED_TAG = "MySMSApp"
+            private const val MAX_LOGCAT_TAG_LENGTH = 23
+            private val UNSAFE_KEY_CHARS_REGEX = Regex("[^A-Za-z0-9_.-]")
+            private val FORBIDDEN_ATTR_KEY_FRAGMENTS =
+                listOf(
+                    "body",
+                    "message",
+                    "sms",
+                    "mms",
+                    "text",
+                    "content",
+                    "snippet",
+                    "preview",
+                    "subject",
+                    "query",
+                    "search",
+                    "phone",
+                    "sender",
+                    "recipient",
+                    "address",
+                    "otp",
+                    "amount",
+                    "balance",
+                    "passphrase",
+                    "password",
+                    "secret",
+                    "recovery",
+                    "printable",
+                    "token",
+                )
+
+            private fun sanitizeAttributeKey(rawKey: String): String {
+                val cleaned = rawKey.replace(UNSAFE_KEY_CHARS_REGEX, "_").take(32)
+                return cleaned.ifEmpty { "attr" }
             }
-            if (throwable != null) {
-                val exceptionClass = throwable::class.simpleName ?: "Throwable"
-                append(" exception=").append(sanitizeIdentifier(exceptionClass))
+
+            private fun sanitizeIdentifier(raw: String): String = raw.replace(UNSAFE_KEY_CHARS_REGEX, "_").take(64).ifEmpty { "Throwable" }
+
+            private fun isForbiddenAttributeKey(rawKey: String): Boolean {
+                val lower = rawKey.lowercase(Locale.ROOT)
+                return FORBIDDEN_ATTR_KEY_FRAGMENTS.any { lower.contains(it) }
             }
         }
-        return SensitiveDataRedactor.redact(rawFormatted)
     }
-
-    override fun recordClassification(decision: ClassificationDecision, latencyMicros: Long) {
-        val entry = ClassificationAuditLogEntry(
-            category = decision.category,
-            traiSuffix = decision.traiHeader.suffix,
-            winningRuleId = ClassificationAuditLogEntry.sanitizeId(decision.winningRuleId),
-            rulePackVersion = ClassificationAuditLogEntry.sanitizeId(decision.rulePackVersion),
-            transactionScoreRounded = String.format(Locale.US, "%.2f", decision.transactionScore),
-            promotionScoreRounded = String.format(Locale.US, "%.2f", decision.promotionScore),
-            normalizedTemplateHash = ClassificationAuditLogEntry.sanitizeHexHash(decision.normalizedTemplateHash),
-            phishingFlagged = decision.phishingBanner != null,
-            passbookEligible = decision.passbookEligible,
-            latencyMicros = latencyMicros.coerceAtLeast(0L)
-        )
-        buffer.add(entry)
-    }
-
-    override fun entries(): List<ClassificationAuditLogEntry> = buffer.toList()
-
-    override fun formattedLines(): List<String> =
-        buffer.map { SensitiveDataRedactor.scrubDiagnosticLine(it.formatLine()) }
-
-    override fun clear() {
-        buffer.clear()
-        structuredEntries.clear()
-    }
-
-    internal fun sanitizeTag(tag: String): String = tag.take(MAX_LOGCAT_TAG_LENGTH)
-
-    companion object {
-        private const val STRUCTURED_TAG = "MySMSApp"
-        private const val MAX_LOGCAT_TAG_LENGTH = 23
-        private val UNSAFE_KEY_CHARS_REGEX = Regex("[^A-Za-z0-9_.-]")
-        private val FORBIDDEN_ATTR_KEY_FRAGMENTS = listOf(
-            "body",
-            "message",
-            "sms",
-            "mms",
-            "text",
-            "content",
-            "snippet",
-            "preview",
-            "subject",
-            "query",
-            "search",
-            "phone",
-            "sender",
-            "recipient",
-            "address",
-            "otp",
-            "amount",
-            "balance",
-            "passphrase",
-            "password",
-            "secret",
-            "recovery",
-            "printable",
-            "token",
-        )
-
-        private fun sanitizeAttributeKey(rawKey: String): String {
-            val cleaned = rawKey.replace(UNSAFE_KEY_CHARS_REGEX, "_").take(32)
-            return cleaned.ifEmpty { "attr" }
-        }
-
-        private fun sanitizeIdentifier(raw: String): String =
-            raw.replace(UNSAFE_KEY_CHARS_REGEX, "_").take(64).ifEmpty { "Throwable" }
-
-        private fun isForbiddenAttributeKey(rawKey: String): Boolean {
-            val lower = rawKey.lowercase(Locale.ROOT)
-            return FORBIDDEN_ATTR_KEY_FRAGMENTS.any { lower.contains(it) }
-        }
-    }
-}
 
 @Module
 @InstallIn(SingletonComponent::class)

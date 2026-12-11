@@ -8,10 +8,6 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.preferencesDataStoreFile
 import dagger.hilt.android.qualifiers.ApplicationContext
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicReference
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +16,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
+import javax.inject.Inject
+import javax.inject.Singleton
 
 /**
  * Tri-state startup model preventing cold-start races where asynchronous DataStore reads were
@@ -33,10 +33,13 @@ enum class OnboardingCompletionState {
 
 interface OnboardingStateStore {
     val completionState: StateFlow<OnboardingCompletionState>
+
     fun completionStateSync(): OnboardingCompletionState = completionState.value
-    fun isOnboardingCompletedSync(): Boolean =
-        completionStateSync() == OnboardingCompletionState.Completed
+
+    fun isOnboardingCompletedSync(): Boolean = completionStateSync() == OnboardingCompletionState.Completed
+
     suspend fun markOnboardingCompleted()
+
     suspend fun resetOnboarding()
 }
 
@@ -46,8 +49,9 @@ internal object OnboardingDataStoreRegistry {
 
     fun getOrCreate(context: Context): DataStore<Preferences> {
         val appContext = context.applicationContext ?: context
-        val canonicalDir = runCatching { appContext.filesDir.canonicalPath }
-            .getOrElse { appContext.filesDir.absolutePath }
+        val canonicalDir =
+            runCatching { appContext.filesDir.canonicalPath }
+                .getOrElse { appContext.filesDir.absolutePath }
         return storesByDir.computeIfAbsent(canonicalDir) {
             PreferenceDataStoreFactory.create(
                 scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
@@ -62,7 +66,6 @@ class DataStoreOnboardingStateStore(
     private val dataStore: DataStore<Preferences>,
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : OnboardingStateStore {
-
     @Inject
     constructor(
         @ApplicationContext context: Context,
@@ -87,11 +90,12 @@ class DataStoreOnboardingStateStore(
     init {
         scope.launch {
             dataStore.data.collect { prefs ->
-                val resolved = if (prefs[KEY_ONBOARDING_COMPLETED] == true) {
-                    OnboardingCompletionState.Completed
-                } else {
-                    OnboardingCompletionState.Incomplete
-                }
+                val resolved =
+                    if (prefs[KEY_ONBOARDING_COMPLETED] == true) {
+                        OnboardingCompletionState.Completed
+                    } else {
+                        OnboardingCompletionState.Incomplete
+                    }
                 stateAtomic.set(resolved)
                 _completionState.value = resolved
             }

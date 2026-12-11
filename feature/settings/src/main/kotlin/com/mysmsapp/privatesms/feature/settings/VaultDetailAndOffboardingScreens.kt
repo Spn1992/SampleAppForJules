@@ -90,8 +90,9 @@ fun DefaultSmsOffboardingScreen(
     // Always enforce FLAG_SECURE on offboarding screen so vaulted metadata cannot be captured
     FlagSecureScreenEffect(enabled = true)
     val extended = LocalPrivateSmsExtendedColors.current
-    val hasVaultThreads = inventory.vaultConversationCount > 0 ||
-        inventory.hiddenThreads.any { it.storageState == MessageStorageState.VAULT_OWNED || it.hasVaultOrigin }
+    val hasVaultThreads =
+        inventory.vaultConversationCount > 0 ||
+            inventory.hiddenThreads.any { it.storageState == MessageStorageState.VAULT_OWNED || it.hasVaultOrigin }
     val vaultAuthRequired = hasVaultThreads && !isVaultUnlocked
 
     var selectedIndices by rememberSaveable(inventory.hiddenThreads.size, isVaultUnlocked) {
@@ -105,21 +106,22 @@ fun DefaultSmsOffboardingScreen(
     }
     var blockedRestoreNotice by rememberSaveable(isVaultUnlocked) { mutableStateOf<String?>(null) }
 
-    val selectedKeys: Set<HiddenThreadSelectionKey> = selectedIndices
-        .mapNotNull { idx -> inventory.hiddenThreads.getOrNull(idx) }
-        .filter { item ->
-            val requiresVaultAuth = item.storageState == MessageStorageState.VAULT_OWNED || item.hasVaultOrigin
-            !requiresVaultAuth || isVaultUnlocked
-        }
-        .map { HiddenThreadSelectionKey(it.threadId, it.storageState) }
-        .toSet()
+    val selectedKeys: Set<HiddenThreadSelectionKey> =
+        selectedIndices
+            .mapNotNull { idx -> inventory.hiddenThreads.getOrNull(idx) }
+            .filter { item ->
+                val requiresVaultAuth = item.storageState == MessageStorageState.VAULT_OWNED || item.hasVaultOrigin
+                !requiresVaultAuth || isVaultUnlocked
+            }.map { HiddenThreadSelectionKey(it.threadId, it.storageState) }
+            .toSet()
 
     val blockedNoticeText = stringResource(R.string.offboarding_vault_restore_blocked)
 
     Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .testTag("default_sms_offboarding_screen"),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .testTag("default_sms_offboarding_screen"),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             VaultTopBar(
@@ -129,10 +131,11 @@ fun DefaultSmsOffboardingScreen(
         },
     ) { innerPadding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Column(
@@ -143,29 +146,33 @@ fun DefaultSmsOffboardingScreen(
                     shape = RoundedCornerShape(12.dp),
                     color = extended.secondaryFixed.copy(alpha = 0.45f),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.20f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("offboarding_hidden_counts_card"),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("offboarding_hidden_counts_card"),
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        val vaultThreadsLabel = if (inventory.vaultConversationCount == 1) {
-                            "1 Private Vault thread"
-                        } else {
-                            "${inventory.vaultConversationCount} Private Vault threads"
-                        }
-                        val mmsPhotosLabel = if (inventory.vaultMmsPhotoCount == 1) {
-                            "1 MMS photo"
-                        } else {
-                            "${inventory.vaultMmsPhotoCount} MMS photos"
-                        }
-                        val binMsgsLabel = if (inventory.recycleBinMessageCount == 1) {
-                            "1 Recycle Bin message"
-                        } else {
-                            "${inventory.recycleBinMessageCount} Recycle Bin messages"
-                        }
+                        val vaultThreadsLabel =
+                            if (inventory.vaultConversationCount == 1) {
+                                "1 Private Vault thread"
+                            } else {
+                                "${inventory.vaultConversationCount} Private Vault threads"
+                            }
+                        val mmsPhotosLabel =
+                            if (inventory.vaultMmsPhotoCount == 1) {
+                                "1 MMS photo"
+                            } else {
+                                "${inventory.vaultMmsPhotoCount} MMS photos"
+                            }
+                        val binMsgsLabel =
+                            if (inventory.recycleBinMessageCount == 1) {
+                                "1 Recycle Bin message"
+                            } else {
+                                "${inventory.recycleBinMessageCount} Recycle Bin messages"
+                            }
                         Text(
                             text = "Hidden inventory: $vaultThreadsLabel ($mmsPhotosLabel) · $binMsgsLabel",
                             style = MaterialTheme.typography.labelLarge,
@@ -184,9 +191,10 @@ fun DefaultSmsOffboardingScreen(
                         shape = RoundedCornerShape(12.dp),
                         color = extended.surfaceLowest,
                         border = BorderStroke(1.dp, extended.cardBorder),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("offboarding_vault_auth_gate"),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .testTag("offboarding_vault_auth_gate"),
                     ) {
                         Column(
                             modifier = Modifier.padding(14.dp),
@@ -218,9 +226,10 @@ fun DefaultSmsOffboardingScreen(
                                     text = activeFeedback,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier
-                                        .semantics { liveRegion = LiveRegionMode.Polite }
-                                        .testTag("offboarding_auth_feedback"),
+                                    modifier =
+                                        Modifier
+                                            .semantics { liveRegion = LiveRegionMode.Polite }
+                                            .testTag("offboarding_auth_feedback"),
                                 )
                             }
                             Row(
@@ -230,14 +239,16 @@ fun DefaultSmsOffboardingScreen(
                                 Button(
                                     onClick = onRequestBiometricUnlock,
                                     shape = RoundedCornerShape(10.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = extended.primaryContainerSolid,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                                    ),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp)
-                                        .testTag("offboarding_unlock_biometric_btn"),
+                                    colors =
+                                        ButtonDefaults.buttonColors(
+                                            containerColor = extended.primaryContainerSolid,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                                        ),
+                                    modifier =
+                                        Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("offboarding_unlock_biometric_btn"),
                                 ) {
                                     Text(text = stringResource(R.string.vault_detail_unlock_cta))
                                 }
@@ -245,16 +256,18 @@ fun DefaultSmsOffboardingScreen(
                                     onClick = onOpenPinSheet,
                                     shape = RoundedCornerShape(10.dp),
                                     border = BorderStroke(1.dp, extended.cardBorder),
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("offboarding_unlock_pin_btn"),
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("offboarding_unlock_pin_btn"),
                                 ) {
                                     Text(
-                                        text = if (isPinConfigured) {
-                                            stringResource(R.string.vault_detail_use_pin_cta)
-                                        } else {
-                                            stringResource(R.string.vault_detail_setup_pin_cta)
-                                        },
+                                        text =
+                                            if (isPinConfigured) {
+                                                stringResource(R.string.vault_detail_use_pin_cta)
+                                            } else {
+                                                stringResource(R.string.vault_detail_setup_pin_cta)
+                                            },
                                     )
                                 }
                             }
@@ -299,24 +312,27 @@ fun DefaultSmsOffboardingScreen(
                                 if (vaultAuthRequired) {
                                     blockedRestoreNotice = blockedNoticeText
                                 }
-                                selectedIndices = inventory.hiddenThreads.indices.filter { idx ->
-                                    val item = inventory.hiddenThreads[idx]
-                                    val requiresVaultAuth =
-                                        item.storageState == MessageStorageState.VAULT_OWNED || item.hasVaultOrigin
-                                    !requiresVaultAuth || isVaultUnlocked
-                                }
+                                selectedIndices =
+                                    inventory.hiddenThreads.indices.filter { idx ->
+                                        val item = inventory.hiddenThreads[idx]
+                                        val requiresVaultAuth =
+                                            item.storageState == MessageStorageState.VAULT_OWNED || item.hasVaultOrigin
+                                        !requiresVaultAuth || isVaultUnlocked
+                                    }
                             },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("offboarding_select_all_btn"),
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("offboarding_select_all_btn"),
                         ) {
                             Text(text = stringResource(R.string.offboarding_select_all))
                         }
                         TextButton(
                             onClick = { selectedIndices = emptyList() },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("offboarding_clear_selection_btn"),
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("offboarding_clear_selection_btn"),
                         ) {
                             Text(text = stringResource(R.string.offboarding_clear_selection))
                         }
@@ -347,11 +363,12 @@ fun DefaultSmsOffboardingScreen(
                                         blockedRestoreNotice = blockedNoticeText
                                         onRequestBiometricUnlock()
                                     } else {
-                                        selectedIndices = if (checked) {
-                                            selectedIndices - idx
-                                        } else {
-                                            selectedIndices + idx
-                                        }
+                                        selectedIndices =
+                                            if (checked) {
+                                                selectedIndices - idx
+                                            } else {
+                                                selectedIndices + idx
+                                            }
                                     }
                                 },
                             )
@@ -368,10 +385,11 @@ fun DefaultSmsOffboardingScreen(
                     onClick = onSaveEncryptedBackupClick,
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, extended.cardBorder),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("offboarding_backup_first_btn"),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("offboarding_backup_first_btn"),
                 ) {
                     Text(text = stringResource(R.string.offboarding_backup_first_cta))
                 }
@@ -386,20 +404,23 @@ fun DefaultSmsOffboardingScreen(
                         }
                     },
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = extended.primaryContainerSolid,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("offboarding_confirm_restore_and_switch_btn"),
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = extended.primaryContainerSolid,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("offboarding_confirm_restore_and_switch_btn"),
                 ) {
-                    val label = if (selectedKeys.isNotEmpty()) {
-                        stringResource(R.string.offboarding_restore_and_switch_cta, selectedKeys.size)
-                    } else {
-                        stringResource(R.string.offboarding_switch_without_restore_cta)
-                    }
+                    val label =
+                        if (selectedKeys.isNotEmpty()) {
+                            stringResource(R.string.offboarding_restore_and_switch_cta, selectedKeys.size)
+                        } else {
+                            stringResource(R.string.offboarding_switch_without_restore_cta)
+                        }
                     Text(text = label, style = MaterialTheme.typography.labelLarge)
                 }
             }
@@ -415,27 +436,31 @@ private fun OffboardingHiddenThreadRow(
     onToggle: () -> Unit,
 ) {
     val extended = LocalPrivateSmsExtendedColors.current
-    val badgeText = if (thread.storageState == MessageStorageState.VAULT_OWNED) {
-        "Private Vault"
-    } else {
-        "Recycle Bin"
-    }
-    val visibleTitle = if (isLockedVaultRow) {
-        stringResource(R.string.offboarding_locked_vault_thread_title)
-    } else {
-        thread.displayTitle
-    }
+    val badgeText =
+        if (thread.storageState == MessageStorageState.VAULT_OWNED) {
+            "Private Vault"
+        } else {
+            "Recycle Bin"
+        }
+    val visibleTitle =
+        if (isLockedVaultRow) {
+            stringResource(R.string.offboarding_locked_vault_thread_title)
+        } else {
+            thread.displayTitle
+        }
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = extended.surfaceLowest,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (checked) MaterialTheme.colorScheme.primary else extended.cardBorder,
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onToggle)
-            .testTag("offboarding_thread_row_${thread.storageState.name}_${thread.threadId}"),
+        border =
+            BorderStroke(
+                width = 1.dp,
+                color = if (checked) MaterialTheme.colorScheme.primary else extended.cardBorder,
+            ),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggle)
+                .testTag("offboarding_thread_row_${thread.storageState.name}_${thread.threadId}"),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -503,9 +528,10 @@ fun PrivateVaultManagementScreen(
     val extended = LocalPrivateSmsExtendedColors.current
 
     Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .testTag("private_vault_management_screen"),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .testTag("private_vault_management_screen"),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             VaultTopBar(
@@ -516,25 +542,28 @@ fun PrivateVaultManagementScreen(
     ) { innerPadding ->
         if (!isUnlocked) {
             Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .verticalScroll(rememberScrollState()),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.SpaceBetween,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 20.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(CircleShape)
-                            .background(extended.primaryFixed.copy(alpha = 0.45f)),
+                        modifier =
+                            Modifier
+                                .size(56.dp)
+                                .clip(CircleShape)
+                                .background(extended.primaryFixed.copy(alpha = 0.45f)),
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Lock,
@@ -563,10 +592,11 @@ fun PrivateVaultManagementScreen(
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.errorContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .semantics { liveRegion = LiveRegionMode.Polite }
-                                .testTag("vault_auth_feedback_banner"),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .semantics { liveRegion = LiveRegionMode.Polite }
+                                    .testTag("vault_auth_feedback_banner"),
                         ) {
                             Text(
                                 text = authFeedbackMessage,
@@ -581,14 +611,16 @@ fun PrivateVaultManagementScreen(
                     Button(
                         onClick = onRequestBiometricUnlock,
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = extended.primaryContainerSolid,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("unlock_vault_biometric_btn"),
+                        colors =
+                            ButtonDefaults.buttonColors(
+                                containerColor = extended.primaryContainerSolid,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("unlock_vault_biometric_btn"),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Fingerprint,
@@ -607,17 +639,19 @@ fun PrivateVaultManagementScreen(
                             onClick = onOpenPinSheet,
                             shape = RoundedCornerShape(12.dp),
                             border = BorderStroke(1.dp, extended.cardBorder),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("open_vault_pin_sheet_btn"),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("open_vault_pin_sheet_btn"),
                         ) {
                             Text(
-                                text = if (isPinConfigured) {
-                                    stringResource(R.string.vault_detail_use_pin_cta)
-                                } else {
-                                    stringResource(R.string.vault_detail_setup_pin_cta)
-                                },
+                                text =
+                                    if (isPinConfigured) {
+                                        stringResource(R.string.vault_detail_use_pin_cta)
+                                    } else {
+                                        stringResource(R.string.vault_detail_setup_pin_cta)
+                                    },
                                 style = MaterialTheme.typography.labelLarge,
                                 color = extended.primaryContainerSolid,
                             )
@@ -641,10 +675,11 @@ fun PrivateVaultManagementScreen(
             }
         } else {
             LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .padding(16.dp),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 items(vaultMessages, key = { it.messageMetaId }) { item ->
@@ -652,9 +687,10 @@ fun PrivateVaultManagementScreen(
                         shape = RoundedCornerShape(12.dp),
                         color = extended.surfaceLowest,
                         border = BorderStroke(1.dp, extended.cardBorder),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("vault_item_${item.messageMetaId}"),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .testTag("vault_item_${item.messageMetaId}"),
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
@@ -672,17 +708,19 @@ fun PrivateVaultManagementScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(
                                     onClick = { onUnvaultMessageToInbox(item.messageMetaId) },
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("unvault_btn_${item.messageMetaId}"),
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("unvault_btn_${item.messageMetaId}"),
                                 ) {
                                     Text(text = stringResource(R.string.vault_detail_unvault_cta))
                                 }
                                 TextButton(
                                     onClick = { onMoveVaultMessageToTrash(item.messageMetaId) },
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("trash_vault_btn_${item.messageMetaId}"),
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("trash_vault_btn_${item.messageMetaId}"),
                                 ) {
                                     Text(
                                         text = stringResource(R.string.vault_detail_trash_cta),
@@ -729,66 +767,73 @@ fun RecycleBinReviewScreen(
     // Always enforce FLAG_SECURE on Recycle Bin so trashed metadata cannot be captured
     FlagSecureScreenEffect(enabled = true)
     val extended = LocalPrivateSmsExtendedColors.current
-    val visibleMessages = if (isVaultUnlocked) {
-        trashedMessages
-    } else {
-        trashedMessages.filter { it.originBeforeTrash != MessageStorageState.VAULT_OWNED }
-    }
-    val hiddenVaultCount = if (isVaultUnlocked) {
-        0
-    } else {
-        maxOf(
-            lockedVaultTrashCount,
-            trashedMessages.count { it.originBeforeTrash == MessageStorageState.VAULT_OWNED },
-        )
-    }
+    val visibleMessages =
+        if (isVaultUnlocked) {
+            trashedMessages
+        } else {
+            trashedMessages.filter { it.originBeforeTrash != MessageStorageState.VAULT_OWNED }
+        }
+    val hiddenVaultCount =
+        if (isVaultUnlocked) {
+            0
+        } else {
+            maxOf(
+                lockedVaultTrashCount,
+                trashedMessages.count { it.originBeforeTrash == MessageStorageState.VAULT_OWNED },
+            )
+        }
     val hasAnyTrash = visibleMessages.isNotEmpty() || hiddenVaultCount > 0
 
     Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .testTag("recycle_bin_review_screen"),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .testTag("recycle_bin_review_screen"),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             VaultTopBar(
                 title = stringResource(R.string.recycle_bin_title),
                 onNavigateBack = onNavigateBack,
-                trailingAction = if (hasAnyTrash) {
-                    {
-                        TextButton(
-                            onClick = onEmptyBinClick,
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("bin_review_empty_all_btn"),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.bin_detail_empty_action),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.secondary,
-                            )
+                trailingAction =
+                    if (hasAnyTrash) {
+                        {
+                            TextButton(
+                                onClick = onEmptyBinClick,
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("bin_review_empty_all_btn"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.bin_detail_empty_action),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                )
+                            }
                         }
-                    }
-                } else {
-                    null
-                },
+                    } else {
+                        null
+                    },
             )
         },
     ) { innerPadding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             if (hiddenVaultCount > 0 && !isVaultUnlocked) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.secondaryContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .semantics { liveRegion = LiveRegionMode.Polite }
-                        .testTag("recycle_bin_locked_vault_card"),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .testTag("recycle_bin_locked_vault_card"),
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
@@ -800,10 +845,11 @@ fun RecycleBinReviewScreen(
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(extended.primaryContainerSolid.copy(alpha = 0.12f)),
+                                modifier =
+                                    Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(extended.primaryContainerSolid.copy(alpha = 0.12f)),
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Lock,
@@ -813,11 +859,12 @@ fun RecycleBinReviewScreen(
                                 )
                             }
                             Text(
-                                text = if (hiddenVaultCount == 1) {
-                                    stringResource(R.string.bin_locked_vault_single_title)
-                                } else {
-                                    stringResource(R.string.bin_locked_vault_plural_title, hiddenVaultCount)
-                                },
+                                text =
+                                    if (hiddenVaultCount == 1) {
+                                        stringResource(R.string.bin_locked_vault_single_title)
+                                    } else {
+                                        stringResource(R.string.bin_locked_vault_plural_title, hiddenVaultCount)
+                                    },
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 modifier = Modifier.semantics { heading() },
@@ -833,22 +880,25 @@ fun RecycleBinReviewScreen(
                                 text = authFeedbackMessage,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier
-                                    .semantics { liveRegion = LiveRegionMode.Polite }
-                                    .testTag("recycle_bin_auth_feedback"),
+                                modifier =
+                                    Modifier
+                                        .semantics { liveRegion = LiveRegionMode.Polite }
+                                        .testTag("recycle_bin_auth_feedback"),
                             )
                         }
                         Button(
                             onClick = onRequestBiometricUnlock,
                             shape = RoundedCornerShape(percent = 50),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = extended.primaryContainerSolid,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("recycle_bin_unlock_vault_btn"),
+                            colors =
+                                ButtonDefaults.buttonColors(
+                                    containerColor = extended.primaryContainerSolid,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                ),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("recycle_bin_unlock_vault_btn"),
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Fingerprint,
@@ -864,10 +914,11 @@ fun RecycleBinReviewScreen(
                         if (!authFeedbackMessage.isNullOrBlank() && isPinConfigured && !showPinSheet) {
                             TextButton(
                                 onClick = onOpenPinSheet,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag("recycle_bin_use_pin_btn"),
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("recycle_bin_use_pin_btn"),
                             ) {
                                 Text(
                                     text = stringResource(R.string.vault_detail_use_pin_cta),
@@ -895,17 +946,19 @@ fun RecycleBinReviewScreen(
             } else {
                 if (visibleMessages.isNotEmpty()) {
                     Text(
-                        text = if (visibleMessages.size == 1) {
-                            stringResource(R.string.bin_standard_section_single)
-                        } else {
-                            stringResource(R.string.bin_standard_section_plural, visibleMessages.size)
-                        },
+                        text =
+                            if (visibleMessages.size == 1) {
+                                stringResource(R.string.bin_standard_section_single)
+                            } else {
+                                stringResource(R.string.bin_standard_section_plural, visibleMessages.size)
+                            },
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .padding(horizontal = 4.dp)
-                            .semantics { heading() }
-                            .testTag("recycle_bin_standard_section_header"),
+                        modifier =
+                            Modifier
+                                .padding(horizontal = 4.dp)
+                                .semantics { heading() }
+                                .testTag("recycle_bin_standard_section_header"),
                     )
                 }
 
@@ -918,9 +971,10 @@ fun RecycleBinReviewScreen(
                             shape = RoundedCornerShape(12.dp),
                             color = extended.surfaceLowest,
                             border = BorderStroke(1.dp, extended.cardBorder),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("trash_item_${item.messageMetaId}"),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .testTag("trash_item_${item.messageMetaId}"),
                         ) {
                             Column(
                                 modifier = Modifier.padding(16.dp),
@@ -937,10 +991,11 @@ fun RecycleBinReviewScreen(
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
                                     Text(
-                                        text = stringResource(
-                                            R.string.bin_detail_days_left_format,
-                                            item.remainingDaysUntilPurge(nowMillis),
-                                        ),
+                                        text =
+                                            stringResource(
+                                                R.string.bin_detail_days_left_format,
+                                                item.remainingDaysUntilPurge(nowMillis),
+                                            ),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.secondary,
                                     )
@@ -958,10 +1013,11 @@ fun RecycleBinReviewScreen(
                                         onClick = { onRestoreToInbox(item.messageMetaId) },
                                         shape = RoundedCornerShape(percent = 50),
                                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp)
-                                            .testTag("restore_inbox_btn_${item.messageMetaId}"),
+                                        modifier =
+                                            Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("restore_inbox_btn_${item.messageMetaId}"),
                                     ) {
                                         Text(
                                             text = stringResource(R.string.bin_detail_restore_inbox_cta),
@@ -971,10 +1027,11 @@ fun RecycleBinReviewScreen(
                                     TextButton(
                                         onClick = { onRestoreToVault(item.messageMetaId) },
                                         shape = RoundedCornerShape(percent = 50),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp)
-                                            .testTag("restore_vault_btn_${item.messageMetaId}"),
+                                        modifier =
+                                            Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("restore_vault_btn_${item.messageMetaId}"),
                                     ) {
                                         Text(
                                             text = stringResource(R.string.bin_detail_restore_vault_cta),

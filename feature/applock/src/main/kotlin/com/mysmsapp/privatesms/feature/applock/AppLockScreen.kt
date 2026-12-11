@@ -72,11 +72,11 @@ import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
-import kotlin.math.ceil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.ceil
 
 object AppLockTestTags {
     const val SWITCH = "app_lock_switch"
@@ -117,11 +117,12 @@ fun AppLockRoute(
     LaunchedEffect(throttledUntilMillis, authSessionManager) {
         while (true) {
             val remainingMs = authSessionManager.remainingThrottleMillis()
-            remainingThrottleSeconds = if (remainingMs > 0L) {
-                ceil(remainingMs / 1000.0).toLong()
-            } else {
-                0L
-            }
+            remainingThrottleSeconds =
+                if (remainingMs > 0L) {
+                    ceil(remainingMs / 1000.0).toLong()
+                } else {
+                    0L
+                }
             if (remainingMs <= 0L) break
             delay(250L)
         }
@@ -140,12 +141,13 @@ fun AppLockRoute(
         }
         biometricAuthenticator.authenticate(
             activity = activity,
-            request = VaultBiometricPromptRequest(
-                title = "Disable App Lock",
-                subtitle = "Verify your identity to turn off whole-app lock",
-                negativeButtonText = "Use Vault PIN",
-                allowDeviceCredentialFallback = true,
-            ),
+            request =
+                VaultBiometricPromptRequest(
+                    title = "Disable App Lock",
+                    subtitle = "Verify your identity to turn off whole-app lock",
+                    negativeButtonText = "Use Vault PIN",
+                    allowDeviceCredentialFallback = true,
+                ),
             onResult = { result ->
                 when (result) {
                     VaultBiometricAuthResult.Succeeded -> {
@@ -211,10 +213,11 @@ fun AppLockRoute(
         if (purpose != null) {
             FlagSecureScreenEffect(enabled = true)
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.45f))
-                    .testTag("app_lock_pin_sheet_overlay"),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .testTag("app_lock_pin_sheet_overlay"),
                 contentAlignment = Alignment.BottomCenter,
             ) {
                 SharedVaultPinSheet(
@@ -243,9 +246,10 @@ fun AppLockRoute(
                             isBusy = true
                             scope.launch {
                                 try {
-                                    val matched = withContext(Dispatchers.Default) {
-                                        authSessionManager.unlockWithPin(pin)
-                                    }
+                                    val matched =
+                                        withContext(Dispatchers.Default) {
+                                            authSessionManager.unlockWithPin(pin)
+                                        }
                                     if (matched) {
                                         authSessionManager.setAppLockEnabled(false)
                                         activePinPurpose = null
@@ -253,11 +257,12 @@ fun AppLockRoute(
                                         feedbackMessage = "Whole-app lock disabled."
                                     } else {
                                         val remMs = authSessionManager.remainingThrottleMillis()
-                                        remainingThrottleSeconds = if (remMs > 0L) {
-                                            ceil(remMs / 1000.0).toLong()
-                                        } else {
-                                            0L
-                                        }
+                                        remainingThrottleSeconds =
+                                            if (remMs > 0L) {
+                                                ceil(remMs / 1000.0).toLong()
+                                            } else {
+                                                0L
+                                            }
                                         pinError = "Incorrect Vault PIN. Try again."
                                     }
                                 } finally {
@@ -274,14 +279,15 @@ fun AppLockRoute(
                             isBusy = true
                             scope.launch {
                                 try {
-                                    val configured = withContext(Dispatchers.Default) {
-                                        runCatching {
-                                            authSessionManager.configureVaultPin(
-                                                pin = pin,
-                                                hasExistingVaultItems = false,
-                                            )
+                                    val configured =
+                                        withContext(Dispatchers.Default) {
+                                            runCatching {
+                                                authSessionManager.configureVaultPin(
+                                                    pin = pin,
+                                                    hasExistingVaultItems = false,
+                                                )
+                                            }
                                         }
-                                    }
                                     if (configured.isSuccess) {
                                         activePinPurpose = null
                                         pinError = null
@@ -318,10 +324,11 @@ fun AppLockScreen(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -348,11 +355,12 @@ fun AppLockScreen(
         },
     ) { innerPadding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Surface(
@@ -365,9 +373,10 @@ fun AppLockScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -378,11 +387,12 @@ fun AppLockScreen(
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = if (isAppLockEnabled) {
-                                    "Active · Locks immediately on background"
-                                } else {
-                                    "Off · Anyone with your phone can open messages"
-                                },
+                                text =
+                                    if (isAppLockEnabled) {
+                                        "Active · Locks immediately on background"
+                                    } else {
+                                        "Off · Anyone with your phone can open messages"
+                                    },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.testTag(AppLockTestTags.STATUS_TEXT),
@@ -392,30 +402,34 @@ fun AppLockScreen(
                         Switch(
                             checked = isAppLockEnabled,
                             onCheckedChange = onToggleAppLock,
-                            thumbContent = if (isAppLockEnabled) {
-                                {
-                                    Icon(
-                                        imageVector = Icons.Filled.Check,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                }
-                            } else {
-                                null
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                                checkedTrackColor = MaterialTheme.colorScheme.primaryContainer,
-                                uncheckedThumbColor = MaterialTheme.colorScheme.outline,
-                                uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            ),
+                            thumbContent =
+                                if (isAppLockEnabled) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                            colors =
+                                SwitchDefaults.colors(
+                                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                    checkedTrackColor = MaterialTheme.colorScheme.primaryContainer,
+                                    uncheckedThumbColor = MaterialTheme.colorScheme.outline,
+                                    uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                ),
                             modifier = Modifier.testTag(AppLockTestTags.SWITCH),
                         )
                     }
 
                     Text(
-                        text = "Uses your device biometrics or shared Vault PIN with progressive lockout throttling. Screen previews are hidden in Android Recents with FLAG_SECURE.",
+                        text =
+                            "Uses your device biometrics or shared Vault PIN with progressive lockout throttling. " +
+                                "Screen previews are hidden in Android Recents with FLAG_SECURE.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -426,10 +440,11 @@ fun AppLockScreen(
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.secondaryContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .semantics { liveRegion = LiveRegionMode.Polite }
-                        .testTag(AppLockTestTags.FEEDBACK_BANNER),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .testTag(AppLockTestTags.FEEDBACK_BANNER),
                 ) {
                     Text(
                         text = feedbackMessage,
@@ -466,11 +481,14 @@ fun AppLockScreen(
                         )
                     }
                     Text(
-                        text = if (isPinConfigured) {
-                            "Vault PIN is configured and stored as a salted PBKDF2-HMAC-SHA256 hash (600,000 iterations) in Keystore-wrapped storage."
-                        } else {
-                            "Set up a 4 to 8 digit Vault PIN so you can unlock App Lock, Finance Passbook, and Private Vault when biometrics are unavailable."
-                        },
+                        text =
+                            if (isPinConfigured) {
+                                "Vault PIN is configured and stored as a salted PBKDF2-HMAC-SHA256 hash " +
+                                    "(600,000 iterations) in Keystore-wrapped storage."
+                            } else {
+                                "Set up a 4 to 8 digit Vault PIN so you can unlock App Lock, " +
+                                    "Finance Passbook, and Private Vault when biometrics are unavailable."
+                            },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -479,13 +497,15 @@ fun AppLockScreen(
                             onClick = onSetupPinClick,
                             shape = CircleShape,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primaryContainer),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.primaryContainer,
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag(AppLockTestTags.SETUP_PIN_BUTTON),
+                            colors =
+                                ButtonDefaults.outlinedButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.primaryContainer,
+                                ),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag(AppLockTestTags.SETUP_PIN_BUTTON),
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Lock,
@@ -531,11 +551,12 @@ fun AppLockGateOverlay(
     LaunchedEffect(throttledUntilMillis, authSessionManager) {
         while (true) {
             val remainingMs = authSessionManager.remainingThrottleMillis()
-            remainingThrottleSeconds = if (remainingMs > 0L) {
-                ceil(remainingMs / 1000.0).toLong()
-            } else {
-                0L
-            }
+            remainingThrottleSeconds =
+                if (remainingMs > 0L) {
+                    ceil(remainingMs / 1000.0).toLong()
+                } else {
+                    0L
+                }
             if (remainingMs <= 0L) break
             delay(250L)
         }
@@ -554,12 +575,13 @@ fun AppLockGateOverlay(
         }
         biometricAuthenticator.authenticate(
             activity = activity,
-            request = VaultBiometricPromptRequest(
-                title = "Unlock $appName",
-                subtitle = "Verify your identity to access messages and passbook",
-                negativeButtonText = "Use Vault PIN",
-                allowDeviceCredentialFallback = true,
-            ),
+            request =
+                VaultBiometricPromptRequest(
+                    title = "Unlock $appName",
+                    subtitle = "Verify your identity to access messages and passbook",
+                    negativeButtonText = "Use Vault PIN",
+                    allowDeviceCredentialFallback = true,
+                ),
             onResult = { result ->
                 when (result) {
                     VaultBiometricAuthResult.Succeeded -> {
@@ -590,19 +612,21 @@ fun AppLockGateOverlay(
     }
 
     Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
-            .testTag(AppLockTestTags.GATE_OVERLAY),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surface)
+                .testTag(AppLockTestTags.GATE_OVERLAY),
         contentAlignment = Alignment.Center,
     ) {
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLowest,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp),
         ) {
             Column(
                 modifier = Modifier.padding(24.dp),
@@ -610,10 +634,11 @@ fun AppLockGateOverlay(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Box(
-                    modifier = Modifier
-                        .size(64.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.secondaryContainer),
+                    modifier =
+                        Modifier
+                            .size(64.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.secondaryContainer),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -645,10 +670,11 @@ fun AppLockGateOverlay(
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.errorContainer,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics { liveRegion = LiveRegionMode.Polite }
-                            .testTag(AppLockTestTags.GATE_FEEDBACK),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .semantics { liveRegion = LiveRegionMode.Polite }
+                                .testTag(AppLockTestTags.GATE_FEEDBACK),
                     ) {
                         Text(
                             text = feedbackMessage.orEmpty(),
@@ -665,14 +691,16 @@ fun AppLockGateOverlay(
                 Button(
                     onClick = ::launchBiometricPrompt,
                     shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag(AppLockTestTags.GATE_BIOMETRIC_BTN),
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag(AppLockTestTags.GATE_BIOMETRIC_BTN),
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Fingerprint,
@@ -694,14 +722,16 @@ fun AppLockGateOverlay(
                         },
                         shape = CircleShape,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primaryContainer),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            contentColor = MaterialTheme.colorScheme.primaryContainer,
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag(AppLockTestTags.GATE_PIN_BTN),
+                        colors =
+                            ButtonDefaults.outlinedButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                contentColor = MaterialTheme.colorScheme.primaryContainer,
+                            ),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag(AppLockTestTags.GATE_PIN_BTN),
                     ) {
                         Text(
                             text = "Use Vault PIN",
@@ -721,9 +751,10 @@ fun AppLockGateOverlay(
 
         if (showPinSheet) {
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.45f)),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.45f)),
                 contentAlignment = Alignment.BottomCenter,
             ) {
                 SharedVaultPinSheet(
@@ -741,19 +772,21 @@ fun AppLockGateOverlay(
                             isVerifyingPin = true
                             scope.launch {
                                 try {
-                                    val matched = withContext(Dispatchers.Default) {
-                                        authSessionManager.unlockWithPin(pin)
-                                    }
+                                    val matched =
+                                        withContext(Dispatchers.Default) {
+                                            authSessionManager.unlockWithPin(pin)
+                                        }
                                     if (matched) {
                                         feedbackMessage = null
                                         showPinSheet = false
                                     } else {
                                         val remMs = authSessionManager.remainingThrottleMillis()
-                                        remainingThrottleSeconds = if (remMs > 0L) {
-                                            ceil(remMs / 1000.0).toLong()
-                                        } else {
-                                            0L
-                                        }
+                                        remainingThrottleSeconds =
+                                            if (remMs > 0L) {
+                                                ceil(remMs / 1000.0).toLong()
+                                            } else {
+                                                0L
+                                            }
                                         feedbackMessage = "Incorrect Vault PIN. Try again."
                                     }
                                 } finally {
@@ -771,8 +804,9 @@ fun AppLockGateOverlay(
     }
 }
 
-private tailrec fun Context.findHostActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findHostActivity()
-    else -> null
-}
+private tailrec fun Context.findHostActivity(): Activity? =
+    when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext.findHostActivity()
+        else -> null
+    }

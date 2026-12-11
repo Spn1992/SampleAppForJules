@@ -22,13 +22,14 @@ object RecoveryKeyGenerator {
     }
 
     fun normalize(recoveryKey: String): CharArray {
-        val cleaned = buildString {
-            for (ch in recoveryKey) {
-                if (ch != '-' && !ch.isWhitespace()) {
-                    append(ch.uppercaseChar())
+        val cleaned =
+            buildString {
+                for (ch in recoveryKey) {
+                    if (ch != '-' && !ch.isWhitespace()) {
+                        append(ch.uppercaseChar())
+                    }
                 }
             }
-        }
         require(cleaned.length == EXPECTED_NORMALIZED_LENGTH && cleaned.all { it in ALPHABET }) {
             "Invalid printable recovery key format"
         }

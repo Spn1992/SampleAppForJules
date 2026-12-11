@@ -50,18 +50,19 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w390dp-h920dp-xxhdpi")
 class BackupRecoveryKeySecurityTest {
-
     @get:Rule(order = 0)
-    val registerActivityRule = object : ExternalResource() {
-        override fun before() {
-            val context = ApplicationProvider.getApplicationContext<Context>()
-            val activityInfo = ActivityInfo().apply {
-                name = FragmentActivity::class.java.name
-                packageName = context.packageName
+    val registerActivityRule =
+        object : ExternalResource() {
+            override fun before() {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val activityInfo =
+                    ActivityInfo().apply {
+                        name = FragmentActivity::class.java.name
+                        packageName = context.packageName
+                    }
+                Shadows.shadowOf(context.packageManager).addOrUpdateActivity(activityInfo)
             }
-            Shadows.shadowOf(context.packageManager).addOrUpdateActivity(activityInfo)
         }
-    }
 
     @get:Rule(order = 1)
     val composeRule = createAndroidComposeRule<FragmentActivity>()
@@ -73,63 +74,72 @@ class BackupRecoveryKeySecurityTest {
     fun recoveryKeyRequiresAuth_activatesFlagSecure_andClearsOnDismissAndBackgroundStop() {
         val safDir = tempFolder.newFolder("recovery_sec_saf")
         val syncthingUri = "content://com.nutomic.syncthingandroid.documents/tree/Documents%2FSMSBackups"
-        val safGateway = DirectoryBackedSafTreeGateway(safDir).apply {
-            grantPersistablePermission(syncthingUri)
-        }
+        val safGateway =
+            DirectoryBackedSafTreeGateway(safDir).apply {
+                grantPersistablePermission(syncthingUri)
+            }
         val logger = PrivacySafeLogger()
-        val repo = FakeBackupConfigRepository(
-            safFolderConfig = SafFolderConfig(
-                treeUri = syncthingUri,
-                displayPath = "Documents/SMSBackups",
-                providerType = SafProviderType.SYNCTHING,
-                hasPersistedReadWritePermission = true,
-            ),
-            driveSyncStatus = DriveSyncStatus(
-                enabled = false,
-                scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
-                publishingMode = OAuthPublishingMode.TESTING,
-            ),
-        )
-        val viewModel = BackupSettingsViewModel(
-            configRepository = repo,
-            orchestrator = BackupOrchestrator(
+        val repo =
+            FakeBackupConfigRepository(
+                safFolderConfig =
+                    SafFolderConfig(
+                        treeUri = syncthingUri,
+                        displayPath = "Documents/SMSBackups",
+                        providerType = SafProviderType.SYNCTHING,
+                        hasPersistedReadWritePermission = true,
+                    ),
+                driveSyncStatus =
+                    DriveSyncStatus(
+                        enabled = false,
+                        scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                        publishingMode = OAuthPublishingMode.TESTING,
+                    ),
+            )
+        val viewModel =
+            BackupSettingsViewModel(
                 configRepository = repo,
-                safStorage = SafBackupStorage(safGateway, logger),
-                driveSyncClient = DriveSyncClientFactory.create(logger),
-                logger = logger,
-                argon2Config = Argon2idConfig(
-                    memoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
-                    iterations = Argon2idConfig.MIN_ITERATIONS,
-                    parallelism = 1,
-                ),
-            ),
-            restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),
-            isDriveSupportedOverride = true,
-        )
+                orchestrator =
+                    BackupOrchestrator(
+                        configRepository = repo,
+                        safStorage = SafBackupStorage(safGateway, logger),
+                        driveSyncClient = DriveSyncClientFactory.create(logger),
+                        logger = logger,
+                        argon2Config =
+                            Argon2idConfig(
+                                memoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
+                                iterations = Argon2idConfig.MIN_ITERATIONS,
+                                parallelism = 1,
+                            ),
+                    ),
+                restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),
+                isDriveSupportedOverride = true,
+            )
 
         // Printable recovery key must NEVER be eagerly loaded in ViewModel UI state
         assertEquals("", viewModel.uiState.value.printableRecoveryKey)
         assertFalse(viewModel.uiState.value.showRecoveryKeyDialog)
 
-        val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
-            configureVaultPin("4829".toCharArray())
-            lockSession()
-        }
-        var nextBiometricResult: VaultBiometricAuthResult = VaultBiometricAuthResult.Cancelled
-        val fakeBiometric = object : VaultBiometricAuthenticator {
-            override fun checkAvailability(
-                context: Context,
-                allowDeviceCredentialFallback: Boolean,
-            ): VaultBiometricAvailability = VaultBiometricAvailability.AVAILABLE
-
-            override fun authenticate(
-                activity: Activity,
-                request: VaultBiometricPromptRequest,
-                onResult: (VaultBiometricAuthResult) -> Unit,
-            ) {
-                onResult(nextBiometricResult)
+        val authSession =
+            VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+                configureVaultPin("4829".toCharArray())
+                lockSession()
             }
-        }
+        var nextBiometricResult: VaultBiometricAuthResult = VaultBiometricAuthResult.Cancelled
+        val fakeBiometric =
+            object : VaultBiometricAuthenticator {
+                override fun checkAvailability(
+                    context: Context,
+                    allowDeviceCredentialFallback: Boolean,
+                ): VaultBiometricAvailability = VaultBiometricAvailability.AVAILABLE
+
+                override fun authenticate(
+                    activity: Activity,
+                    request: VaultBiometricPromptRequest,
+                    onResult: (VaultBiometricAuthResult) -> Unit,
+                ) {
+                    onResult(nextBiometricResult)
+                }
+            }
 
         composeRule.setContent {
             MySmsTheme {
@@ -168,7 +178,10 @@ class BackupRecoveryKeySecurityTest {
         }
         composeRule.waitForIdle()
 
-        assertTrue(viewModel.uiState.value.printableRecoveryKey.isNotEmpty())
+        assertTrue(
+            viewModel.uiState.value.printableRecoveryKey
+                .isNotEmpty(),
+        )
         composeRule.onNodeWithTag("recovery_key_value").assertIsDisplayed()
         assertTrue(FlagSecureWindowController.isFlagSecureActive(composeRule.activity.window))
 
@@ -184,7 +197,10 @@ class BackupRecoveryKeySecurityTest {
         composeRule.onNodeWithTag("recovery_key_row").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertTrue(viewModel.uiState.value.showRecoveryKeyDialog)
-        assertTrue(viewModel.uiState.value.printableRecoveryKey.isNotEmpty())
+        assertTrue(
+            viewModel.uiState.value.printableRecoveryKey
+                .isNotEmpty(),
+        )
 
         composeRule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
         composeRule.waitForIdle()

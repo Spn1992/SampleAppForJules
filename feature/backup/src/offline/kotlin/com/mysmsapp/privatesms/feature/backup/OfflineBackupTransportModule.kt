@@ -8,12 +8,14 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class OfflineBackupTransportPolicy @Inject constructor() : BackupTransportPolicy {
-    override val supportsLocalSafBackup: Boolean = true
-    override val supportsGoogleDriveAppDataBackup: Boolean = false
-    override val requiresNetworkPermission: Boolean = false
-    override val encryptionCipher: String = "AES-256-GCM"
-}
+class OfflineBackupTransportPolicy
+    @Inject
+    constructor() : BackupTransportPolicy {
+        override val supportsLocalSafBackup: Boolean = true
+        override val supportsGoogleDriveAppDataBackup: Boolean = false
+        override val requiresNetworkPermission: Boolean = false
+        override val encryptionCipher: String = "AES-256-GCM"
+    }
 
 @Module
 @InstallIn(SingletonComponent::class)

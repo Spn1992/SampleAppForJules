@@ -28,18 +28,19 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class AppLockAndRoutesWiringTest {
-
     @get:Rule(order = 0)
-    val registerActivityRule = object : ExternalResource() {
-        override fun before() {
-            val context = ApplicationProvider.getApplicationContext<Context>()
-            val activityInfo = ActivityInfo().apply {
-                name = ComponentActivity::class.java.name
-                packageName = context.packageName
+    val registerActivityRule =
+        object : ExternalResource() {
+            override fun before() {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val activityInfo =
+                    ActivityInfo().apply {
+                        name = ComponentActivity::class.java.name
+                        packageName = context.packageName
+                    }
+                Shadows.shadowOf(context.packageManager).addOrUpdateActivity(activityInfo)
             }
-            Shadows.shadowOf(context.packageManager).addOrUpdateActivity(activityInfo)
         }
-    }
 
     @get:Rule(order = 1)
     val composeRule = createAndroidComposeRule<ComponentActivity>()
@@ -53,9 +54,10 @@ class AppLockAndRoutesWiringTest {
         composeRule.setContent {
             MySmsTheme {
                 SettingsScreen(
-                    uiState = SettingsUiState(
-                        installSource = InstallSourceClassification.preAndroid13(sdkInt = 32),
-                    ),
+                    uiState =
+                        SettingsUiState(
+                            installSource = InstallSourceClassification.preAndroid13(sdkInt = 32),
+                        ),
                     onBackClick = {},
                     onRestoreDefaultSmsClick = {},
                     onOpenAppInfoClick = {},
@@ -68,7 +70,8 @@ class AppLockAndRoutesWiringTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_OPEN_APP_LOCK_BUTTON)
+        composeRule
+            .onNodeWithTag(SettingsTestTags.SETTINGS_OPEN_APP_LOCK_BUTTON)
             .performScrollTo()
             .assertIsDisplayed()
             .performClick()

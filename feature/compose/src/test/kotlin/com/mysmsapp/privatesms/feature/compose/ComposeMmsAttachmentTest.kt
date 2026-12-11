@@ -8,7 +8,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -49,7 +48,6 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
 class ComposeMmsAttachmentTest {
-
     @get:Rule
     val composeRule = createComposeRule()
 
@@ -118,7 +116,10 @@ class ComposeMmsAttachmentTest {
             vm.uiState.value.pendingAttachments.size == 1
         }
         vm.onRemoveAttachment("content://media/external/images/media/7")
-        assertTrue(vm.uiState.value.pendingAttachments.isEmpty())
+        assertTrue(
+            vm.uiState.value.pendingAttachments
+                .isEmpty(),
+        )
         assertFalse(vm.uiState.value.isMmsMode)
 
         // Multiple recipients -> automatically switches to MMS mode
@@ -137,92 +138,122 @@ class ComposeMmsAttachmentTest {
     }
 
     private fun buildViewModel(coordinator: RecordingComposeMmsCoordinator): ComposeViewModel {
-        val gateway = object : SmsTransportGateway {
-            override fun sendTextSms(
-                subId: Int,
-                destinationAddress: String,
-                body: String,
-                sentIntent: PendingIntent?,
-            ) {
-                // No-op in test
-            }
+        val gateway =
+            object : SmsTransportGateway {
+                override fun sendTextSms(
+                    subId: Int,
+                    destinationAddress: String,
+                    body: String,
+                    sentIntent: PendingIntent?,
+                ) {
+                    // No-op in test
+                }
 
-            override fun downloadMultimediaMessage(
-                subId: Int,
-                contentLocation: String,
-                destinationContentUri: Uri,
-                downloadedIntent: PendingIntent?,
-            ) {
-                // No-op in test
+                override fun downloadMultimediaMessage(
+                    subId: Int,
+                    contentLocation: String,
+                    destinationContentUri: Uri,
+                    downloadedIntent: PendingIntent?,
+                ) {
+                    // No-op in test
+                }
             }
-        }
-        val notifications = object : SmsNotificationDispatcher {
-            override fun ensureChannelsRegistered() {
-                // No-op
-            }
-            override fun notifyIncomingSms(
-                messageUri: Uri?,
-                sender: String,
-                body: String,
-                subId: Int,
-                threadId: Long?,
-            ) {
-                // No-op
-            }
-            override fun notifyIncomingMms(
-                mmsUri: Uri?,
-                sender: String?,
-                subject: String?,
-                retryableDownloadPending: Boolean,
-                subId: Int,
-                threadId: Long?,
-            ) {
-                // No-op
-            }
-            override fun notifyFailedMessage(messageUri: Uri?, recipient: String) {
-                // No-op
-            }
-        }
-        val sorter = object : BackgroundInboxSorter {
-            override val sortingState: StateFlow<InboxSortingState> =
-                MutableStateFlow(InboxSortingState.UpToDate(0))
-            override fun syncAuthorizationState() {
-                // No-op
-            }
-            override fun startInitialSortIfAuthorized() {
-                // No-op
-            }
-        }
-        val simProvider = object : ActiveSimProvider {
-            override fun hasReadPhoneStatePermission(): Boolean = true
-            override fun getActiveSims(): List<ActiveSimSlot> = listOf(
-                ActiveSimSlot(subscriptionId = 1, simSlotIndex = 0, carrierName = "Airtel", displayName = "Airtel", isDefaultSms = true),
-            )
-            override fun getDefaultSmsSubscriptionId(): Int = 1
-        }
-        val roleController = object : SmsRoleController {
-            override val packageName: String = context.packageName
-            override val sdkInt: Int = 34
-            override fun isSmsRoleAvailable(): Boolean = true
-            override fun isSmsRoleHeld(): Boolean = true
-            override fun isNotificationsPermissionGranted(): Boolean = true
-            override fun createRequestSmsRoleIntent(): Intent = Intent()
-            override fun createAppInfoSettingsIntent(): Intent = Intent()
-        }
-        val loader = object : MmsAttachmentUriLoader {
-            override fun inspectUri(uri: Uri): DraftMmsAttachment = DraftMmsAttachment(
-                uri = uri.toString(),
-                contentType = "image/jpeg",
-                displayName = "photo.jpg",
-                sizeBytes = 50_000L,
-            )
+        val notifications =
+            object : SmsNotificationDispatcher {
+                override fun ensureChannelsRegistered() {
+                    // No-op
+                }
 
-            override fun readAttachmentInput(uri: Uri): MmsAttachmentInput = MmsAttachmentInput(
-                contentType = "image/jpeg",
-                bytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte()),
-                filename = "photo.jpg",
-            )
-        }
+                override fun notifyIncomingSms(
+                    messageUri: Uri?,
+                    sender: String,
+                    body: String,
+                    subId: Int,
+                    threadId: Long?,
+                ) {
+                    // No-op
+                }
+
+                override fun notifyIncomingMms(
+                    mmsUri: Uri?,
+                    sender: String?,
+                    subject: String?,
+                    retryableDownloadPending: Boolean,
+                    subId: Int,
+                    threadId: Long?,
+                ) {
+                    // No-op
+                }
+
+                override fun notifyFailedMessage(
+                    messageUri: Uri?,
+                    recipient: String,
+                ) {
+                    // No-op
+                }
+            }
+        val sorter =
+            object : BackgroundInboxSorter {
+                override val sortingState: StateFlow<InboxSortingState> =
+                    MutableStateFlow(InboxSortingState.UpToDate(0))
+
+                override fun syncAuthorizationState() {
+                    // No-op
+                }
+
+                override fun startInitialSortIfAuthorized() {
+                    // No-op
+                }
+            }
+        val simProvider =
+            object : ActiveSimProvider {
+                override fun hasReadPhoneStatePermission(): Boolean = true
+
+                override fun getActiveSims(): List<ActiveSimSlot> =
+                    listOf(
+                        ActiveSimSlot(
+                            subscriptionId = 1,
+                            simSlotIndex = 0,
+                            carrierName = "Airtel",
+                            displayName = "Airtel",
+                            isDefaultSms = true,
+                        ),
+                    )
+
+                override fun getDefaultSmsSubscriptionId(): Int = 1
+            }
+        val roleController =
+            object : SmsRoleController {
+                override val packageName: String = context.packageName
+                override val sdkInt: Int = 34
+
+                override fun isSmsRoleAvailable(): Boolean = true
+
+                override fun isSmsRoleHeld(): Boolean = true
+
+                override fun isNotificationsPermissionGranted(): Boolean = true
+
+                override fun createRequestSmsRoleIntent(): Intent = Intent()
+
+                override fun createAppInfoSettingsIntent(): Intent = Intent()
+            }
+        val loader =
+            object : MmsAttachmentUriLoader {
+                override fun inspectUri(uri: Uri): DraftMmsAttachment =
+                    DraftMmsAttachment(
+                        uri = uri.toString(),
+                        contentType = "image/jpeg",
+                        displayName = "photo.jpg",
+                        sizeBytes = 50_000L,
+                    )
+
+                override fun readAttachmentInput(uri: Uri): MmsAttachmentInput =
+                    MmsAttachmentInput(
+                        contentType = "image/jpeg",
+                        bytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte()),
+                        filename = "photo.jpg",
+                    )
+            }
         return ComposeViewModel(
             savedStateHandle = SavedStateHandle(),
             smsRoleController = roleController,

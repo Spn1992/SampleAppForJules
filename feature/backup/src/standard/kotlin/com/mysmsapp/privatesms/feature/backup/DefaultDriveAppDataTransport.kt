@@ -1,11 +1,11 @@
 package com.mysmsapp.privatesms.feature.backup
 
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.IOException
 import java.net.URL
 import java.util.UUID
 import javax.net.ssl.HttpsURLConnection
-import org.json.JSONArray
-import org.json.JSONObject
 
 class HttpsDriveAppDataTransport : DriveAppDataTransport {
     override fun uploadBackupBlob(
@@ -15,19 +15,21 @@ class HttpsDriveAppDataTransport : DriveAppDataTransport {
     ): String {
         val boundary = "privatesms_${UUID.randomUUID()}"
         val url = URL("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart")
-        val conn = (url.openConnection() as HttpsURLConnection).apply {
-            requestMethod = "POST"
-            doOutput = true
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            setRequestProperty("Authorization", "Bearer $bearerAccessToken")
-            setRequestProperty("Content-Type", "multipart/related; boundary=$boundary")
-        }
+        val conn =
+            (url.openConnection() as HttpsURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 15_000
+                readTimeout = 30_000
+                setRequestProperty("Authorization", "Bearer $bearerAccessToken")
+                setRequestProperty("Content-Type", "multipart/related; boundary=$boundary")
+            }
         try {
-            val metadataJson = JSONObject()
-                .put("name", fileName)
-                .put("parents", JSONArray().put("appDataFolder"))
-                .toString()
+            val metadataJson =
+                JSONObject()
+                    .put("name", fileName)
+                    .put("parents", JSONArray().put("appDataFolder"))
+                    .toString()
             conn.outputStream.use { out ->
                 out.write("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".encodeToByteArray())
                 out.write(metadataJson.encodeToByteArray())
@@ -46,14 +48,18 @@ class HttpsDriveAppDataTransport : DriveAppDataTransport {
         }
     }
 
-    override fun downloadBackupBlob(fileId: String, bearerAccessToken: String): ByteArray {
+    override fun downloadBackupBlob(
+        fileId: String,
+        bearerAccessToken: String,
+    ): ByteArray {
         val url = URL("https://www.googleapis.com/drive/v3/files/$fileId?alt=media")
-        val conn = (url.openConnection() as HttpsURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            setRequestProperty("Authorization", "Bearer $bearerAccessToken")
-        }
+        val conn =
+            (url.openConnection() as HttpsURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 15_000
+                readTimeout = 30_000
+                setRequestProperty("Authorization", "Bearer $bearerAccessToken")
+            }
         try {
             if (conn.responseCode !in 200..299) {
                 throw IOException("Drive appDataFolder download failed with HTTP ${conn.responseCode}")

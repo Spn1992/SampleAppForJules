@@ -6,9 +6,18 @@ import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 
 sealed interface DriveOAuthResult {
-    data class Authorized(val accessToken: String) : DriveOAuthResult
-    data class ResolutionRequired(val intentSender: IntentSender) : DriveOAuthResult
-    data class Cancelled(val reason: String = "Google Drive sign-in cancelled") : DriveOAuthResult
+    data class Authorized(
+        val accessToken: String,
+    ) : DriveOAuthResult
+
+    data class ResolutionRequired(
+        val intentSender: IntentSender,
+    ) : DriveOAuthResult
+
+    data class Cancelled(
+        val reason: String = "Google Drive sign-in cancelled",
+    ) : DriveOAuthResult
+
     data class Failed(
         val errorType: DriveOAuthErrorType,
         val message: String,

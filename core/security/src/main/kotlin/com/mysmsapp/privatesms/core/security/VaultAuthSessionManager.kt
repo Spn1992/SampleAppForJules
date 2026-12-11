@@ -1,5 +1,8 @@
 package com.mysmsapp.privatesms.core.security
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
@@ -7,9 +10,6 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Authentication gate for Private Conversations (`VAULT_OWNED` UI access), completely decoupled
@@ -178,13 +178,14 @@ class VaultAuthSessionManager(
                 iterations = storedIterations
             }
             val candidate = derivePinHash(pin, saltCopy, iterations)
-            val matched = try {
-                MessageDigest.isEqual(expectedCopy, candidate)
-            } finally {
-                SecretMemory.zeroize(candidate)
-                SecretMemory.zeroize(saltCopy)
-                SecretMemory.zeroize(expectedCopy)
-            }
+            val matched =
+                try {
+                    MessageDigest.isEqual(expectedCopy, candidate)
+                } finally {
+                    SecretMemory.zeroize(candidate)
+                    SecretMemory.zeroize(saltCopy)
+                    SecretMemory.zeroize(expectedCopy)
+                }
             synchronized(lock) {
                 val postNow = clockMillis()
                 if (matched) {
@@ -214,8 +215,7 @@ class VaultAuthSessionManager(
     fun remainingThrottleMillis(nowMillis: Long = clockMillis()): Long =
         synchronized(lock) { (throttledUntilMs - nowMillis).coerceAtLeast(0L) }
 
-    fun isThrottled(nowMillis: Long = clockMillis()): Boolean =
-        remainingThrottleMillis(nowMillis) > 0L
+    fun isThrottled(nowMillis: Long = clockMillis()): Boolean = remainingThrottleMillis(nowMillis) > 0L
 
     fun currentTimeMillis(): Long = clockMillis()
 
@@ -288,7 +288,11 @@ class VaultAuthSessionManager(
         _isAppLockEnabled.value = persistedAppLockEnabled
     }
 
-    private fun derivePinHash(pin: CharArray, salt: ByteArray, iterations: Int): ByteArray {
+    private fun derivePinHash(
+        pin: CharArray,
+        salt: ByteArray,
+        iterations: Int,
+    ): ByteArray {
         val spec = PBEKeySpec(pin, salt, iterations, 256)
         return try {
             SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded

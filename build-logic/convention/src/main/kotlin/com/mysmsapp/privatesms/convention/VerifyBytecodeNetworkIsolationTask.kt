@@ -1,6 +1,5 @@
 package com.mysmsapp.privatesms.convention
 
-import java.io.File
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.file.ConfigurableFileCollection
@@ -28,7 +27,6 @@ import org.objectweb.asm.TypePath
 
 @CacheableTask
 abstract class VerifyBytecodeNetworkIsolationTask : DefaultTask() {
-
     @get:Input
     abstract val modulePath: Property<String>
 
@@ -61,7 +59,8 @@ abstract class VerifyBytecodeNetworkIsolationTask : DefaultTask() {
         // that compilers erase when no symbol is referenced yet.
         for (srcDir in sourceDirectories.files.sortedBy { it.invariantSeparatorsPath }) {
             if (!srcDir.exists()) continue
-            srcDir.walkTopDown()
+            srcDir
+                .walkTopDown()
                 .filter { it.isFile && (it.extension == "kt" || it.extension == "java") }
                 .sortedBy { it.invariantSeparatorsPath }
                 .forEach { srcFile ->
@@ -70,7 +69,9 @@ abstract class VerifyBytecodeNetworkIsolationTask : DefaultTask() {
                     val codeOnly = stripComments(srcFile.readText())
                     for (wildcardImport in BannedBytecodeApis.BANNED_WILDCARD_IMPORTS) {
                         if (wildcardImport.regex.containsMatchIn(codeOnly)) {
-                            violations += "Module $mod [variant=$variant] source=$relPath declares banned wildcard network import '${wildcardImport.label}'"
+                            violations +=
+                                "Module $mod [variant=$variant] source=$relPath " +
+                                "declares banned wildcard network import '${wildcardImport.label}'"
                         }
                     }
                 }
@@ -79,7 +80,8 @@ abstract class VerifyBytecodeNetworkIsolationTask : DefaultTask() {
         // 2. Scan compiled .class files with ASM ClassReader (constant pool + visitor descriptors).
         for (rootDir in classDirectories.files.sortedBy { it.invariantSeparatorsPath }) {
             if (!rootDir.exists()) continue
-            rootDir.walkTopDown()
+            rootDir
+                .walkTopDown()
                 .filter { it.isFile && it.extension == "class" }
                 .sortedBy { it.invariantSeparatorsPath }
                 .forEach { classFile ->
@@ -87,7 +89,9 @@ abstract class VerifyBytecodeNetworkIsolationTask : DefaultTask() {
                     val relClass = classFile.relativeToOrSelf(rootDir).invariantSeparatorsPath
                     val hits = BannedBytecodeApis.scanClassBytes(classFile.readBytes())
                     for (bannedDescriptor in hits) {
-                        violations += "Module $mod [variant=$variant] class=$relClass references banned network API descriptor '$bannedDescriptor'"
+                        violations +=
+                            "Module $mod [variant=$variant] class=$relClass " +
+                            "references banned network API descriptor '$bannedDescriptor'"
                     }
                 }
         }
@@ -122,88 +126,111 @@ abstract class VerifyBytecodeNetworkIsolationTask : DefaultTask() {
 }
 
 object BannedBytecodeApis {
+    data class WildcardImportRule(
+        val label: String,
+        val regex: Regex,
+    )
 
-    data class WildcardImportRule(val label: String, val regex: Regex)
-
-    private fun wildcardRule(packageSegments: List<String>, regex: Regex): WildcardImportRule =
+    private fun wildcardRule(
+        packageSegments: List<String>,
+        regex: Regex,
+    ): WildcardImportRule =
         WildcardImportRule(
             label = "import " + packageSegments.joinToString(".") + ".*",
             regex = regex,
         )
 
-    val BANNED_WILDCARD_IMPORTS: List<WildcardImportRule> = listOf(
-        wildcardRule(listOf("java", "net"), Regex("""^\s*import\s+java\.net\.\*""", RegexOption.MULTILINE)),
-        wildcardRule(listOf("java", "net", "http"), Regex("""^\s*import\s+java\.net\.http\.\*""", RegexOption.MULTILINE)),
-        wildcardRule(listOf("javax", "net"), Regex("""^\s*import\s+javax\.net\.(?:ssl\.)?\*""", RegexOption.MULTILINE)),
-        wildcardRule(listOf("okhttp3"), Regex("""^\s*import\s+okhttp3\.(?:[A-Za-z0-9_.]+\.)?\*""", RegexOption.MULTILINE)),
-        wildcardRule(listOf("retrofit2"), Regex("""^\s*import\s+retrofit2\.(?:[A-Za-z0-9_.]+\.)?\*""", RegexOption.MULTILINE)),
-        wildcardRule(listOf("io", "ktor", "client"), Regex("""^\s*import\s+io\.ktor\.client\.(?:[A-Za-z0-9_.]+\.)?\*""", RegexOption.MULTILINE)),
-        wildcardRule(listOf("com", "android", "volley"), Regex("""^\s*import\s+com\.android\.volley\.(?:[A-Za-z0-9_.]+\.)?\*""", RegexOption.MULTILINE)),
-        wildcardRule(listOf("org", "chromium", "net"), Regex("""^\s*import\s+org\.chromium\.net\.(?:[A-Za-z0-9_.]+\.)?\*""", RegexOption.MULTILINE)),
-        wildcardRule(listOf("coil3", "network"), Regex("""^\s*import\s+coil3?\.network\.(?:[A-Za-z0-9_.]+\.)?\*""", RegexOption.MULTILINE)),
-        wildcardRule(listOf("org", "apache", "hc", "client5"), Regex("""^\s*import\s+org\.apache\.hc\.client5\.(?:[A-Za-z0-9_.]+\.)?\*""", RegexOption.MULTILINE)),
-    )
+    val BANNED_WILDCARD_IMPORTS: List<WildcardImportRule> =
+        listOf(
+            wildcardRule(listOf("java", "net"), Regex("""^\s*import\s+java\.net\.\*""", RegexOption.MULTILINE)),
+            wildcardRule(listOf("java", "net", "http"), Regex("""^\s*import\s+java\.net\.http\.\*""", RegexOption.MULTILINE)),
+            wildcardRule(listOf("javax", "net"), Regex("""^\s*import\s+javax\.net\.(?:ssl\.)?\*""", RegexOption.MULTILINE)),
+            wildcardRule(listOf("okhttp3"), Regex("""^\s*import\s+okhttp3\.(?:[A-Za-z0-9_.]+\.)?\*""", RegexOption.MULTILINE)),
+            wildcardRule(listOf("retrofit2"), Regex("""^\s*import\s+retrofit2\.(?:[A-Za-z0-9_.]+\.)?\*""", RegexOption.MULTILINE)),
+            wildcardRule(
+                listOf("io", "ktor", "client"),
+                Regex("""^\s*import\s+io\.ktor\.client\.(?:[A-Za-z0-9_.]+\.)?\*""", RegexOption.MULTILINE),
+            ),
+            wildcardRule(
+                listOf("com", "android", "volley"),
+                Regex("""^\s*import\s+com\.android\.volley\.(?:[A-Za-z0-9_.]+\.)?\*""", RegexOption.MULTILINE),
+            ),
+            wildcardRule(
+                listOf("org", "chromium", "net"),
+                Regex("""^\s*import\s+org\.chromium\.net\.(?:[A-Za-z0-9_.]+\.)?\*""", RegexOption.MULTILINE),
+            ),
+            wildcardRule(
+                listOf("coil3", "network"),
+                Regex("""^\s*import\s+coil3?\.network\.(?:[A-Za-z0-9_.]+\.)?\*""", RegexOption.MULTILINE),
+            ),
+            wildcardRule(
+                listOf("org", "apache", "hc", "client5"),
+                Regex("""^\s*import\s+org\.apache\.hc\.client5\.(?:[A-Za-z0-9_.]+\.)?\*""", RegexOption.MULTILINE),
+            ),
+        )
 
-    private val BANNED_INTERNAL_PACKAGE_PREFIXES = listOf(
-        "okhttp3/",
-        "retrofit2/",
-        "io/ktor/client/",
-        "io/ktor/network/",
-        "com/android/volley/",
-        "org/chromium/net/",
-        "coil3/network/",
-        "coil/network/",
-        "org/apache/hc/client5/",
-        "org/apache/http/",
-        "com/google/api/client/http/",
-        "java/net/http/",
-    )
+    private val BANNED_INTERNAL_PACKAGE_PREFIXES =
+        listOf(
+            "okhttp3/",
+            "retrofit2/",
+            "io/ktor/client/",
+            "io/ktor/network/",
+            "com/android/volley/",
+            "org/chromium/net/",
+            "coil3/network/",
+            "coil/network/",
+            "org/apache/hc/client5/",
+            "org/apache/http/",
+            "com/google/api/client/http/",
+            "java/net/http/",
+        )
 
     /**
      * Exact internal binary class names (also matching `$` inner classes such as
      * `android/app/DownloadManager$Request`).
      * Note: `java/net/URL` does NOT match `java/net/URLDecoder`, `java/net/URLEncoder`, or `java/net/URI`.
      */
-    private val BANNED_EXACT_INTERNAL_CLASSES = setOf(
-        // java.net.URL & URLConnection family
-        "java/net/URL",
-        "java/net/URLConnection",
-        "java/net/HttpURLConnection",
-        "java/net/JarURLConnection",
-        "javax/net/ssl/HttpsURLConnection",
-        // Raw TCP/UDP/SSL sockets
-        "java/net/Socket",
-        "java/net/ServerSocket",
-        "java/net/DatagramSocket",
-        "java/net/MulticastSocket",
-        "java/net/Proxy",
-        "javax/net/SocketFactory",
-        "javax/net/ServerSocketFactory",
-        "javax/net/ssl/SSLSocket",
-        "javax/net/ssl/SSLSocketFactory",
-        "javax/net/ssl/SSLServerSocket",
-        "javax/net/ssl/SSLServerSocketFactory",
-        "android/net/SSLCertificateSocketFactory",
-        // Java NIO network channels
-        "java/nio/channels/SocketChannel",
-        "java/nio/channels/ServerSocketChannel",
-        "java/nio/channels/DatagramChannel",
-        "java/nio/channels/AsynchronousSocketChannel",
-        "java/nio/channels/AsynchronousServerSocketChannel",
-        // Android platform download / WebView / DNS / HTTP stack
-        "android/app/DownloadManager",
-        "android/webkit/WebView",
-        "android/webkit/WebViewClient",
-        "android/webkit/WebChromeClient",
-        "android/webkit/ServiceWorkerController",
-        "android/net/DnsResolver",
-        "java/net/InetAddress",
-        "java/net/Inet4Address",
-        "java/net/Inet6Address",
-        "java/net/InetSocketAddress",
-        "android/net/http/HttpEngine",
-        "android/net/http/HttpResponseCache",
-    )
+    private val BANNED_EXACT_INTERNAL_CLASSES =
+        setOf(
+            // java.net.URL & URLConnection family
+            "java/net/URL",
+            "java/net/URLConnection",
+            "java/net/HttpURLConnection",
+            "java/net/JarURLConnection",
+            "javax/net/ssl/HttpsURLConnection",
+            // Raw TCP/UDP/SSL sockets
+            "java/net/Socket",
+            "java/net/ServerSocket",
+            "java/net/DatagramSocket",
+            "java/net/MulticastSocket",
+            "java/net/Proxy",
+            "javax/net/SocketFactory",
+            "javax/net/ServerSocketFactory",
+            "javax/net/ssl/SSLSocket",
+            "javax/net/ssl/SSLSocketFactory",
+            "javax/net/ssl/SSLServerSocket",
+            "javax/net/ssl/SSLServerSocketFactory",
+            "android/net/SSLCertificateSocketFactory",
+            // Java NIO network channels
+            "java/nio/channels/SocketChannel",
+            "java/nio/channels/ServerSocketChannel",
+            "java/nio/channels/DatagramChannel",
+            "java/nio/channels/AsynchronousSocketChannel",
+            "java/nio/channels/AsynchronousServerSocketChannel",
+            // Android platform download / WebView / DNS / HTTP stack
+            "android/app/DownloadManager",
+            "android/webkit/WebView",
+            "android/webkit/WebViewClient",
+            "android/webkit/WebChromeClient",
+            "android/webkit/ServiceWorkerController",
+            "android/net/DnsResolver",
+            "java/net/InetAddress",
+            "java/net/Inet4Address",
+            "java/net/Inet6Address",
+            "java/net/InetSocketAddress",
+            "android/net/http/HttpEngine",
+            "android/net/http/HttpResponseCache",
+        )
 
     private val OBJECT_DESCRIPTOR_REGEX = Regex("""L([A-Za-z0-9_/$]+?)[;<]""")
 
@@ -295,22 +322,33 @@ object BannedBytecodeApis {
         }
 
         // Pass 2: Full ASM ClassVisitor (instructions, fields, methods, signatures, annotations, locals)
-        val annotationInspector = object : AnnotationVisitor(Opcodes.ASM9) {
-            override fun visit(name: String?, value: Any?) {
-                if (value is Type) checkType(value)
-            }
+        val annotationInspector =
+            object : AnnotationVisitor(Opcodes.ASM9) {
+                override fun visit(
+                    name: String?,
+                    value: Any?,
+                ) {
+                    if (value is Type) checkType(value)
+                }
 
-            override fun visitEnum(name: String?, descriptor: String?, value: String?) {
-                checkDescriptorOrSignature(descriptor)
-            }
+                override fun visitEnum(
+                    name: String?,
+                    descriptor: String?,
+                    value: String?,
+                ) {
+                    checkDescriptorOrSignature(descriptor)
+                }
 
-            override fun visitAnnotation(name: String?, descriptor: String?): AnnotationVisitor {
-                checkDescriptorOrSignature(descriptor)
-                return this
-            }
+                override fun visitAnnotation(
+                    name: String?,
+                    descriptor: String?,
+                ): AnnotationVisitor {
+                    checkDescriptorOrSignature(descriptor)
+                    return this
+                }
 
-            override fun visitArray(name: String?): AnnotationVisitor = this
-        }
+                override fun visitArray(name: String?): AnnotationVisitor = this
+            }
 
         reader.accept(
             object : ClassVisitor(Opcodes.ASM9) {
@@ -327,7 +365,10 @@ object BannedBytecodeApis {
                     interfaces?.forEach(::checkInternalName)
                 }
 
-                override fun visitAnnotation(descriptor: String?, visible: Boolean): AnnotationVisitor {
+                override fun visitAnnotation(
+                    descriptor: String?,
+                    visible: Boolean,
+                ): AnnotationVisitor {
                     checkDescriptorOrSignature(descriptor)
                     return annotationInspector
                 }
@@ -353,7 +394,10 @@ object BannedBytecodeApis {
                     checkDescriptorOrSignature(signature)
                     if (value is Type) checkType(value)
                     return object : FieldVisitor(Opcodes.ASM9) {
-                        override fun visitAnnotation(descriptor: String?, visible: Boolean): AnnotationVisitor {
+                        override fun visitAnnotation(
+                            descriptor: String?,
+                            visible: Boolean,
+                        ): AnnotationVisitor {
                             checkDescriptorOrSignature(descriptor)
                             return annotationInspector
                         }
@@ -371,7 +415,10 @@ object BannedBytecodeApis {
                     checkDescriptorOrSignature(signature)
                     exceptions?.forEach(::checkInternalName)
                     return object : MethodVisitor(Opcodes.ASM9) {
-                        override fun visitAnnotation(descriptor: String?, visible: Boolean): AnnotationVisitor {
+                        override fun visitAnnotation(
+                            descriptor: String?,
+                            visible: Boolean,
+                        ): AnnotationVisitor {
                             checkDescriptorOrSignature(descriptor)
                             return annotationInspector
                         }
@@ -385,7 +432,10 @@ object BannedBytecodeApis {
                             return annotationInspector
                         }
 
-                        override fun visitTypeInsn(opcode: Int, type: String?) {
+                        override fun visitTypeInsn(
+                            opcode: Int,
+                            type: String?,
+                        ) {
                             if (type != null && type.startsWith('[')) {
                                 checkDescriptorOrSignature(type)
                             } else {
@@ -444,7 +494,10 @@ object BannedBytecodeApis {
                             if (value is Type) checkType(value)
                         }
 
-                        override fun visitMultiANewArrayInsn(descriptor: String?, numDimensions: Int) {
+                        override fun visitMultiANewArrayInsn(
+                            descriptor: String?,
+                            numDimensions: Int,
+                        ) {
                             checkDescriptorOrSignature(descriptor)
                         }
 

@@ -50,6 +50,8 @@ androidxTestRunner = "1.6.2"
 uiautomator = "2.3.0"
 detekt = "1.23.8"
 licensee = "1.14.1"
+spotless = "7.0.4"
+ktlint = "1.5.0"
 
 [libraries]
 kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "coroutines" }
@@ -147,6 +149,7 @@ hilt = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }
 roborazzi = { id = "io.github.takahirom.roborazzi", version.ref = "roborazzi" }
 detekt = { id = "io.gitlab.arturbosch.detekt", version.ref = "detekt" }
 licensee = { id = "app.cash.licensee", version.ref = "licensee" }
+spotless = { id = "com.diffplug.spotless", version.ref = "spotless" }
 
 # Project convention plugins
 privatesms-android-application = { id = "privatesms.android.application", version = "unspecified" }

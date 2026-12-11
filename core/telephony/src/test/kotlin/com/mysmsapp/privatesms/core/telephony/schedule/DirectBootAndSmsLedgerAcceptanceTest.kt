@@ -12,7 +12,6 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
@@ -20,7 +19,6 @@ import android.os.Build
 import android.os.Looper
 import android.provider.Telephony
 import android.telephony.SmsManager
-import androidx.core.content.ContextCompat
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -39,15 +37,9 @@ import com.mysmsapp.privatesms.core.security.DirectBootWrappingKeyProvider
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import org.robolectric.Robolectric
-import java.io.File
-import java.nio.charset.StandardCharsets
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.inject.Provider
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -59,16 +51,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAlarmManager
+import java.io.File
+import java.nio.charset.StandardCharsets
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.inject.Provider
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
 class DirectBootAndSmsLedgerAcceptanceTest {
-
     private lateinit var context: Context
     private lateinit var dbFile: File
     private lateinit var database: PrivateSmsDatabase
@@ -99,19 +96,23 @@ class DirectBootAndSmsLedgerAcceptanceTest {
         dpDir.listFiles()?.forEach { it.deleteRecursively() }
 
         dbFile = File(context.cacheDir, "acceptance_privatesms.db").apply { delete() }
-        database = Room.databaseBuilder(context, PrivateSmsDatabase::class.java, dbFile.absolutePath)
-            .setQueryExecutor(Runnable::run)
-            .setTransactionExecutor(Runnable::run)
-            .allowMainThreadQueries()
-            .build()
+        database =
+            Room
+                .databaseBuilder(context, PrivateSmsDatabase::class.java, dbFile.absolutePath)
+                .setQueryExecutor(Runnable::run)
+                .setTransactionExecutor(Runnable::run)
+                .allowMainThreadQueries()
+                .build()
 
         val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
-        directBootIndexStore = DirectBootTriggerIndexStore(
-            context = context,
-            wrappingKeyProvider = object : DirectBootWrappingKeyProvider {
-                override fun getOrCreateWrappingKey(): SecretKey = wrappingKey
-            },
-        )
+        directBootIndexStore =
+            DirectBootTriggerIndexStore(
+                context = context,
+                wrappingKeyProvider =
+                    object : DirectBootWrappingKeyProvider {
+                        override fun getOrCreateWrappingKey(): SecretKey = wrappingKey
+                    },
+            )
         notificationHelper = ScheduleNotificationHelper(context)
         exactAlarmCapability = MutableExactAlarmCapability(allowed = true)
         userUnlockedChecker = MutableUserUnlockedChecker(unlocked = true)
@@ -133,78 +134,90 @@ class DirectBootAndSmsLedgerAcceptanceTest {
      * schedules convert to inexact + WorkManager fallback and emit `canScheduleExactAlarms == false`.
      */
     @Test
-    fun `AC2 revoking SCHEDULE_EXACT_ALARM and restarting converts pending schedules to inexact and WorkManager fallback`() = runTest {
-        val now = System.currentTimeMillis()
-        val reminderScheduleId = "11111111-1111-4111-8111-111111111111"
-        val smsScheduleUuid = "22222222-2222-4222-8222-222222222222"
+    fun `AC2 revoking SCHEDULE_EXACT_ALARM and restarting converts pending schedules to inexact and WorkManager fallback`() =
+        runTest {
+            val now = System.currentTimeMillis()
+            val reminderScheduleId = "11111111-1111-4111-8111-111111111111"
+            val smsScheduleUuid = "22222222-2222-4222-8222-222222222222"
 
-        val radioDispatcher = createRadioDispatcher()
-        val coordinator = createCoordinator(radioDispatcher)
+            val radioDispatcher = createRadioDispatcher()
+            val coordinator = createCoordinator(radioDispatcher)
 
-        coordinator.scheduleReminder(
-            scheduleId = reminderScheduleId,
-            reminderType = ReminderType.TRAVEL,
-            title = "Shatabdi Express 12009",
-            providerName = "IRCTC",
-            eventEpochMillis = now + 7_200_000L,
-            triggerEpochMillis = now + 3_600_000L,
-            referenceCode = "8421904412",
-            nowEpochMillis = now,
-        )
-        radioDispatcher.scheduleMessage(
-            scheduleUuid = smsScheduleUuid,
-            conversationId = 7L,
-            recipientAddress = "+919820144120",
-            recipientDisplayName = "Maa",
-            bodyText = "Reaching Mumbai Central at 7:45 AM.",
-            subId = 1,
-            simLabel = "Airtel SIM 1",
-            scheduledForEpochMillis = now + 5_400_000L,
-            nowEpochMillis = now,
-        )
-        coordinator.reconcileAll(ReconcileReason.APP_STARTUP, nowEpochMillis = now)
+            coordinator.scheduleReminder(
+                scheduleId = reminderScheduleId,
+                reminderType = ReminderType.TRAVEL,
+                title = "Shatabdi Express 12009",
+                providerName = "IRCTC",
+                eventEpochMillis = now + 7_200_000L,
+                triggerEpochMillis = now + 3_600_000L,
+                referenceCode = "8421904412",
+                nowEpochMillis = now,
+            )
+            radioDispatcher.scheduleMessage(
+                scheduleUuid = smsScheduleUuid,
+                conversationId = 7L,
+                recipientAddress = "+919820144120",
+                recipientDisplayName = "Maa",
+                bodyText = "Reaching Mumbai Central at 7:45 AM.",
+                subId = 1,
+                simLabel = "Airtel SIM 1",
+                scheduledForEpochMillis = now + 5_400_000L,
+                nowEpochMillis = now,
+            )
+            coordinator.reconcileAll(ReconcileReason.APP_STARTUP, nowEpochMillis = now)
 
-        assertTrue(coordinator.canScheduleExactAlarms.value)
-        assertEquals(ExactAlarmDeliveryMode.EXACT, coordinator.deliveryMode.value)
-        assertTrue(database.reminderScheduleDao().getScheduleById(reminderScheduleId)!!.exactAlarmGranted)
-        assertTrue(database.scheduledMessageLedgerDao().getMessageWithParts(smsScheduleUuid)!!.message.exactAlarmGranted)
-        assertTrue(
-            "No WorkManager fallback job should be active while exact alarms are granted",
-            fallbackWorkScheduler.scheduledDelaysByKey.isEmpty(),
-        )
+            assertTrue(coordinator.canScheduleExactAlarms.value)
+            assertEquals(ExactAlarmDeliveryMode.EXACT, coordinator.deliveryMode.value)
+            assertTrue(database.reminderScheduleDao().getScheduleById(reminderScheduleId)!!.exactAlarmGranted)
+            assertTrue(
+                database
+                    .scheduledMessageLedgerDao()
+                    .getMessageWithParts(smsScheduleUuid)!!
+                    .message.exactAlarmGranted,
+            )
+            assertTrue(
+                "No WorkManager fallback job should be active while exact alarms are granted",
+                fallbackWorkScheduler.scheduledDelaysByKey.isEmpty(),
+            )
 
-        // Revoke SCHEDULE_EXACT_ALARM in OS settings and simulate app restart + broadcast reconciliation
-        exactAlarmCapability.allowed = false
-        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+            // Revoke SCHEDULE_EXACT_ALARM in OS settings and simulate app restart + broadcast reconciliation
+            exactAlarmCapability.allowed = false
+            ShadowAlarmManager.setCanScheduleExactAlarms(false)
 
-        val restartedDispatcher = createRadioDispatcher()
-        val restartedCoordinator = createCoordinator(restartedDispatcher)
-        val lifecycleReceiver = ScheduleLifecycleReceiver(
-            coordinator = restartedCoordinator,
-            dispatcher = UnconfinedTestDispatcher(testScheduler),
-        )
-        lifecycleReceiver.onReceive(
-            context,
-            Intent(AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED),
-        )
-        restartedCoordinator.reconcileAll(ReconcileReason.APP_STARTUP, nowEpochMillis = now + 10_000L)
+            val restartedDispatcher = createRadioDispatcher()
+            val restartedCoordinator = createCoordinator(restartedDispatcher)
+            val lifecycleReceiver =
+                ScheduleLifecycleReceiver(
+                    coordinator = restartedCoordinator,
+                    dispatcher = UnconfinedTestDispatcher(testScheduler),
+                )
+            lifecycleReceiver.onReceive(
+                context,
+                Intent(AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED),
+            )
+            restartedCoordinator.reconcileAll(ReconcileReason.APP_STARTUP, nowEpochMillis = now + 10_000L)
 
-        assertFalse(restartedCoordinator.canScheduleExactAlarms.value)
-        assertEquals(ExactAlarmDeliveryMode.INEXACT_FALLBACK, restartedCoordinator.deliveryMode.value)
-        assertFalse(database.reminderScheduleDao().getScheduleById(reminderScheduleId)!!.exactAlarmGranted)
-        assertFalse(database.scheduledMessageLedgerDao().getMessageWithParts(smsScheduleUuid)!!.message.exactAlarmGranted)
+            assertFalse(restartedCoordinator.canScheduleExactAlarms.value)
+            assertEquals(ExactAlarmDeliveryMode.INEXACT_FALLBACK, restartedCoordinator.deliveryMode.value)
+            assertFalse(database.reminderScheduleDao().getScheduleById(reminderScheduleId)!!.exactAlarmGranted)
+            assertFalse(
+                database
+                    .scheduledMessageLedgerDao()
+                    .getMessageWithParts(smsScheduleUuid)!!
+                    .message.exactAlarmGranted,
+            )
 
-        val expectedReminderKey = "${DirectBootItemType.TRAVEL_REMINDER.name}:$reminderScheduleId"
-        val expectedSmsKey = "${DirectBootItemType.SCHEDULED_SMS.name}:$smsScheduleUuid"
-        assertTrue(expectedReminderKey in fallbackWorkScheduler.scheduledDelaysByKey)
-        assertTrue(expectedSmsKey in fallbackWorkScheduler.scheduledDelaysByKey)
+            val expectedReminderKey = "${DirectBootItemType.TRAVEL_REMINDER.name}:$reminderScheduleId"
+            val expectedSmsKey = "${DirectBootItemType.SCHEDULED_SMS.name}:$smsScheduleUuid"
+            assertTrue(expectedReminderKey in fallbackWorkScheduler.scheduledDelaysByKey)
+            assertTrue(expectedSmsKey in fallbackWorkScheduler.scheduledDelaysByKey)
 
-        val alarmManager = context.getSystemService(AlarmManager::class.java)
-        assertTrue(
-            "Inexact AlarmManager fallback alarms must be armed",
-            shadowOf(alarmManager).scheduledAlarms.size >= 2,
-        )
-    }
+            val alarmManager = context.getSystemService(AlarmManager::class.java)
+            assertTrue(
+                "Inexact AlarmManager fallback alarms must be armed",
+                shadowOf(alarmManager).scheduledAlarms.size >= 2,
+            )
+        }
 
     /**
      * Acceptance Criterion 3:
@@ -214,164 +227,179 @@ class DirectBootAndSmsLedgerAcceptanceTest {
      * `ACTION_USER_UNLOCKED` hydrates full card details and dispatches queued due sends.
      */
     @Test
-    fun `AC3 direct boot locked reboot posts zero-PII redacted notification and hydrates on ACTION_USER_UNLOCKED`() = runTest {
-        val t0 = 1_765_600_000_000L
-        val travelTrigger = t0 + 60_000L
-        val smsTrigger = t0 + 90_000L
-        val travelScheduleId = "33333333-3333-4333-8333-333333333333"
-        val smsScheduleUuid = "44444444-4444-4444-8444-444444444444"
+    fun `AC3 direct boot locked reboot posts zero-PII redacted notification and hydrates on ACTION_USER_UNLOCKED`() =
+        runTest {
+            val t0 = 1_765_600_000_000L
+            val travelTrigger = t0 + 60_000L
+            val smsTrigger = t0 + 90_000L
+            val travelScheduleId = "33333333-3333-4333-8333-333333333333"
+            val smsScheduleUuid = "44444444-4444-4444-8444-444444444444"
 
-        val unlockedDispatcher = createRadioDispatcher()
-        val unlockedCoordinator = createCoordinator(unlockedDispatcher)
+            val unlockedDispatcher = createRadioDispatcher()
+            val unlockedCoordinator = createCoordinator(unlockedDispatcher)
 
-        unlockedCoordinator.scheduleReminder(
-            scheduleId = travelScheduleId,
-            reminderType = ReminderType.TRAVEL,
-            title = "Shatabdi Express 12009 · Coach C4",
-            providerName = "IRCTC",
-            eventEpochMillis = travelTrigger + 1_800_000L,
-            triggerEpochMillis = travelTrigger,
-            amountPaise = 184_000L,
-            referenceCode = "8421904412",
-            nowEpochMillis = t0,
-        )
-        unlockedDispatcher.scheduleMessage(
-            scheduleUuid = smsScheduleUuid,
-            conversationId = 19L,
-            recipientAddress = "+919820144120",
-            recipientDisplayName = "Maa",
-            bodyText = "नमस्ते माँ, मैं सुबह ६ बजे स्टेशन पहुँच जाऊँगा।",
-            subId = 1,
-            simLabel = "Airtel SIM 1",
-            scheduledForEpochMillis = smsTrigger,
-            nowEpochMillis = t0,
-        )
-
-        // 1. Inspect every file inside device-protected storage for zero PII (raw bytes AND decrypted index)
-        val dpFiles = directBootIndexStore.storageDirectory().walkTopDown().filter { it.isFile }.toList()
-        assertTrue("Expected encrypted Direct Boot index and wrapped key files", dpFiles.size >= 2)
-        val forbiddenPiiTokens = listOf(
-            "Shatabdi",
-            "12009",
-            "IRCTC",
-            "8421904412",
-            "1840",
-            "184000",
-            "9820144120",
-            "Maa",
-            "नमस्ते",
-            "Airtel",
-            "privatesms_encrypted.db",
-            "sqlcipher_master_key.enc",
-        )
-        for (file in dpFiles) {
-            val rawUtf8 = String(file.readBytes(), StandardCharsets.UTF_8)
-            val rawLatin1 = String(file.readBytes(), StandardCharsets.ISO_8859_1)
-            for (pii in forbiddenPiiTokens) {
-                assertFalse("Device-protected file ${file.name} leaked '$pii'", rawUtf8.contains(pii))
-                assertFalse("Device-protected file ${file.name} leaked '$pii'", rawLatin1.contains(pii))
-            }
-        }
-        val decryptedSerialized = directBootIndexStore.readEntries().toString()
-        for (pii in forbiddenPiiTokens) {
-            assertFalse("Decrypted Direct Boot entries leaked '$pii'", decryptedSerialized.contains(pii))
-        }
-
-        // 2. Simulate overnight reboot into Direct Boot (`isUserUnlocked = false`)
-        //    Guard all credential-encrypted providers so ANY pre-unlock DB touch immediately fails the test!
-        userUnlockedChecker.unlocked = false
-        val lockedCoordinator = DirectBootScheduleCoordinator(
-            context = context,
-            directBootIndexStore = directBootIndexStore,
-            notificationHelper = notificationHelper,
-            exactAlarmCapability = exactAlarmCapability,
-            userUnlockedChecker = userUnlockedChecker,
-            fallbackWorkScheduler = fallbackWorkScheduler,
-            reminderDaoProvider = Provider {
-                throw IllegalStateException("Credential-encrypted ReminderScheduleDao accessed before user unlock!")
-            },
-            ledgerDaoProvider = Provider {
-                throw IllegalStateException("Credential-encrypted ScheduledMessageLedgerDao accessed before user unlock!")
-            },
-            radioDispatcherProvider = Provider {
-                throw IllegalStateException("Credential-encrypted ScheduledSmsRadioDispatcher accessed before user unlock!")
-            },
-        )
-
-        // Fire LOCKED_BOOT_COMPLETED before trigger time -> arms alarms from Tink index without opening DB
-        lockedCoordinator.reconcileAll(ReconcileReason.LOCKED_BOOT_COMPLETED, nowEpochMillis = t0 + 10_000L)
-        assertEquals(2, lockedCoordinator.armedDirectBootCount.value)
-
-        // Advance clock past travelTrigger & smsTrigger while device is STILL LOCKED and fire triggers
-        val triggerReceiver = ScheduleTriggerReceiver(
-            coordinator = lockedCoordinator,
-            dispatcher = UnconfinedTestDispatcher(testScheduler),
-        )
-        triggerReceiver.onReceive(
-            context,
-            AlarmTriggerIntentFactory.createExplicitIntent(
-                context = context,
-                itemType = DirectBootItemType.TRAVEL_REMINDER,
-                scheduleUuid = travelScheduleId,
-            ),
-        )
-        triggerReceiver.onReceive(
-            context,
-            AlarmTriggerIntentFactory.createExplicitIntent(
-                context = context,
-                itemType = DirectBootItemType.SCHEDULED_SMS,
+            unlockedCoordinator.scheduleReminder(
+                scheduleId = travelScheduleId,
+                reminderType = ReminderType.TRAVEL,
+                title = "Shatabdi Express 12009 · Coach C4",
+                providerName = "IRCTC",
+                eventEpochMillis = travelTrigger + 1_800_000L,
+                triggerEpochMillis = travelTrigger,
+                amountPaise = 184_000L,
+                referenceCode = "8421904412",
+                nowEpochMillis = t0,
+            )
+            unlockedDispatcher.scheduleMessage(
                 scheduleUuid = smsScheduleUuid,
-            ),
-        )
+                conversationId = 19L,
+                recipientAddress = "+919820144120",
+                recipientDisplayName = "Maa",
+                bodyText = "नमस्ते माँ, मैं सुबह ६ बजे स्टेशन पहुँच जाऊँगा।",
+                subId = 1,
+                simLabel = "Airtel SIM 1",
+                scheduledForEpochMillis = smsTrigger,
+                nowEpochMillis = t0,
+            )
 
-        val notificationManager = context.getSystemService(NotificationManager::class.java)
-        val preUnlockNotifications = shadowOf(notificationManager).allNotifications
-        assertEquals(2, preUnlockNotifications.size)
+            // 1. Inspect every file inside device-protected storage for zero PII (raw bytes AND decrypted index)
+            val dpFiles =
+                directBootIndexStore
+                    .storageDirectory()
+                    .walkTopDown()
+                    .filter { it.isFile }
+                    .toList()
+            assertTrue("Expected encrypted Direct Boot index and wrapped key files", dpFiles.size >= 2)
+            val forbiddenPiiTokens =
+                listOf(
+                    "Shatabdi",
+                    "12009",
+                    "IRCTC",
+                    "8421904412",
+                    "1840",
+                    "184000",
+                    "9820144120",
+                    "Maa",
+                    "नमस्ते",
+                    "Airtel",
+                    "privatesms_encrypted.db",
+                    "sqlcipher_master_key.enc",
+                )
+            for (file in dpFiles) {
+                val rawUtf8 = String(file.readBytes(), StandardCharsets.UTF_8)
+                val rawLatin1 = String(file.readBytes(), StandardCharsets.ISO_8859_1)
+                for (pii in forbiddenPiiTokens) {
+                    assertFalse("Device-protected file ${file.name} leaked '$pii'", rawUtf8.contains(pii))
+                    assertFalse("Device-protected file ${file.name} leaked '$pii'", rawLatin1.contains(pii))
+                }
+            }
+            val decryptedSerialized = directBootIndexStore.readEntries().toString()
+            for (pii in forbiddenPiiTokens) {
+                assertFalse("Decrypted Direct Boot entries leaked '$pii'", decryptedSerialized.contains(pii))
+            }
 
-        val preUnlockTravelNotif = preUnlockNotifications.first {
-            it.channelId == ScheduleNotificationHelper.CHANNEL_REMINDERS
+            // 2. Simulate overnight reboot into Direct Boot (`isUserUnlocked = false`)
+            //    Guard all credential-encrypted providers so ANY pre-unlock DB touch immediately fails the test!
+            userUnlockedChecker.unlocked = false
+            val lockedCoordinator =
+                DirectBootScheduleCoordinator(
+                    context = context,
+                    directBootIndexStore = directBootIndexStore,
+                    notificationHelper = notificationHelper,
+                    exactAlarmCapability = exactAlarmCapability,
+                    userUnlockedChecker = userUnlockedChecker,
+                    fallbackWorkScheduler = fallbackWorkScheduler,
+                    reminderDaoProvider =
+                        Provider {
+                            throw IllegalStateException("Credential-encrypted ReminderScheduleDao accessed before user unlock!")
+                        },
+                    ledgerDaoProvider =
+                        Provider {
+                            throw IllegalStateException("Credential-encrypted ScheduledMessageLedgerDao accessed before user unlock!")
+                        },
+                    radioDispatcherProvider =
+                        Provider {
+                            throw IllegalStateException("Credential-encrypted ScheduledSmsRadioDispatcher accessed before user unlock!")
+                        },
+                )
+
+            // Fire LOCKED_BOOT_COMPLETED before trigger time -> arms alarms from Tink index without opening DB
+            lockedCoordinator.reconcileAll(ReconcileReason.LOCKED_BOOT_COMPLETED, nowEpochMillis = t0 + 10_000L)
+            assertEquals(2, lockedCoordinator.armedDirectBootCount.value)
+
+            // Advance clock past travelTrigger & smsTrigger while device is STILL LOCKED and fire triggers
+            val triggerReceiver =
+                ScheduleTriggerReceiver(
+                    coordinator = lockedCoordinator,
+                    dispatcher = UnconfinedTestDispatcher(testScheduler),
+                )
+            triggerReceiver.onReceive(
+                context,
+                AlarmTriggerIntentFactory.createExplicitIntent(
+                    context = context,
+                    itemType = DirectBootItemType.TRAVEL_REMINDER,
+                    scheduleUuid = travelScheduleId,
+                ),
+            )
+            triggerReceiver.onReceive(
+                context,
+                AlarmTriggerIntentFactory.createExplicitIntent(
+                    context = context,
+                    itemType = DirectBootItemType.SCHEDULED_SMS,
+                    scheduleUuid = smsScheduleUuid,
+                ),
+            )
+
+            val notificationManager = context.getSystemService(NotificationManager::class.java)
+            val preUnlockNotifications = shadowOf(notificationManager).allNotifications
+            assertEquals(2, preUnlockNotifications.size)
+
+            val preUnlockTravelNotif =
+                preUnlockNotifications.first {
+                    it.channelId == ScheduleNotificationHelper.CHANNEL_REMINDERS
+                }
+            assertEquals(Notification.VISIBILITY_PRIVATE, preUnlockTravelNotif.visibility)
+            val preUnlockTitle = preUnlockTravelNotif.extras.getString(Notification.EXTRA_TITLE).orEmpty()
+            val preUnlockText = preUnlockTravelNotif.extras.getString(Notification.EXTRA_TEXT).orEmpty()
+            assertEquals("Travel reminder active", preUnlockTitle)
+            assertFalse(preUnlockTitle.contains("Shatabdi"))
+            assertFalse(preUnlockText.contains("8421904412"))
+            assertEquals("Zero SMS may transmit before user unlock", 0, smsRadioTransport.totalTransmissions)
+
+            // 3. User enters PIN/biometric -> ACTION_USER_UNLOCKED hydrates full reminder card & dispatches queued SMS
+            userUnlockedChecker.unlocked = true
+            val postUnlockDispatcher = createRadioDispatcher()
+            val postUnlockCoordinator = createCoordinator(postUnlockDispatcher)
+            postUnlockCoordinator.reconcileAll(
+                reason = ReconcileReason.USER_UNLOCKED,
+                nowEpochMillis = smsTrigger + 5_000L,
+            )
+
+            val hydratedSchedule = database.reminderScheduleDao().getScheduleById(travelScheduleId)!!
+            assertNotNull(hydratedSchedule.firedAtEpochMillis)
+            assertTrue(hydratedSchedule.firedInDirectBoot)
+
+            val postUnlockTravelNotif =
+                shadowOf(notificationManager).allNotifications.first {
+                    it.channelId == ScheduleNotificationHelper.CHANNEL_REMINDERS
+                }
+            val hydratedTitle = postUnlockTravelNotif.extras.getString(Notification.EXTRA_TITLE).orEmpty()
+            val hydratedText = postUnlockTravelNotif.extras.getString(Notification.EXTRA_TEXT).orEmpty()
+            assertTrue(hydratedTitle.contains("Shatabdi Express 12009"))
+            assertTrue(hydratedText.contains("Ref 8421904412"))
+            // Lock-screen publicVersion remains redacted
+            assertNotNull(postUnlockTravelNotif.publicVersion)
+            assertFalse(
+                postUnlockTravelNotif.publicVersion.extras
+                    .getString(Notification.EXTRA_TITLE)
+                    .orEmpty()
+                    .contains("Shatabdi"),
+            )
+
+            // Queued scheduled SMS was hydrated and dispatched to radio upon unlock
+            assertEquals(1, smsRadioTransport.totalTransmissions)
+            val dispatchedSms = database.scheduledMessageLedgerDao().getMessageWithParts(smsScheduleUuid)!!
+            assertEquals(ScheduledMessageState.SENDING.name, dispatchedSms.message.state)
         }
-        assertEquals(Notification.VISIBILITY_PRIVATE, preUnlockTravelNotif.visibility)
-        val preUnlockTitle = preUnlockTravelNotif.extras.getString(Notification.EXTRA_TITLE).orEmpty()
-        val preUnlockText = preUnlockTravelNotif.extras.getString(Notification.EXTRA_TEXT).orEmpty()
-        assertEquals("Travel reminder active", preUnlockTitle)
-        assertFalse(preUnlockTitle.contains("Shatabdi"))
-        assertFalse(preUnlockText.contains("8421904412"))
-        assertEquals("Zero SMS may transmit before user unlock", 0, smsRadioTransport.totalTransmissions)
-
-        // 3. User enters PIN/biometric -> ACTION_USER_UNLOCKED hydrates full reminder card & dispatches queued SMS
-        userUnlockedChecker.unlocked = true
-        val postUnlockDispatcher = createRadioDispatcher()
-        val postUnlockCoordinator = createCoordinator(postUnlockDispatcher)
-        postUnlockCoordinator.reconcileAll(
-            reason = ReconcileReason.USER_UNLOCKED,
-            nowEpochMillis = smsTrigger + 5_000L,
-        )
-
-        val hydratedSchedule = database.reminderScheduleDao().getScheduleById(travelScheduleId)!!
-        assertNotNull(hydratedSchedule.firedAtEpochMillis)
-        assertTrue(hydratedSchedule.firedInDirectBoot)
-
-        val postUnlockTravelNotif = shadowOf(notificationManager).allNotifications.first {
-            it.channelId == ScheduleNotificationHelper.CHANNEL_REMINDERS
-        }
-        val hydratedTitle = postUnlockTravelNotif.extras.getString(Notification.EXTRA_TITLE).orEmpty()
-        val hydratedText = postUnlockTravelNotif.extras.getString(Notification.EXTRA_TEXT).orEmpty()
-        assertTrue(hydratedTitle.contains("Shatabdi Express 12009"))
-        assertTrue(hydratedText.contains("Ref 8421904412"))
-        // Lock-screen publicVersion remains redacted
-        assertNotNull(postUnlockTravelNotif.publicVersion)
-        assertFalse(
-            postUnlockTravelNotif.publicVersion.extras.getString(Notification.EXTRA_TITLE)
-                .orEmpty()
-                .contains("Shatabdi"),
-        )
-
-        // Queued scheduled SMS was hydrated and dispatched to radio upon unlock
-        assertEquals(1, smsRadioTransport.totalTransmissions)
-        val dispatchedSms = database.scheduledMessageLedgerDao().getMessageWithParts(smsScheduleUuid)!!
-        assertEquals(ScheduledMessageState.SENDING.name, dispatchedSms.message.state)
-    }
 
     /**
      * Acceptance Criterion 4:
@@ -380,91 +408,102 @@ class DirectBootAndSmsLedgerAcceptanceTest {
      * confirm all completed segments update to `SENT` instead of flagging `NEEDS_ATTENTION`.
      */
     @Test
-    fun `AC4 process death after 3-part SMS dispatched to radio updates segments to SENT on PendingIntent callbacks`() = runTest {
-        val dispatchTime = 1_765_700_000_000L
-        val scheduleUuid = "55555555-5555-4555-8555-555555555555"
-        val threePartHindiBody = buildThreePartHindiBody()
-        assertEquals(3, SmsSegmentSplitter.split(threePartHindiBody).size)
+    fun `AC4 process death after 3-part SMS dispatched to radio updates segments to SENT on PendingIntent callbacks`() =
+        runTest {
+            val dispatchTime = 1_765_700_000_000L
+            val scheduleUuid = "55555555-5555-4555-8555-555555555555"
+            val threePartHindiBody = buildThreePartHindiBody()
+            assertEquals(3, SmsSegmentSplitter.split(threePartHindiBody).size)
 
-        val initialDispatcher = createRadioDispatcher()
-        initialDispatcher.scheduleMessage(
-            scheduleUuid = scheduleUuid,
-            conversationId = 88L,
-            recipientAddress = "+919820144120",
-            recipientDisplayName = "Maa",
-            bodyText = threePartHindiBody,
-            subId = 1,
-            simLabel = "Airtel SIM 1",
-            scheduledForEpochMillis = dispatchTime,
-            nowEpochMillis = dispatchTime - 60_000L,
-        )
-        initialDispatcher.dispatchDueMessage(scheduleUuid, nowEpochMillis = dispatchTime)
+            val initialDispatcher = createRadioDispatcher()
+            initialDispatcher.scheduleMessage(
+                scheduleUuid = scheduleUuid,
+                conversationId = 88L,
+                recipientAddress = "+919820144120",
+                recipientDisplayName = "Maa",
+                bodyText = threePartHindiBody,
+                subId = 1,
+                simLabel = "Airtel SIM 1",
+                scheduledForEpochMillis = dispatchTime,
+                nowEpochMillis = dispatchTime - 60_000L,
+            )
+            initialDispatcher.dispatchDueMessage(scheduleUuid, nowEpochMillis = dispatchTime)
 
-        val midFlight = database.scheduledMessageLedgerDao().getMessageWithParts(scheduleUuid)!!
-        assertEquals(ScheduledMessageState.SENDING.name, midFlight.message.state)
-        assertEquals(3, midFlight.orderedParts.size)
-        midFlight.orderedParts.forEachIndexed { index, part ->
-            assertEquals(ScheduledMessagePartState.DISPATCHED_TO_RADIO.name, part.state)
+            val midFlight = database.scheduledMessageLedgerDao().getMessageWithParts(scheduleUuid)!!
+            assertEquals(ScheduledMessageState.SENDING.name, midFlight.message.state)
+            assertEquals(3, midFlight.orderedParts.size)
+            midFlight.orderedParts.forEachIndexed { index, part ->
+                assertEquals(ScheduledMessagePartState.DISPATCHED_TO_RADIO.name, part.state)
+                assertEquals(
+                    PendingIntentRequestCodes.forSmsSegment(scheduleUuid, index),
+                    part.requestCode,
+                )
+            }
             assertEquals(
-                PendingIntentRequestCodes.forSmsSegment(scheduleUuid, index),
-                part.requestCode,
+                3,
+                midFlight.orderedParts
+                    .map { it.requestCode }
+                    .distinct()
+                    .size,
             )
-        }
-        assertEquals(3, midFlight.orderedParts.map { it.requestCode }.distinct().size)
-        val capturedPendingIntents = smsRadioTransport.lastMultipartPendingIntents
-        assertEquals(3, capturedPendingIntents.size)
+            val capturedPendingIntents = smsRadioTransport.lastMultipartPendingIntents
+            assertEquals(3, capturedPendingIntents.size)
 
-        // Simulate background process death & fresh startup reconciliation within grace window:
-        // Create brand-new dispatcher + coordinator instances against the persisted Room DB.
-        val postDeathDispatcher = createRadioDispatcher()
-        val postDeathCoordinator = createCoordinator(postDeathDispatcher)
-        postDeathCoordinator.reconcileAll(
-            reason = ReconcileReason.APP_STARTUP,
-            nowEpochMillis = dispatchTime + 4_000L,
-        )
+            // Simulate background process death & fresh startup reconciliation within grace window:
+            // Create brand-new dispatcher + coordinator instances against the persisted Room DB.
+            val postDeathDispatcher = createRadioDispatcher()
+            val postDeathCoordinator = createCoordinator(postDeathDispatcher)
+            postDeathCoordinator.reconcileAll(
+                reason = ReconcileReason.APP_STARTUP,
+                nowEpochMillis = dispatchTime + 4_000L,
+            )
 
-        // Must remain SENDING (awaiting modem callbacks), NOT prematurely Needs Attention
-        assertEquals(
-            ScheduledMessageState.SENDING.name,
-            database.scheduledMessageLedgerDao().getMessageWithParts(scheduleUuid)!!.message.state,
-        )
-
-        // Deliver the 3 PendingIntent radio callbacks to a fresh SmsSegmentSentReceiver instance
-        for (partIndex in 0 until 3) {
-            val pendingIntent = capturedPendingIntents[partIndex]
-            val shadowPi = shadowOf(pendingIntent)
-            // Verify deterministic requestCode matches what was passed into SmsManager
+            // Must remain SENDING (awaiting modem callbacks), NOT prematurely Needs Attention
             assertEquals(
-                PendingIntentRequestCodes.forSmsSegment(scheduleUuid, partIndex),
-                shadowPi.requestCode,
+                ScheduledMessageState.SENDING.name,
+                database
+                    .scheduledMessageLedgerDao()
+                    .getMessageWithParts(scheduleUuid)!!
+                    .message.state,
             )
-            assertTrue("Expected broadcast PendingIntent", shadowPi.isBroadcast)
 
-            val receiver = SmsSegmentSentReceiver(
-                radioDispatcher = postDeathDispatcher,
-                dispatcher = UnconfinedTestDispatcher(testScheduler),
-            )
-            val deliveredIntent = Intent(shadowPi.savedIntent).setComponent(null)
-            context.sendOrderedBroadcast(
-                deliveredIntent,
-                null,
-                receiver,
-                null,
-                Activity.RESULT_OK,
-                null,
-                null,
-            )
-            shadowOf(Looper.getMainLooper()).idle()
-        }
+            // Deliver the 3 PendingIntent radio callbacks to a fresh SmsSegmentSentReceiver instance
+            for (partIndex in 0 until 3) {
+                val pendingIntent = capturedPendingIntents[partIndex]
+                val shadowPi = shadowOf(pendingIntent)
+                // Verify deterministic requestCode matches what was passed into SmsManager
+                assertEquals(
+                    PendingIntentRequestCodes.forSmsSegment(scheduleUuid, partIndex),
+                    shadowPi.requestCode,
+                )
+                assertTrue("Expected broadcast PendingIntent", shadowPi.isBroadcast)
 
-        val completed = database.scheduledMessageLedgerDao().getMessageWithParts(scheduleUuid)!!
-        assertEquals(ScheduledMessageState.SENT.name, completed.message.state)
-        assertNotEquals(ScheduledMessageState.NEEDS_ATTENTION.name, completed.message.state)
-        completed.orderedParts.forEach { part ->
-            assertEquals(ScheduledMessagePartState.SENT.name, part.state)
-            assertEquals(Activity.RESULT_OK, part.radioResultCode)
+                val receiver =
+                    SmsSegmentSentReceiver(
+                        radioDispatcher = postDeathDispatcher,
+                        dispatcher = UnconfinedTestDispatcher(testScheduler),
+                    )
+                val deliveredIntent = Intent(shadowPi.savedIntent).setComponent(null)
+                context.sendOrderedBroadcast(
+                    deliveredIntent,
+                    null,
+                    receiver,
+                    null,
+                    Activity.RESULT_OK,
+                    null,
+                    null,
+                )
+                shadowOf(Looper.getMainLooper()).idle()
+            }
+
+            val completed = database.scheduledMessageLedgerDao().getMessageWithParts(scheduleUuid)!!
+            assertEquals(ScheduledMessageState.SENT.name, completed.message.state)
+            assertNotEquals(ScheduledMessageState.NEEDS_ATTENTION.name, completed.message.state)
+            completed.orderedParts.forEach { part ->
+                assertEquals(ScheduledMessagePartState.SENT.name, part.state)
+                assertEquals(Activity.RESULT_OK, part.radioResultCode)
+            }
         }
-    }
 
     /**
      * Acceptance Criterion 5:
@@ -473,246 +512,261 @@ class DirectBootAndSmsLedgerAcceptanceTest {
      * `Retry Failed Parts`, and assert `SmsManager` transmits **only** part 3.
      */
     @Test
-    fun `AC5 partial failure across 3-part SMS enters NEEDS_ATTENTION and retryFailedParts transmits only part 3`() = runTest {
-        val now = 1_765_800_000_000L
-        val scheduleUuid = "66666666-6666-4666-8666-666666666666"
-        val threePartHindiBody = buildThreePartHindiBody()
-        val expectedSegments = SmsSegmentSplitter.split(threePartHindiBody)
-        assertEquals(3, expectedSegments.size)
+    fun `AC5 partial failure across 3-part SMS enters NEEDS_ATTENTION and retryFailedParts transmits only part 3`() =
+        runTest {
+            val now = 1_765_800_000_000L
+            val scheduleUuid = "66666666-6666-4666-8666-666666666666"
+            val threePartHindiBody = buildThreePartHindiBody()
+            val expectedSegments = SmsSegmentSplitter.split(threePartHindiBody)
+            assertEquals(3, expectedSegments.size)
 
-        val dispatcher = createRadioDispatcher()
-        dispatcher.scheduleMessage(
-            scheduleUuid = scheduleUuid,
-            conversationId = 101L,
-            recipientAddress = "+919820144120",
-            recipientDisplayName = "Maa",
-            bodyText = threePartHindiBody,
-            subId = 1,
-            simLabel = "Airtel SIM 1",
-            scheduledForEpochMillis = now,
-            nowEpochMillis = now - 30_000L,
-        )
-        dispatcher.dispatchDueMessage(scheduleUuid, nowEpochMillis = now)
-        assertEquals(1, smsRadioTransport.multipartCalls.size)
-        assertEquals(0, smsRadioTransport.singlePartCalls.size)
+            val dispatcher = createRadioDispatcher()
+            dispatcher.scheduleMessage(
+                scheduleUuid = scheduleUuid,
+                conversationId = 101L,
+                recipientAddress = "+919820144120",
+                recipientDisplayName = "Maa",
+                bodyText = threePartHindiBody,
+                subId = 1,
+                simLabel = "Airtel SIM 1",
+                scheduledForEpochMillis = now,
+                nowEpochMillis = now - 30_000L,
+            )
+            dispatcher.dispatchDueMessage(scheduleUuid, nowEpochMillis = now)
+            assertEquals(1, smsRadioTransport.multipartCalls.size)
+            assertEquals(0, smsRadioTransport.singlePartCalls.size)
 
-        // Parts 0 and 1 succeed; part 2 fails with RESULT_ERROR_NO_SERVICE
-        dispatcher.onSegmentRadioResult(
-            scheduleUuid = scheduleUuid,
-            partIndex = 0,
-            resultCode = Activity.RESULT_OK,
-            nowEpochMillis = now + 1_000L,
-        )
-        dispatcher.onSegmentRadioResult(
-            scheduleUuid = scheduleUuid,
-            partIndex = 1,
-            resultCode = Activity.RESULT_OK,
-            nowEpochMillis = now + 1_200L,
-        )
-        dispatcher.onSegmentRadioResult(
-            scheduleUuid = scheduleUuid,
-            partIndex = 2,
-            resultCode = SmsManager.RESULT_ERROR_NO_SERVICE,
-            nowEpochMillis = now + 1_500L,
-        )
+            // Parts 0 and 1 succeed; part 2 fails with RESULT_ERROR_NO_SERVICE
+            dispatcher.onSegmentRadioResult(
+                scheduleUuid = scheduleUuid,
+                partIndex = 0,
+                resultCode = Activity.RESULT_OK,
+                nowEpochMillis = now + 1_000L,
+            )
+            dispatcher.onSegmentRadioResult(
+                scheduleUuid = scheduleUuid,
+                partIndex = 1,
+                resultCode = Activity.RESULT_OK,
+                nowEpochMillis = now + 1_200L,
+            )
+            dispatcher.onSegmentRadioResult(
+                scheduleUuid = scheduleUuid,
+                partIndex = 2,
+                resultCode = SmsManager.RESULT_ERROR_NO_SERVICE,
+                nowEpochMillis = now + 1_500L,
+            )
 
-        val afterPartialFailure = database.scheduledMessageLedgerDao().getMessageWithParts(scheduleUuid)!!
-        assertEquals(ScheduledMessageState.NEEDS_ATTENTION.name, afterPartialFailure.message.state)
-        assertEquals(ScheduledMessagePartState.SENT.name, afterPartialFailure.orderedParts[0].state)
-        assertEquals(ScheduledMessagePartState.SENT.name, afterPartialFailure.orderedParts[1].state)
-        assertEquals(ScheduledMessagePartState.FAILED.name, afterPartialFailure.orderedParts[2].state)
-        assertEquals("No mobile service", afterPartialFailure.orderedParts[2].failureReason)
+            val afterPartialFailure = database.scheduledMessageLedgerDao().getMessageWithParts(scheduleUuid)!!
+            assertEquals(ScheduledMessageState.NEEDS_ATTENTION.name, afterPartialFailure.message.state)
+            assertEquals(ScheduledMessagePartState.SENT.name, afterPartialFailure.orderedParts[0].state)
+            assertEquals(ScheduledMessagePartState.SENT.name, afterPartialFailure.orderedParts[1].state)
+            assertEquals(ScheduledMessagePartState.FAILED.name, afterPartialFailure.orderedParts[2].state)
+            assertEquals("No mobile service", afterPartialFailure.orderedParts[2].failureReason)
 
-        // Clear radio call log, then trigger "Retry Failed Parts"
-        smsRadioTransport.clearRecordedCalls()
-        val retriedCount = dispatcher.retryFailedParts(
-            scheduleUuid = scheduleUuid,
-            nowEpochMillis = now + 30_000L,
-        )
+            // Clear radio call log, then trigger "Retry Failed Parts"
+            smsRadioTransport.clearRecordedCalls()
+            val retriedCount =
+                dispatcher.retryFailedParts(
+                    scheduleUuid = scheduleUuid,
+                    nowEpochMillis = now + 30_000L,
+                )
 
-        assertEquals("Retry Failed Parts must dispatch strictly 1 failed segment", 1, retriedCount)
-        assertEquals("Multipart send must NOT be invoked on single-segment retry", 0, smsRadioTransport.multipartCalls.size)
-        assertEquals("Single-part send must be invoked strictly once for part 3", 1, smsRadioTransport.singlePartCalls.size)
+            assertEquals("Retry Failed Parts must dispatch strictly 1 failed segment", 1, retriedCount)
+            assertEquals("Multipart send must NOT be invoked on single-segment retry", 0, smsRadioTransport.multipartCalls.size)
+            assertEquals("Single-part send must be invoked strictly once for part 3", 1, smsRadioTransport.singlePartCalls.size)
 
-        val retriedCall = smsRadioTransport.singlePartCalls.single()
-        assertEquals("+919820144120", retriedCall.destinationAddress)
-        assertEquals(
-            "Only segment index 2 text may be transmitted on retry — parts 0 and 1 must never duplicate",
-            expectedSegments[2].text,
-            retriedCall.partText,
-        )
-        assertEquals(
-            PendingIntentRequestCodes.forSmsSegment(scheduleUuid, 2),
-            shadowOf(retriedCall.sentIntent).requestCode,
-        )
+            val retriedCall = smsRadioTransport.singlePartCalls.single()
+            assertEquals("+919820144120", retriedCall.destinationAddress)
+            assertEquals(
+                "Only segment index 2 text may be transmitted on retry — parts 0 and 1 must never duplicate",
+                expectedSegments[2].text,
+                retriedCall.partText,
+            )
+            assertEquals(
+                PendingIntentRequestCodes.forSmsSegment(scheduleUuid, 2),
+                shadowOf(retriedCall.sentIntent).requestCode,
+            )
 
-        // Deliver RESULT_OK for retried part 2 -> whole message transitions to SENT
-        dispatcher.onSegmentRadioResult(
-            scheduleUuid = scheduleUuid,
-            partIndex = 2,
-            resultCode = Activity.RESULT_OK,
-            nowEpochMillis = now + 31_000L,
-        )
-        val finalBundle = database.scheduledMessageLedgerDao().getMessageWithParts(scheduleUuid)!!
-        assertEquals(ScheduledMessageState.SENT.name, finalBundle.message.state)
-        assertTrue(finalBundle.orderedParts.all { it.state == ScheduledMessagePartState.SENT.name })
-    }
-
-    @Test
-    fun `scheduleMessage arms AlarmManager and FallbackWorkScheduler and cancelScheduledMessage cancels both`() = runTest {
-        exactAlarmCapability.allowed = false
-        val dispatcher = createRadioDispatcher()
-        val now = 1_765_100_000_000L
-        val triggerAt = now + 600_000L
-        val scheduleUuid = "77777777-8888-4999-8aaa-bbbbbbbbbbbb"
-
-        dispatcher.scheduleMessage(
-            scheduleUuid = scheduleUuid,
-            conversationId = 10L,
-            recipientAddress = "+919820144120",
-            recipientDisplayName = "Maa",
-            bodyText = "Reached Mumbai safely",
-            subId = 1,
-            simLabel = "Airtel SIM 1",
-            scheduledForEpochMillis = triggerAt,
-            nowEpochMillis = now,
-        )
-
-        val alarmManager = context.getSystemService(AlarmManager::class.java)!!
-        val shadowAlarmManager: ShadowAlarmManager = shadowOf(alarmManager)
-        assertTrue(
-            "Expected AlarmManager to have an armed scheduled SMS alarm",
-            shadowAlarmManager.scheduledAlarms.isNotEmpty(),
-        )
-        val workKey = "${DirectBootItemType.SCHEDULED_SMS.name}:$scheduleUuid"
-        assertTrue(
-            "Expected FallbackWorkScheduler to be armed when exact alarms are unavailable",
-            fallbackWorkScheduler.scheduledDelaysByKey.containsKey(workKey),
-        )
-
-        dispatcher.cancelScheduledMessage(scheduleUuid, nowEpochMillis = now + 1_000L)
-
-        assertTrue(
-            "Expected AlarmManager alarm to be cancelled",
-            shadowAlarmManager.scheduledAlarms.isEmpty(),
-        )
-        assertFalse(
-            "Expected FallbackWorkScheduler work to be cancelled",
-            fallbackWorkScheduler.scheduledDelaysByKey.containsKey(workKey),
-        )
-        assertEquals(null, database.scheduledMessageLedgerDao().getWithParts(scheduleUuid))
-    }
+            // Deliver RESULT_OK for retried part 2 -> whole message transitions to SENT
+            dispatcher.onSegmentRadioResult(
+                scheduleUuid = scheduleUuid,
+                partIndex = 2,
+                resultCode = Activity.RESULT_OK,
+                nowEpochMillis = now + 31_000L,
+            )
+            val finalBundle = database.scheduledMessageLedgerDao().getMessageWithParts(scheduleUuid)!!
+            assertEquals(ScheduledMessageState.SENT.name, finalBundle.message.state)
+            assertTrue(finalBundle.orderedParts.all { it.state == ScheduledMessagePartState.SENT.name })
+        }
 
     @Test
-    fun `dispatchDueMessage gates on ROLE_SMS and writes Outbox then transitions to SENT via TelephonySmsProviderStore`() = runTest {
-        val dispatcher = createRadioDispatcher()
-        val now = 1_765_200_000_000L
-        val blockedUuid = "88888888-1111-4222-8333-444444444444"
+    fun `scheduleMessage arms AlarmManager and FallbackWorkScheduler and cancelScheduledMessage cancels both`() =
+        runTest {
+            exactAlarmCapability.allowed = false
+            val dispatcher = createRadioDispatcher()
+            val now = 1_765_100_000_000L
+            val triggerAt = now + 600_000L
+            val scheduleUuid = "77777777-8888-4999-8aaa-bbbbbbbbbbbb"
 
-        dispatcher.scheduleMessage(
-            scheduleUuid = blockedUuid,
-            conversationId = 11L,
-            recipientAddress = "+919820144120",
-            recipientDisplayName = "Maa",
-            bodyText = "Blocked without ROLE_SMS",
-            subId = 1,
-            simLabel = "Airtel SIM 1",
-            scheduledForEpochMillis = now,
-            nowEpochMillis = now - 60_000L,
-        )
+            dispatcher.scheduleMessage(
+                scheduleUuid = scheduleUuid,
+                conversationId = 10L,
+                recipientAddress = "+919820144120",
+                recipientDisplayName = "Maa",
+                bodyText = "Reached Mumbai safely",
+                subId = 1,
+                simLabel = "Airtel SIM 1",
+                scheduledForEpochMillis = triggerAt,
+                nowEpochMillis = now,
+            )
 
-        smsRoleController.roleHeld = false
-        val blockedDispatched = dispatcher.dispatchDueMessage(blockedUuid, nowEpochMillis = now)
-        assertFalse("Must refuse dispatch when ROLE_SMS is not held", blockedDispatched)
-        assertEquals(0, smsRadioTransport.totalTransmissions)
-        assertEquals(0, smsProvider.smsRows.size)
+            val alarmManager = context.getSystemService(AlarmManager::class.java)!!
+            val shadowAlarmManager: ShadowAlarmManager = shadowOf(alarmManager)
+            assertTrue(
+                "Expected AlarmManager to have an armed scheduled SMS alarm",
+                shadowAlarmManager.scheduledAlarms.isNotEmpty(),
+            )
+            val workKey = "${DirectBootItemType.SCHEDULED_SMS.name}:$scheduleUuid"
+            assertTrue(
+                "Expected FallbackWorkScheduler to be armed when exact alarms are unavailable",
+                fallbackWorkScheduler.scheduledDelaysByKey.containsKey(workKey),
+            )
 
-        // Restore ROLE_SMS and verify full Outbox -> Sent custody lifecycle
-        smsRoleController.roleHeld = true
-        val sentUuid = "99999999-1111-4222-8333-444444444444"
-        dispatcher.scheduleMessage(
-            scheduleUuid = sentUuid,
-            conversationId = 12L,
-            recipientAddress = "+919820144120",
-            recipientDisplayName = "Maa",
-            bodyText = "Reached Mumbai safely, will call after dinner.",
-            subId = 2,
-            simLabel = "Jio SIM 2",
-            scheduledForEpochMillis = now,
-            nowEpochMillis = now - 30_000L,
-        )
+            dispatcher.cancelScheduledMessage(scheduleUuid, nowEpochMillis = now + 1_000L)
 
-        val dispatched = dispatcher.dispatchDueMessage(sentUuid, nowEpochMillis = now)
-        assertTrue(dispatched)
-        val afterDispatch = database.scheduledMessageLedgerDao().getWithParts(sentUuid)!!
-        assertNotNull(afterDispatch.message.providerMessageUri)
-        assertEquals(1, smsProvider.smsRows.size)
-        assertEquals(
-            Telephony.Sms.MESSAGE_TYPE_OUTBOX,
-            smsProvider.smsRows.values.single().getAsInteger(Telephony.Sms.TYPE).toInt(),
-        )
-        assertTrue("Expected BackgroundInboxSorter refresh on Outbox write", inboxSorter.refreshCount >= 1)
+            assertTrue(
+                "Expected AlarmManager alarm to be cancelled",
+                shadowAlarmManager.scheduledAlarms.isEmpty(),
+            )
+            assertFalse(
+                "Expected FallbackWorkScheduler work to be cancelled",
+                fallbackWorkScheduler.scheduledDelaysByKey.containsKey(workKey),
+            )
+            assertEquals(null, database.scheduledMessageLedgerDao().getWithParts(scheduleUuid))
+        }
 
-        val refreshCountBeforeSent = inboxSorter.refreshCount
-        dispatcher.onSegmentRadioResult(
-            scheduleUuid = sentUuid,
-            partIndex = 0,
-            resultCode = Activity.RESULT_OK,
-            nowEpochMillis = now + 2_000L,
-        )
-        assertEquals(
-            Telephony.Sms.MESSAGE_TYPE_SENT,
-            smsProvider.smsRows.values.single().getAsInteger(Telephony.Sms.TYPE).toInt(),
-        )
-        assertTrue(
-            "Expected BackgroundInboxSorter refresh on Sent transition",
-            inboxSorter.refreshCount > refreshCountBeforeSent,
-        )
-    }
+    @Test
+    fun `dispatchDueMessage gates on ROLE_SMS and writes Outbox then transitions to SENT via TelephonySmsProviderStore`() =
+        runTest {
+            val dispatcher = createRadioDispatcher()
+            val now = 1_765_200_000_000L
+            val blockedUuid = "88888888-1111-4222-8333-444444444444"
+
+            dispatcher.scheduleMessage(
+                scheduleUuid = blockedUuid,
+                conversationId = 11L,
+                recipientAddress = "+919820144120",
+                recipientDisplayName = "Maa",
+                bodyText = "Blocked without ROLE_SMS",
+                subId = 1,
+                simLabel = "Airtel SIM 1",
+                scheduledForEpochMillis = now,
+                nowEpochMillis = now - 60_000L,
+            )
+
+            smsRoleController.roleHeld = false
+            val blockedDispatched = dispatcher.dispatchDueMessage(blockedUuid, nowEpochMillis = now)
+            assertFalse("Must refuse dispatch when ROLE_SMS is not held", blockedDispatched)
+            assertEquals(0, smsRadioTransport.totalTransmissions)
+            assertEquals(0, smsProvider.smsRows.size)
+
+            // Restore ROLE_SMS and verify full Outbox -> Sent custody lifecycle
+            smsRoleController.roleHeld = true
+            val sentUuid = "99999999-1111-4222-8333-444444444444"
+            dispatcher.scheduleMessage(
+                scheduleUuid = sentUuid,
+                conversationId = 12L,
+                recipientAddress = "+919820144120",
+                recipientDisplayName = "Maa",
+                bodyText = "Reached Mumbai safely, will call after dinner.",
+                subId = 2,
+                simLabel = "Jio SIM 2",
+                scheduledForEpochMillis = now,
+                nowEpochMillis = now - 30_000L,
+            )
+
+            val dispatched = dispatcher.dispatchDueMessage(sentUuid, nowEpochMillis = now)
+            assertTrue(dispatched)
+            val afterDispatch = database.scheduledMessageLedgerDao().getWithParts(sentUuid)!!
+            assertNotNull(afterDispatch.message.providerMessageUri)
+            assertEquals(1, smsProvider.smsRows.size)
+            assertEquals(
+                Telephony.Sms.MESSAGE_TYPE_OUTBOX,
+                smsProvider.smsRows.values
+                    .single()
+                    .getAsInteger(Telephony.Sms.TYPE)
+                    .toInt(),
+            )
+            assertTrue("Expected BackgroundInboxSorter refresh on Outbox write", inboxSorter.refreshCount >= 1)
+
+            val refreshCountBeforeSent = inboxSorter.refreshCount
+            dispatcher.onSegmentRadioResult(
+                scheduleUuid = sentUuid,
+                partIndex = 0,
+                resultCode = Activity.RESULT_OK,
+                nowEpochMillis = now + 2_000L,
+            )
+            assertEquals(
+                Telephony.Sms.MESSAGE_TYPE_SENT,
+                smsProvider.smsRows.values
+                    .single()
+                    .getAsInteger(Telephony.Sms.TYPE)
+                    .toInt(),
+            )
+            assertTrue(
+                "Expected BackgroundInboxSorter refresh on Sent transition",
+                inboxSorter.refreshCount > refreshCountBeforeSent,
+            )
+        }
 
     private fun createRadioDispatcher(): ScheduledSmsRadioDispatcher {
         lateinit var dispatcher: ScheduledSmsRadioDispatcher
         lateinit var coordinator: DirectBootScheduleCoordinator
-        dispatcher = ScheduledSmsRadioDispatcher(
-            context = context,
-            ledgerDaoProvider = Provider { database.scheduledMessageLedgerDao() },
-            directBootIndexStore = directBootIndexStore,
-            notificationHelper = notificationHelper,
-            exactAlarmCapability = exactAlarmCapability,
-            smsRadioTransport = smsRadioTransport,
-            providerStore = providerStore,
-            smsRoleController = smsRoleController,
-            coordinatorProvider = Provider { coordinator },
-        )
+        dispatcher =
+            ScheduledSmsRadioDispatcher(
+                context = context,
+                ledgerDaoProvider = Provider { database.scheduledMessageLedgerDao() },
+                directBootIndexStore = directBootIndexStore,
+                notificationHelper = notificationHelper,
+                exactAlarmCapability = exactAlarmCapability,
+                smsRadioTransport = smsRadioTransport,
+                providerStore = providerStore,
+                smsRoleController = smsRoleController,
+                coordinatorProvider = Provider { coordinator },
+            )
         coordinator = createCoordinator(dispatcher)
         return dispatcher
     }
 
-    private fun createCoordinator(
-        radioDispatcher: ScheduledSmsRadioDispatcher,
-    ): DirectBootScheduleCoordinator = DirectBootScheduleCoordinator(
-        context = context,
-        directBootIndexStore = directBootIndexStore,
-        notificationHelper = notificationHelper,
-        exactAlarmCapability = exactAlarmCapability,
-        userUnlockedChecker = userUnlockedChecker,
-        fallbackWorkScheduler = fallbackWorkScheduler,
-        reminderDaoProvider = Provider<ReminderScheduleDao> { database.reminderScheduleDao() },
-        ledgerDaoProvider = Provider<ScheduledMessageLedgerDao> { database.scheduledMessageLedgerDao() },
-        radioDispatcherProvider = Provider { radioDispatcher },
-    )
+    private fun createCoordinator(radioDispatcher: ScheduledSmsRadioDispatcher): DirectBootScheduleCoordinator =
+        DirectBootScheduleCoordinator(
+            context = context,
+            directBootIndexStore = directBootIndexStore,
+            notificationHelper = notificationHelper,
+            exactAlarmCapability = exactAlarmCapability,
+            userUnlockedChecker = userUnlockedChecker,
+            fallbackWorkScheduler = fallbackWorkScheduler,
+            reminderDaoProvider = Provider<ReminderScheduleDao> { database.reminderScheduleDao() },
+            ledgerDaoProvider = Provider<ScheduledMessageLedgerDao> { database.scheduledMessageLedgerDao() },
+            radioDispatcherProvider = Provider { radioDispatcher },
+        )
 
     private fun buildThreePartHindiBody(): String =
         // UCS-2 multi-part threshold is >70 chars (67 chars per segment -> 160 chars = 3 segments: 67 + 67 + 26)
         "नमस्ते माँ, मैं सुबह ६ बजे शताब्दी एक्सप्रेस से मुंबई सेंट्रल पहुँच रहा हूँ। " +
             "कृपया चिंता मत करना, स्टेशन पहुँचते ही मैं तुरंत फोन करूँगा और घर आ जाऊँगा। प्रणाम!"
 
-    private class MutableExactAlarmCapability(var allowed: Boolean) : ExactAlarmCapability {
+    private class MutableExactAlarmCapability(
+        var allowed: Boolean,
+    ) : ExactAlarmCapability {
         override fun canScheduleExactAlarms(): Boolean = allowed
+
         override fun createRequestExactAlarmIntent(): Intent = Intent()
     }
 
-    private class MutableUserUnlockedChecker(var unlocked: Boolean) : UserUnlockedChecker {
+    private class MutableUserUnlockedChecker(
+        var unlocked: Boolean,
+    ) : UserUnlockedChecker {
         override fun isUserUnlocked(): Boolean = unlocked
     }
 
@@ -721,10 +775,15 @@ class DirectBootAndSmsLedgerAcceptanceTest {
         override val packageName: String,
     ) : SmsRoleController {
         override val sdkInt: Int = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+
         override fun isSmsRoleAvailable(): Boolean = true
+
         override fun isSmsRoleHeld(): Boolean = roleHeld
+
         override fun isNotificationsPermissionGranted(): Boolean = true
+
         override fun createRequestSmsRoleIntent(): Intent = Intent()
+
         override fun createAppInfoSettingsIntent(): Intent = Intent()
     }
 
@@ -732,10 +791,13 @@ class DirectBootAndSmsLedgerAcceptanceTest {
         var refreshCount: Int = 0
         override val sortingState: StateFlow<InboxSortingState> =
             MutableStateFlow(InboxSortingState.UpToDate(0))
+
         override fun syncAuthorizationState() = Unit
+
         override fun startInitialSortIfAuthorized() {
             refreshCount++
         }
+
         override fun refreshInboxIfAuthorized() {
             refreshCount++
         }
@@ -744,7 +806,10 @@ class DirectBootAndSmsLedgerAcceptanceTest {
     private class RecordingFallbackWorkScheduler : FallbackWorkScheduler {
         val scheduledDelaysByKey = linkedMapOf<String, Long>()
 
-        override fun scheduleInexactFallbackWork(uniqueKey: String, delayMillis: Long) {
+        override fun scheduleInexactFallbackWork(
+            uniqueKey: String,
+            delayMillis: Long,
+        ) {
             scheduledDelaysByKey[uniqueKey] = delayMillis
         }
 
@@ -806,11 +871,15 @@ class DirectBootAndSmsLedgerAcceptanceTest {
 
         override fun onCreate(): Boolean = true
 
-        override fun insert(uri: Uri, values: ContentValues?): Uri {
+        override fun insert(
+            uri: Uri,
+            values: ContentValues?,
+        ): Uri {
             val id = nextId++
-            val row = ContentValues(values ?: ContentValues()).apply {
-                put(Telephony.Sms._ID, id)
-            }
+            val row =
+                ContentValues(values ?: ContentValues()).apply {
+                    put(Telephony.Sms._ID, id)
+                }
             smsRows[id] = row
             return ContentUris.withAppendedId(uri, id)
         }
@@ -836,6 +905,11 @@ class DirectBootAndSmsLedgerAcceptanceTest {
         ): Cursor = MatrixCursor(projection ?: arrayOf(Telephony.Sms._ID))
 
         override fun getType(uri: Uri): String? = null
-        override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+
+        override fun delete(
+            uri: Uri,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+        ): Int = 0
     }
 }

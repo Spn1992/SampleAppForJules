@@ -11,7 +11,6 @@ import com.mysmsapp.privatesms.core.model.UserTransactionOverride
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import dagger.hilt.android.lifecycle.HiltViewModel
-import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -24,6 +23,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import javax.inject.Inject
 
 data class PassbookUiState(
     val messages: List<PassbookSmsRecord>,
@@ -53,24 +53,25 @@ data class PassbookUiState(
         ): PassbookUiState =
             PassbookUiState(
                 messages = emptyList(),
-                summary = MonthlyPassbookSummary(
-                    monthLabel = "",
-                    netSpendPaise = 0L,
-                    settledExpenseCount = 0,
-                    excludedInternalTransferPaise = 0L,
-                    excludedMandateCapPaise = 0L,
-                    expiredOptOutMandatePaise = 0L,
-                    supersededNoticeCount = 0,
-                    expiredNoticeCount = 0,
-                    accounts = emptyList(),
-                    openUpcomingMandates = emptyList(),
-                    expiredMandates = emptyList(),
-                    mandateRegistrations = emptyList(),
-                    settledActivity = emptyList(),
-                    allTransactions = emptyList(),
-                    syncedReminders = emptyList(),
-                    spendChartBuckets = emptyList(),
-                ),
+                summary =
+                    MonthlyPassbookSummary(
+                        monthLabel = "",
+                        netSpendPaise = 0L,
+                        settledExpenseCount = 0,
+                        excludedInternalTransferPaise = 0L,
+                        excludedMandateCapPaise = 0L,
+                        expiredOptOutMandatePaise = 0L,
+                        supersededNoticeCount = 0,
+                        expiredNoticeCount = 0,
+                        accounts = emptyList(),
+                        openUpcomingMandates = emptyList(),
+                        expiredMandates = emptyList(),
+                        mandateRegistrations = emptyList(),
+                        settledActivity = emptyList(),
+                        allTransactions = emptyList(),
+                        syncedReminders = emptyList(),
+                        spendChartBuckets = emptyList(),
+                    ),
                 isFinanceLockEnabled = isFinanceLockEnabled,
                 isFinanceLocked = isFinanceLocked,
                 referenceTimeMillis = referenceTimeMillis,
@@ -87,7 +88,6 @@ class PassbookViewModel(
     private val vaultAuthSessionManager: VaultAuthSessionManager = VaultAuthSessionManager(),
     private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
-
     @Inject
     constructor(
         repository: OfflinePassbookRepository,
@@ -112,34 +112,37 @@ class PassbookViewModel(
     private val pinnedReferenceTimeFlow = MutableStateFlow(initialReferenceTimeMillis)
     private val monthLabelOverrideFlow = MutableStateFlow<String?>(null)
 
-    private val _uiState: MutableStateFlow<PassbookUiState> = MutableStateFlow(
-        run {
-            val initialLockEnabled = vaultAuthSessionManager.isFinanceLockEnabled.value
-            val initialLocked = initialLockEnabled && !vaultAuthSessionManager.isFinanceUnlocked.value
-            val effectiveRefTime = initialReferenceTimeMillis
-                ?: initialMessages.maxOfOrNull { it.timestampEpochMillis }
-                ?: System.currentTimeMillis()
-            if (initialMessages.isEmpty()) {
-                PassbookUiState.empty(
-                    referenceTimeMillis = effectiveRefTime,
-                    isFinanceLockEnabled = initialLockEnabled,
-                    isFinanceLocked = initialLocked,
-                )
-            } else {
-                PassbookUiState(
-                    messages = initialMessages,
-                    summary = engine.processCorpus(
+    private val _uiState: MutableStateFlow<PassbookUiState> =
+        MutableStateFlow(
+            run {
+                val initialLockEnabled = vaultAuthSessionManager.isFinanceLockEnabled.value
+                val initialLocked = initialLockEnabled && !vaultAuthSessionManager.isFinanceUnlocked.value
+                val effectiveRefTime =
+                    initialReferenceTimeMillis
+                        ?: initialMessages.maxOfOrNull { it.timestampEpochMillis }
+                        ?: System.currentTimeMillis()
+                if (initialMessages.isEmpty()) {
+                    PassbookUiState.empty(
+                        referenceTimeMillis = effectiveRefTime,
+                        isFinanceLockEnabled = initialLockEnabled,
+                        isFinanceLocked = initialLocked,
+                    )
+                } else {
+                    PassbookUiState(
                         messages = initialMessages,
-                        userOverrides = emptyMap(),
-                        referenceTimeEpochMillis = effectiveRefTime,
-                    ),
-                    isFinanceLockEnabled = initialLockEnabled,
-                    isFinanceLocked = initialLocked,
-                    referenceTimeMillis = effectiveRefTime,
-                )
-            }
-        },
-    )
+                        summary =
+                            engine.processCorpus(
+                                messages = initialMessages,
+                                userOverrides = emptyMap(),
+                                referenceTimeEpochMillis = effectiveRefTime,
+                            ),
+                        isFinanceLockEnabled = initialLockEnabled,
+                        isFinanceLocked = initialLocked,
+                        referenceTimeMillis = effectiveRefTime,
+                    )
+                }
+            },
+        )
     val uiState: StateFlow<PassbookUiState> = _uiState.asStateFlow()
 
     init {
@@ -170,11 +173,21 @@ class PassbookViewModel(
                 ) { messages, overrides, pinnedRefTime, monthOverride ->
                     LedgerInputs(messages, overrides, pinnedRefTime, monthOverride)
                 }.collectLatest { inputs ->
-                    val effectiveRefTime = inputs.pinnedReferenceTimeMillis
-                        ?: inputs.messages.maxOfOrNull { it.timestampEpochMillis }
-                        ?: System.currentTimeMillis()
-                    val summary = if (inputs.messages.size > BACKGROUND_COMPUTE_THRESHOLD) {
-                        withContext(defaultDispatcher) {
+                    val effectiveRefTime =
+                        inputs.pinnedReferenceTimeMillis
+                            ?: inputs.messages.maxOfOrNull { it.timestampEpochMillis }
+                            ?: System.currentTimeMillis()
+                    val summary =
+                        if (inputs.messages.size > BACKGROUND_COMPUTE_THRESHOLD) {
+                            withContext(defaultDispatcher) {
+                                engine.processCorpus(
+                                    messages = inputs.messages,
+                                    userOverrides = inputs.overrides,
+                                    referenceTimeEpochMillis = effectiveRefTime,
+                                    monthLabelOverride = inputs.monthLabelOverride,
+                                )
+                            }
+                        } else {
                             engine.processCorpus(
                                 messages = inputs.messages,
                                 userOverrides = inputs.overrides,
@@ -182,14 +195,6 @@ class PassbookViewModel(
                                 monthLabelOverride = inputs.monthLabelOverride,
                             )
                         }
-                    } else {
-                        engine.processCorpus(
-                            messages = inputs.messages,
-                            userOverrides = inputs.overrides,
-                            referenceTimeEpochMillis = effectiveRefTime,
-                            monthLabelOverride = inputs.monthLabelOverride,
-                        )
-                    }
                     _uiState.update { current ->
                         current.copy(
                             messages = inputs.messages,
@@ -246,16 +251,20 @@ class PassbookViewModel(
         _uiState.update { it.copy(highlightedSmsId = smsId, selectedTransactionId = null) }
     }
 
-    fun setReferenceTime(epochMillis: Long, monthLabelOverride: String? = monthLabelOverrideFlow.value) {
+    fun setReferenceTime(
+        epochMillis: Long,
+        monthLabelOverride: String? = monthLabelOverrideFlow.value,
+    ) {
         pinnedReferenceTimeFlow.value = epochMillis
         monthLabelOverrideFlow.value = monthLabelOverride
         _uiState.update { current ->
-            val recomputed = engine.processCorpus(
-                messages = current.messages,
-                userOverrides = current.userOverrides,
-                referenceTimeEpochMillis = epochMillis,
-                monthLabelOverride = monthLabelOverride,
-            )
+            val recomputed =
+                engine.processCorpus(
+                    messages = current.messages,
+                    userOverrides = current.userOverrides,
+                    referenceTimeEpochMillis = epochMillis,
+                    monthLabelOverride = monthLabelOverride,
+                )
             current.copy(
                 referenceTimeMillis = epochMillis,
                 summary = recomputed,
@@ -271,12 +280,13 @@ class PassbookViewModel(
         pinnedReferenceTimeFlow.value = referenceTimeMillis
         monthLabelOverrideFlow.value = monthLabelOverride
         val overrides = _uiState.value.userOverrides
-        val summary = engine.processCorpus(
-            messages = messages,
-            userOverrides = overrides,
-            referenceTimeEpochMillis = referenceTimeMillis,
-            monthLabelOverride = monthLabelOverride,
-        )
+        val summary =
+            engine.processCorpus(
+                messages = messages,
+                userOverrides = overrides,
+                referenceTimeEpochMillis = referenceTimeMillis,
+                monthLabelOverride = monthLabelOverride,
+            )
         repository?.persistComputedLedger(messages, summary, referenceTimeMillis)
         _uiState.update { current ->
             current.copy(
@@ -294,19 +304,21 @@ class PassbookViewModel(
         newMerchantName: String?,
     ) {
         val now = _uiState.value.referenceTimeMillis
-        val override = UserTransactionOverride(
-            transactionId = transactionId,
-            overriddenState = newState,
-            overriddenMerchantName = newMerchantName?.trim()?.takeIf { it.isNotEmpty() },
-            updatedAtEpochMillis = now,
-        )
+        val override =
+            UserTransactionOverride(
+                transactionId = transactionId,
+                overriddenState = newState,
+                overriddenMerchantName = newMerchantName?.trim()?.takeIf { it.isNotEmpty() },
+                updatedAtEpochMillis = now,
+            )
         val nextOverrides = _uiState.value.userOverrides + (transactionId to override)
-        val nextSummary = engine.processCorpus(
-            messages = _uiState.value.messages,
-            userOverrides = nextOverrides,
-            referenceTimeEpochMillis = now,
-            monthLabelOverride = monthLabelOverrideFlow.value,
-        )
+        val nextSummary =
+            engine.processCorpus(
+                messages = _uiState.value.messages,
+                userOverrides = nextOverrides,
+                referenceTimeEpochMillis = now,
+                monthLabelOverride = monthLabelOverrideFlow.value,
+            )
         _uiState.update { current ->
             current.copy(
                 userOverrides = nextOverrides,

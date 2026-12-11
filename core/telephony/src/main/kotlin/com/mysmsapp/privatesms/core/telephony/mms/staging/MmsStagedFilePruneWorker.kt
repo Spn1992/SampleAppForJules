@@ -26,12 +26,13 @@ class MmsStagedFilePruneWorker(
     appContext: Context,
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params) {
-
     override suspend fun doWork(): Result {
-        val maxAgeMs = inputData.getLong(
-            KEY_MAX_AGE_MS,
-            MmsPduStagingStore.DEFAULT_ORPHAN_MAX_AGE_MS,
-        ).coerceAtLeast(0L)
+        val maxAgeMs =
+            inputData
+                .getLong(
+                    KEY_MAX_AGE_MS,
+                    MmsPduStagingStore.DEFAULT_ORPHAN_MAX_AGE_MS,
+                ).coerceAtLeast(0L)
 
         return runCatching {
             val store = MmsPduStagingStore(applicationContext)
@@ -58,30 +59,34 @@ interface MmsStagedFilePruneScheduler {
 }
 
 @Singleton
-class WorkManagerMmsStagedFilePruneScheduler @Inject constructor(
-    @ApplicationContext private val context: Context,
-) : MmsStagedFilePruneScheduler {
+class WorkManagerMmsStagedFilePruneScheduler
+    @Inject
+    constructor(
+        @ApplicationContext private val context: Context,
+    ) : MmsStagedFilePruneScheduler {
+        override fun scheduleOrphanPrune(
+            initialDelayMinutes: Long,
+            maxAgeMillis: Long,
+        ) {
+            val constraints =
+                Constraints
+                    .Builder()
+                    .setRequiredNetworkType(NetworkType.NOT_REQUIRED)
+                    .build()
 
-    override fun scheduleOrphanPrune(
-        initialDelayMinutes: Long,
-        maxAgeMillis: Long,
-    ) {
-        val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.NOT_REQUIRED)
-            .build()
+            val request =
+                OneTimeWorkRequestBuilder<MmsStagedFilePruneWorker>()
+                    .setConstraints(constraints)
+                    .setInitialDelay(initialDelayMinutes.coerceAtLeast(1L), TimeUnit.MINUTES)
+                    .setInputData(workDataOf(MmsStagedFilePruneWorker.KEY_MAX_AGE_MS to maxAgeMillis))
+                    .build()
 
-        val request = OneTimeWorkRequestBuilder<MmsStagedFilePruneWorker>()
-            .setConstraints(constraints)
-            .setInitialDelay(initialDelayMinutes.coerceAtLeast(1L), TimeUnit.MINUTES)
-            .setInputData(workDataOf(MmsStagedFilePruneWorker.KEY_MAX_AGE_MS to maxAgeMillis))
-            .build()
-
-        runCatching {
-            WorkManager.getInstance(context).enqueueUniqueWork(
-                MmsStagedFilePruneWorker.UNIQUE_WORK_NAME,
-                ExistingWorkPolicy.REPLACE,
-                request,
-            )
+            runCatching {
+                WorkManager.getInstance(context).enqueueUniqueWork(
+                    MmsStagedFilePruneWorker.UNIQUE_WORK_NAME,
+                    ExistingWorkPolicy.REPLACE,
+                    request,
+                )
+            }
         }
     }
-}

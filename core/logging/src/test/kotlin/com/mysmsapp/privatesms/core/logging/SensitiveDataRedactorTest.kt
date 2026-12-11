@@ -143,21 +143,38 @@ class SensitiveDataRedactorTest {
 
     @Test
     fun `golden Indian SMS fixtures have all PII scrubbed`() {
-        val goldenLines = listOf(
-            "From AX-HDFCBK-S: HDFC Bank Credit Card XX4821 used for 18,450.00 INR at AMAZON. Avl Limit: INR 1,57,001.00.",
-            "From JD-SBIBNK-S: Dear UPI user A/C X1902 debited by Rs. 650.00 trf to grocerystore@okaxis Refno 634019283746. Avl Bal 1,24,110.50.",
-            "From VM-ICICIB-T: OTP for online purchase of INR 3,299.00 on Card XX9012 is K8M2QP / 553910.",
-            "From AD-UIDAIG-G: Aadhaar update SRN 092837461928 linked to 9876543210@ibl.",
-        )
+        val goldenLines =
+            listOf(
+                "From AX-HDFCBK-S: HDFC Bank Credit Card XX4821 used for 18,450.00 INR at AMAZON. Avl Limit: INR 1,57,001.00.",
+                "From JD-SBIBNK-S: Dear UPI user A/C X1902 debited by Rs. 650.00 trf to grocerystore@okaxis Refno 634019283746. Avl Bal 1,24,110.50.",
+                "From VM-ICICIB-T: OTP for online purchase of INR 3,299.00 on Card XX9012 is K8M2QP / 553910.",
+                "From AD-UIDAIG-G: Aadhaar update SRN 092837461928 linked to 9876543210@ibl.",
+            )
 
         val joinedScrubbed = goldenLines.joinToString("\n") { SensitiveDataRedactor.redact(it) }
-        val forbiddenSubstrings = listOf(
-            "AX-HDFCBK-S", "JD-SBIBNK-S", "VM-ICICIB-T", "AD-UIDAIG-G",
-            "XX4821", "X1902", "XX9012",
-            "18,450.00", "1,57,001.00", "650.00", "1,24,110.50", "3,299.00",
-            "grocerystore@okaxis", "9876543210@ibl", "@okaxis", "@ibl",
-            "634019283746", "092837461928", "K8M2QP", "553910",
-        )
+        val forbiddenSubstrings =
+            listOf(
+                "AX-HDFCBK-S",
+                "JD-SBIBNK-S",
+                "VM-ICICIB-T",
+                "AD-UIDAIG-G",
+                "XX4821",
+                "X1902",
+                "XX9012",
+                "18,450.00",
+                "1,57,001.00",
+                "650.00",
+                "1,24,110.50",
+                "3,299.00",
+                "grocerystore@okaxis",
+                "9876543210@ibl",
+                "@okaxis",
+                "@ibl",
+                "634019283746",
+                "092837461928",
+                "K8M2QP",
+                "553910",
+            )
         for (secret in forbiddenSubstrings) {
             assertFalse(joinedScrubbed.contains(secret), "Leaked '$secret' in:\n$joinedScrubbed")
         }
@@ -172,13 +189,14 @@ class SensitiveDataRedactorTest {
                 "phishing=false passbook=false latencyUs=320"
         assertEquals(validAuditLine, SensitiveDataRedactor.scrubDiagnosticLine(validAuditLine))
 
-        val rawExport = listOf(
-            "InboxTrace sender=AX-HDFCBK-S body=Hey, are we still meeting at Indiranagar metro station?",
-            "SearchTrace count=3 query=electricity bill bangalore apartment",
-            "SearchTrace searchQuery=\"HDFC home loan\" latencyMs=14",
-            "{\"sender\":\"VM-SBIINB-T\",\"body\":\"Reached home safely, call me!\",\"cat\":\"PERSONAL\"}",
-            "BackupTrace slot=2 printableCode=ABCD-EFGH-JKLM-NPQR-STVW-XYZ0-1234-5678-9ABC-DEFG-HJKM-NPQR-S000",
-        ).joinToString("\n")
+        val rawExport =
+            listOf(
+                "InboxTrace sender=AX-HDFCBK-S body=Hey, are we still meeting at Indiranagar metro station?",
+                "SearchTrace count=3 query=electricity bill bangalore apartment",
+                "SearchTrace searchQuery=\"HDFC home loan\" latencyMs=14",
+                "{\"sender\":\"VM-SBIINB-T\",\"body\":\"Reached home safely, call me!\",\"cat\":\"PERSONAL\"}",
+                "BackupTrace slot=2 printableCode=ABCD-EFGH-JKLM-NPQR-STVW-XYZ0-1234-5678-9ABC-DEFG-HJKM-NPQR-S000",
+            ).joinToString("\n")
 
         val scrubbedExport = SensitiveDataRedactor.scrubDiagnosticExport(rawExport)
         for (leaked in listOf(
@@ -202,11 +220,12 @@ class SensitiveDataRedactorTest {
 
     @Test
     fun `redactor executes in linear time on large adversarial payloads`() {
-        val adversarial = buildString(60_000) {
-            repeat(1_500) {
-                append("9876543210@ibl Rs. 1,25,000.50 AX-HDFCBK-S XX4821 A7B9K2 123456789   ")
+        val adversarial =
+            buildString(60_000) {
+                repeat(1_500) {
+                    append("9876543210@ibl Rs. 1,25,000.50 AX-HDFCBK-S XX4821 A7B9K2 123456789   ")
+                }
             }
-        }
         val startNanos = System.nanoTime()
         val scrubbed = SensitiveDataRedactor.redact(adversarial)
         val elapsedMillis = (System.nanoTime() - startNanos) / 1_000_000L
@@ -217,4 +236,3 @@ class SensitiveDataRedactorTest {
         assertTrue(elapsedMillis < 2_000L, "Expected linear-time redaction < 2000ms, took ${elapsedMillis}ms")
     }
 }
-

@@ -27,13 +27,17 @@ import java.util.UUID
  * of a `.psmsbak` backup envelope.
  */
 sealed interface BackupUnlockCredential {
-    class Passphrase(val chars: CharArray) : BackupUnlockCredential {
+    class Passphrase(
+        val chars: CharArray,
+    ) : BackupUnlockCredential {
         fun zeroize() {
             SecretMemory.zeroize(chars)
         }
     }
 
-    class PrintableRecoveryKey(val recoveryKey: RecoveryKey) : BackupUnlockCredential {
+    class PrintableRecoveryKey(
+        val recoveryKey: RecoveryKey,
+    ) : BackupUnlockCredential {
         constructor(printableCode: CharSequence) : this(RecoveryKey.parse(printableCode))
     }
 }
@@ -46,7 +50,9 @@ enum class BackupStorageKind {
     GOOGLE_DRIVE_APPDATA,
 }
 
-class CloudBackupDisabledException(message: String) : SecurityException(message)
+class CloudBackupDisabledException(
+    message: String,
+) : SecurityException(message)
 
 /**
  * Metadata for a verified `.psmsbak` snapshot stored inside a SAF document tree or directory.
@@ -64,7 +70,9 @@ data class SafSnapshotMetadata(
  */
 interface BackupArtifactStore {
     val storageKind: BackupStorageKind
+
     fun openOutputStream(): OutputStream
+
     fun openInputStream(): InputStream
 }
 
@@ -74,7 +82,10 @@ interface BackupArtifactStore {
  */
 interface VersionedBackupArtifactStore : BackupArtifactStore {
     /** Allocates a new `backup-<timestamp>-<shortId>.psmsbak.tmp` staging artifact. */
-    fun beginStagedBackup(backupId: UUID, createdAtEpochMillis: Long): String
+    fun beginStagedBackup(
+        backupId: UUID,
+        createdAtEpochMillis: Long,
+    ): String
 
     /** Opens the currently staged `.tmp` artifact for verification reads. */
     fun openStagedInputStream(): InputStream
@@ -93,7 +104,10 @@ interface VersionedBackupArtifactStore : BackupArtifactStore {
 }
 
 internal object FileDescriptorSyncHelper {
-    fun truncateToZero(fd: FileDescriptor, stream: FileOutputStream? = null) {
+    fun truncateToZero(
+        fd: FileDescriptor,
+        stream: FileOutputStream? = null,
+    ) {
         try {
             Os.ftruncate(fd, 0L)
             return
@@ -132,7 +146,11 @@ private class FsyncingFileOutputStream(
 ) : FilterOutputStream(fileOut) {
     private var closed = false
 
-    override fun write(b: ByteArray, off: Int, len: Int) {
+    override fun write(
+        b: ByteArray,
+        off: Int,
+        len: Int,
+    ) {
         fileOut.write(b, off, len)
     }
 
@@ -210,10 +228,11 @@ class SafDocumentBackupStore(
         fun fromContentResolver(
             contentResolver: ContentResolver,
             documentUri: Uri,
-        ): SafDocumentBackupStore = SafDocumentBackupStore(
-            outputOpener = { openTruncatedSafOutputStream(contentResolver, documentUri) },
-            inputOpener = { contentResolver.openInputStream(documentUri) },
-        )
+        ): SafDocumentBackupStore =
+            SafDocumentBackupStore(
+                outputOpener = { openTruncatedSafOutputStream(contentResolver, documentUri) },
+                inputOpener = { contentResolver.openInputStream(documentUri) },
+            )
 
         internal fun openTruncatedSafOutputStream(
             contentResolver: ContentResolver,
@@ -237,11 +256,22 @@ class SafDocumentBackupStore(
  * JVM and Robolectric tests can use [LocalDirectorySafTreeOps] for deterministic filesystem tests.
  */
 interface SafDocumentTreeOps {
-    fun createDocument(displayName: String, mimeType: String): String
+    fun createDocument(
+        displayName: String,
+        mimeType: String,
+    ): String
+
     fun openWriteTruncateStream(documentId: String): OutputStream
+
     fun openInputStream(documentId: String): InputStream
-    fun renameDocument(documentId: String, newDisplayName: String): SafSnapshotMetadata
+
+    fun renameDocument(
+        documentId: String,
+        newDisplayName: String,
+    ): SafSnapshotMetadata
+
     fun deleteDocument(documentId: String): Boolean
+
     fun listDocuments(): List<SafSnapshotMetadata>
 }
 
@@ -253,20 +283,24 @@ class AndroidDocumentsContractTreeOps(
     private val contentResolver: ContentResolver,
     private val treeUri: Uri,
 ) : SafDocumentTreeOps {
-
     private val rootDocumentUri: Uri
-        get() = DocumentsContract.buildDocumentUriUsingTree(
-            treeUri,
-            DocumentsContract.getTreeDocumentId(treeUri),
-        )
+        get() =
+            DocumentsContract.buildDocumentUriUsingTree(
+                treeUri,
+                DocumentsContract.getTreeDocumentId(treeUri),
+            )
 
-    override fun createDocument(displayName: String, mimeType: String): String {
-        val createdUri = DocumentsContract.createDocument(
-            contentResolver,
-            rootDocumentUri,
-            mimeType,
-            displayName,
-        ) ?: throw IOException("DocumentsContract.createDocument returned null for $displayName")
+    override fun createDocument(
+        displayName: String,
+        mimeType: String,
+    ): String {
+        val createdUri =
+            DocumentsContract.createDocument(
+                contentResolver,
+                rootDocumentUri,
+                mimeType,
+                displayName,
+            ) ?: throw IOException("DocumentsContract.createDocument returned null for $displayName")
         return DocumentsContract.getDocumentId(createdUri)
     }
 
@@ -281,10 +315,14 @@ class AndroidDocumentsContractTreeOps(
             ?: throw IOException("SAF ContentResolver returned null InputStream for $documentId")
     }
 
-    override fun renameDocument(documentId: String, newDisplayName: String): SafSnapshotMetadata {
+    override fun renameDocument(
+        documentId: String,
+        newDisplayName: String,
+    ): SafSnapshotMetadata {
         val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId)
-        val renamedUri = DocumentsContract.renameDocument(contentResolver, docUri, newDisplayName)
-            ?: throw IOException("DocumentsContract.renameDocument failed for $newDisplayName")
+        val renamedUri =
+            DocumentsContract.renameDocument(contentResolver, docUri, newDisplayName)
+                ?: throw IOException("DocumentsContract.renameDocument failed for $newDisplayName")
         val renamedId = DocumentsContract.getDocumentId(renamedUri)
         return queryDocumentMetadata(renamedUri, renamedId, newDisplayName)
     }
@@ -299,16 +337,18 @@ class AndroidDocumentsContractTreeOps(
     }
 
     override fun listDocuments(): List<SafSnapshotMetadata> {
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
-            treeUri,
-            DocumentsContract.getTreeDocumentId(treeUri),
-        )
-        val projection = arrayOf(
-            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-            DocumentsContract.Document.COLUMN_SIZE,
-            DocumentsContract.Document.COLUMN_LAST_MODIFIED,
-        )
+        val childrenUri =
+            DocumentsContract.buildChildDocumentsUriUsingTree(
+                treeUri,
+                DocumentsContract.getTreeDocumentId(treeUri),
+            )
+        val projection =
+            arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_SIZE,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+            )
         val results = mutableListOf<SafSnapshotMetadata>()
         contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
             val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
@@ -326,7 +366,7 @@ class AndroidDocumentsContractTreeOps(
                         displayName = name,
                         sizeBytes = size,
                         lastModifiedEpochMillis = modified,
-                    )
+                    ),
                 )
             }
         }
@@ -338,11 +378,12 @@ class AndroidDocumentsContractTreeOps(
         fallbackId: String,
         fallbackName: String,
     ): SafSnapshotMetadata {
-        val projection = arrayOf(
-            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-            DocumentsContract.Document.COLUMN_SIZE,
-            DocumentsContract.Document.COLUMN_LAST_MODIFIED,
-        )
+        val projection =
+            arrayOf(
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_SIZE,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+            )
         contentResolver.query(docUri, projection, null, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) {
                 val name = cursor.getString(0)?.takeIf { it.isNotBlank() } ?: fallbackName
@@ -372,8 +413,10 @@ class AndroidDocumentsContractTreeOps(
 class LocalDirectorySafTreeOps(
     private val directory: File,
 ) : SafDocumentTreeOps {
-
-    override fun createDocument(displayName: String, mimeType: String): String {
+    override fun createDocument(
+        displayName: String,
+        mimeType: String,
+    ): String {
         directory.mkdirs()
         val file = File(directory, displayName)
         if (!file.exists()) {
@@ -398,7 +441,10 @@ class LocalDirectorySafTreeOps(
         return FileInputStream(file)
     }
 
-    override fun renameDocument(documentId: String, newDisplayName: String): SafSnapshotMetadata {
+    override fun renameDocument(
+        documentId: String,
+        newDisplayName: String,
+    ): SafSnapshotMetadata {
         val source = File(directory, documentId)
         val target = File(directory, newDisplayName)
         if (!source.exists()) {
@@ -425,7 +471,8 @@ class LocalDirectorySafTreeOps(
 
     override fun listDocuments(): List<SafSnapshotMetadata> {
         if (!directory.exists()) return emptyList()
-        return directory.listFiles()
+        return directory
+            .listFiles()
             ?.filter { it.isFile }
             ?.map { file ->
                 SafSnapshotMetadata(
@@ -434,8 +481,7 @@ class LocalDirectorySafTreeOps(
                     sizeBytes = file.length(),
                     lastModifiedEpochMillis = file.lastModified(),
                 )
-            }
-            .orEmpty()
+            }.orEmpty()
     }
 }
 
@@ -451,7 +497,6 @@ class VersionedSafDirectoryBackupStore(
     private val treeOps: SafDocumentTreeOps,
     private val selectedSnapshotDocumentId: String? = null,
 ) : VersionedBackupArtifactStore {
-
     constructor(
         contentResolver: ContentResolver,
         treeUri: Uri,
@@ -467,7 +512,10 @@ class VersionedSafDirectoryBackupStore(
     private var activeFinalFileName: String? = null
     private var lastCommittedDocumentId: String? = null
 
-    override fun beginStagedBackup(backupId: UUID, createdAtEpochMillis: Long): String {
+    override fun beginStagedBackup(
+        backupId: UUID,
+        createdAtEpochMillis: Long,
+    ): String {
         val finalName = buildSnapshotFileName(backupId, createdAtEpochMillis)
         val tmpName = "$finalName$TMP_SUFFIX"
         val docId = treeOps.createDocument(tmpName, PSMSBAK_MIME_TYPE)
@@ -477,17 +525,19 @@ class VersionedSafDirectoryBackupStore(
     }
 
     override fun openOutputStream(): OutputStream {
-        val stagedId = activeStagedDocumentId
-            ?: beginStagedBackup(UUID.randomUUID(), System.currentTimeMillis()).let {
-                activeStagedDocumentId
-                    ?: throw IllegalStateException("Failed to initialize staged SAF document")
-            }
+        val stagedId =
+            activeStagedDocumentId
+                ?: beginStagedBackup(UUID.randomUUID(), System.currentTimeMillis()).let {
+                    activeStagedDocumentId
+                        ?: throw IllegalStateException("Failed to initialize staged SAF document")
+                }
         return treeOps.openWriteTruncateStream(stagedId)
     }
 
     override fun openStagedInputStream(): InputStream {
-        val stagedId = activeStagedDocumentId
-            ?: throw IllegalStateException("No active staged .tmp backup to read")
+        val stagedId =
+            activeStagedDocumentId
+                ?: throw IllegalStateException("No active staged .tmp backup to read")
         return treeOps.openInputStream(stagedId)
     }
 
@@ -501,10 +551,12 @@ class VersionedSafDirectoryBackupStore(
     }
 
     override fun commitStagedBackup(): SafSnapshotMetadata {
-        val stagedId = activeStagedDocumentId
-            ?: throw IllegalStateException("No active staged .tmp backup to commit")
-        val finalName = activeFinalFileName
-            ?: throw IllegalStateException("No target .psmsbak filename recorded for staged backup")
+        val stagedId =
+            activeStagedDocumentId
+                ?: throw IllegalStateException("No active staged .tmp backup to commit")
+        val finalName =
+            activeFinalFileName
+                ?: throw IllegalStateException("No target .psmsbak filename recorded for staged backup")
         val committed = treeOps.renameDocument(stagedId, finalName)
         activeStagedDocumentId = null
         activeFinalFileName = null
@@ -513,15 +565,17 @@ class VersionedSafDirectoryBackupStore(
     }
 
     override fun openInputStream(): InputStream {
-        val targetId = selectedSnapshotDocumentId
-            ?: lastCommittedDocumentId
-            ?: listVerifiedSnapshots().firstOrNull()?.documentId
-            ?: throw IOException("No verified .psmsbak snapshot available in SAF directory")
+        val targetId =
+            selectedSnapshotDocumentId
+                ?: lastCommittedDocumentId
+                ?: listVerifiedSnapshots().firstOrNull()?.documentId
+                ?: throw IOException("No verified .psmsbak snapshot available in SAF directory")
         return treeOps.openInputStream(targetId)
     }
 
     override fun listVerifiedSnapshots(): List<SafSnapshotMetadata> =
-        treeOps.listDocuments()
+        treeOps
+            .listDocuments()
             .filter { it.displayName.endsWith(PSMSBAK_EXTENSION) && !it.displayName.endsWith(TMP_SUFFIX) }
             .sortedWith(
                 compareByDescending<SafSnapshotMetadata> { it.displayName }
@@ -549,7 +603,10 @@ class VersionedSafDirectoryBackupStore(
         private val TIMESTAMP_FORMATTER: DateTimeFormatter =
             DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS").withZone(ZoneOffset.UTC)
 
-        fun buildSnapshotFileName(backupId: UUID, createdAtEpochMillis: Long): String {
+        fun buildSnapshotFileName(
+            backupId: UUID,
+            createdAtEpochMillis: Long,
+        ): String {
             val timestamp = TIMESTAMP_FORMATTER.format(Instant.ofEpochMilli(createdAtEpochMillis))
             val shortId = backupId.toString().substringBefore('-')
             return "backup-$timestamp-$shortId$PSMSBAK_EXTENSION"

@@ -5,18 +5,20 @@ import kotlinx.serialization.Serializable
 @Serializable
 enum class SmsCategory(
     val displayName: String,
-    val silentByDefault: Boolean
+    val silentByDefault: Boolean,
 ) {
     TRANSACTIONS(displayName = "Transactions", silentByDefault = false),
     PROMOTIONS(displayName = "Promotions", silentByDefault = true),
     PERSONAL(displayName = "Personal", silentByDefault = false),
     CUSTOM_FOLDER(displayName = "Custom folder", silentByDefault = false),
     SPAM(displayName = "Spam", silentByDefault = true),
-    GENERAL(displayName = "General", silentByDefault = false)
+    GENERAL(displayName = "General", silentByDefault = false),
 }
 
 @Serializable
-enum class MessageLabel(val displayName: String) {
+enum class MessageLabel(
+    val displayName: String,
+) {
     BANKING("Banking"),
     FINANCIAL_TRANSACTION("Financial Transaction"),
     DEBIT("Debit"),
@@ -34,19 +36,19 @@ enum class MessageLabel(val displayName: String) {
     MARKETING("Marketing"),
     OFFER("Offer"),
     MANDATE("Mandate"),
-    SECURITY_ALERT("Security")
+    SECURITY_ALERT("Security"),
 }
 
 @Serializable
 enum class TraiSuffix(
     val suffixToken: String,
-    val subtitle: String
+    val subtitle: String,
 ) {
     P(suffixToken = "-P", subtitle = "Promotional (-P)"),
     S(suffixToken = "-S", subtitle = "Service (-S)"),
     T(suffixToken = "-T", subtitle = "Transactional (-T)"),
     G(suffixToken = "-G", subtitle = "Government (-G)"),
-    NONE(suffixToken = "", subtitle = "Standard Sender")
+    NONE(suffixToken = "", subtitle = "Standard Sender"),
 }
 
 @Serializable
@@ -55,7 +57,7 @@ enum class SenderKind {
     PROMO_NUMERIC_140,
     SHORT_CODE,
     PERSONAL_NUMBER,
-    UNKNOWN
+    UNKNOWN,
 }
 
 @Serializable
@@ -66,67 +68,67 @@ data class TraiHeaderInfo(
     val principalEntityCode: String? = null,
     val suffix: TraiSuffix,
     val senderKind: SenderKind,
-    val displaySubtitle: String = suffix.subtitle
+    val displaySubtitle: String = suffix.subtitle,
 )
 
 @Serializable
 enum class VerifiedAnchorType(
     val displayName: String,
     val isPassbookLedgerAnchor: Boolean,
-    val isProtectedFromScopedDemotion: Boolean
+    val isProtectedFromScopedDemotion: Boolean,
 ) {
     DEBIT(
         displayName = "Debit",
         isPassbookLedgerAnchor = true,
-        isProtectedFromScopedDemotion = true
+        isProtectedFromScopedDemotion = true,
     ),
     CREDIT(
         displayName = "Credit",
         isPassbookLedgerAnchor = true,
-        isProtectedFromScopedDemotion = true
+        isProtectedFromScopedDemotion = true,
     ),
     REFUND(
         displayName = "Refund",
         isPassbookLedgerAnchor = true,
-        isProtectedFromScopedDemotion = true
+        isProtectedFromScopedDemotion = true,
     ),
     OTP(
         displayName = "OTP",
         isPassbookLedgerAnchor = false,
-        isProtectedFromScopedDemotion = true
+        isProtectedFromScopedDemotion = true,
     ),
     SECURITY_ALERT(
         displayName = "Security alert",
         isPassbookLedgerAnchor = false,
-        isProtectedFromScopedDemotion = true
+        isProtectedFromScopedDemotion = true,
     ),
     BALANCE_UPDATE(
         displayName = "Balance update",
         isPassbookLedgerAnchor = false,
-        isProtectedFromScopedDemotion = true
+        isProtectedFromScopedDemotion = true,
     ),
     MANDATE(
         displayName = "Mandate notice",
         isPassbookLedgerAnchor = false,
-        isProtectedFromScopedDemotion = true
+        isProtectedFromScopedDemotion = true,
     ),
     PNR_TRAVEL(
         displayName = "Booking / PNR",
         isPassbookLedgerAnchor = false,
-        isProtectedFromScopedDemotion = true
+        isProtectedFromScopedDemotion = true,
     ),
     DELIVERY(
         displayName = "Delivery update",
         isPassbookLedgerAnchor = false,
-        isProtectedFromScopedDemotion = true
-    )
+        isProtectedFromScopedDemotion = true,
+    ),
 }
 
 @Serializable
 enum class RuleScope {
     SIMILAR_MESSAGES,
     ALL_NON_OTP,
-    JUST_THIS_MESSAGE
+    JUST_THIS_MESSAGE,
 }
 
 @Serializable
@@ -140,7 +142,7 @@ data class ScopedMoveRule(
     val normalizedTemplateHash: String,
     val intentLabels: Set<MessageLabel> = emptySet(),
     val createdAtEpochMs: Long = 0L,
-    val updatedAtEpochMs: Long = createdAtEpochMs
+    val updatedAtEpochMs: Long = createdAtEpochMs,
 ) {
     init {
         require(scope != RuleScope.JUST_THIS_MESSAGE) {
@@ -154,14 +156,14 @@ data class SingleMessageOverride(
     val messageId: String,
     val targetCategory: SmsCategory,
     val customFolderName: String? = null,
-    val updatedAtEpochMs: Long = 0L
+    val updatedAtEpochMs: Long = 0L,
 )
 
 @Serializable
 data class PhishingBanner(
     val ruleId: String,
     val title: String,
-    val description: String
+    val description: String,
 )
 
 @Serializable
@@ -175,7 +177,7 @@ data class WhyIsThisHereInfo(
     val passbookNote: String,
     val appliedScopedRule: ScopedMoveRule? = null,
     val safetyGuardTriggered: Boolean = false,
-    val canEditRule: Boolean = true
+    val canEditRule: Boolean = true,
 )
 
 @Serializable
@@ -196,7 +198,7 @@ data class ClassificationDecision(
     val winningRuleId: String,
     val rulePackVersion: String,
     val whyIsThisHere: WhyIsThisHereInfo,
-    val visibleInAllMessages: Boolean = true
+    val visibleInAllMessages: Boolean = true,
 )
 
 @Serializable
@@ -206,5 +208,5 @@ data class IncomingSms(
     val body: String,
     val timestampEpochMs: Long = 0L,
     val formattedTime: String = "",
-    val isSavedContact: Boolean = false
+    val isSavedContact: Boolean = false,
 )

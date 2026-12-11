@@ -1,8 +1,8 @@
 package com.mysmsapp.privatesms.feature.backup.drive
 
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
-import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.feature.backup.CloudBackupDisabledException
 import java.io.InputStream
 
@@ -16,10 +16,11 @@ class OfflineGoogleDriveSyncClient : DriveSyncClient {
         archiveSizeBytes: Long,
         openArchiveStream: () -> InputStream,
         keepLastN: Int,
-    ): DriveUploadOutcome = DriveUploadOutcome.Failure(
-        errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
-        diagnosticCode = "offline_flavor_disabled",
-    )
+    ): DriveUploadOutcome =
+        DriveUploadOutcome.Failure(
+            errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+            diagnosticCode = "offline_flavor_disabled",
+        )
 
     override suspend fun uploadEncryptedBlobStream(
         accessToken: String,
@@ -27,21 +28,21 @@ class OfflineGoogleDriveSyncClient : DriveSyncClient {
         sha256Hex: String,
         encryptedSizeBytes: Long,
         openBlobStream: () -> InputStream,
-    ): DriveUploadOutcome = DriveUploadOutcome.Failure(
-        errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
-        diagnosticCode = "offline_flavor_disabled",
-    )
+    ): DriveUploadOutcome =
+        DriveUploadOutcome.Failure(
+            errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+            diagnosticCode = "offline_flavor_disabled",
+        )
 
     override suspend fun openRemoteBlobInputStream(
         accessToken: String,
         scopeMode: DriveSyncScopeMode,
         sha256Hex: String,
-    ): InputStream {
-        throw CloudBackupDisabledException("Google Drive is disabled in the offline build flavor")
-    }
+    ): InputStream = throw CloudBackupDisabledException("Google Drive is disabled in the offline build flavor")
 }
 
 object DriveSyncClientFactory {
-    fun create(@Suppress("UNUSED_PARAMETER") logger: PrivacySafeLogger): DriveSyncClient =
-        OfflineGoogleDriveSyncClient()
+    fun create(
+        @Suppress("UNUSED_PARAMETER") logger: PrivacySafeLogger,
+    ): DriveSyncClient = OfflineGoogleDriveSyncClient()
 }

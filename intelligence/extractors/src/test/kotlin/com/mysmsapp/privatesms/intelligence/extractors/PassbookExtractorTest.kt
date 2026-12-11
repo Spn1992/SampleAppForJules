@@ -10,72 +10,73 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PassbookExtractorTest {
-
     private val scorer = JointSmsScorer()
     private val engine = PassbookLedgerEngine(scorer = scorer)
 
-    private val twelveServiceExplicitOffers = listOf(
-        IncomingSms(
-            "offer-1",
-            "AX-HDFCBK-S",
-            "Dear Customer, Pre-approved Personal Loan of Rs. 5,00,000 on A/c XX1902. Check eligibility: hdfcbk.io/pl"
-        ),
-        IncomingSms(
-            "offer-2",
-            "VM-ICICIB-S",
-            "Congrats! Pre-approved Personal Loan up to INR 7,50,000 for A/c XX4410 at 10.75% p.a. Zero processing fee. Apply: icici.co/pl"
-        ),
-        IncomingSms(
-            "offer-3",
-            "AD-SBIBNK-S",
-            "Dear Customer, Top-up Personal Loan of Rs. 3,00,000 is available on your A/c XX8821. Disbursal in 10 mins. Visit sbi.co.in/topup"
-        ),
-        IncomingSms(
-            "offer-4",
-            "JD-AXISBK-S",
-            "Special Offer: Free Credit Limit increase up to Rs. 4,50,000 on Card XX4821. Check eligibility now at axisb.in/cli T&C Apply"
-        ),
-        IncomingSms(
-            "offer-5",
-            "BK-KOTAKB-S",
-            "Need urgent funds? Encash Rs. 1,50,000 from your Credit Card XX3309 into A/c XX9912 at low EMI. Click kotak.in/encash"
-        ),
-        IncomingSms(
-            "offer-6",
-            "CP-BAJAJF-S",
-            "Dear Customer, Insta Cash Loan of INR 2,25,000 approved in principle for Card XX7741. Avail online: bfl.io/insta"
-        ),
-        IncomingSms(
-            "offer-7",
-            "TM-IDFCFB-S",
-            "Unlock Jumbo Loan of Rs. 6,00,000 on your Card XX5518 with zero foreclosure charges. Check loan eligibility: idfc.in/jl"
-        ),
-        IncomingSms(
-            "offer-8",
-            "AX-YESBNK-S",
-            "Boost your Credit Limit to INR 3,20,000 on Credit Card XX6190 at zero cost. Offer valid till 31-Dec-2026: yesb.in/limit"
-        ),
-        IncomingSms(
-            "offer-9",
-            "VM-INDUSB-S",
-            "Exclusive EMI on Call offer: Get Rs. 1,80,000 on Card XX2045 repayable in 24 months. Apply at indus.in/emi"
-        ),
-        IncomingSms(
-            "offer-10",
-            "AD-PNBSMS-S",
-            "Festive Home Loan of up to Rs. 25,00,000 linked to A/c XX3104. Check eligibility on pnbindia.in/hl"
-        ),
-        IncomingSms(
-            "offer-11",
-            "JD-BOBSMS-S",
-            "Overdraft facility of Rs. 2,00,000 on A/c XX6623 is ready to activate. Avail instant credit line at bob.in/od"
-        ),
-        IncomingSms(
-            "offer-12",
-            "VK-RBLBNK-S",
-            "Card Upgrade Offer! Upgrade Card XX8412 to Platinum with Rs. 3,50,000 limit. Apply now: rbl.io/upg"
+    private val twelveServiceExplicitOffers =
+        listOf(
+            IncomingSms(
+                "offer-1",
+                "AX-HDFCBK-S",
+                "Dear Customer, Pre-approved Personal Loan of Rs. 5,00,000 on A/c XX1902. Check eligibility: hdfcbk.io/pl",
+            ),
+            IncomingSms(
+                "offer-2",
+                "VM-ICICIB-S",
+                "Congrats! Pre-approved Personal Loan up to INR 7,50,000 for A/c XX4410 at 10.75% p.a. Zero processing fee. Apply: icici.co/pl",
+            ),
+            IncomingSms(
+                "offer-3",
+                "AD-SBIBNK-S",
+                "Dear Customer, Top-up Personal Loan of Rs. 3,00,000 is available on your A/c XX8821. " +
+                    "Disbursal in 10 mins. Visit sbi.co.in/topup",
+            ),
+            IncomingSms(
+                "offer-4",
+                "JD-AXISBK-S",
+                "Special Offer: Free Credit Limit increase up to Rs. 4,50,000 on Card XX4821. Check eligibility now at axisb.in/cli T&C Apply",
+            ),
+            IncomingSms(
+                "offer-5",
+                "BK-KOTAKB-S",
+                "Need urgent funds? Encash Rs. 1,50,000 from your Credit Card XX3309 into A/c XX9912 at low EMI. Click kotak.in/encash",
+            ),
+            IncomingSms(
+                "offer-6",
+                "CP-BAJAJF-S",
+                "Dear Customer, Insta Cash Loan of INR 2,25,000 approved in principle for Card XX7741. Avail online: bfl.io/insta",
+            ),
+            IncomingSms(
+                "offer-7",
+                "TM-IDFCFB-S",
+                "Unlock Jumbo Loan of Rs. 6,00,000 on your Card XX5518 with zero foreclosure charges. Check loan eligibility: idfc.in/jl",
+            ),
+            IncomingSms(
+                "offer-8",
+                "AX-YESBNK-S",
+                "Boost your Credit Limit to INR 3,20,000 on Credit Card XX6190 at zero cost. Offer valid till 31-Dec-2026: yesb.in/limit",
+            ),
+            IncomingSms(
+                "offer-9",
+                "VM-INDUSB-S",
+                "Exclusive EMI on Call offer: Get Rs. 1,80,000 on Card XX2045 repayable in 24 months. Apply at indus.in/emi",
+            ),
+            IncomingSms(
+                "offer-10",
+                "AD-PNBSMS-S",
+                "Festive Home Loan of up to Rs. 25,00,000 linked to A/c XX3104. Check eligibility on pnbindia.in/hl",
+            ),
+            IncomingSms(
+                "offer-11",
+                "JD-BOBSMS-S",
+                "Overdraft facility of Rs. 2,00,000 on A/c XX6623 is ready to activate. Avail instant credit line at bob.in/od",
+            ),
+            IncomingSms(
+                "offer-12",
+                "VK-RBLBNK-S",
+                "Card Upgrade Offer! Upgrade Card XX8412 to Platinum with Rs. 3,50,000 limit. Apply now: rbl.io/upg",
+            ),
         )
-    )
 
     @Test
     fun `acceptance criterion 2 - rejects all 12 Service Explicit loan and limit offers with rupee amounts and 4-digit accounts`() {
@@ -86,45 +87,52 @@ class PassbookExtractorTest {
             assertEquals(
                 "Offer ${offer.messageId} should route to PROMOTIONS",
                 SmsCategory.PROMOTIONS,
-                decision.category
+                decision.category,
             )
             val entry = engine.extractGated(offer, decision)
             assertNull(
                 "Offer ${offer.messageId} must be rejected by PassbookLedgerEngine",
-                entry
+                entry,
             )
 
             // Even if user manually moved the message into Transactions, Passbook requires a verified financial anchor!
             val forcedTxDecision = decision.copy(category = SmsCategory.TRANSACTIONS)
             assertNull(
                 "Offer ${offer.messageId} without verified financial anchor must still be rejected",
-                engine.extractGated(offer, forcedTxDecision)
+                engine.extractGated(offer, forcedTxDecision),
             )
         }
     }
 
     @Test
+    @Suppress("ktlint:standard:max-line-length")
     fun `acceptance criterion 3 - card spend alerts ending with EMI conversion links and T&C Apply remain in Transactions and create single Passbook debit entries`() {
-        val cardSpendSmsList = listOf(
-            IncomingSms(
-                messageId = "card-emi-1",
-                sender = "AX-HDFCBK-S",
-                body = "HDFC Bank Credit Card XX4821 used for INR 18,450.00 at AMAZON. To check EMI eligibility log on hdfcbk.io/emi T&C Apply",
-                timestampEpochMs = 1_764_920_040_000L
-            ),
-            IncomingSms(
-                messageId = "card-emi-2",
-                sender = "VM-HDFCBK-T",
-                body = "INR 42,999.00 spent on Credit Card XX4821 at CROMA on 05-12-2026. Avl Limit: INR 1,57,001.00. Convert to EMI @ Rs 3,850/m hdfcbk.io/emi *T&C",
-                timestampEpochMs = 1_764_923_600_000L
+        val cardSpendSmsList =
+            listOf(
+                IncomingSms(
+                    messageId = "card-emi-1",
+                    sender = "AX-HDFCBK-S",
+                    body =
+                        "HDFC Bank Credit Card XX4821 used for INR 18,450.00 at AMAZON. " +
+                            "To check EMI eligibility log on hdfcbk.io/emi T&C Apply",
+                    timestampEpochMs = 1_764_920_040_000L,
+                ),
+                IncomingSms(
+                    messageId = "card-emi-2",
+                    sender = "VM-HDFCBK-T",
+                    body =
+                        "INR 42,999.00 spent on Credit Card XX4821 at CROMA on 05-12-2026. " +
+                            "Avl Limit: INR 1,57,001.00. Convert to EMI @ Rs 3,850/m hdfcbk.io/emi *T&C",
+                    timestampEpochMs = 1_764_923_600_000L,
+                ),
             )
-        )
 
-        val evaluatedPairs = cardSpendSmsList.map { sms ->
-            val decision = scorer.classify(sms)
-            assertEquals(SmsCategory.TRANSACTIONS, decision.category)
-            sms to decision
-        }
+        val evaluatedPairs =
+            cardSpendSmsList.map { sms ->
+                val decision = scorer.classify(sms)
+                assertEquals(SmsCategory.TRANSACTIONS, decision.category)
+                sms to decision
+            }
 
         val summary = engine.processClassifiedBatch(evaluatedPairs)
         val entries = summary.allTransactions.sortedBy { it.occurredAtEpochMillis }
@@ -144,12 +152,13 @@ class PassbookExtractorTest {
 
     @Test
     fun `extracts credits and refunds while rejecting declined transactions and masking full card numbers to last 4`() {
-        val creditSms = IncomingSms(
-            messageId = "cr-1",
-            sender = "AX-HDFCBK-T",
-            body = "INR 15,000.50 credited to A/c 0011223344559901 on 05-Dec-2026 by IMPS Ref 634099887766. Avl Bal: INR 55,000.50",
-            timestampEpochMs = 1_764_930_000_000L
-        )
+        val creditSms =
+            IncomingSms(
+                messageId = "cr-1",
+                sender = "AX-HDFCBK-T",
+                body = "INR 15,000.50 credited to A/c 0011223344559901 on 05-Dec-2026 by IMPS Ref 634099887766. Avl Bal: INR 55,000.50",
+                timestampEpochMs = 1_764_930_000_000L,
+            )
         val creditEntry = engine.evaluateAndExtract(creditSms)
         assertNotNull(creditEntry)
         assertEquals(TransactionDirection.CREDIT, creditEntry!!.direction)
@@ -157,12 +166,13 @@ class PassbookExtractorTest {
         assertEquals("9901", creditEntry.last4)
         assertEquals(5_500_050L, creditEntry.reportedBalanceAfterPaise)
 
-        val declinedSms = IncomingSms(
-            messageId = "declined-1",
-            sender = "VM-HDFCBK-T",
-            body = "Txn of INR 4,500.00 on Card XX4821 at SWIGGY declined due to wrong PIN.",
-            timestampEpochMs = 1_764_931_000_000L
-        )
+        val declinedSms =
+            IncomingSms(
+                messageId = "declined-1",
+                sender = "VM-HDFCBK-T",
+                body = "Txn of INR 4,500.00 on Card XX4821 at SWIGGY declined due to wrong PIN.",
+                timestampEpochMs = 1_764_931_000_000L,
+            )
         assertNull(engine.evaluateAndExtract(declinedSms))
     }
 }

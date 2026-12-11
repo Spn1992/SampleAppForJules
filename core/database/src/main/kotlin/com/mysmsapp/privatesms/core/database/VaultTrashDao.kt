@@ -29,7 +29,7 @@ interface VaultTrashDao {
         SELECT * FROM message_meta
         WHERE protocol = :protocol AND provider_message_id = :providerMessageId
         LIMIT 1
-        """
+        """,
     )
     suspend fun findByProviderMessage(
         protocol: MessageProtocol,
@@ -50,7 +50,7 @@ interface VaultTrashDao {
         SELECT * FROM message_meta
         WHERE storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
         ORDER BY timestamp_millis DESC
-        """
+        """,
     )
     fun observeAllHiddenMessages(): Flow<List<MessageMetaEntity>>
 
@@ -60,7 +60,7 @@ interface VaultTrashDao {
         WHERE storage_state = 'TRASH_OWNED'
           AND purge_eligible_at_millis IS NOT NULL
           AND purge_eligible_at_millis <= :cutoffMillis
-        """
+        """,
     )
     suspend fun getExpiredTrashMessages(cutoffMillis: Long): List<MessageMetaEntity>
 
@@ -98,7 +98,7 @@ interface VaultTrashDao {
         SELECT * FROM archived_mms_addr
         WHERE message_meta_id = :messageMetaId
         ORDER BY seq_order ASC
-        """
+        """,
     )
     suspend fun getArchivedMmsAddrs(messageMetaId: Long): List<ArchivedMmsAddrEntity>
 
@@ -107,7 +107,7 @@ interface VaultTrashDao {
         SELECT * FROM archived_mms_part
         WHERE message_meta_id = :messageMetaId
         ORDER BY seq_order ASC
-        """
+        """,
     )
     suspend fun getArchivedMmsParts(messageMetaId: Long): List<ArchivedMmsPartEntity>
 
@@ -116,7 +116,7 @@ interface VaultTrashDao {
         SELECT encrypted_file_relative_path FROM archived_mms_part
         WHERE message_meta_id IN (:messageMetaIds)
           AND encrypted_file_relative_path IS NOT NULL
-        """
+        """,
     )
     suspend fun getEncryptedAttachmentPathsForMessages(messageMetaIds: List<Long>): List<String>
 
@@ -135,7 +135,7 @@ interface VaultTrashDao {
         SELECT * FROM suppression_tombstone
         WHERE protocol = :protocol AND suppressed_provider_id = :providerId
         LIMIT 1
-        """
+        """,
     )
     suspend fun findTombstoneByProviderId(
         protocol: MessageProtocol,
@@ -147,7 +147,7 @@ interface VaultTrashDao {
         SELECT * FROM suppression_tombstone
         WHERE suppressed_provider_uri = :uri
         LIMIT 1
-        """
+        """,
     )
     suspend fun findTombstoneByUri(uri: String): SuppressionTombstoneEntity?
 
@@ -184,7 +184,7 @@ interface VaultTrashDao {
         WHERE m.storage_state = 'PROVIDER_BACKED'
           AND message_search_fts MATCH :ftsQuery
         ORDER BY m.timestamp_millis DESC
-        """
+        """,
     )
     suspend fun searchProviderBackedMessages(ftsQuery: String): List<MessageMetaEntity>
 
@@ -253,8 +253,9 @@ interface VaultTrashDao {
         updateMessageMeta(restoredMeta)
         upsertFtsEntry(ftsEntry)
         if (clearVaultThreadIfEmpty) {
-            val remainingVaultInThread = getMessagesByState(MessageStorageState.VAULT_OWNED)
-                .count { it.threadId == restoredMeta.threadId }
+            val remainingVaultInThread =
+                getMessagesByState(MessageStorageState.VAULT_OWNED)
+                    .count { it.threadId == restoredMeta.threadId }
             if (remainingVaultInThread == 0) {
                 deleteVaultedThread(restoredMeta.threadId)
             }
@@ -278,7 +279,7 @@ interface VaultTrashDao {
                     threadId = updatedMeta.threadId,
                     normalizedAddressKey = updatedMeta.address,
                     lockedAtMillis = updatedMeta.updatedAtMillis,
-                )
+                ),
             )
         }
     }
