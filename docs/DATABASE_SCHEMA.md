@@ -28,7 +28,7 @@
 
 ## 2. Implemented & Target Schema Overview
 - **Implemented in `:core:database`**:
-  - `PrivateSmsDatabase` (`version = 3`, migrated explicitly via `DatabaseMigrations.MIGRATION_1_2` and `DatabaseMigrations.MIGRATION_2_3` without `fallbackToDestructiveMigration`): consolidates `app_metadata`, Vault/Trash/FTS4 tables, `scoped_move_rules`, `single_message_overrides`, `classification_audit_records`, multi-state Passbook & Smart Reminders tables, and Direct Boot reminder/scheduled-message ledger tables.
+  - `PrivateSmsDatabase` (`version = 3`, migrated explicitly via `DatabaseMigrations.MIGRATION_1_2` and `DatabaseMigrations.MIGRATION_2_3` without `fallbackToDestructiveMigration`): consolidates `app_metadata`, `scoped_move_rules`, `single_message_overrides`, `classification_audit_records`, `sms_message_meta`, `financial_accounts`, `financial_transactions`, `user_transaction_overrides`, `smart_reminders`, Vault/Trash archive/tombstone/FTS4 tables, `reminders` (`ReminderEntity`, accessed via `ReminderDao` and `ReminderScheduleDao`), `reminder_schedules`, `scheduled_messages`, and `scheduled_message_parts`.
 - **Designed Schema for All 25 Domain Entities (`SPEC.md` Section 6)**: Defined below with primary keys, foreign keys, indexes, normalized `EpochMillis` timestamps, validation constraints, and retention policies.
 
 ### 2.1 Vault, Recycle Bin, Telephony Sync & FTS Tables (`PrivateSmsDatabase` `version = 2`)

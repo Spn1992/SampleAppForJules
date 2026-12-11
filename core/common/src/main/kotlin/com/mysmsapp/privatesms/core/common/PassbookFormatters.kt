@@ -129,7 +129,6 @@ object InrCurrencyFormatter {
 
 object SmsDateFormatter {
     private val INDIA_ZONE: ZoneId = ZoneId.of("Asia/Kolkata")
-    private val DAY_MONTH_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("dd MMM", Locale.ENGLISH)
     private val SHORT_DAY_MONTH_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
     private val MONTH_YEAR_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH)
 
