@@ -63,7 +63,8 @@
     <string name="vault_pin_error_mismatch">PINs do not match. Try again.</string>
     <string name="vault_pin_error_invalid">Incorrect Vault PIN. Try again.</string>
     <string name="vault_pin_error_throttled_format">Too many failed attempts. Try again in %1$d seconds.</string>
-    <string name="vault_pin_setup_requires_auth">Authenticate with biometrics or device lock before setting a Vault PIN for existing private items.</string>
+    <string name="vault_pin_setup_requires_auth">Authenticate with biometrics or device lock before setting a Vault PIN.</string>
+    <string name="vault_pin_storage_read_error">Vault PIN storage could not be read. Verify with biometrics or device lock to recover access and set a new PIN.</string>
 
     <string name="vault_biometric_prompt_title">Unlock Private Vault</string>
     <string name="vault_biometric_prompt_subtitle">Verify your identity to view hidden messages</string>

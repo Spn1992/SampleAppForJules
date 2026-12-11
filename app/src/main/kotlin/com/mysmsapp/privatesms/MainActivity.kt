@@ -294,6 +294,11 @@ class MainActivity : FragmentActivity() {
     @Inject
     lateinit var telephonyThreadRepository: Lazy<TelephonyThreadRepository>
 
+    private data class ConversationDeepLinkPayload(
+        val senderAddress: String,
+        val threadId: Long,
+    )
+
     private val pendingComposeDraft = MutableStateFlow<ComposeDraftPayload?>(null)
     private val pendingConversationDeepLink = MutableStateFlow<ConversationDeepLinkPayload?>(null)
 
@@ -369,6 +374,20 @@ class MainActivity : FragmentActivity() {
                                 body = draft.body,
                             ),
                         )
+                    }
+
+                    LaunchedEffect(conversationDeepLink) {
+                        val target = conversationDeepLink ?: return@LaunchedEffect
+                        pendingConversationDeepLink.value = null
+                        clearConversationDeepLinkExtras(intent)
+                        navController.navigate(
+                            AppRoutes.conversationRoute(
+                                senderAddress = target.senderAddress,
+                                threadId = target.threadId,
+                            ),
+                        ) {
+                            launchSingleTop = true
+                        }
                     }
 
                     Box(modifier = Modifier.fillMaxSize()) {
@@ -1100,17 +1119,8 @@ class MainActivity : FragmentActivity() {
                                     preLockScope.launch {
                                         try {
                                             val configured = withContext(Dispatchers.Default) {
-                                                val dao = privateSmsDatabase.get().vaultTrashDao()
-                                                val hasLegacyVaultItems =
-                                                    dao.getMessagesByState(MessageStorageState.VAULT_OWNED).isNotEmpty() ||
-                                                        dao.getMessagesByState(MessageStorageState.TRASH_OWNED).any {
-                                                            it.originBeforeTrash == MessageStorageState.VAULT_OWNED
-                                                        }
                                                 runCatching {
-                                                    vaultAuthSessionManager.get().configureVaultPin(
-                                                        pin = pin,
-                                                        hasExistingVaultItems = hasLegacyVaultItems,
-                                                    )
+                                                    vaultAuthSessionManager.get().configureVaultPin(pin = pin)
                                                 }
                                             }
                                             if (configured.isSuccess) {
