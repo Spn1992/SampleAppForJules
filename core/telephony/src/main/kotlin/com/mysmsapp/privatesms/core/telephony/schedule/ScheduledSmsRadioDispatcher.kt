@@ -348,6 +348,120 @@ class ScheduledSmsRadioDispatcher @Inject constructor(
     }
 
     /**
+     * Updates an existing scheduled SMS without creating a duplicate row and refreshes
+     * [DirectBootTriggerIndexStore] and alarm/fallback triggers.
+     *
+     * Idempotency invariant: if any segment is already `SENT` or `DISPATCHED_TO_RADIO`
+     * (e.g. a partially sent `NEEDS_ATTENTION` multipart SMS), existing `SENT` and in-flight
+     * segments are strictly preserved and never re-queued; only `FAILED` segments are returned to
+     * `QUEUED` and `bodyText` is kept intact so character slice offsets remain valid.
+     */
+    suspend fun updateScheduledMessage(
+        scheduleUuid: String,
+        scheduledForEpochMillis: Long,
+        bodyText: String? = null,
+        subId: Int? = null,
+        updateSubId: Boolean = false,
+        simLabel: String? = null,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): ScheduledMessageWithParts? {
+        require(scheduledForEpochMillis > nowEpochMillis) {
+            "Scheduled time must be in the future"
+        }
+        val canonicalUuid = runCatching {
+            UUID.fromString(scheduleUuid).toString().lowercase()
+        }.getOrNull() ?: return null
+
+        val dao = ledgerDaoProvider.get()
+        val existing = dao.getWithParts(canonicalUuid) ?: return null
+        val existingState = runCatching { ScheduledMessageState.valueOf(existing.message.state) }
+            .getOrDefault(ScheduledMessageState.SCHEDULED)
+        if (existingState == ScheduledMessageState.SENT || existingState == ScheduledMessageState.SENDING) {
+            return null
+        }
+
+        val exactGranted = exactAlarmCapability.canScheduleExactAlarms()
+        val resolvedSubId = if (updateSubId) subId else existing.message.subId
+        val resolvedSimLabel = if (updateSubId) simLabel else (simLabel ?: existing.message.simLabel)
+
+        val hasImmutableParts = existing.orderedParts.any { part ->
+            part.state == ScheduledMessagePartState.SENT.name ||
+                part.state == ScheduledMessagePartState.DISPATCHED_TO_RADIO.name
+        }
+
+        val updatedMessage: ScheduledMessageEntity
+        val updatedParts: List<ScheduledMessagePartEntity>
+
+        if (hasImmutableParts) {
+            // Preserve bodyText and SENT / DISPATCHED_TO_RADIO parts; only re-queue FAILED parts.
+            updatedMessage = existing.message.copy(
+                subId = resolvedSubId,
+                simLabel = resolvedSimLabel,
+                scheduledForEpochMillis = scheduledForEpochMillis,
+                exactAlarmGranted = exactGranted,
+                state = ScheduledMessageState.SCHEDULED.name,
+                updatedAtEpochMillis = nowEpochMillis,
+            )
+            updatedParts = existing.orderedParts.map { part ->
+                if (part.state == ScheduledMessagePartState.FAILED.name) {
+                    part.copy(
+                        state = ScheduledMessagePartState.QUEUED.name,
+                        completedAtEpochMillis = null,
+                        radioResultCode = null,
+                        failureReason = null,
+                        updatedAtEpochMillis = nowEpochMillis,
+                    )
+                } else {
+                    part
+                }
+            }
+            dao.insertScheduledMessageWithParts(updatedMessage, updatedParts)
+        } else {
+            val resolvedBody = bodyText?.takeIf { it.isNotBlank() } ?: existing.message.bodyText
+            val slices = SmsSegmentSplitter.split(resolvedBody)
+            updatedMessage = existing.message.copy(
+                bodyText = resolvedBody,
+                subId = resolvedSubId,
+                simLabel = resolvedSimLabel,
+                scheduledForEpochMillis = scheduledForEpochMillis,
+                exactAlarmGranted = exactGranted,
+                state = ScheduledMessageState.SCHEDULED.name,
+                updatedAtEpochMillis = nowEpochMillis,
+            )
+            updatedParts = slices.map { slice ->
+                ScheduledMessagePartEntity(
+                    scheduleUuid = canonicalUuid,
+                    partIndex = slice.partIndex,
+                    totalParts = slice.totalParts,
+                    charStartOffset = slice.charStartOffset,
+                    charEndOffset = slice.charEndOffset,
+                    state = ScheduledMessagePartState.QUEUED.name,
+                    requestCode = PendingIntentRequestCodes.forSmsSegment(canonicalUuid, slice.partIndex),
+                    attemptCount = 0,
+                    createdAtEpochMillis = nowEpochMillis,
+                    updatedAtEpochMillis = nowEpochMillis,
+                )
+            }
+            dao.replaceScheduledMessageWithParts(updatedMessage, updatedParts)
+        }
+
+        directBootIndexStore.upsertEntry(
+            entry = DirectBootTriggerEntry(
+                scheduleUuid = canonicalUuid,
+                triggerEpochMillis = scheduledForEpochMillis,
+                itemType = DirectBootItemType.SCHEDULED_SMS,
+            ),
+            nowEpochMillis = nowEpochMillis,
+        )
+        coordinatorProvider.get().armScheduledSmsTrigger(
+            scheduleUuid = canonicalUuid,
+            triggerEpochMillis = scheduledForEpochMillis,
+            nowEpochMillis = nowEpochMillis,
+        )
+        return ScheduledMessageWithParts(message = updatedMessage, parts = updatedParts)
+    }
+
+    /**
      * Dispatches a scheduled message that has become due. Only transitions from `SCHEDULED` with
      * `QUEUED` segments — never re-sends messages already in `SENDING`, `SENT`, or `NEEDS_ATTENTION`.
      * Gates strictly on [SmsRoleController.isSmsRoleHeld] before touching `Telephony.Sms` or radio.

@@ -21,6 +21,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import javax.inject.Inject
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -40,15 +41,19 @@ class SchedulerViewModel @Inject constructor(
     private val dateTimeFormatter: DateTimeFormatter =
         DateTimeFormatter.ofPattern("MMM d, h:mm a", Locale.US)
 
+    private val transientStatusMessage = MutableStateFlow<String?>(null)
+
     val uiState: StateFlow<SchedulerUiState> = combine(
         ledgerDao.observeAllWithParts(),
         coordinator.canScheduleExactAlarms,
         coordinator.armedDirectBootCount,
-    ) { allMessages, canExact, armedCount ->
+        transientStatusMessage,
+    ) { allMessages, canExact, armedCount, statusMsg ->
         buildSchedulerUiState(
             allMessages = allMessages,
             canScheduleExactAlarms = canExact,
             armedDirectBootCount = armedCount,
+            statusMessage = statusMsg,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -74,7 +79,45 @@ class SchedulerViewModel @Inject constructor(
     fun onCancelScheduledMessage(scheduleUuid: String) {
         viewModelScope.launch {
             radioDispatcher.cancelScheduledMessage(scheduleUuid)
+            transientStatusMessage.value = "Scheduled SMS cancelled."
         }
+    }
+
+    fun onEditScheduledMessage(
+        scheduleUuid: String,
+        scheduledForEpochMillis: Long,
+        bodyText: String? = null,
+        subId: Int? = null,
+        updateSubId: Boolean = false,
+        simLabel: String? = null,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ) {
+        if (scheduledForEpochMillis <= nowEpochMillis) {
+            transientStatusMessage.value = "Choose a future date and time."
+            return
+        }
+        viewModelScope.launch {
+            val updated = runCatching {
+                radioDispatcher.updateScheduledMessage(
+                    scheduleUuid = scheduleUuid,
+                    scheduledForEpochMillis = scheduledForEpochMillis,
+                    bodyText = bodyText,
+                    subId = subId,
+                    updateSubId = updateSubId,
+                    simLabel = simLabel,
+                    nowEpochMillis = nowEpochMillis,
+                )
+            }.getOrNull()
+            transientStatusMessage.value = if (updated != null) {
+                "Updated scheduled SMS for ${formatDateTime(scheduledForEpochMillis)}."
+            } else {
+                "Unable to update scheduled SMS."
+            }
+        }
+    }
+
+    fun onDismissStatusMessage() {
+        transientStatusMessage.value = null
     }
 
     fun createRequestExactAlarmIntent(): Intent =
@@ -84,16 +127,25 @@ class SchedulerViewModel @Inject constructor(
         allMessages: List<ScheduledMessageWithParts>,
         canScheduleExactAlarms: Boolean,
         armedDirectBootCount: Int,
+        statusMessage: String?,
     ): SchedulerUiState {
         val needsAttention = mutableListOf<NeedsAttentionMessageCardUiModel>()
         val scheduled = mutableListOf<ScheduledQueueItemUiModel>()
         val sent = mutableListOf<ScheduledQueueItemUiModel>()
+        val editableMeta = LinkedHashMap<String, EditableScheduledMessageMeta>()
 
         for (bundle in allMessages) {
             val state = runCatching { ScheduledMessageState.valueOf(bundle.message.state) }
                 .getOrDefault(ScheduledMessageState.SCHEDULED)
             val orderedParts = bundle.orderedParts
             val totalParts = orderedParts.size.coerceAtLeast(1)
+            val recipientTitle = bundle.message.recipientDisplayName.ifBlank {
+                bundle.message.recipientAddress
+            }
+            val hasSentParts = orderedParts.any { part ->
+                part.state == ScheduledMessagePartState.SENT.name ||
+                    part.state == ScheduledMessagePartState.DISPATCHED_TO_RADIO.name
+            }
 
             when (state) {
                 ScheduledMessageState.NEEDS_ATTENTION,
@@ -107,12 +159,19 @@ class SchedulerViewModel @Inject constructor(
                     val formattedTime = formatDateTime(bundle.message.scheduledForEpochMillis)
                     needsAttention += NeedsAttentionMessageCardUiModel(
                         scheduleUuid = bundle.message.scheduleUuid,
-                        recipientTitle = bundle.message.recipientDisplayName.ifBlank {
-                            bundle.message.recipientAddress
-                        },
+                        recipientTitle = recipientTitle,
                         simBadgeLabel = bundle.message.simLabel,
                         scheduleSubtitle = "$formattedTime · $scriptTag ($totalParts SMS ${if (totalParts == 1) "part" else "parts"})",
                         segments = orderedParts.map { part -> toSegmentRow(part, totalParts) },
+                    )
+                    editableMeta[bundle.message.scheduleUuid] = EditableScheduledMessageMeta(
+                        scheduleUuid = bundle.message.scheduleUuid,
+                        recipientTitle = recipientTitle,
+                        bodyText = bundle.message.bodyText,
+                        scheduledForEpochMillis = bundle.message.scheduledForEpochMillis,
+                        simLabel = bundle.message.simLabel,
+                        partCount = totalParts,
+                        hasSentParts = hasSentParts,
                     )
                 }
 
@@ -128,22 +187,31 @@ class SchedulerViewModel @Inject constructor(
                     }
                     scheduled += ScheduledQueueItemUiModel(
                         scheduleUuid = bundle.message.scheduleUuid,
-                        recipientTitle = bundle.message.recipientDisplayName.ifBlank {
-                            bundle.message.recipientAddress
-                        },
+                        recipientTitle = recipientTitle,
                         timingSubtitle = timingLabel,
                         simBadgeLabel = bundle.message.simLabel,
+                        isEditable = state == ScheduledMessageState.SCHEDULED,
                     )
+                    if (state == ScheduledMessageState.SCHEDULED) {
+                        editableMeta[bundle.message.scheduleUuid] = EditableScheduledMessageMeta(
+                            scheduleUuid = bundle.message.scheduleUuid,
+                            recipientTitle = recipientTitle,
+                            bodyText = bundle.message.bodyText,
+                            scheduledForEpochMillis = bundle.message.scheduledForEpochMillis,
+                            simLabel = bundle.message.simLabel,
+                            partCount = totalParts,
+                            hasSentParts = hasSentParts,
+                        )
+                    }
                 }
 
                 ScheduledMessageState.SENT -> {
                     sent += ScheduledQueueItemUiModel(
                         scheduleUuid = bundle.message.scheduleUuid,
-                        recipientTitle = bundle.message.recipientDisplayName.ifBlank {
-                            bundle.message.recipientAddress
-                        },
+                        recipientTitle = recipientTitle,
                         timingSubtitle = "${formatDateTime(bundle.message.updatedAtEpochMillis)} · Sent ($totalParts SMS ${if (totalParts == 1) "part" else "parts"})",
                         simBadgeLabel = bundle.message.simLabel,
+                        isEditable = false,
                     )
                 }
             }
@@ -157,6 +225,8 @@ class SchedulerViewModel @Inject constructor(
             needsAttentionItems = needsAttention,
             scheduledItems = scheduled,
             sentItems = sent,
+            editableMetaByUuid = editableMeta,
+            statusMessage = statusMessage,
         )
     }
 

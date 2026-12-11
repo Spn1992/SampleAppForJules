@@ -7,6 +7,8 @@ import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.RuleScope
@@ -26,6 +28,8 @@ import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferState
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
 import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
+import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
+import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Instant
@@ -63,6 +67,8 @@ class LiveConversationViewModel(
     private val backgroundInboxSorter: BackgroundInboxSorter? = null,
     private val mmsTransportCoordinator: MmsTransportCoordinator? = null,
     private val mmsAttachmentUriLoader: MmsAttachmentUriLoader? = null,
+    private val scheduledSmsRadioDispatcher: ScheduledSmsRadioDispatcher? = null,
+    private val exactAlarmCapability: ExactAlarmCapability? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
@@ -77,6 +83,8 @@ class LiveConversationViewModel(
         backgroundInboxSorter: BackgroundInboxSorter,
         mmsTransportCoordinator: MmsTransportCoordinator,
         mmsAttachmentUriLoader: MmsAttachmentUriLoader,
+        scheduledSmsRadioDispatcher: ScheduledSmsRadioDispatcher,
+        exactAlarmCapability: ExactAlarmCapability,
     ) : this(
         scopedInboxRepository = scopedInboxRepository,
         offlinePassbookRepository = offlinePassbookRepository,
@@ -87,6 +95,8 @@ class LiveConversationViewModel(
         backgroundInboxSorter = backgroundInboxSorter,
         mmsTransportCoordinator = mmsTransportCoordinator,
         mmsAttachmentUriLoader = mmsAttachmentUriLoader,
+        scheduledSmsRadioDispatcher = scheduledSmsRadioDispatcher,
+        exactAlarmCapability = exactAlarmCapability,
         ioDispatcher = Dispatchers.IO,
     )
 
@@ -383,7 +393,183 @@ class LiveConversationViewModel(
     }
 
     fun onReplyDraftChanged(next: String) {
-        _uiState.update { it.copy(replyDraft = next, mmsStatusMessage = null) }
+        _uiState.update {
+            it.copy(
+                replyDraft = next,
+                mmsStatusMessage = null,
+                scheduleConfirmationMessage = null,
+            )
+        }
+    }
+
+    fun onOpenScheduleSheet(nowEpochMillis: Long = System.currentTimeMillis()) {
+        val snapshot = _uiState.value
+        if (!snapshot.canScheduleReply) return
+        val canExact = exactAlarmCapability?.canScheduleExactAlarms() ?: true
+        val defaultCustom = snapshot.customScheduledEpochMillis
+            ?: ScheduleSendTimeCalculator.computePresetEpochMillis(
+                preset = ScheduleSendPreset.CUSTOM,
+                nowEpochMillis = nowEpochMillis,
+            )
+        _uiState.update {
+            it.copy(
+                showScheduleSheet = true,
+                canScheduleExactAlarms = canExact,
+                customScheduledEpochMillis = defaultCustom,
+                scheduleValidationError = null,
+                scheduleConfirmationMessage = null,
+            )
+        }
+    }
+
+    fun onDismissScheduleSheet() {
+        _uiState.update {
+            it.copy(
+                showScheduleSheet = false,
+                scheduleValidationError = null,
+            )
+        }
+    }
+
+    fun onSelectSchedulePreset(
+        preset: ScheduleSendPreset,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ) {
+        _uiState.update { current ->
+            val customMillis = if (
+                preset == ScheduleSendPreset.CUSTOM && current.customScheduledEpochMillis == null
+            ) {
+                ScheduleSendTimeCalculator.computePresetEpochMillis(
+                    preset = ScheduleSendPreset.CUSTOM,
+                    nowEpochMillis = nowEpochMillis,
+                )
+            } else {
+                current.customScheduledEpochMillis
+            }
+            val targetMillis = ScheduleSendTimeCalculator.computePresetEpochMillis(
+                preset = preset,
+                nowEpochMillis = nowEpochMillis,
+                customEpochMillis = customMillis,
+            )
+            val error = if (ScheduleSendTimeCalculator.isFutureTimestamp(targetMillis, nowEpochMillis)) {
+                null
+            } else {
+                "Choose a future date and time"
+            }
+            current.copy(
+                selectedSchedulePreset = preset,
+                customScheduledEpochMillis = customMillis,
+                scheduleValidationError = error,
+            )
+        }
+    }
+
+    fun onAdjustCustomSchedule(
+        deltaDays: Long = 0L,
+        deltaMinutes: Long = 0L,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ) {
+        _uiState.update { current ->
+            val baseMillis = current.customScheduledEpochMillis
+                ?: ScheduleSendTimeCalculator.computePresetEpochMillis(
+                    preset = ScheduleSendPreset.CUSTOM,
+                    nowEpochMillis = nowEpochMillis,
+                )
+            val adjusted = ScheduleSendTimeCalculator.adjustCustomEpochMillis(
+                baseEpochMillis = baseMillis,
+                deltaDays = deltaDays,
+                deltaMinutes = deltaMinutes,
+            )
+            val error = if (ScheduleSendTimeCalculator.isFutureTimestamp(adjusted, nowEpochMillis)) {
+                null
+            } else {
+                "Choose a future date and time"
+            }
+            current.copy(
+                selectedSchedulePreset = ScheduleSendPreset.CUSTOM,
+                customScheduledEpochMillis = adjusted,
+                scheduleValidationError = error,
+            )
+        }
+    }
+
+    fun onConfirmScheduleReply(nowEpochMillis: Long = System.currentTimeMillis()) {
+        val recipient = boundSenderAddress?.trim().orEmpty()
+        val snapshot = _uiState.value
+        val draft = snapshot.replyDraft.trim()
+        if (recipient.isEmpty() || draft.isEmpty() || snapshot.isSendingReply || !snapshot.isSmsRoleHeld) {
+            return
+        }
+        val dispatcher = scheduledSmsRadioDispatcher
+        if (dispatcher == null) {
+            _uiState.update {
+                it.copy(
+                    showScheduleSheet = false,
+                    mmsStatusMessage = "Scheduler is unavailable in this configuration.",
+                )
+            }
+            return
+        }
+        val targetEpochMillis = ScheduleSendTimeCalculator.computePresetEpochMillis(
+            preset = snapshot.selectedSchedulePreset,
+            nowEpochMillis = nowEpochMillis,
+            customEpochMillis = snapshot.customScheduledEpochMillis,
+        )
+        if (!ScheduleSendTimeCalculator.isFutureTimestamp(targetEpochMillis, nowEpochMillis)) {
+            _uiState.update {
+                it.copy(scheduleValidationError = "Choose a future date and time")
+            }
+            return
+        }
+        val effectiveSubId = snapshot.selectedSubscriptionId
+            .takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID && it >= 0 }
+        val simLabel = snapshot.selectedSim?.chipLabel
+        val conversationId = boundThreadId.coerceAtLeast(0L)
+
+        _uiState.update {
+            it.copy(
+                isSendingReply = true,
+                showScheduleSheet = false,
+                scheduleValidationError = null,
+            )
+        }
+        viewModelScope.launch {
+            val outcome = runCatching {
+                withContext(ioDispatcher) {
+                    dispatcher.scheduleMessage(
+                        conversationId = conversationId,
+                        recipientAddress = recipient,
+                        recipientDisplayName = recipient,
+                        bodyText = draft,
+                        subId = effectiveSubId,
+                        simLabel = simLabel,
+                        scheduledForEpochMillis = targetEpochMillis,
+                        nowEpochMillis = nowEpochMillis,
+                    )
+                }
+            }
+            if (outcome.isSuccess) {
+                val formatted = ScheduleSendTimeCalculator.formatDateTime(targetEpochMillis)
+                _uiState.update {
+                    it.copy(
+                        isSendingReply = false,
+                        replyDraft = "",
+                        scheduleConfirmationMessage = "Scheduled SMS for $formatted.",
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isSendingReply = false,
+                        mmsStatusMessage = "Unable to schedule SMS. Please try again.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun onDismissScheduleConfirmation() {
+        _uiState.update { it.copy(scheduleConfirmationMessage = null) }
     }
 
     fun onAddAttachment(uri: Uri) {
