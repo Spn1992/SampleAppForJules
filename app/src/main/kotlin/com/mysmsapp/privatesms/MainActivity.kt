@@ -294,6 +294,11 @@ class MainActivity : FragmentActivity() {
     @Inject
     lateinit var telephonyThreadRepository: Lazy<TelephonyThreadRepository>
 
+    private data class ConversationDeepLinkPayload(
+        val senderAddress: String,
+        val threadId: Long,
+    )
+
     private val pendingComposeDraft = MutableStateFlow<ComposeDraftPayload?>(null)
     private val pendingConversationDeepLink = MutableStateFlow<ConversationDeepLinkPayload?>(null)
 
@@ -369,6 +374,20 @@ class MainActivity : FragmentActivity() {
                                 body = draft.body,
                             ),
                         )
+                    }
+
+                    LaunchedEffect(conversationDeepLink) {
+                        val target = conversationDeepLink ?: return@LaunchedEffect
+                        pendingConversationDeepLink.value = null
+                        clearConversationDeepLinkExtras(intent)
+                        navController.navigate(
+                            AppRoutes.conversationRoute(
+                                senderAddress = target.senderAddress,
+                                threadId = target.threadId,
+                            ),
+                        ) {
+                            launchSingleTop = true
+                        }
                     }
 
                     Box(modifier = Modifier.fillMaxSize()) {
@@ -856,7 +875,14 @@ class MainActivity : FragmentActivity() {
                             ) { granted ->
                                 conversationViewModel.onSimPermissionResult(granted)
                             }
-                            val mmsAttachmentLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                            val mmsVisualMediaLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                                contract = androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
+                            ) { uri ->
+                                if (uri != null) {
+                                    conversationViewModel.onAddAttachment(uri)
+                                }
+                            }
+                            val mmsDocumentLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
                                 contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
                             ) { uri ->
                                 if (uri != null) {
@@ -897,9 +923,16 @@ class MainActivity : FragmentActivity() {
                                 onDismissSheet = conversationViewModel::dismissSheet,
                                 onReplyDraftChanged = conversationViewModel::onReplyDraftChanged,
                                 onSendReply = conversationViewModel::onSendReply,
-                                onAttachClick = {
-                                    mmsAttachmentLauncher.launch(
-                                        arrayOf("image/*", "video/*", "audio/*", "text/x-vcard", "application/pdf"),
+                                onAttachVisualMediaClick = {
+                                    mmsVisualMediaLauncher.launch(
+                                        androidx.activity.result.PickVisualMediaRequest(
+                                            androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageAndVideo,
+                                        ),
+                                    )
+                                },
+                                onAttachDocumentClick = {
+                                    mmsDocumentLauncher.launch(
+                                        arrayOf("audio/*", "text/x-vcard", "text/vcard", "application/pdf"),
                                     )
                                 },
                                 onRemoveAttachment = conversationViewModel::onRemoveAttachment,
