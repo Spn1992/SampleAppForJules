@@ -955,15 +955,18 @@ private fun MainWorkspaceShell(
         initialValue = emptyList(),
     )
     var searchResults by remember { mutableStateOf<List<MessageMetaRecord>>(emptyList()) }
+    var resolvedSearchQuery by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(searchQuery, visibleInboxMessages) {
-        searchResults = if (searchQuery.isBlank()) {
+        val nextResults = if (searchQuery.isBlank()) {
             visibleInboxMessages.filter { it.storageState == MessageStorageState.PROVIDER_BACKED }
         } else {
             runCatching { searchInboxMessages(searchQuery) }
                 .getOrDefault(emptyList())
                 .filter { it.storageState == MessageStorageState.PROVIDER_BACKED }
         }
+        searchResults = nextResults
+        resolvedSearchQuery = searchQuery
     }
 
     Scaffold(
@@ -1061,7 +1064,7 @@ private fun MainWorkspaceShell(
                 )
 
                 PrimarySectionTab.SEARCH -> OfflineSearchTab(
-                    results = searchResults,
+                    results = if (resolvedSearchQuery == searchQuery) searchResults else emptyList(),
                     query = searchQuery,
                     onQueryChange = { searchQuery = it },
                     onOpenConversation = onOpenSearchConversation,
@@ -1712,10 +1715,11 @@ internal fun OfflineSearchTab(
         results.filter { it.storageState == MessageStorageState.PROVIDER_BACKED }
     }
     var ftsResults by remember { mutableStateOf<List<PassbookSmsRecord>>(emptyList()) }
+    var resolvedFtsQuery by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(query, passbookState?.messages) {
         val messages = passbookState?.messages.orEmpty()
-        ftsResults = when {
+        val nextResults = when {
             passbookState == null || onSearchFts == null -> emptyList()
             query.isBlank() -> messages
             else -> {
@@ -1732,7 +1736,11 @@ internal fun OfflineSearchTab(
                 }
             }
         }
+        ftsResults = nextResults
+        resolvedFtsQuery = query
     }
+
+    val visibleFtsResults = if (resolvedFtsQuery == query) ftsResults else emptyList()
 
     Column(
         modifier = Modifier
@@ -1796,12 +1804,12 @@ internal fun OfflineSearchTab(
                     }
                 }
             }
-        } else if (passbookState != null && ftsResults.isNotEmpty()) {
+        } else if (passbookState != null && visibleFtsResults.isNotEmpty()) {
             AllMessagesScreen(
-                messages = ftsResults,
+                messages = visibleFtsResults,
                 highlightedSmsId = passbookState.highlightedSmsId,
                 modifier = Modifier.clickable {
-                    ftsResults.firstOrNull()?.let { sms ->
+                    visibleFtsResults.firstOrNull()?.let { sms ->
                         onOpenSourceSms?.invoke(sms.smsId)
                     }
                 },
