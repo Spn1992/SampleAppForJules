@@ -1,4 +1,5 @@
 import com.android.build.api.dsl.ApplicationExtension
+import com.mysmsapp.privatesms.convention.configureDistributionFlavors
 import com.mysmsapp.privatesms.convention.configureKotlinAndroid
 import com.mysmsapp.privatesms.convention.libs
 import com.mysmsapp.privatesms.convention.resolveBrandingProperty
@@ -32,20 +33,25 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
             }
 
             val localSigningProps = Properties().also { props ->
-                val signingPropsFile = rootProject.file("signing.properties")
-                if (signingPropsFile.isFile) {
-                    signingPropsFile.inputStream().use(props::load)
+                val propsFile = rootProject.file("signing.properties")
+                if (propsFile.isFile) {
+                    propsFile.inputStream().use(props::load)
                 }
             }
 
-            fun resolveReleaseSigningValue(propertyKey: String): String? {
-                return providers.gradleProperty(propertyKey).orNull?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: providers.environmentVariable("ORG_GRADLE_PROJECT_$propertyKey").orNull?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: localSigningProps.getProperty(propertyKey)?.trim()?.takeIf { it.isNotEmpty() }
+            fun resolveReleaseSigningValue(key: String): String? {
+                return providers.gradleProperty(key).orNull?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: providers.environmentVariable("ORG_GRADLE_PROJECT_$key").orNull?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: localSigningProps.getProperty(key)?.trim()?.takeIf { it.isNotEmpty() }
             }
 
+            val releaseStoreFilePath = resolveReleaseSigningValue("RELEASE_STORE_FILE")
+            val releaseStorePassword = resolveReleaseSigningValue("RELEASE_STORE_PASSWORD")
+            val releaseKeyAlias = resolveReleaseSigningValue("RELEASE_KEY_ALIAS")
+            val releaseKeyPassword = resolveReleaseSigningValue("RELEASE_KEY_PASSWORD")
             extensions.configure<ApplicationExtension> {
                 configureKotlinAndroid(this)
+                configureDistributionFlavors()
 
                 defaultConfig {
                     applicationId = applicationIdVal
@@ -65,6 +71,7 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
                 }
 
                 dependenciesInfo {
+                    // Omit encrypted Google Play SDK dependency block (sdkDependencyData.pb) for sideload privacy
                     includeInApk = false
                     includeInBundle = false
                 }
@@ -80,17 +87,21 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
                 }
 
                 val releaseSigningConfig = signingConfigs.create("release") {
-                    val storeFilePath = resolveReleaseSigningValue("RELEASE_STORE_FILE")
-                    if (storeFilePath != null) {
-                        val candidate = File(storeFilePath)
-                        storeFile = if (candidate.isAbsolute) candidate else rootProject.file(storeFilePath)
-                        storePassword = resolveReleaseSigningValue("RELEASE_STORE_PASSWORD")
-                        keyAlias = resolveReleaseSigningValue("RELEASE_KEY_ALIAS")
-                        keyPassword = resolveReleaseSigningValue("RELEASE_KEY_PASSWORD")
-                        enableV1Signing = true
-                        enableV2Signing = true
-                        enableV3Signing = true
+                    if (releaseStoreFilePath != null) {
+                        val expandedPath = if (releaseStoreFilePath.startsWith("~/")) {
+                            System.getProperty("user.home") + releaseStoreFilePath.removePrefix("~")
+                        } else {
+                            releaseStoreFilePath
+                        }
+                        val candidate = File(expandedPath)
+                        storeFile = if (candidate.isAbsolute) candidate else rootProject.file(expandedPath)
+                        storePassword = releaseStorePassword
+                        keyAlias = releaseKeyAlias
+                        keyPassword = releaseKeyPassword
                     }
+                    enableV1Signing = true
+                    enableV2Signing = true
+                    enableV3Signing = true
                 }
 
                 buildTypes {
@@ -100,11 +111,11 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
                     release {
                         isMinifyEnabled = true
                         isShrinkResources = true
-                        if (releaseSigningConfig.storeFile != null) {
-                            signingConfig = releaseSigningConfig
-                        }
                         vcsInfo {
                             include = false
+                        }
+                        if (releaseSigningConfig.storeFile != null) {
+                            signingConfig = releaseSigningConfig
                         }
                         proguardFiles(
                             getDefaultProguardFile("proguard-android-optimize.txt"),

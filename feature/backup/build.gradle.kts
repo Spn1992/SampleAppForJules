@@ -1,3 +1,5 @@
+import com.mysmsapp.privatesms.convention.configureDistributionFlavors
+
 plugins {
     alias(libs.plugins.privatesms.android.feature)
     alias(libs.plugins.kotlin.serialization)
@@ -14,6 +16,8 @@ android {
         buildConfig = true
     }
 
+    configureDistributionFlavors()
+
     productFlavors {
         named("standard") {
             buildConfigField("boolean", "ALLOW_CLOUD_BACKUP", "true")
@@ -28,6 +32,7 @@ android {
     testOptions {
         unitTests.all { test ->
             test.maxHeapSize = "256m"
+            test.forkEvery = 1L
         }
     }
 
@@ -56,9 +61,6 @@ dependencies {
 
     // Strictly keep HTTP client dependencies inside :feature:backup for the standard flavor only.
     standardImplementation(libs.okhttp)
-
-    debugImplementation(libs.androidx.compose.ui.test.manifest)
-    testImplementation(libs.androidx.compose.ui.test.manifest)
 
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.core.ktx)

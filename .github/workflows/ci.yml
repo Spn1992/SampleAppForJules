@@ -20,6 +20,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 21
         uses: actions/setup-java@v5
@@ -37,9 +39,10 @@ jobs:
       - name: Make scripts executable
         run: chmod +x gradlew scripts/ci/verify_restricted_onboarding.sh
 
-      - name: Verify architecture boundaries, dependency graphs, bytecode, manifests, and assemble debug flavors
+      - name: Verify checksums, architecture boundaries, dependency graphs, bytecode, manifests, and assemble debug flavors
         run: |
           ./gradlew \
+            --dependency-verification=strict \
             verifyArchitectureBoundaries \
             verifyResolvedDependencies \
             verifyBytecodeIsolation \
@@ -54,26 +57,28 @@ jobs:
             :app:assembleOfflineDebugAndroidTest \
             :app:assembleStandardDebugAndroidTest \
             verifyOfflineManifestNoInternet \
-            --max-workers=2 \
-            --no-daemon
+            --max-workers=2
 
       - name: Run pure-JVM and debug unit, security/backup, state machine, Robolectric, and Compose UI tests
         run: |
           ./gradlew \
+            --dependency-verification=strict \
             :domain:test \
             :core:model:test \
+            testDebugUnitTest \
             testStandardDebugUnitTest \
             testOfflineDebugUnitTest \
-            --max-workers=1 \
-            --no-daemon
+            --max-workers=2
 
-      - name: Run debug Android Lint (standard & offline)
+      - name: Run debug Android Lint (standard, offline & unflavored libraries)
         run: |
           ./gradlew \
+            --dependency-verification=strict \
+            lintDebug \
             lintStandardDebug \
             lintOfflineDebug \
-            --max-workers=2 \
-            --no-daemon
+            --max-workers=2
+          ./gradlew --stop
 
       - name: Self-test CI restricted-settings adb orchestration script
         run: ./scripts/ci/verify_restricted_onboarding.sh --self-test
@@ -139,17 +144,19 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew \
+            --dependency-verification=strict \
             :app:assembleStandardRelease \
             :app:assembleOfflineRelease \
             verifyNative16KbAlignment \
             verifyOfflineManifestNoInternet \
             --max-workers=2
 
-      - name: Verify APK v2/v3 signatures, metadata stripping, offline permissions, R8 seeds & SHA-256 checksums
+      - name: Verify APK v2/v3 signatures, 16 KB zipalign, metadata stripping, offline permissions, R8 seeds & SHA-256 checksums
         run: |
           set -euo pipefail
           APKSIGNER="${ANDROID_HOME}/build-tools/35.0.0/apksigner"
           AAPT2="${ANDROID_HOME}/build-tools/35.0.0/aapt2"
+          ZIPALIGN="${ANDROID_HOME}/build-tools/35.0.0/zipalign"
           STANDARD_APK="app/build/outputs/apk/standard/release/app-standard-release.apk"
           OFFLINE_APK="app/build/outputs/apk/offline/release/app-offline-release.apk"
 
@@ -159,6 +166,7 @@ jobs:
             echo "${VERIFY_OUT}"
             echo "${VERIFY_OUT}" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true"
             echo "${VERIFY_OUT}" | grep -q "Verified using v3 scheme (APK Signature Scheme v3): true"
+            "${ZIPALIGN}" -c -P 16 4 "${APK}"
           done
 
           OFFLINE_PERMS="$("${AAPT2}" dump permissions "${OFFLINE_APK}")"
@@ -218,33 +226,51 @@ jobs:
       - name: Run release unit, Robolectric, Compose UI, and streaming backup tests
         run: |
           ./gradlew \
+            --dependency-verification=strict \
+            testReleaseUnitTest \
             testStandardReleaseUnitTest \
             testOfflineReleaseUnitTest \
             --max-workers=2
 
-      - name: Run release Android Lint, Detekt, and Open-Source License Report
+      - name: Run release Android Lint, Detekt, Licensee, Open-Source License Report, and CycloneDX SBOM
         run: |
           ./gradlew \
+            --dependency-verification=strict \
+            lintRelease \
             lintStandardRelease \
             lintOfflineRelease \
             detekt \
+            :app:licensee \
             generateLicenseReport \
+            generateReleaseCycloneDxSbom \
             --max-workers=2
+          test -s app/build/reports/licensee/androidStandardRelease/artifacts.json
+          test -s app/build/reports/licensee/androidOfflineRelease/artifacts.json
           ./gradlew --stop
 
-      - name: Run Gitleaks secret scan and Trivy CVE vulnerability scan
+      - name: Run Gitleaks secret scan, OSV-Scanner SBOM CVE scan, and Trivy CVE scan
         run: |
           set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/security-bin"
           GITLEAKS_VERSION="8.24.2"
           curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
-            | tar -xz -C "${RUNNER_TEMP}" gitleaks
-          "${RUNNER_TEMP}/gitleaks" dir . --verbose --redact
+            | tar -xz -C "${RUNNER_TEMP}/security-bin" gitleaks
+          curl -sSfL -o "${RUNNER_TEMP}/security-bin/osv-scanner" \
+            "https://github.com/google/osv-scanner/releases/download/v2.0.2/osv-scanner_linux_amd64"
+          chmod +x "${RUNNER_TEMP}/security-bin/gitleaks" "${RUNNER_TEMP}/security-bin/osv-scanner"
+
+          "${RUNNER_TEMP}/security-bin/gitleaks" git --log-opts="HEAD" --verbose --redact .
+          "${RUNNER_TEMP}/security-bin/gitleaks" dir . --verbose --redact
+
+          "${RUNNER_TEMP}/security-bin/osv-scanner" scan source \
+            --sbom app/build/reports/sbom/standardRelease.cdx.json \
+            --sbom app/build/reports/sbom/offlineRelease.cdx.json
 
           if ! command -v trivy >/dev/null 2>&1; then
             TRIVY_VERSION="0.77.0"
             curl -sSfL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
-              | tar -xz -C "${RUNNER_TEMP}" trivy
-            TRIVY_BIN="${RUNNER_TEMP}/trivy"
+              | tar -xz -C "${RUNNER_TEMP}/security-bin" trivy
+            TRIVY_BIN="${RUNNER_TEMP}/security-bin/trivy"
           else
             TRIVY_BIN="trivy"
           fi
@@ -259,6 +285,8 @@ jobs:
             build/reports/native-alignment/16kb-alignment-report.txt
             build/reports/licenses/
             build/reports/detekt/
+            app/build/reports/licensee/
+            app/build/reports/sbom/
 
       - name: Remove temporary signing keystore
         if: always()

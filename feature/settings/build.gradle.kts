@@ -1,3 +1,5 @@
+import com.mysmsapp.privatesms.convention.configureDistributionFlavors
+
 plugins {
     alias(libs.plugins.privatesms.android.feature)
     alias(libs.plugins.roborazzi)
@@ -5,6 +7,7 @@ plugins {
 
 android {
     namespace = "com.mysmsapp.privatesms.feature.settings"
+    configureDistributionFlavors()
 }
 
 dependencies {

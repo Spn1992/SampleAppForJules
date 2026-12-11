@@ -2,6 +2,15 @@ plugins {
     alias(libs.plugins.privatesms.android.application)
     alias(libs.plugins.privatesms.android.compose)
     alias(libs.plugins.privatesms.android.hilt)
+    alias(libs.plugins.licensee)
+}
+
+licensee {
+    allow("Apache-2.0")
+    // Permissive BSD/MIT license URLs declared directly in upstream POM metadata
+    allowUrl("https://www.zetetic.net/sqlcipher/license/")
+    allowUrl("https://www.bouncycastle.org/licence.html")
+    allowUrl("https://github.com/lambdapioneer/argon2kt/blob/master/LICENSE")
 }
 
 android {

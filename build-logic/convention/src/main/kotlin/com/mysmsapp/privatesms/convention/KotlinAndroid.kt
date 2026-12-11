@@ -24,6 +24,24 @@ internal fun Project.resolveBrandingProperty(name: String): String {
         ?: error("Missing required centralized coordinate '$name' in gradle.properties / libs.versions.toml")
 }
 
+fun CommonExtension<*, *, *, *, *, *>.configureDistributionFlavors() {
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("standard") {
+            dimension = "distribution"
+        }
+        create("offline") {
+            dimension = "distribution"
+        }
+    }
+}
+
+fun Project.configureDistributionFlavors(
+    commonExtension: CommonExtension<*, *, *, *, *, *> = extensions.getByType(CommonExtension::class.java),
+) {
+    commonExtension.configureDistributionFlavors()
+}
+
 internal fun Project.configureKotlinAndroid(
     commonExtension: CommonExtension<*, *, *, *, *, *>,
 ) {
@@ -36,16 +54,6 @@ internal fun Project.configureKotlinAndroid(
         defaultConfig {
             minSdk = minSdkVal
             testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        }
-
-        flavorDimensions += "distribution"
-        productFlavors {
-            create("standard") {
-                dimension = "distribution"
-            }
-            create("offline") {
-                dimension = "distribution"
-            }
         }
 
         compileOptions {

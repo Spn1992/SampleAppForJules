@@ -8,7 +8,11 @@ config:
 
 complexity:
   active: true
+  ComplexCondition:
+    active: false
   CyclomaticComplexMethod:
+    active: false
+  LargeClass:
     active: false
   LongMethod:
     active: false
@@ -17,10 +21,6 @@ complexity:
   NestedBlockDepth:
     active: false
   TooManyFunctions:
-    active: false
-  ComplexCondition:
-    active: false
-  LargeClass:
     active: false
 
 coroutines:
@@ -50,6 +50,7 @@ naming:
     active: true
     ignoreAnnotated:
       - 'Composable'
+      - 'Preview'
       - 'Test'
   TopLevelPropertyNaming:
     active: false
@@ -70,6 +71,17 @@ potential-bugs:
 
 style:
   active: true
+  DestructuringDeclarationWithTooManyEntries:
+    active: false
+  ForbiddenComment:
+    active: true
+    comments:
+      - reason: 'Forbidden TODO marker in production code per SPEC.md Section 11.'
+        value: 'TODO:'
+      - reason: 'Forbidden FIXME marker in production code per SPEC.md Section 11.'
+        value: 'FIXME:'
+  LoopWithTooManyJumpStatements:
+    active: false
   MagicNumber:
     active: false
   MaxLineLength:
@@ -77,12 +89,6 @@ style:
   ReturnCount:
     active: false
   ThrowsCount:
-    active: false
-  WildcardImport:
-    active: false
-  LoopWithTooManyJumpStatements:
-    active: false
-  DestructuringDeclarationWithTooManyEntries:
     active: false
   UnusedPrivateMember:
     active: true
@@ -92,10 +98,5 @@ style:
     active: false
   UseCheckOrError:
     active: false
-  ForbiddenComment:
-    active: true
-    comments:
-      - reason: 'Forbidden TODO marker in production code per SPEC.md Section 11.'
-        value: 'TODO:'
-      - reason: 'Forbidden FIXME marker in production code per SPEC.md Section 11.'
-        value: 'FIXME:'
+  WildcardImport:
+    active: false
