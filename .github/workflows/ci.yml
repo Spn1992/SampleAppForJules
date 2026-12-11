@@ -98,14 +98,22 @@ jobs:
             :app:processStandardReleaseManifest \
             verifyManifestPermissionsAndIsolation \
             verifyNetworkIsolation \
-            :app:assembleStandardRelease \
-            :app:assembleOfflineRelease \
             :app:assembleStandardDebug \
             :app:assembleOfflineDebug \
             :app:assembleOfflineDebugAndroidTest \
             :app:assembleStandardDebugAndroidTest \
-            verifyNative16KbAlignment \
             verifyOfflineManifestNoInternet \
+            --max-workers=2
+          # Serialize release R8 minification tasks so standardRelease and offlineRelease
+          # never run R8 concurrently inside the 2560m Gradle daemon heap on 7 GB CI runners.
+          ./gradlew \
+            --dependency-verification=strict \
+            :app:assembleStandardRelease \
+            --max-workers=2
+          ./gradlew \
+            --dependency-verification=strict \
+            :app:assembleOfflineRelease \
+            verifyNative16KbAlignment \
             --max-workers=2
 
       - name: Verify release APK signatures, metadata stripping, offline permissions, and R8 seeds
