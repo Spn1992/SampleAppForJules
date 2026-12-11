@@ -1,6 +1,13 @@
 package com.mysmsapp.privatesms.feature.compose
 
+import android.Manifest
+import android.telephony.SubscriptionManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -9,14 +16,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.outlined.SimCard
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -24,9 +37,13 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -41,7 +58,11 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
+import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -64,6 +85,9 @@ object ComposeTestTags {
     const val BACK_BUTTON = "compose_back_button"
     const val STATUS_BANNER = "compose_status_banner"
     const val ROLE_WARNING_BANNER = "compose_role_warning_banner"
+    const val SIM_CHIP = "compose_sim_chip"
+    const val SEGMENT_COUNTER = "compose_segment_counter"
+    const val SIM_PERMISSION_DIALOG = "compose_sim_permission_dialog"
 }
 
 data class ComposeUiState(
@@ -73,9 +97,21 @@ data class ComposeUiState(
     val isSending: Boolean = false,
     val statusMessage: String? = null,
     val sentSuccessfully: Boolean = false,
+    val availableSims: List<ActiveSimSlot> = emptyList(),
+    val selectedSubscriptionId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+    val hasReadPhoneStatePermission: Boolean = false,
+    val showSimPermissionRationale: Boolean = false,
 ) {
     val canSend: Boolean
         get() = isSmsRoleHeld && !isSending && recipients.isNotBlank() && body.isNotBlank()
+
+    val selectedSim: ActiveSimSlot?
+        get() = availableSims.firstOrNull { it.subscriptionId == selectedSubscriptionId }
+            ?: availableSims.firstOrNull { it.isDefaultSms }
+            ?: availableSims.firstOrNull()
+
+    val selectedSimChipLabel: String
+        get() = selectedSim?.chipLabel ?: "Default SIM"
 }
 
 /**
@@ -88,6 +124,7 @@ class ComposeViewModel(
     savedStateHandle: SavedStateHandle,
     private val smsRoleController: SmsRoleController,
     private val outboundSmsCustodyHandler: OutboundSmsCustodyHandler,
+    private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
@@ -96,24 +133,36 @@ class ComposeViewModel(
         savedStateHandle: SavedStateHandle,
         smsRoleController: SmsRoleController,
         outboundSmsCustodyHandler: OutboundSmsCustodyHandler,
+        activeSimProvider: ActiveSimProvider,
     ) : this(
         savedStateHandle = savedStateHandle,
         smsRoleController = smsRoleController,
         outboundSmsCustodyHandler = outboundSmsCustodyHandler,
+        activeSimProvider = activeSimProvider,
         ioDispatcher = Dispatchers.IO,
     )
 
     private val initialRecipients = savedStateHandle.get<String>(ComposeDestination.ARG_RECIPIENTS).orEmpty()
     private val initialBody = savedStateHandle.get<String>(ComposeDestination.ARG_BODY).orEmpty()
 
-    private val _uiState = MutableStateFlow(
-        ComposeUiState(
+    private val _uiState = MutableStateFlow(buildInitialUiState())
+    val uiState: StateFlow<ComposeUiState> = _uiState.asStateFlow()
+
+    private fun buildInitialUiState(): ComposeUiState {
+        val hasPerm = activeSimProvider.hasReadPhoneStatePermission()
+        val sims = if (hasPerm) activeSimProvider.getActiveSims() else emptyList()
+        val defaultSubId = sims.firstOrNull { it.isDefaultSms }?.subscriptionId
+            ?: sims.firstOrNull()?.subscriptionId
+            ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
+        return ComposeUiState(
             recipients = initialRecipients,
             body = initialBody,
             isSmsRoleHeld = smsRoleController.isSmsRoleHeld(),
-        ),
-    )
-    val uiState: StateFlow<ComposeUiState> = _uiState.asStateFlow()
+            availableSims = sims,
+            selectedSubscriptionId = defaultSubId,
+            hasReadPhoneStatePermission = hasPerm,
+        )
+    }
 
     fun applyDraft(recipients: String, body: String) {
         _uiState.update {
@@ -127,7 +176,50 @@ class ComposeViewModel(
     }
 
     fun refreshRoleState() {
-        _uiState.update { it.copy(isSmsRoleHeld = smsRoleController.isSmsRoleHeld()) }
+        val hasPerm = activeSimProvider.hasReadPhoneStatePermission()
+        val sims = if (hasPerm) activeSimProvider.getActiveSims() else emptyList()
+        _uiState.update { current ->
+            val retainedSubId = if (sims.any { it.subscriptionId == current.selectedSubscriptionId }) {
+                current.selectedSubscriptionId
+            } else {
+                sims.firstOrNull { it.isDefaultSms }?.subscriptionId
+                    ?: sims.firstOrNull()?.subscriptionId
+                    ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
+            }
+            current.copy(
+                isSmsRoleHeld = smsRoleController.isSmsRoleHeld(),
+                hasReadPhoneStatePermission = hasPerm,
+                availableSims = sims,
+                selectedSubscriptionId = retainedSubId,
+            )
+        }
+    }
+
+    fun onSelectSim(subscriptionId: Int) {
+        _uiState.update { it.copy(selectedSubscriptionId = subscriptionId) }
+    }
+
+    fun onRequestSimPermissionRationale() {
+        _uiState.update { it.copy(showSimPermissionRationale = true) }
+    }
+
+    fun dismissSimPermissionRationale() {
+        _uiState.update { it.copy(showSimPermissionRationale = false) }
+    }
+
+    fun onSimPermissionResult(granted: Boolean) {
+        _uiState.update { it.copy(showSimPermissionRationale = false) }
+        if (granted) {
+            refreshRoleState()
+        } else {
+            _uiState.update {
+                it.copy(
+                    hasReadPhoneStatePermission = false,
+                    availableSims = emptyList(),
+                    selectedSubscriptionId = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+                )
+            }
+        }
     }
 
     fun onRecipientsChanged(next: String) {
@@ -164,6 +256,7 @@ class ComposeViewModel(
                 outboundSmsCustodyHandler.sendAndPersistSms(
                     recipients = recipientList,
                     body = snapshot.body,
+                    subId = snapshot.selectedSubscriptionId,
                 )
             }
             when (result) {
@@ -172,7 +265,7 @@ class ComposeViewModel(
                         it.copy(
                             isSending = false,
                             sentSuccessfully = true,
-                            statusMessage = "Message sent and saved to Android Telephony.",
+                            statusMessage = "Message queued in outbox for sending.",
                         )
                     }
                 }
@@ -220,10 +313,23 @@ fun ComposeRoute(
         }
     }
 
+    val phoneStatePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        viewModel.onSimPermissionResult(granted)
+    }
+
     ComposeScreen(
         uiState = uiState,
         onRecipientsChanged = viewModel::onRecipientsChanged,
         onBodyChanged = viewModel::onBodyChanged,
+        onSelectSim = viewModel::onSelectSim,
+        onRequestSimPermissionRationale = viewModel::onRequestSimPermissionRationale,
+        onConfirmSimPermissionRequest = {
+            viewModel.dismissSimPermissionRationale()
+            phoneStatePermissionLauncher.launch(Manifest.permission.READ_PHONE_STATE)
+        },
+        onDismissSimPermissionRationale = viewModel::dismissSimPermissionRationale,
         onSendClick = viewModel::onSendClicked,
         onBackClick = onBackClick,
     )
@@ -236,8 +342,37 @@ fun ComposeScreen(
     onBodyChanged: (String) -> Unit,
     onSendClick: () -> Unit,
     onBackClick: () -> Unit,
+    onSelectSim: (Int) -> Unit = {},
+    onRequestSimPermissionRationale: () -> Unit = {},
+    onConfirmSimPermissionRequest: () -> Unit = {},
+    onDismissSimPermissionRationale: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    var simMenuExpanded by remember { mutableStateOf(false) }
+
+    if (uiState.showSimPermissionRationale) {
+        AlertDialog(
+            onDismissRequest = onDismissSimPermissionRationale,
+            modifier = Modifier.testTag(ComposeTestTags.SIM_PERMISSION_DIALOG),
+            title = { Text("Choose which SIM sends your SMS") },
+            text = {
+                Text(
+                    "Allow phone state access so MySMSApp can list your active SIM cards. " +
+                        "If you decline, messages still send using your default SIM.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = onConfirmSimPermissionRequest) {
+                    Text("Allow")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissSimPermissionRationale) {
+                    Text("Use default SIM")
+                }
+            },
+        )
+    }
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surface,
@@ -330,19 +465,71 @@ fun ComposeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val charCount = uiState.body.length
-                val segments = if (charCount == 0) 0 else ((charCount - 1) / 160) + 1
+                Box {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                        modifier = Modifier
+                            .testTag(ComposeTestTags.SIM_CHIP)
+                            .clickable {
+                                when {
+                                    !uiState.hasReadPhoneStatePermission -> onRequestSimPermissionRationale()
+                                    uiState.availableSims.size > 1 -> simMenuExpanded = true
+                                }
+                            },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.SimCard,
+                                contentDescription = "Active SIM",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = uiState.selectedSimChipLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = simMenuExpanded,
+                        onDismissRequest = { simMenuExpanded = false },
+                    ) {
+                        for (sim in uiState.availableSims) {
+                            DropdownMenuItem(
+                                text = { Text(sim.chipLabel) },
+                                onClick = {
+                                    simMenuExpanded = false
+                                    onSelectSim(sim.subscriptionId)
+                                },
+                            )
+                        }
+                    }
+                }
+
+                val segmentMetrics = remember(uiState.body) {
+                    SmsSegmentCounter.calculate(uiState.body)
+                }
                 Text(
-                    text = "$charCount chars · $segments SMS ${if (segments == 1) "segment" else "segments"}",
+                    text = segmentMetrics.formatSummary(),
+                    modifier = Modifier.testTag(ComposeTestTags.SEGMENT_COUNTER),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Text(
-                    text = "Confirm tap required to send",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
+
+            Text(
+                text = "Confirm tap required to send",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
             uiState.statusMessage?.let { message ->
                 Surface(
