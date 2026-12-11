@@ -281,7 +281,7 @@ class BackupPassphraseSession(
         zeroizeActiveSecretsLocked()
         activePassphrase = passphrase.copyOf()
         activeRecoveryKey = recoveryKey?.takeIf { it.isNotEmpty() }?.copyOf()
-            ?: RecoveryKeyGenerator.generatePrintableRecoveryKey().toCharArray()
+            ?: RecoveryKey.generate().printableCode.toCharArray()
         lastAccessedEpochMs = clockEpochMs()
         biometricInvalidated = false
         publishStateLocked()

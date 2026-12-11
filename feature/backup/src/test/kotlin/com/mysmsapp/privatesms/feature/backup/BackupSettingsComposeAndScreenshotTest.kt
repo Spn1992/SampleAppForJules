@@ -19,8 +19,6 @@ import com.mysmsapp.privatesms.core.model.OAuthPublishingMode
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SafProviderType
 import com.mysmsapp.privatesms.core.security.BackupPassphraseSession
-import com.mysmsapp.privatesms.core.security.KdfAlgorithm
-import com.mysmsapp.privatesms.core.security.KdfSpec
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthTokenTracker
@@ -216,11 +214,10 @@ class BackupSettingsComposeAndScreenshotTest {
                 safStorage = SafBackupStorage(safGateway, logger),
                 driveSyncClient = DriveSyncClientFactory.create(logger),
                 logger = logger,
-                kdfSpec = KdfSpec(
-                    algorithm = KdfAlgorithm.ARGON2ID,
-                    argon2MemoryKiB = KdfSpec.MIN_ARGON2_MEMORY_KIB,
-                    argon2Iterations = KdfSpec.MIN_ARGON2_ITERATIONS,
-                    argon2Parallelism = 1,
+                argon2Config = Argon2idConfig(
+                    memoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
+                    iterations = Argon2idConfig.MIN_ITERATIONS,
+                    parallelism = 1,
                 ),
             ),
             restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),

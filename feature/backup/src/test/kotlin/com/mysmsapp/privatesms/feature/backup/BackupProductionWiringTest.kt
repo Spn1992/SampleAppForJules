@@ -22,6 +22,7 @@ import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
@@ -33,12 +34,10 @@ import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SafProviderType
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.TransactionDirection
+import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.core.security.BackupPassphraseSession
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
-import com.mysmsapp.privatesms.core.security.KdfAlgorithm
-import com.mysmsapp.privatesms.core.security.KdfSpec
-import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
-import com.mysmsapp.privatesms.core.security.RecoveryKeyGenerator
+import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthTokenStore
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClientFactory
@@ -350,14 +349,27 @@ class BackupProductionWiringTest {
             val archives = safStorage.listBackups(safUri)
             assertEquals(1, archives.size)
             val archiveBytes = safStorage.openBackupStream(safUri, archives.first().uriString).use { it.readBytes() }
-            val decrypted = PsmsbakArchiveCodec.decryptPayloadFromStream(
-                inputStream = archiveBytes.inputStream(),
-                credential = BackupUnlockCredential.Passphrase(configRepo.getPassphraseChars()!!),
-                stagingDirectory = tempFolder.newFolder("decrypt_staging"),
-            )
-            assertEquals(2, decrypted.payload.messages.size)
-            assertEquals(1, decrypted.payload.senderRules.size)
-            assertEquals(1, decrypted.payload.financeTransactions.size)
+            var smsCount = 0
+            var ruleCount = 0
+            var financeCount = 0
+            StreamingBackupEngine().readAuthenticatedStream(
+                encryptedInputStream = archiveBytes.inputStream(),
+                credential = com.mysmsapp.privatesms.feature.backup.BackupUnlockCredential.Passphrase(
+                    configRepo.getPassphraseChars()!!,
+                ),
+            ) { plaintext, _ ->
+                BackupArchiveNdjsonCodec.forEachRecord(plaintext) { record ->
+                    when (record) {
+                        is NdjsonArchiveRecord.Sms -> smsCount++
+                        is NdjsonArchiveRecord.Rule -> ruleCount++
+                        is NdjsonArchiveRecord.Finance -> financeCount++
+                        else -> Unit
+                    }
+                }
+            }
+            assertEquals(2, smsCount)
+            assertEquals(1, ruleCount)
+            assertEquals(1, financeCount)
 
             // Simulate a clean device restore into an empty SMS provider & empty Room database.
             smsProvider.clearAll()

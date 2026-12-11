@@ -116,6 +116,8 @@ import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.notifications.NotificationChannelRouter
+import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
+import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
@@ -348,6 +350,8 @@ class MainActivity : FragmentActivity() {
                         navController.navigate(AppRoutes.BACKUP)
                     }
 
+                    val passbookViewModel: PassbookViewModel = hiltViewModel()
+
                     NavHost(
                         navController = navController,
                         startDestination = startDestination,
@@ -366,7 +370,6 @@ class MainActivity : FragmentActivity() {
 
                         composable(AppRoutes.INBOX) {
                             val context = LocalContext.current
-                            val passbookViewModel: PassbookViewModel = hiltViewModel()
                             val passbookState by passbookViewModel.uiState.collectAsStateWithLifecycle()
                             val sortState by backgroundInboxSorter.sortingState.collectAsStateWithLifecycle()
                             val threads by backgroundInboxSorter.threads.collectAsStateWithLifecycle()
@@ -934,7 +937,6 @@ class MainActivity : FragmentActivity() {
                                 }
                             },
                         )
-                    }
                     }
                 }
             }

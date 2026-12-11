@@ -8,9 +8,6 @@ import com.mysmsapp.privatesms.core.model.MmsMessageRecord
 import com.mysmsapp.privatesms.core.model.MmsPartRecord
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.security.BackupPassphraseRequiredException
-import com.mysmsapp.privatesms.core.security.BackupStreamSource
-import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
-import com.mysmsapp.privatesms.core.security.KdfSpec
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.SidecarBlobReference
 import com.mysmsapp.privatesms.core.security.Argon2idConfig
@@ -88,8 +85,10 @@ class BackupOrchestrator(
 
         val passphrase = configRepository.getPassphraseChars()?.takeIf { it.isNotEmpty() }
             ?: throw BackupPassphraseRequiredException()
-        val streamSource = configRepository.collectBackupStreamSource(nowEpochMs)
         val recoveryKey = configRepository.getPrintableRecoveryKey()
+            ?.takeIf { it.isNotBlank() }
+            ?.let { RecoveryKey.parse(it) }
+            ?: RecoveryKey.generate()
         val schedule = configRepository.getScheduleConfig()
         val backupId = UUID.randomUUID()
 

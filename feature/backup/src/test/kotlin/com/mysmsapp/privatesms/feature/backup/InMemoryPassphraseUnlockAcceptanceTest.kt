@@ -34,15 +34,12 @@ import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.notifications.AndroidSmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.notifications.NotificationChannelRouter
+import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.core.security.BackupPassphraseSession
-import com.mysmsapp.privatesms.core.security.BackupStreamSource
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.BiometricPassphraseVault
 import com.mysmsapp.privatesms.core.security.BiometricUnlockResult
-import com.mysmsapp.privatesms.core.security.KdfAlgorithm
-import com.mysmsapp.privatesms.core.security.KdfSpec
-import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
-import com.mysmsapp.privatesms.core.security.RecoveryKeyGenerator
+import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.feature.backup.data.PersistentSmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.data.TelephonyAndDatabaseBackupPayloadProvider
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClientFactory
@@ -82,11 +79,10 @@ class InMemoryPassphraseUnlockAcceptanceTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
 
-    private val fastKdfSpec = KdfSpec(
-        algorithm = KdfAlgorithm.ARGON2ID,
-        argon2MemoryKiB = KdfSpec.MIN_ARGON2_MEMORY_KIB,
-        argon2Iterations = KdfSpec.MIN_ARGON2_ITERATIONS,
-        argon2Parallelism = 1,
+    private val fastArgon2Config = Argon2idConfig(
+        memoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
+        iterations = Argon2idConfig.MIN_ITERATIONS,
+        parallelism = 1,
     )
 
     @Test
@@ -158,7 +154,7 @@ class InMemoryPassphraseUnlockAcceptanceTest {
             safStorage = SafBackupStorage(gateway, logger),
             driveSyncClient = DriveSyncClientFactory.create(logger),
             logger = logger,
-            kdfSpec = fastKdfSpec,
+            argon2Config = fastArgon2Config,
         )
         val notificationDispatcher = AndroidSmsNotificationDispatcher(context)
         val workerFactory = BackupWorkerFactory(
@@ -286,16 +282,40 @@ class InMemoryPassphraseUnlockAcceptanceTest {
         assertEquals(1, payload.financeTransactions.size)
 
         val passphrase = "real-payload-passphrase".toCharArray()
-        val recoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
-        val archiveBytes = ByteArrayOutputStream().also { out ->
-            PsmsbakArchiveCodec.encryptArchiveStream(
-                source = BackupStreamSource.fromPayload(payload),
-                outputStream = out,
-                passphrase = passphrase,
-                printableRecoveryKey = recoveryKey,
-                kdfSpec = fastKdfSpec,
+        val recoveryKey = RecoveryKey.generate()
+        val backupId = java.util.UUID.randomUUID()
+        val archiveFile = java.io.File(tempFolder.root, "roundtrip-$backupId.psmsbak")
+        val store = object : BackupArtifactStore {
+            override val storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF
+            override fun openOutputStream(): java.io.OutputStream = archiveFile.outputStream()
+            override fun openInputStream(): java.io.InputStream = archiveFile.inputStream()
+        }
+        StreamingBackupEngine().createAndVerifyBackup(
+            destinationStore = store,
+            passphrase = passphrase.copyOf(),
+            recoveryKey = recoveryKey,
+            argon2Config = fastArgon2Config,
+            backupId = backupId,
+            createdAtEpochMillis = payload.createdAtEpochMs,
+        ) { plaintextSink ->
+            val writer = BackupArchiveNdjsonCodec.openWriter(plaintextSink)
+            writer.writeRecord(
+                NdjsonArchiveRecord.Header(
+                    schemaVersion = payload.schemaVersion,
+                    backupId = backupId.toString(),
+                    createdAtEpochMs = payload.createdAtEpochMs,
+                    appVersion = payload.appVersion,
+                    settings = payload.settings,
+                ),
             )
-        }.toByteArray()
+            payload.messages.forEach { writer.writeRecord(NdjsonArchiveRecord.Sms(it)) }
+            payload.mmsMessages.forEach { writer.writeRecord(NdjsonArchiveRecord.Mms(it)) }
+            payload.senderRules.forEach { writer.writeRecord(NdjsonArchiveRecord.Rule(it)) }
+            payload.reminders.forEach { writer.writeRecord(NdjsonArchiveRecord.Reminder(it)) }
+            payload.financeTransactions.forEach { writer.writeRecord(NdjsonArchiveRecord.Finance(it)) }
+            writer.flush()
+        }
+        val archiveBytes = archiveFile.readBytes()
 
         // Wipe provider and create fresh target DB simulating restore on a clean device.
         smsProvider.clear()
@@ -305,7 +325,7 @@ class InMemoryPassphraseUnlockAcceptanceTest {
 
         val outcome = restoreManager.restoreFromArchiveBytes(
             archiveBytes = archiveBytes,
-            credential = BackupUnlockCredential.RecoveryKey(recoveryKey),
+            credential = BackupUnlockCredential.RecoveryKey(recoveryKey.printableCode),
         )
         assertTrue(outcome is RestoreOutcome.Completed)
         val summary = (outcome as RestoreOutcome.Completed).summary
@@ -376,7 +396,7 @@ class InMemoryPassphraseUnlockAcceptanceTest {
             safStorage = safStorage,
             driveSyncClient = DriveSyncClientFactory.create(logger),
             logger = logger,
-            kdfSpec = fastKdfSpec,
+            argon2Config = fastArgon2Config,
         )
         val restoreStore = com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore()
         val viewModel = BackupSettingsViewModel(
