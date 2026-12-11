@@ -148,12 +148,11 @@ import com.mysmsapp.privatesms.feature.compose.ComposeViewModel
 import com.mysmsapp.privatesms.feature.finance.PassbookScreen
 import com.mysmsapp.privatesms.feature.finance.PassbookUiState
 import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
-import com.mysmsapp.privatesms.feature.inbox.ActiveSheetMode
 import com.mysmsapp.privatesms.feature.inbox.AllMessagesScreen
 import com.mysmsapp.privatesms.feature.inbox.ConversationMoveRuleScreen
-import com.mysmsapp.privatesms.feature.inbox.ConversationMoveUiState
 import com.mysmsapp.privatesms.feature.inbox.DefaultSmsRoleBanner
 import com.mysmsapp.privatesms.feature.inbox.InboxMessagesRepository
+import com.mysmsapp.privatesms.feature.inbox.LiveConversationViewModel
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingRoute
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingViewModel
 import com.mysmsapp.privatesms.feature.reminders.RemindersDestination
@@ -187,7 +186,10 @@ object AppRoutes {
     const val INBOX = "inbox"
     const val CONVERSATION = "conversation"
     const val CONVERSATION_ARG_THREAD_KEY = "threadKey"
-    const val CONVERSATION_PATTERN = "conversation/{$CONVERSATION_ARG_THREAD_KEY}"
+    const val CONVERSATION_ARG_SENDER = "senderAddress"
+    const val CONVERSATION_ARG_THREAD_ID = "threadId"
+    const val CONVERSATION_PATTERN =
+        "$CONVERSATION/{$CONVERSATION_ARG_THREAD_KEY}?$CONVERSATION_ARG_SENDER={$CONVERSATION_ARG_SENDER}&$CONVERSATION_ARG_THREAD_ID={$CONVERSATION_ARG_THREAD_ID}"
     const val COMPOSE = ComposeDestination.ROUTE
     const val REMINDERS = RemindersDestination.ROUTE
     const val SCHEDULER = SchedulerDestination.ROUTE
@@ -195,8 +197,12 @@ object AppRoutes {
     const val VAULT_AND_RECYCLE_BIN = "vault_and_recycle_bin"
     const val BACKUP = "backup"
 
-    fun conversationRoute(threadKey: String): String =
-        "$CONVERSATION/${Uri.encode(threadKey)}"
+    fun conversationRoute(
+        threadKey: String,
+        senderAddress: String = threadKey,
+        threadId: Long = -1L,
+    ): String =
+        "$CONVERSATION/${Uri.encode(threadKey)}?$CONVERSATION_ARG_SENDER=${Uri.encode(senderAddress)}&$CONVERSATION_ARG_THREAD_ID=$threadId"
 }
 
 object InboxTestTags {
@@ -515,7 +521,13 @@ class MainActivity : FragmentActivity() {
                                     navController.navigate(AppRoutes.SCHEDULER)
                                 },
                                 onOpenThreadClick = { thread ->
-                                    navController.navigate(AppRoutes.conversationRoute(thread.threadKey))
+                                    navController.navigate(
+                                        AppRoutes.conversationRoute(
+                                            threadKey = thread.threadKey,
+                                            senderAddress = thread.senderAddress,
+                                            threadId = thread.threadId,
+                                        ),
+                                    )
                                 },
                                 onOpenSearchConversation = { sender ->
                                     navController.navigate(AppRoutes.conversationRoute(sender))
@@ -587,12 +599,29 @@ class MainActivity : FragmentActivity() {
                                 navArgument(AppRoutes.CONVERSATION_ARG_THREAD_KEY) {
                                     type = NavType.StringType
                                 },
+                                navArgument(AppRoutes.CONVERSATION_ARG_SENDER) {
+                                    type = NavType.StringType
+                                    defaultValue = ""
+                                },
+                                navArgument(AppRoutes.CONVERSATION_ARG_THREAD_ID) {
+                                    type = NavType.LongType
+                                    defaultValue = -1L
+                                },
                             ),
                         ) { backStackEntry ->
                             val rawKey = backStackEntry.arguments
                                 ?.getString(AppRoutes.CONVERSATION_ARG_THREAD_KEY)
                                 .orEmpty()
                             val threadKey = Uri.decode(rawKey)
+                            val rawSender = backStackEntry.arguments
+                                ?.getString(AppRoutes.CONVERSATION_ARG_SENDER)
+                                .orEmpty()
+                            val senderArg = Uri.decode(rawSender).ifBlank { threadKey }
+                            val threadId = backStackEntry.arguments
+                                ?.getLong(AppRoutes.CONVERSATION_ARG_THREAD_ID)
+                                ?: -1L
+                            val conversationViewModel: LiveConversationViewModel = hiltViewModel()
+                            val conversationState by conversationViewModel.uiState.collectAsStateWithLifecycle()
                             val conversationScope = rememberCoroutineScope()
                             val conversationFlow = remember(threadKey) {
                                 workspaceViewModel.observeConversation(threadKey)
@@ -600,71 +629,99 @@ class MainActivity : FragmentActivity() {
                             val conversation by conversationFlow.collectAsStateWithLifecycle(
                                 initialValue = LiveConversationPayload(
                                     threadKey = threadKey,
-                                    senderAddress = threadKey,
+                                    senderAddress = senderArg,
                                     messages = emptyList(),
                                     scamSignals = emptyMap(),
                                 ),
                             )
-                            var selectedMessageId by remember(threadKey) { mutableStateOf<String?>(null) }
-                            var activeSheetMode by remember(threadKey) { mutableStateOf(ActiveSheetMode.NONE) }
-                            var selectedDestination by remember(threadKey) { mutableStateOf(SmsCategory.PROMOTIONS) }
-                            var selectedScope by remember(threadKey) { mutableStateOf(RuleScope.SIMILAR_MESSAGES) }
+                            val resolvedSender = conversation.senderAddress.ifBlank { senderArg }
 
-                            val uiState = ConversationMoveUiState(
-                                threadHeader = TraiHeaderParser.parse(conversation.senderAddress),
-                                messages = conversation.messages,
-                                selectedMessageId = selectedMessageId ?: conversation.messages.lastOrNull()?.sms?.messageId,
-                                activeSheetMode = activeSheetMode,
-                                selectedDestination = selectedDestination,
-                                selectedScope = selectedScope,
+                            val phoneStatePermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                                contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+                            ) { granted ->
+                                conversationViewModel.onSimPermissionResult(granted)
+                            }
+
+                            LaunchedEffect(resolvedSender, threadId) {
+                                conversationViewModel.bindConversation(
+                                    senderAddress = resolvedSender,
+                                    threadId = threadId,
+                                )
+                            }
+
+                            val effectiveMessages = if (conversationState.messages.isNotEmpty()) {
+                                conversationState.messages
+                            } else {
+                                conversation.messages
+                            }
+                            val uiState = conversationState.copy(
+                                threadHeader = if (resolvedSender.isNotBlank()) {
+                                    TraiHeaderParser.parse(resolvedSender)
+                                } else {
+                                    conversationState.threadHeader
+                                },
+                                messages = effectiveMessages,
+                                selectedMessageId = conversationState.selectedMessageId
+                                    ?: effectiveMessages.lastOrNull()?.sms?.messageId,
                                 scamSignals = conversation.scamSignals,
                             )
 
                             ConversationMoveRuleScreen(
                                 state = uiState,
                                 onBackClick = { navController.popBackStack() },
-                                onSelectMessage = { id ->
-                                    selectedMessageId = id
-                                    activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE
-                                },
-                                onSelectDestination = { dest -> selectedDestination = dest },
-                                onSelectScope = { scope -> selectedScope = scope },
+                                onSelectMessage = conversationViewModel::selectMessageForMove,
+                                onSelectDestination = conversationViewModel::selectDestination,
+                                onSelectScope = conversationViewModel::selectScope,
                                 onApplyScopedMove = {
                                     uiState.selectedItem?.let { target ->
                                         workspaceViewModel.applyScopedMove(
                                             threadKey = threadKey,
                                             item = target,
-                                            destination = selectedDestination,
-                                            scope = selectedScope,
+                                            destination = uiState.selectedDestination,
+                                            scope = uiState.selectedScope,
                                         )
                                     }
-                                    activeSheetMode = ActiveSheetMode.NONE
+                                    conversationViewModel.applyScopedMove {
+                                        backgroundInboxSorter.refreshInboxIfAuthorized()
+                                    }
                                 },
                                 onJustThisMessageClick = {
                                     uiState.selectedItem?.let { target ->
                                         workspaceViewModel.applyScopedMove(
                                             threadKey = threadKey,
                                             item = target,
-                                            destination = selectedDestination,
+                                            destination = uiState.selectedDestination,
                                             scope = RuleScope.JUST_THIS_MESSAGE,
                                         )
                                     }
-                                    activeSheetMode = ActiveSheetMode.NONE
+                                    conversationViewModel.applyJustThisMessageMove {
+                                        backgroundInboxSorter.refreshInboxIfAuthorized()
+                                    }
                                 },
-                                onOpenWhyIsThisHere = {
-                                    activeSheetMode = ActiveSheetMode.WHY_IS_THIS_HERE
+                                onOpenWhyIsThisHere = conversationViewModel::openWhyIsThisHere,
+                                onEditRuleFromWhySheet = conversationViewModel::openEditRuleSheet,
+                                onDeleteActiveRule = { ruleId ->
+                                    conversationViewModel.removeRule(ruleId) {
+                                        backgroundInboxSorter.refreshInboxIfAuthorized()
+                                    }
                                 },
-                                onEditRuleFromWhySheet = {
-                                    activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE
+                                onDismissSheet = conversationViewModel::dismissSheet,
+                                onReplyDraftChanged = conversationViewModel::onReplyDraftChanged,
+                                onSendReply = conversationViewModel::onSendReply,
+                                onRetryFailedMessage = conversationViewModel::onRetryFailedMessage,
+                                onSelectSim = conversationViewModel::onSelectSim,
+                                onRequestSimPermissionRationale = conversationViewModel::onRequestSimPermissionRationale,
+                                onConfirmSimPermissionRequest = {
+                                    conversationViewModel.dismissSimPermissionRationale()
+                                    phoneStatePermissionLauncher.launch(
+                                        android.Manifest.permission.READ_PHONE_STATE,
+                                    )
                                 },
-                                onDismissSheet = {
-                                    activeSheetMode = ActiveSheetMode.NONE
-                                },
+                                onDismissSimPermissionRationale = conversationViewModel::dismissSimPermissionRationale,
                                 onLockConversationToVault = {
-                                    val targetSender = conversation.senderAddress.ifBlank { threadKey }
                                     conversationScope.launch(Dispatchers.IO) {
                                         transitionSenderInVaultTrash(
-                                            senderAddress = targetSender,
+                                            senderAddress = resolvedSender,
                                             moveToTrash = false,
                                         )
                                         withContext(Dispatchers.Main) {
@@ -673,10 +730,9 @@ class MainActivity : FragmentActivity() {
                                     }
                                 },
                                 onMoveConversationToTrash = {
-                                    val targetSender = conversation.senderAddress.ifBlank { threadKey }
                                     conversationScope.launch(Dispatchers.IO) {
                                         transitionSenderInVaultTrash(
-                                            senderAddress = targetSender,
+                                            senderAddress = resolvedSender,
                                             moveToTrash = true,
                                         )
                                         withContext(Dispatchers.Main) {

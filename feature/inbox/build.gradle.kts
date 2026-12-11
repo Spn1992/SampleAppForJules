@@ -15,6 +15,7 @@ android {
 dependencies {
     implementation(project(":core:logging"))
     implementation(project(":core:database"))
+    implementation(project(":core:telephony"))
     implementation(project(":intelligence:rules"))
     implementation(project(":intelligence:extractors"))
 
