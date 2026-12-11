@@ -1,0 +1,177 @@
+package com.mysmsapp.privatesms.core.security
+
+import java.io.File
+import java.nio.charset.StandardCharsets
+import java.security.GeneralSecurityException
+import java.util.concurrent.atomic.AtomicInteger
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+
+class SecurityInternalHelpersTest {
+
+    @TempDir
+    lateinit var tempDir: File
+
+    private fun testWrappingKey(): SecretKey =
+        KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+
+    @Test
+    fun `writeBytesAtomically persists and overwrites with syncFd false without leaving tmp file`() {
+        val target = File(File(tempDir, "nested/dir"), "payload.bin")
+        val initial = "initial-bytes".toByteArray(StandardCharsets.UTF_8)
+        writeBytesAtomically(target, initial, syncFd = false)
+
+        assertTrue(target.exists())
+        assertArrayEquals(initial, target.readBytes())
+        assertFalse(File(target.parentFile, "${target.name}.tmp").exists())
+
+        val updated = "updated-bytes-v2".toByteArray(StandardCharsets.UTF_8)
+        writeBytesAtomically(target, updated, syncFd = false)
+        assertArrayEquals(updated, target.readBytes())
+        assertFalse(File(target.parentFile, "${target.name}.tmp").exists())
+    }
+
+    @Test
+    fun `writeBytesAtomically persists and overwrites with syncFd true without leaving tmp file`() {
+        val target = File(File(tempDir, "synced/dir"), "synced_payload.bin")
+        val initial = "synced-initial".toByteArray(StandardCharsets.UTF_8)
+        writeBytesAtomically(target, initial, syncFd = true)
+
+        assertTrue(target.exists())
+        assertArrayEquals(initial, target.readBytes())
+        assertFalse(File(target.parentFile, "${target.name}.tmp").exists())
+
+        val updated = "synced-updated-v2".toByteArray(StandardCharsets.UTF_8)
+        writeBytesAtomically(target, updated, syncFd = true)
+        assertArrayEquals(updated, target.readBytes())
+        assertFalse(File(target.parentFile, "${target.name}.tmp").exists())
+    }
+
+    @Test
+    fun `WrappedTinkAeadKeysetStore persists keyset across instances caches Aead and rejects tampering`() {
+        val wrappingKey = testWrappingKey()
+        val keysetFile = File(tempDir, "wrapped_keyset.enc")
+        val aad = "privatesms:test:aad:v1".toByteArray(StandardCharsets.UTF_8)
+        val plaintext = "sensitive-secret-payload".toByteArray(StandardCharsets.UTF_8)
+
+        val store1 = WrappedTinkAeadKeysetStore(
+            keysetFile = keysetFile,
+            wrappingKeyProvider = { wrappingKey },
+        )
+        val aead1 = store1.getOrCreateAead()
+        assertSame(aead1, store1.getOrCreateAead())
+        assertTrue(keysetFile.exists())
+
+        val ciphertext = aead1.encrypt(plaintext, aad)
+
+        // Fresh store instance reloads the same persisted keyset and decrypts cleanly
+        val store2 = WrappedTinkAeadKeysetStore(
+            keysetFile = keysetFile,
+            wrappingKeyProvider = { wrappingKey },
+        )
+        val aead2 = store2.getOrCreateAead()
+        assertArrayEquals(plaintext, aead2.decrypt(ciphertext, aad))
+
+        // Tampering with the wrapped keyset file must fail authentication when no recovery callback is set
+        val tampered = keysetFile.readBytes().also { bytes ->
+            bytes[bytes.lastIndex] = (bytes.last().toInt() xor 0xFF).toByte()
+        }
+        keysetFile.writeBytes(tampered)
+
+        val store3 = WrappedTinkAeadKeysetStore(
+            keysetFile = keysetFile,
+            wrappingKeyProvider = { wrappingKey },
+        )
+        assertThrows(GeneralSecurityException::class.java) {
+            store3.getOrCreateAead()
+        }
+    }
+
+    @Test
+    fun `WrappedTinkAeadKeysetStore invokes corruption recovery callback and regenerates keyset`() {
+        val wrappingKey = testWrappingKey()
+        val keysetFile = File(tempDir, "recoverable_keyset.enc")
+        keysetFile.writeBytes("corrupted-envelope".toByteArray(StandardCharsets.UTF_8))
+
+        val recoveryInvocations = AtomicInteger(0)
+        val store = WrappedTinkAeadKeysetStore(
+            keysetFile = keysetFile,
+            wrappingKeyProvider = { wrappingKey },
+            onCorruptedKeyset = {
+                recoveryInvocations.incrementAndGet()
+                keysetFile.delete()
+            },
+        )
+        val aead = store.getOrCreateAead()
+        assertEquals(1, recoveryInvocations.get())
+        assertTrue(keysetFile.exists())
+
+        val aad = "aad".toByteArray(StandardCharsets.UTF_8)
+        val data = "fresh-data".toByteArray(StandardCharsets.UTF_8)
+        assertArrayEquals(data, aead.decrypt(aead.encrypt(data, aad), aad))
+    }
+
+    @Test
+    fun `validateNonBiometricAesGcmPolicy enforces non-biometric 256-bit AES-GCM with 128-bit tag`() {
+        validateNonBiometricAesGcmPolicy(
+            userAuthenticationRequired = false,
+            keySizeBits = 256,
+            gcmTagLengthBits = 128,
+            domainLabel = "Test wrapping key",
+        )
+
+        assertThrows(IllegalArgumentException::class.java) {
+            validateNonBiometricAesGcmPolicy(
+                userAuthenticationRequired = true,
+                keySizeBits = 256,
+                gcmTagLengthBits = 128,
+                domainLabel = "Test wrapping key",
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            validateNonBiometricAesGcmPolicy(
+                userAuthenticationRequired = false,
+                keySizeBits = 128,
+                gcmTagLengthBits = 128,
+                domainLabel = "Test wrapping key",
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            validateNonBiometricAesGcmPolicy(
+                userAuthenticationRequired = false,
+                keySizeBits = 256,
+                gcmTagLengthBits = 96,
+                domainLabel = "Test wrapping key",
+            )
+        }
+    }
+
+    @Test
+    fun `KeystoreAesGcmHelper generates 256-bit AES key on headless JVM when allowJvmFallback is true`() {
+        val key = KeystoreAesGcmHelper.getOrCreateWrappingKey(
+            alias = "test_alias_v1",
+            keySizeBits = 256,
+            preferStrongBoxWhenAvailable = true,
+            context = null,
+            allowJvmFallback = true,
+        )
+        assertEquals("AES", key.algorithm)
+        assertEquals(32, key.encoded.size)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            KeystoreAesGcmHelper.getOrCreateWrappingKey(
+                alias = "test_alias_v1",
+                keySizeBits = 128,
+                allowJvmFallback = true,
+            )
+        }
+    }
+}
