@@ -10,8 +10,10 @@ Per `SPEC.md` Section 3 and Section 15:
 
 | Artifact Coordinate | Version | Scope | Licence | Maintenance & Compatibility | Security / CVE & Isolation Notes |
 |---|---|---|---|---|---|
-| `com.android.tools.build:gradle` (AGP) | `8.8.2` | Build plugin | Apache-2.0 | Official Google Android Gradle Plugin; supports `compileSdk 35` & JDK 21 | Build-time only. |
+| `com.android.tools.build:gradle` (AGP) | `8.8.2` | Build plugin | Apache-2.0 | Official Google Android Gradle Plugin; supports `compileSdk 35` & JDK 21 | Build-time only; `dependenciesInfo` & `vcsInfo` disabled on release APKs for sideload privacy. |
 | `com.android.tools.lint:lint-api` / `lint-checks` / `lint-tests` | `31.8.2` | Build / Lint (`:lint-checks` `compileOnly` & `testImplementation`) | Apache-2.0 | Official Google Android Lint UAST & XML detector SDK aligned with AGP `8.8.2` (`8.8.2 + 23.0.0`) on JDK 21 | Powers `NetworkApiIsolationDetector` and `ManifestPermissionAllowlistDetector`; build/lint-time only, never packaged in APK. |
+| `io.gitlab.arturbosch.detekt` | `1.23.8` | Build plugin | Apache-2.0 | Kotlin static code analysis plugin (`config/detekt/detekt.yml`) | Build-time only; enforced in `./gradlew check` and GitHub Actions. |
+| `app.cash.licensee` | `1.14.1` | Build plugin (`:app`) | Apache-2.0 | Cash App dependency licence validator & JSON inventory generator | Build-time only; rejects GPL-3.0 / AGPL-3.0 and generates `artifacts.json` + CycloneDX 1.5 SBOMs for `osv-scanner`. |
 | `org.jetbrains.kotlin:*` + Compose Compiler | `2.1.20` | Build & Runtime | Apache-2.0 | Official JetBrains Kotlin K2 stable toolchain | Memory-safe JVM/Android stdlib including `@JvmInline value class` (`EpochMillis`, `RestoreFingerprint`). |
 | `com.google.devtools.ksp:symbol-processing-gradle-plugin` | `2.1.20-1.0.32` | Build plugin | Apache-2.0 | Official Google/JetBrains Kotlin Symbol Processing | Build-time codegen for Hilt & Room. |
 | `org.jetbrains.kotlinx:kotlinx-coroutines-core` / `-android` | `1.10.2` | Runtime | Apache-2.0 | Official JetBrains structured concurrency | Zero network permissions. |
@@ -66,9 +68,9 @@ Android 15+ devices configured with 16 KB memory pages require all native shared
 
 ### Automated Gradle Enforcement
 Root `build.gradle.kts` registers the **`verifyNative16KbAlignment`** task and hooks it into `check` (`./gradlew verifyNative16KbAlignment` / `./gradlew check`). On every build, Gradle:
-1. Resolves `net.zetetic:sqlcipher-android:4.17.0`, `com.lambdapioneer.argon2kt:argon2kt:1.6.0`, and `com.google.ai.edge.litert:litert:2.4.1`.
-2. Verifies both `arm64-v8a` and `x86_64` ABIs are present in every native AAR.
-3. Parses the binary ELF32/ELF64 headers of every `jni/**/*.so` entry and fails the build if any `PT_LOAD` segment has `p_align < 0x4000`, non-power-of-two alignment, or incongruent `p_vaddr`/`p_offset`.
+1. Resolves transitive native AARs (`sqlcipher-android`, `argon2kt`, `litert`, `litert-api`) without `isTransitive = false` and verifies `PT_LOAD` `0x4000` ELF alignment across `jni/<abi>/*.so`.
+2. Inspects assembled `app-standard-release.apk` and `app-offline-release.apk` across **100% of packaged `lib/<abi>/*.so` libraries (20 shared libraries per APK across `arm64-v8a`, `armeabi-v7a`, `x86`, and `x86_64` — including transitive `libandroidx.graphics.path.so` and `libdatastore_shared_counter.so`)**.
+3. Enforces both uncompressed ZIP storage (`STORED`, method `0`) at `0x4000` (`16,384`-byte) aligned ZIP file data offsets and binary ELF32/ELF64 `PT_LOAD` program header `p_align >= 0x4000` with power-of-two congruent `(p_vaddr - p_offset) % p_align == 0`.
 
 ### Verified Native Shared Library Matrix
 

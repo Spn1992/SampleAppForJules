@@ -1,0 +1,252 @@
+package com.mysmsapp.privatesms
+
+import java.io.File
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.charset.StandardCharsets
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class ReleaseGatesAndFlavorScopingVerificationTest {
+
+    private val repoRoot: File by lazy {
+        generateSequence(File(System.getProperty("user.dir") ?: ".")) { it.parentFile }
+            .firstOrNull { File(it, "settings.gradle.kts").exists() && File(it, "SPEC.md").exists() }
+            ?: error("Unable to locate repository root containing settings.gradle.kts and SPEC.md")
+    }
+
+    @Test
+    fun `distribution flavors are scoped strictly to app, feature-backup, and feature-settings leaving 22 Android libraries unflavored`() {
+        val kotlinAndroid = File(
+            repoRoot,
+            "build-logic/convention/src/main/kotlin/com/mysmsapp/privatesms/convention/KotlinAndroid.kt",
+        ).readText()
+        assertTrue(
+            kotlinAndroid.contains("fun CommonExtension<*, *, *, *, *, *>.configureDistributionFlavors()"),
+            "KotlinAndroid.kt must expose configureDistributionFlavors() helper",
+        )
+        assertTrue(
+            kotlinAndroid.contains("checkReleaseBuilds = true"),
+            "KotlinAndroid.kt must enforce checkReleaseBuilds = true",
+        )
+        assertTrue(
+            kotlinAndroid.contains("isIncludeAndroidResources = true"),
+            "KotlinAndroid.kt must centralize isIncludeAndroidResources = true",
+        )
+        assertTrue(
+            kotlinAndroid.contains("robolectric.graphicsMode"),
+            "KotlinAndroid.kt must centralize robolectric.graphicsMode",
+        )
+        assertTrue(
+            kotlinAndroid.contains("--add-opens=java.base/java.io=ALL-UNNAMED"),
+            "KotlinAndroid.kt must centralize JDK 21 --add-opens flags",
+        )
+
+        val configureKotlinBody = kotlinAndroid.substringAfter("internal fun Project.configureKotlinAndroid(")
+        assertFalse(
+            configureKotlinBody.contains("flavorDimensions += \"distribution\""),
+            "configureKotlinAndroid must not apply global distribution flavors to every Android library",
+        )
+
+        val appPlugin = File(
+            repoRoot,
+            "build-logic/convention/src/main/kotlin/AndroidApplicationConventionPlugin.kt",
+        ).readText()
+        assertTrue(appPlugin.contains("configureDistributionFlavors()"))
+
+        val composePlugin = File(
+            repoRoot,
+            "build-logic/convention/src/main/kotlin/AndroidComposeConventionPlugin.kt",
+        ).readText()
+        assertTrue(
+            composePlugin.contains("add(\"testImplementation\", libs.findLibrary(\"androidx-compose-ui-test-manifest\").get())"),
+            "AndroidComposeConventionPlugin must provide ui-test-manifest in testImplementation for release unit tests",
+        )
+
+        val pureJvmModules = setOf(":domain", ":core:model", ":lint-checks")
+        val flavoredModules = setOf(":app", ":feature:backup", ":feature:settings")
+        val allModules = Regex(""""(:[a-z0-9:_-]+)"""")
+            .findAll(File(repoRoot, "settings.gradle.kts").readText())
+            .map { it.groupValues[1] }
+            .distinct()
+            .toList()
+
+        assertEquals(28, allModules.size)
+        val unflavoredAndroidLibraries = allModules.filter { it !in pureJvmModules && it !in flavoredModules }
+        assertEquals(22, unflavoredAndroidLibraries.size)
+
+        unflavoredAndroidLibraries.forEach { modulePath ->
+            val buildFile = File(repoRoot, "${modulePath.removePrefix(":").replace(":", "/")}/build.gradle.kts")
+            val content = buildFile.readText()
+            assertFalse(
+                content.contains("configureDistributionFlavors"),
+                "Flavor-agnostic library $modulePath must not opt into distribution flavors",
+            )
+            assertFalse(
+                content.contains("productFlavors"),
+                "Flavor-agnostic library $modulePath must not declare productFlavors",
+            )
+        }
+
+        listOf("feature/backup/build.gradle.kts", "feature/settings/build.gradle.kts").forEach { rel ->
+            val content = File(repoRoot, rel).readText()
+            assertTrue(content.contains("configureDistributionFlavors()"), "$rel must call configureDistributionFlavors()")
+        }
+
+        // Bounded 256m heap guardrails preserved on core:security and feature:backup
+        assertTrue(File(repoRoot, "core/security/build.gradle.kts").readText().contains("maxHeapSize = \"256m\""))
+        assertTrue(File(repoRoot, "feature/backup/build.gradle.kts").readText().contains("maxHeapSize = \"256m\""))
+    }
+
+    @Test
+    fun `release signing and Play or VCS metadata suppression are configured in AndroidApplicationConventionPlugin`() {
+        val appPlugin = File(
+            repoRoot,
+            "build-logic/convention/src/main/kotlin/AndroidApplicationConventionPlugin.kt",
+        ).readText()
+
+        assertTrue(appPlugin.contains("signingConfigs.create(\"release\")"))
+        assertTrue(appPlugin.contains("ORG_GRADLE_PROJECT_"))
+        assertTrue(appPlugin.contains("includeInApk = false"))
+        assertTrue(appPlugin.contains("includeInBundle = false"))
+        assertTrue(appPlugin.contains("vcsInfo"))
+        assertTrue(appPlugin.contains("include = false"))
+    }
+
+    @Test
+    fun `consumer ProGuard rules eliminate wildcard Tink retention and R8 seeds omit unused Tink packages`() {
+        val consumerRules = File(repoRoot, "core/security/consumer-rules.pro").readText()
+        assertFalse(
+            consumerRules.contains("com.google.crypto.tink.**"),
+            "core/security/consumer-rules.pro must not retain wildcard com.google.crypto.tink.**",
+        )
+        assertTrue(consumerRules.contains("com.google.crypto.tink.streamingaead.AesGcmHkdfStreamingKeyManager"))
+        assertTrue(consumerRules.contains("com.google.crypto.tink.aead.AesGcmKeyManager"))
+        assertTrue(consumerRules.contains("com.google.crypto.tink.mac.HmacKeyManager"))
+
+        listOf(
+            File(repoRoot, "app/build/outputs/mapping/standardRelease/seeds.txt"),
+            File(repoRoot, "app/build/outputs/mapping/offlineRelease/seeds.txt"),
+        ).filter { it.isFile }.forEach { seedsFile ->
+            val lines = seedsFile.readLines()
+            assertTrue(
+                lines.any { it.startsWith("com.google.crypto.tink.streamingaead.AesGcmHkdfStreamingKeyManager") },
+                "${seedsFile.name} must retain AesGcmHkdfStreamingKeyManager",
+            )
+            val bloatedPackages = listOf(
+                "com.google.crypto.tink.jwt.",
+                "com.google.crypto.tink.signature.",
+                "com.google.crypto.tink.hybrid.",
+                "com.google.crypto.tink.daead.",
+                "com.google.crypto.tink.prf.",
+            )
+            bloatedPackages.forEach { forbiddenPrefix ->
+                assertFalse(
+                    lines.any { it.startsWith(forbiddenPrefix) },
+                    "Unused Tink package $forbiddenPrefix must not appear in R8 seeds (${seedsFile.relativeTo(repoRoot)})",
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `assembled release APKs omit Play and VCS metadata and enforce 16 KB ELF and uncompressed ZIP offsets on all 20 native libraries`() {
+        val apks = listOf(
+            File(repoRoot, "app/build/outputs/apk/standard/release/app-standard-release.apk"),
+            File(repoRoot, "app/build/outputs/apk/offline/release/app-offline-release.apk"),
+        ).filter { it.isFile }
+
+        apks.forEach { apk ->
+            ZipFile(apk).use { zip ->
+                val names = zip.entries().asSequence().map { it.name }.toSet()
+                assertFalse("sdkDependencyData.pb" in names, "${apk.name} must omit sdkDependencyData.pb")
+                assertFalse(
+                    "META-INF/version-control-info.textproto" in names,
+                    "${apk.name} must omit META-INF/version-control-info.textproto",
+                )
+
+                val soEntries = names.filter { it.startsWith("lib/") && it.endsWith(".so") }.sorted()
+                assertEquals(20, soEntries.size, "${apk.name} must package all 20 native .so libraries across 4 ABIs")
+            }
+
+            // Verify uncompressed STORED method and 0x4000 (16 KB) ZIP data offset on every lib/<abi>/*.so
+            RandomAccessFile(apk, "r").use { raf ->
+                val len = raf.length()
+                val searchSize = minOf(len, 65_557L).toInt()
+                val tail = ByteArray(searchSize)
+                raf.seek(len - searchSize)
+                raf.readFully(tail)
+                val tailBuf = ByteBuffer.wrap(tail).order(ByteOrder.LITTLE_ENDIAN)
+                val eocd = (searchSize - 22 downTo 0).first { tailBuf.getInt(it) == 0x06054b50 }
+                val totalEntries = tailBuf.getShort(eocd + 10).toInt() and 0xFFFF
+                val cdSize = tailBuf.getInt(eocd + 12).toLong() and 0xFFFF_FFFFL
+                val cdOffset = tailBuf.getInt(eocd + 16).toLong() and 0xFFFF_FFFFL
+
+                val cd = ByteArray(cdSize.toInt())
+                raf.seek(cdOffset)
+                raf.readFully(cd)
+                val cdBuf = ByteBuffer.wrap(cd).order(ByteOrder.LITTLE_ENDIAN)
+
+                var cursor = 0
+                var verifiedSo = 0
+                repeat(totalEntries) {
+                    val method = cdBuf.getShort(cursor + 10).toInt() and 0xFFFF
+                    val nameLen = cdBuf.getShort(cursor + 28).toInt() and 0xFFFF
+                    val extraLen = cdBuf.getShort(cursor + 30).toInt() and 0xFFFF
+                    val commentLen = cdBuf.getShort(cursor + 32).toInt() and 0xFFFF
+                    val localOffset = cdBuf.getInt(cursor + 42).toLong() and 0xFFFF_FFFFL
+                    val name = String(cd, cursor + 46, nameLen, StandardCharsets.UTF_8)
+                    cursor += 46 + nameLen + extraLen + commentLen
+
+                    if (name.startsWith("lib/") && name.endsWith(".so")) {
+                        verifiedSo++
+                        assertEquals(ZipEntry.STORED, method, "${apk.name}!/$name must be stored uncompressed")
+                        val localHdr = ByteArray(30)
+                        raf.seek(localOffset)
+                        raf.readFully(localHdr)
+                        val localBuf = ByteBuffer.wrap(localHdr).order(ByteOrder.LITTLE_ENDIAN)
+                        val localNameLen = localBuf.getShort(26).toInt() and 0xFFFF
+                        val localExtraLen = localBuf.getShort(28).toInt() and 0xFFFF
+                        val dataOffset = localOffset + 30L + localNameLen + localExtraLen
+                        assertEquals(
+                            0L,
+                            dataOffset % 0x4000L,
+                            "${apk.name}!/$name ZIP data offset 0x${dataOffset.toString(16)} must be 16 KB aligned",
+                        )
+                    }
+                }
+                assertEquals(20, verifiedSo)
+            }
+        }
+    }
+
+    @Test
+    fun `CI workflow, Dependabot, Detekt config, and SHA-256 verification metadata enforce all release gates`() {
+        val ci = File(repoRoot, ".github/workflows/ci.yml").readText()
+        assertTrue(ci.contains("--max-workers=2"))
+        assertTrue(ci.contains("--dependency-verification=strict"))
+        assertTrue(ci.contains("assembleStandardRelease"))
+        assertTrue(ci.contains("assembleOfflineRelease"))
+        assertTrue(ci.contains("apksigner"))
+        assertTrue(ci.contains("aapt2"))
+        assertTrue(ci.contains("lintRelease"))
+        assertTrue(ci.contains("lintStandardRelease"))
+        assertTrue(ci.contains("lintOfflineRelease"))
+        assertTrue(ci.contains("detekt"))
+        assertTrue(ci.contains("gitleaks"))
+        assertTrue(ci.contains("--log-opts=\"HEAD\""))
+        assertTrue(ci.contains("osv-scanner"))
+        assertTrue(ci.contains(":app:licensee"))
+
+        assertTrue(File(repoRoot, ".github/dependabot.yml").isFile)
+        assertTrue(File(repoRoot, "config/detekt/detekt.yml").isFile)
+        val verificationXml = File(repoRoot, "gradle/verification-metadata.xml")
+        assertTrue(verificationXml.isFile && verificationXml.length() > 10_000L)
+        assertTrue(verificationXml.readText().contains("<sha256 "))
+    }
+}

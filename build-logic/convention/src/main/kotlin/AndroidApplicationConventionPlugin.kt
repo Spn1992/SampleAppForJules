@@ -1,7 +1,10 @@
 import com.android.build.api.dsl.ApplicationExtension
+import com.mysmsapp.privatesms.convention.configureDistributionFlavors
 import com.mysmsapp.privatesms.convention.configureKotlinAndroid
 import com.mysmsapp.privatesms.convention.libs
 import com.mysmsapp.privatesms.convention.resolveBrandingProperty
+import java.io.File
+import java.util.Properties
 import org.gradle.api.GradleException
 import org.gradle.api.Plugin
 import org.gradle.api.Project
@@ -29,8 +32,27 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
                 )
             }
 
+            val localSigningProps = Properties().also { props ->
+                val propsFile = rootProject.file("signing.properties")
+                if (propsFile.isFile) {
+                    propsFile.inputStream().use(props::load)
+                }
+            }
+
+            fun resolveReleaseSigningValue(key: String): String? {
+                return providers.gradleProperty(key).orNull?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: providers.environmentVariable("ORG_GRADLE_PROJECT_$key").orNull?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: localSigningProps.getProperty(key)?.trim()?.takeIf { it.isNotEmpty() }
+            }
+
+            val releaseStoreFilePath = resolveReleaseSigningValue("RELEASE_STORE_FILE")
+            val releaseStorePassword = resolveReleaseSigningValue("RELEASE_STORE_PASSWORD")
+            val releaseKeyAlias = resolveReleaseSigningValue("RELEASE_KEY_ALIAS")
+            val releaseKeyPassword = resolveReleaseSigningValue("RELEASE_KEY_PASSWORD")
+
             extensions.configure<ApplicationExtension> {
                 configureKotlinAndroid(this)
+                configureDistributionFlavors()
 
                 defaultConfig {
                     applicationId = applicationIdVal
@@ -49,6 +71,12 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
                     buildConfig = true
                 }
 
+                dependenciesInfo {
+                    // Omit encrypted Google Play SDK dependency block (sdkDependencyData.pb) for sideload privacy
+                    includeInApk = false
+                    includeInBundle = false
+                }
+
                 productFlavors.named("standard") {
                     buildConfigField("boolean", "OFFLINE_ONLY", "false")
                 }
@@ -59,6 +87,24 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
                     buildConfigField("boolean", "OFFLINE_ONLY", "true")
                 }
 
+                val releaseSigningConfig = signingConfigs.create("release") {
+                    if (releaseStoreFilePath != null) {
+                        val expandedPath = if (releaseStoreFilePath.startsWith("~/")) {
+                            System.getProperty("user.home") + releaseStoreFilePath.removePrefix("~")
+                        } else {
+                            releaseStoreFilePath
+                        }
+                        val candidate = File(expandedPath)
+                        storeFile = if (candidate.isAbsolute) candidate else rootProject.file(expandedPath)
+                        storePassword = releaseStorePassword
+                        keyAlias = releaseKeyAlias
+                        keyPassword = releaseKeyPassword
+                    }
+                    enableV1Signing = true
+                    enableV2Signing = true
+                    enableV3Signing = true
+                }
+
                 buildTypes {
                     debug {
                         applicationIdSuffix = ".debug"
@@ -66,6 +112,12 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
                     release {
                         isMinifyEnabled = true
                         isShrinkResources = true
+                        vcsInfo {
+                            include = false
+                        }
+                        if (releaseSigningConfig.storeFile != null) {
+                            signingConfig = releaseSigningConfig
+                        }
                         proguardFiles(
                             getDefaultProguardFile("proguard-android-optimize.txt"),
                             "proguard-rules.pro",
