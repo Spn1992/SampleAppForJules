@@ -1,10 +1,6 @@
 package com.mysmsapp.privatesms.core.security
 
 import android.content.Context
-import android.content.pm.PackageManager
-import android.os.Build
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
 import com.google.crypto.tink.Aead
 import com.google.crypto.tink.InsecureSecretKeyAccess
 import com.google.crypto.tink.KeysetHandle
@@ -23,9 +19,7 @@ import dagger.hilt.components.SingletonComponent
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.security.GeneralSecurityException
-import java.security.KeyStore
 import java.security.SecureRandom
-import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -56,53 +50,21 @@ class KeystoreDirectBootWrappingKeyProvider @Inject constructor(
     private var jvmFallbackKeyForUnitTest: SecretKey? = null
 
     override fun getOrCreateWrappingKey(): SecretKey = synchronized(lock) {
-        val keyStore = runCatching {
-            KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        }.getOrNull()
-
-        if (keyStore == null) {
-            // Headless JVM / Robolectric environment without AndroidKeyStore JCA provider
-            return jvmFallbackKeyForUnitTest ?: KeyGenerator.getInstance("AES")
-                .apply { init(256) }
-                .generateKey()
-                .also { jvmFallbackKeyForUnitTest = it }
-        }
-
-        val existing = keyStore.getKey(DIRECT_BOOT_KEYSTORE_ALIAS, null) as? SecretKey
-        if (existing != null) {
-            return existing
-        }
-
-        val canTryStrongBox = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
-            context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
-
-        if (canTryStrongBox) {
-            runCatching { return generateAndroidKeystoreKey(strongBoxBacked = true) }
-        }
-        return generateAndroidKeystoreKey(strongBoxBacked = false)
-    }
-
-    private fun generateAndroidKeystoreKey(strongBoxBacked: Boolean): SecretKey {
-        val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-        val builder = KeyGenParameterSpec.Builder(
-            DIRECT_BOOT_KEYSTORE_ALIAS,
-            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+        jvmFallbackKeyForUnitTest?.let { return it }
+        val key = KeystoreAesGcmHelper.getOrCreateWrappingKey(
+            alias = DIRECT_BOOT_KEYSTORE_ALIAS,
+            keySizeBits = 256,
+            preferStrongBoxWhenAvailable = true,
+            context = context,
+            allowJvmFallback = true,
         )
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-            // Mandatory for Direct Boot access before user unlock & to avoid biometric invalidation
-            .setUserAuthenticationRequired(false)
-
-        if (strongBoxBacked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            builder.setIsStrongBoxBacked(true)
+        if (key.encoded != null) {
+            jvmFallbackKeyForUnitTest = key
         }
-        keyGenerator.init(builder.build())
-        return keyGenerator.generateKey()
+        key
     }
 
     companion object {
-        private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val DIRECT_BOOT_KEYSTORE_ALIAS = "privatesms_direct_boot_index_wrapping_key_v1"
     }
 }
@@ -172,7 +134,7 @@ class DirectBootTriggerIndexStore @Inject constructor(
         val plaintext = json.encodeToString(snapshot).toByteArray(StandardCharsets.UTF_8)
         val aead = getOrCreateTinkAead()
         val ciphertext = aead.encrypt(plaintext, ASSOCIATED_DATA)
-        atomicWrite(indexFile(), ciphertext)
+        writeBytesAtomically(indexFile(), ciphertext)
     }
 
     fun upsertEntry(
@@ -231,7 +193,7 @@ class DirectBootTriggerIndexStore @Inject constructor(
         } else {
             val freshDek = ByteArray(RAW_TINK_KEY_BYTES).also(SecureRandom()::nextBytes)
             val wrapped = DatabaseMasterKeyPolicy.wrapWithSecretKey(wrappingKey, freshDek)
-            atomicWrite(keyEnvelopeFile, wrapped)
+            writeBytesAtomically(keyEnvelopeFile, wrapped)
             freshDek
         }
 
@@ -250,16 +212,6 @@ class DirectBootTriggerIndexStore @Inject constructor(
             return keysetHandle.getPrimitive(RegistryConfiguration.get(), Aead::class.java)
         } finally {
             SecretMemory.zeroize(rawDekBytes)
-        }
-    }
-
-    private fun atomicWrite(target: File, bytes: ByteArray) {
-        target.parentFile?.mkdirs()
-        val tmp = File(target.parentFile, "${target.name}.tmp")
-        tmp.writeBytes(bytes)
-        if (!tmp.renameTo(target)) {
-            target.writeBytes(bytes)
-            tmp.delete()
         }
     }
 
