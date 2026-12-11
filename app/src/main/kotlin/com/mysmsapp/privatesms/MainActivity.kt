@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -33,6 +35,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -67,6 +70,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -91,6 +95,7 @@ import androidx.core.util.Consumer
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -98,6 +103,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import androidx.work.WorkManager
 import com.mysmsapp.privatesms.core.database.DualModeMessageMetaEntity
+import com.mysmsapp.privatesms.core.database.LegacyDatabaseImporter
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
@@ -114,8 +120,12 @@ import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.VaultCandidateSummary
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
+import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
+import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
+import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.OnboardingCompletionState
@@ -152,7 +162,6 @@ import com.mysmsapp.privatesms.feature.onboarding.OnboardingRoute
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingViewModel
 import com.mysmsapp.privatesms.feature.reminders.RemindersDestination
 import com.mysmsapp.privatesms.feature.reminders.RemindersRoute
-import com.mysmsapp.privatesms.feature.reminders.RemindersScreen
 import com.mysmsapp.privatesms.feature.reminders.RemindersViewModel
 import com.mysmsapp.privatesms.feature.scheduler.SchedulerDestination
 import com.mysmsapp.privatesms.feature.scheduler.SchedulerRoute
@@ -162,12 +171,15 @@ import com.mysmsapp.privatesms.feature.settings.LostDefaultSmsBanner
 import com.mysmsapp.privatesms.feature.settings.SettingsRoute
 import com.mysmsapp.privatesms.feature.settings.SettingsViewModel
 import com.mysmsapp.privatesms.feature.settings.VaultAndRecycleBinStatefulRoute
+import com.mysmsapp.privatesms.feature.settings.VaultPinSheet
 import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -178,7 +190,9 @@ object AppRoutes {
     const val INBOX = "inbox"
     const val CONVERSATION = "conversation"
     const val CONVERSATION_ARG_SENDER = "senderAddress"
-    const val CONVERSATION_PATTERN = "$CONVERSATION/{$CONVERSATION_ARG_SENDER}"
+    const val CONVERSATION_ARG_THREAD_ID = "threadId"
+    const val CONVERSATION_PATTERN =
+        "$CONVERSATION?$CONVERSATION_ARG_SENDER={$CONVERSATION_ARG_SENDER}&$CONVERSATION_ARG_THREAD_ID={$CONVERSATION_ARG_THREAD_ID}"
     const val COMPOSE = ComposeDestination.ROUTE
     const val REMINDERS = RemindersDestination.ROUTE
     const val SCHEDULER = SchedulerDestination.ROUTE
@@ -188,8 +202,8 @@ object AppRoutes {
     const val RECYCLE_BIN = ApplockDestination.RECYCLE_BIN_ROUTE
     const val PRIVATE_VAULT = ApplockDestination.ROUTE
 
-    fun conversationRoute(senderAddress: String): String =
-        "$CONVERSATION/${Uri.encode(senderAddress)}"
+    fun conversationRoute(senderAddress: String, threadId: Long = -1L): String =
+        "$CONVERSATION?$CONVERSATION_ARG_SENDER=${Uri.encode(senderAddress)}&$CONVERSATION_ARG_THREAD_ID=$threadId"
 }
 
 object InboxTestTags {
@@ -223,6 +237,8 @@ enum class PrimarySectionTab(val label: String) {
     SEARCH("Search"),
 }
 
+private const val CONTENT_OBSERVER_DEBOUNCE_MS = 250L
+
 @AndroidEntryPoint
 class MainActivity : FragmentActivity() {
 
@@ -243,6 +259,9 @@ class MainActivity : FragmentActivity() {
 
     @Inject
     lateinit var privacySafeLogger: PrivacySafeLogger
+
+    @Inject
+    lateinit var legacyDatabaseImporter: Lazy<LegacyDatabaseImporter>
 
     @Inject
     lateinit var directBootScheduleCoordinator: DirectBootScheduleCoordinator
@@ -288,6 +307,12 @@ class MainActivity : FragmentActivity() {
             TrashPurgeScheduler.ensurePeriodicPurgeScheduled(wm)
         }
 
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching {
+                legacyDatabaseImporter.get().importIfNeeded()
+            }
+        }
+
         extractComposeDraftFromActivityIntent(intent)?.let { draft ->
             pendingComposeDraft.value = draft
         }
@@ -308,9 +333,11 @@ class MainActivity : FragmentActivity() {
                     ) {}
                 } else {
                     val navController = rememberNavController()
-                    val passbookViewModel: PassbookViewModel = hiltViewModel()
-                    val passbookState by passbookViewModel.uiState.collectAsStateWithLifecycle()
                     val capabilities = IntelligenceCapabilityFlags.ReleaseDefault
+                    val preLockScope = rememberCoroutineScope()
+                    var pendingVaultLockAction by remember { mutableStateOf<PendingVaultLockAction?>(null) }
+                    var preLockPinError by remember { mutableStateOf<String?>(null) }
+                    var isConfiguringPreLockPin by remember { mutableStateOf(false) }
                     val startDestination = remember {
                         if (onboardingState == OnboardingCompletionState.Completed) {
                             AppRoutes.INBOX
@@ -331,6 +358,9 @@ class MainActivity : FragmentActivity() {
                         )
                     }
 
+                    val passbookViewModel: PassbookViewModel = hiltViewModel()
+
+                    Box(modifier = Modifier.fillMaxSize()) {
                     NavHost(
                         navController = navController,
                         startDestination = startDestination,
@@ -352,6 +382,7 @@ class MainActivity : FragmentActivity() {
                             val custodyVm: DualModeCustodyViewModel = hiltViewModel()
                             val activeInboxMessages by custodyVm.activeInboxMessages.collectAsStateWithLifecycle()
                             val recycleBinState by custodyVm.recycleBinState.collectAsStateWithLifecycle()
+                            val passbookState by passbookViewModel.uiState.collectAsStateWithLifecycle()
                             val sortState by backgroundInboxSorter.sortingState.collectAsStateWithLifecycle()
                             val threads by backgroundInboxSorter.threads.collectAsStateWithLifecycle()
                             var isRoleHeld by remember { mutableStateOf(smsRoleController.isSmsRoleHeld()) }
@@ -359,16 +390,21 @@ class MainActivity : FragmentActivity() {
                             var inboxStatusBanner by remember { mutableStateOf<String?>(null) }
                             val resumeScope = rememberCoroutineScope()
 
-                            val vaultInventoryFlow = remember {
-                                val authMgr = vaultAuthSessionManager.get()
-                                val lockedFlow = authMgr.isUnlocked.map { unlocked -> !unlocked }
-                                vaultTrashStateMachine.get().observeInventory(lockedFlow)
+                            val vaultInventory by produceState(initialValue = emptyVaultTrashInventory()) {
+                                val inventoryFlow = withContext(Dispatchers.IO) {
+                                    val authMgr = vaultAuthSessionManager.get()
+                                    val lockedFlow = authMgr.isUnlocked.map { unlocked -> !unlocked }
+                                    vaultTrashStateMachine.get().observeInventory(lockedFlow)
+                                }
+                                inventoryFlow.collect { value = it }
                             }
-                            val vaultInventory by vaultInventoryFlow.collectAsStateWithLifecycle(
-                                initialValue = emptyVaultTrashInventory(),
-                            )
                             val visibleInboxMessagesFlow = remember {
-                                inboxMessagesRepository.get().observeVisibleInboxMessages()
+                                flow {
+                                    val repo = withContext(Dispatchers.IO) {
+                                        inboxMessagesRepository.get()
+                                    }
+                                    emitAll(repo.observeVisibleInboxMessages())
+                                }
                             }
 
                             DisposableEffect(activeSection) {
@@ -412,10 +448,18 @@ class MainActivity : FragmentActivity() {
                             DisposableEffect(onboardingState, isRoleHeld) {
                                 val isAuthorized =
                                     onboardingState == OnboardingCompletionState.Completed && isRoleHeld
+                                val observerHandler = Handler(Looper.getMainLooper())
+                                val debouncedRefresh = Runnable {
+                                    backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
+                                }
                                 val sorterObserver = if (isAuthorized) {
-                                    object : ContentObserver(Handler(Looper.getMainLooper())) {
+                                    object : ContentObserver(observerHandler) {
                                         override fun onChange(selfChange: Boolean) {
-                                            backgroundInboxSorter.refreshInboxIfAuthorized()
+                                            observerHandler.removeCallbacks(debouncedRefresh)
+                                            observerHandler.postDelayed(
+                                                debouncedRefresh,
+                                                CONTENT_OBSERVER_DEBOUNCE_MS,
+                                            )
                                         }
                                     }.also { obs ->
                                         runCatching {
@@ -434,12 +478,22 @@ class MainActivity : FragmentActivity() {
                                 } else {
                                     null
                                 }
-                                val syncObserver = if (isAuthorized) {
-                                    TelephonyContentObserver(
-                                        reconciler = telephonySyncReconciler.get(),
-                                        scope = resumeScope,
-                                    ).also { obs ->
+                                var disposed = false
+                                var syncObserver: TelephonyContentObserver? = null
+                                val syncRegistrationJob = if (isAuthorized) {
+                                    resumeScope.launch(Dispatchers.IO) {
+                                        val reconciler = telephonySyncReconciler.get()
+                                        if (disposed) return@launch
+                                        val obs = TelephonyContentObserver(
+                                            reconciler = reconciler,
+                                            scope = resumeScope,
+                                            ioDispatcher = Dispatchers.IO,
+                                        )
+                                        syncObserver = obs
                                         runCatching { obs.registerOn(context.contentResolver) }
+                                        if (disposed) {
+                                            runCatching { obs.unregisterFrom(context.contentResolver) }
+                                        }
                                     }
                                 } else {
                                     null
@@ -453,14 +507,17 @@ class MainActivity : FragmentActivity() {
                                     null
                                 }
                                 onDispose {
+                                    disposed = true
+                                    syncRegistrationJob?.cancel()
+                                    observerHandler.removeCallbacks(debouncedRefresh)
                                     if (sorterObserver != null) {
                                         runCatching {
                                             context.contentResolver.unregisterContentObserver(sorterObserver)
                                         }
                                     }
-                                    if (syncObserver != null) {
+                                    syncObserver?.let { obs ->
                                         runCatching {
-                                            syncObserver.unregisterFrom(context.contentResolver)
+                                            obs.unregisterFrom(context.contentResolver)
                                         }
                                     }
                                     custodyObserver?.unregister()
@@ -497,45 +554,85 @@ class MainActivity : FragmentActivity() {
                                 onApplyOverride = passbookViewModel::applyTransactionOverride,
                                 onHighlightSms = passbookViewModel::highlightSourceSms,
                                 onOpenSettingsClick = {
-                                    navController.navigate(AppRoutes.SETTINGS)
+                                    navController.navigate(AppRoutes.SETTINGS) {
+                                        launchSingleTop = true
+                                    }
                                 },
                                 onOpenVaultAndRecycleBinClick = {
-                                    navController.navigate(AppRoutes.VAULT_AND_RECYCLE_BIN)
+                                    navController.navigate(AppRoutes.VAULT_AND_RECYCLE_BIN) {
+                                        launchSingleTop = true
+                                    }
                                 },
                                 onOpenComposeClick = {
-                                    navController.navigate(ComposeDestination.ROUTE)
+                                    navController.navigate(ComposeDestination.ROUTE) {
+                                        launchSingleTop = true
+                                    }
                                 },
                                 onOpenRemindersClick = {
-                                    navController.navigate(AppRoutes.REMINDERS)
+                                    navController.navigate(AppRoutes.REMINDERS) {
+                                        launchSingleTop = true
+                                    }
                                 },
                                 onOpenSchedulerClick = {
-                                    navController.navigate(AppRoutes.SCHEDULER)
+                                    navController.navigate(AppRoutes.SCHEDULER) {
+                                        launchSingleTop = true
+                                    }
                                 },
                                 onOpenThreadClick = { thread ->
                                     navController.navigate(
-                                        AppRoutes.conversationRoute(thread.senderAddress),
-                                    )
+                                        AppRoutes.conversationRoute(
+                                            senderAddress = thread.senderAddress,
+                                            threadId = thread.threadId,
+                                        ),
+                                    ) {
+                                        launchSingleTop = true
+                                    }
                                 },
                                 onOpenRecycleBinClick = {
-                                    navController.navigate(AppRoutes.RECYCLE_BIN)
+                                    navController.navigate(AppRoutes.RECYCLE_BIN) {
+                                        launchSingleTop = true
+                                    }
                                 },
                                 onOpenPrivateVaultClick = {
-                                    navController.navigate(AppRoutes.PRIVATE_VAULT)
+                                    navController.navigate(AppRoutes.PRIVATE_VAULT) {
+                                        launchSingleTop = true
+                                    }
                                 },
-                                onOpenSearchConversation = { sender ->
-                                    navController.navigate(AppRoutes.conversationRoute(sender))
+                                onOpenSearchConversation = { sender, threadId ->
+                                    navController.navigate(
+                                        AppRoutes.conversationRoute(
+                                            senderAddress = sender,
+                                            threadId = threadId,
+                                        ),
+                                    ) {
+                                        launchSingleTop = true
+                                    }
                                 },
                                 onLockThreadsToVault = { selectedThreads ->
-                                    resumeScope.launch(Dispatchers.IO) {
-                                        val count = transitionThreadsInVaultTrash(
+                                    if (!vaultAuthSessionManager.get().isPinConfigured.value) {
+                                        preLockPinError = null
+                                        pendingVaultLockAction = PendingVaultLockAction.Threads(
                                             threads = selectedThreads,
-                                            moveToTrash = false,
+                                            onLocked = { count ->
+                                                inboxStatusBanner = if (count > 0) {
+                                                    "Locked $count message(s) into Private Vault."
+                                                } else {
+                                                    "Locked ${selectedThreads.size} conversation(s) to Private Vault."
+                                                }
+                                            },
                                         )
-                                        withContext(Dispatchers.Main) {
-                                            inboxStatusBanner = if (count > 0) {
-                                                "Locked $count message(s) into Private Vault."
-                                            } else {
-                                                "Locked ${selectedThreads.size} conversation(s) to Private Vault."
+                                    } else {
+                                        resumeScope.launch(Dispatchers.IO) {
+                                            val count = transitionThreadsInVaultTrash(
+                                                threads = selectedThreads,
+                                                moveToTrash = false,
+                                            )
+                                            withContext(Dispatchers.Main) {
+                                                inboxStatusBanner = if (count > 0) {
+                                                    "Locked $count message(s) into Private Vault."
+                                                } else {
+                                                    "Locked ${selectedThreads.size} conversation(s) to Private Vault."
+                                                }
                                             }
                                         }
                                     }
@@ -569,6 +666,14 @@ class MainActivity : FragmentActivity() {
                                     type = NavType.StringType
                                     defaultValue = ""
                                 },
+                                navArgument(ComposeDestination.ARG_SCHEDULE_UUID) {
+                                    type = NavType.StringType
+                                    defaultValue = ""
+                                },
+                                navArgument(ComposeDestination.ARG_OPEN_SCHEDULE_SHEET) {
+                                    type = NavType.BoolType
+                                    defaultValue = false
+                                },
                             ),
                         ) { backStackEntry ->
                             val vm: ComposeViewModel = hiltViewModel()
@@ -583,6 +688,7 @@ class MainActivity : FragmentActivity() {
                                 initialRecipients = recipientsArg,
                                 initialBody = bodyArg,
                                 onBackClick = { navController.popBackStack() },
+                                onMessageScheduled = { navController.popBackStack() },
                             )
                         }
 
@@ -593,18 +699,34 @@ class MainActivity : FragmentActivity() {
                                     type = NavType.StringType
                                     defaultValue = ""
                                 },
+                                navArgument(AppRoutes.CONVERSATION_ARG_THREAD_ID) {
+                                    type = NavType.LongType
+                                    defaultValue = -1L
+                                },
                             ),
                         ) { backStackEntry ->
-                            val encodedSender = backStackEntry.arguments
+                            // Navigation Compose decodes query parameter arguments once automatically.
+                            val senderAddress = backStackEntry.arguments
                                 ?.getString(AppRoutes.CONVERSATION_ARG_SENDER)
                                 .orEmpty()
-                            val senderAddress = Uri.decode(encodedSender)
+                            val threadId = backStackEntry.arguments
+                                ?.getLong(AppRoutes.CONVERSATION_ARG_THREAD_ID)
+                                ?: -1L
                             val conversationViewModel: LiveConversationViewModel = hiltViewModel()
                             val conversationState by conversationViewModel.uiState.collectAsStateWithLifecycle()
                             val conversationScope = rememberCoroutineScope()
 
-                            LaunchedEffect(senderAddress) {
-                                conversationViewModel.bindConversation(senderAddress)
+                            val phoneStatePermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                                contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+                            ) { granted ->
+                                conversationViewModel.onSimPermissionResult(granted)
+                            }
+
+                            LaunchedEffect(senderAddress, threadId) {
+                                conversationViewModel.bindConversation(
+                                    senderAddress = senderAddress,
+                                    threadId = threadId,
+                                )
                             }
 
                             ConversationMoveRuleScreen(
@@ -631,14 +753,34 @@ class MainActivity : FragmentActivity() {
                                     }
                                 },
                                 onDismissSheet = conversationViewModel::dismissSheet,
+                                onReplyDraftChanged = conversationViewModel::onReplyDraftChanged,
+                                onSendReply = conversationViewModel::onSendReply,
+                                onRetryFailedMessage = conversationViewModel::onRetryFailedMessage,
+                                onSelectSim = conversationViewModel::onSelectSim,
+                                onRequestSimPermissionRationale = conversationViewModel::onRequestSimPermissionRationale,
+                                onConfirmSimPermissionRequest = {
+                                    conversationViewModel.dismissSimPermissionRationale()
+                                    phoneStatePermissionLauncher.launch(
+                                        android.Manifest.permission.READ_PHONE_STATE,
+                                    )
+                                },
+                                onDismissSimPermissionRationale = conversationViewModel::dismissSimPermissionRationale,
                                 onLockConversationToVault = {
-                                    conversationScope.launch(Dispatchers.IO) {
-                                        transitionSenderInVaultTrash(
+                                    if (!vaultAuthSessionManager.get().isPinConfigured.value) {
+                                        preLockPinError = null
+                                        pendingVaultLockAction = PendingVaultLockAction.Conversation(
                                             senderAddress = senderAddress,
-                                            moveToTrash = false,
+                                            onLocked = { navController.popBackStack() },
                                         )
-                                        withContext(Dispatchers.Main) {
-                                            navController.popBackStack()
+                                    } else {
+                                        conversationScope.launch(Dispatchers.IO) {
+                                            transitionSenderInVaultTrash(
+                                                senderAddress = senderAddress,
+                                                moveToTrash = false,
+                                            )
+                                            withContext(Dispatchers.Main) {
+                                                navController.popBackStack()
+                                            }
                                         }
                                     }
                                 },
@@ -676,6 +818,13 @@ class MainActivity : FragmentActivity() {
                                 viewModel = vm,
                                 onBackClick = { navController.popBackStack() },
                                 onOpenSchedulerClick = { navController.navigate(AppRoutes.SCHEDULER) },
+                                capabilities = capabilities,
+                                onOpenSourceSms = { smsId ->
+                                    passbookViewModel.highlightSourceSms(smsId)
+                                    navController.navigate(AppRoutes.INBOX) {
+                                        launchSingleTop = true
+                                    }
+                                },
                                 onNavigateBottomTab = { tab ->
                                     when (tab) {
                                         PrimaryBottomNavTab.MESSAGES -> navController.navigate(AppRoutes.INBOX) {
@@ -695,6 +844,16 @@ class MainActivity : FragmentActivity() {
                             SchedulerRoute(
                                 viewModel = vm,
                                 onBackClick = { navController.popBackStack() },
+                                onScheduleSmsClick = {
+                                    navController.navigate(
+                                        ComposeDestination.createRoute(openSchedule = true),
+                                    )
+                                },
+                                onEditScheduledSmsClick = { scheduleUuid ->
+                                    navController.navigate(
+                                        ComposeDestination.createRoute(scheduleUuid = scheduleUuid),
+                                    )
+                                },
                                 onNavigateBottomTab = { tab ->
                                     when (tab) {
                                         PrimaryBottomNavTab.MESSAGES -> navController.navigate(AppRoutes.INBOX) {
@@ -784,6 +943,92 @@ class MainActivity : FragmentActivity() {
                             )
                         }
                     }
+
+                    val activePendingLock = pendingVaultLockAction
+                    if (activePendingLock != null) {
+                        PreLockVaultPinGateOverlay(
+                            errorMessage = preLockPinError,
+                            isBusy = isConfiguringPreLockPin,
+                            onDismiss = {
+                                pendingVaultLockAction = null
+                                preLockPinError = null
+                            },
+                            onRequestBiometricUnlock = {
+                                vaultBiometricAuthenticator.authenticate(
+                                    activity = this@MainActivity,
+                                    request = VaultBiometricPromptRequest(
+                                        title = "Unlock Private Vault",
+                                        subtitle = "Verify your identity before setting a Vault PIN",
+                                        negativeButtonText = "Cancel",
+                                        allowDeviceCredentialFallback = true,
+                                    ),
+                                    onResult = { result ->
+                                        if (result == VaultBiometricAuthResult.Succeeded) {
+                                            vaultAuthSessionManager.get().unlockWithBiometricSuccess()
+                                            preLockPinError = null
+                                        }
+                                    },
+                                )
+                            },
+                            onConfirmNewPin = { pin ->
+                                if (isConfiguringPreLockPin) {
+                                    SecretMemory.zeroize(pin)
+                                } else {
+                                    isConfiguringPreLockPin = true
+                                    preLockScope.launch {
+                                        try {
+                                            val configured = withContext(Dispatchers.Default) {
+                                                val dao = privateSmsDatabase.get().vaultTrashDao()
+                                                val hasLegacyVaultItems =
+                                                    dao.getMessagesByState(MessageStorageState.VAULT_OWNED).isNotEmpty() ||
+                                                        dao.getMessagesByState(MessageStorageState.TRASH_OWNED).any {
+                                                            it.originBeforeTrash == MessageStorageState.VAULT_OWNED
+                                                        }
+                                                runCatching {
+                                                    vaultAuthSessionManager.get().configureVaultPin(
+                                                        pin = pin,
+                                                        hasExistingVaultItems = hasLegacyVaultItems,
+                                                    )
+                                                }
+                                            }
+                                            if (configured.isSuccess) {
+                                                pendingVaultLockAction = null
+                                                preLockPinError = null
+                                                when (activePendingLock) {
+                                                    is PendingVaultLockAction.Threads -> {
+                                                        val count = withContext(Dispatchers.IO) {
+                                                            transitionThreadsInVaultTrash(
+                                                                threads = activePendingLock.threads,
+                                                                moveToTrash = false,
+                                                            )
+                                                        }
+                                                        activePendingLock.onLocked(count)
+                                                    }
+
+                                                    is PendingVaultLockAction.Conversation -> {
+                                                        withContext(Dispatchers.IO) {
+                                                            transitionSenderInVaultTrash(
+                                                                senderAddress = activePendingLock.senderAddress,
+                                                                moveToTrash = false,
+                                                            )
+                                                        }
+                                                        activePendingLock.onLocked()
+                                                    }
+                                                }
+                                            } else {
+                                                preLockPinError =
+                                                    "Authenticate with biometrics or device lock before setting a Vault PIN for existing private items."
+                                            }
+                                        } finally {
+                                            SecretMemory.zeroize(pin)
+                                            isConfiguringPreLockPin = false
+                                        }
+                                    }
+                                }
+                            },
+                        )
+                    }
+                    }
                 }
             }
         }
@@ -869,6 +1114,49 @@ class MainActivity : FragmentActivity() {
     }
 }
 
+private sealed interface PendingVaultLockAction {
+    data class Threads(
+        val threads: List<InboxThreadSummary>,
+        val onLocked: (Int) -> Unit,
+    ) : PendingVaultLockAction
+
+    data class Conversation(
+        val senderAddress: String,
+        val onLocked: () -> Unit,
+    ) : PendingVaultLockAction
+}
+
+@Composable
+internal fun PreLockVaultPinGateOverlay(
+    errorMessage: String?,
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onRequestBiometricUnlock: () -> Unit,
+    onConfirmNewPin: (CharArray) -> Unit,
+) {
+    FlagSecureScreenEffect(enabled = true)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.45f))
+            .testTag("pre_lock_vault_pin_gate_overlay"),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        VaultPinSheet(
+            isPinConfigured = false,
+            remainingThrottleSeconds = 0L,
+            errorMessage = errorMessage,
+            isBusy = isBusy,
+            onClose = onDismiss,
+            onRequestBiometricUnlock = onRequestBiometricUnlock,
+            onRequestDeviceLockRecovery = onRequestBiometricUnlock,
+            onSubmitPinForUnlock = { pin -> SecretMemory.zeroize(pin) },
+            onConfigureNewPin = onConfirmNewPin,
+            modifier = Modifier.verticalScroll(rememberScrollState()),
+        )
+    }
+}
+
 private fun emptyVaultTrashInventory(): VaultTrashInventory = VaultTrashInventory(
     vaultConversationCount = 0,
     vaultMessageCount = 0,
@@ -914,27 +1202,11 @@ private fun MainWorkspaceShell(
     onOpenPrivateVaultClick: () -> Unit = {},
     onOpenRemindersClick: () -> Unit = {},
     onOpenSchedulerClick: () -> Unit = {},
-    onOpenThreadClick: (InboxThreadSummary) -> Unit = { onOpenSampleConversationClick() },
-    onOpenSearchConversation: (String) -> Unit = {},
+    onOpenThreadClick: (InboxThreadSummary) -> Unit = {},
+    onOpenSearchConversation: (String, Long) -> Unit = { _, _ -> },
     onLockThreadsToVault: (List<InboxThreadSummary>) -> Unit = {},
     onMoveThreadsToTrash: (List<InboxThreadSummary>) -> Unit = {},
 ) {
-    var searchQuery by remember { mutableStateOf("") }
-    val visibleInboxMessages by visibleInboxMessagesFlow.collectAsStateWithLifecycle(
-        initialValue = emptyList(),
-    )
-    var searchResults by remember { mutableStateOf<List<MessageMetaRecord>>(emptyList()) }
-
-    LaunchedEffect(searchQuery, visibleInboxMessages) {
-        searchResults = if (searchQuery.isBlank()) {
-            visibleInboxMessages.filter { it.storageState == MessageStorageState.PROVIDER_BACKED }
-        } else {
-            runCatching { searchInboxMessages(searchQuery) }
-                .getOrDefault(emptyList())
-                .filter { it.storageState == MessageStorageState.PROVIDER_BACKED }
-        }
-    }
-
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surface,
@@ -1022,19 +1294,21 @@ private fun MainWorkspaceShell(
                     },
                 )
 
-                PrimarySectionTab.REMINDERS -> RemindersScreen(
-                    reminders = passbookState.summary.syncedReminders,
+                PrimarySectionTab.REMINDERS -> RemindersRoute(
+                    viewModel = hiltViewModel(),
+                    onBackClick = null,
+                    onOpenSchedulerClick = onOpenSchedulerClick,
                     capabilities = capabilities,
                     onOpenSourceSms = { smsId ->
                         onHighlightSms(smsId)
                         onSelectSection(PrimarySectionTab.MESSAGES)
                     },
+                    showBottomNavBar = false,
                 )
 
-                PrimarySectionTab.SEARCH -> OfflineSearchTab(
-                    results = searchResults,
-                    query = searchQuery,
-                    onQueryChange = { searchQuery = it },
+                PrimarySectionTab.SEARCH -> OfflineSearchSection(
+                    visibleInboxMessagesFlow = visibleInboxMessagesFlow,
+                    searchInboxMessages = searchInboxMessages,
                     onOpenConversation = onOpenSearchConversation,
                     activeCustodyMessages = activeCustodyMessages,
                 )
@@ -1585,12 +1859,46 @@ private fun InboxCapabilityNoticeCard(
 }
 
 @Composable
+private fun OfflineSearchSection(
+    visibleInboxMessagesFlow: Flow<List<MessageMetaRecord>>,
+    searchInboxMessages: suspend (String) -> List<MessageMetaRecord>,
+    onOpenConversation: (String, Long) -> Unit,
+    activeCustodyMessages: List<DualModeMessageMetaEntity> = emptyList(),
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    val visibleInboxMessages by visibleInboxMessagesFlow.collectAsStateWithLifecycle(
+        initialValue = emptyList(),
+    )
+    var searchResults by remember { mutableStateOf<List<MessageMetaRecord>>(emptyList()) }
+
+    LaunchedEffect(searchQuery, visibleInboxMessages) {
+        searchResults = if (searchQuery.isBlank()) {
+            visibleInboxMessages.filter { it.storageState == MessageStorageState.PROVIDER_BACKED }
+        } else {
+            runCatching { searchInboxMessages(searchQuery) }
+                .getOrDefault(emptyList())
+                .filter { it.storageState == MessageStorageState.PROVIDER_BACKED }
+        }
+    }
+
+    OfflineSearchTab(
+        results = searchResults,
+        query = searchQuery,
+        onQueryChange = { searchQuery = it },
+        onOpenConversation = { sender -> onOpenConversation(sender, -1L) },
+        activeCustodyMessages = activeCustodyMessages,
+        onOpenConversationThread = onOpenConversation,
+    )
+}
+
+@Composable
 internal fun OfflineSearchTab(
     results: List<MessageMetaRecord>,
     query: String,
     onQueryChange: (String) -> Unit,
     onOpenConversation: (String) -> Unit,
     activeCustodyMessages: List<DualModeMessageMetaEntity> = emptyList(),
+    onOpenConversationThread: ((String, Long) -> Unit)? = null,
 ) {
     // Active SQLCipher message_meta rows strictly exclude trashed (is_trashed = 1) and vaulted (is_vaulted = 1).
     val filteredCustody = remember(activeCustodyMessages, query) {
@@ -1610,6 +1918,7 @@ internal fun OfflineSearchTab(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .imePadding()
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -1664,7 +1973,13 @@ internal fun OfflineSearchTab(
                             .clickable(
                                 role = Role.Button,
                                 onClickLabel = "Open ${record.displayTitle} conversation",
-                                onClick = { onOpenConversation(record.address) },
+                                onClick = {
+                                    if (onOpenConversationThread != null) {
+                                        onOpenConversationThread(record.address, record.threadId)
+                                    } else {
+                                        onOpenConversation(record.address)
+                                    }
+                                },
                             )
                             .testTag("offline_search_result_${record.messageMetaId}"),
                         shape = RoundedCornerShape(12.dp),
@@ -1698,7 +2013,7 @@ internal fun OfflineSearchTab(
 }
 
 @Composable
-private fun PrimaryBottomNavigation(
+internal fun PrimaryBottomNavigation(
     currentTab: PrimarySectionTab,
     onSelectTab: (PrimarySectionTab) -> Unit,
 ) {
@@ -1710,6 +2025,7 @@ private fun PrimaryBottomNavigation(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically,

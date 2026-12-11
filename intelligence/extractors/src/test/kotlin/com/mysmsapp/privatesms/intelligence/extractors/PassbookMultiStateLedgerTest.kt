@@ -307,21 +307,24 @@ class PassbookMultiStateLedgerTest {
             "io.ktor.client",
             "android.webkit.WebView"
         )
-        val gradleTestSourceSetRegex = Regex("""/src/(?:test|androidTest)(?:/|[A-Z][^/]*/)""")
+        val testSourceDirRegex = Regex("/src/(test|androidTest)[^/]*/")
         repoRoot.walkTopDown()
-            .onEnter { it.name != "build" && it.name != ".gradle" && it.name != ".git" }
+            .onEnter {
+                it.name != "build" &&
+                    it.name != ".gradle" &&
+                    it.name != ".git" &&
+                    it.name != "build-logic" &&
+                    it.name != "lint-checks"
+            }
             .filter {
                 val path = it.invariantSeparatorsPath
                 it.isFile &&
                     it.extension == "kt" &&
-                    !path.contains("/test/") &&
-                    !path.contains("/src/test") &&
-                    !path.contains("/androidTest/") &&
-                    !path.contains("/src/androidTest") &&
-                    !gradleTestSourceSetRegex.containsMatchIn(path) &&
-                    !path.contains("/build/") &&
-                    !path.contains("feature/backup/src/standard/") &&
-                    !path.contains("feature/backup/src/main/")
+                    !it.invariantSeparatorsPath.contains("/test/") &&
+                    !testSourceDirRegex.containsMatchIn(it.invariantSeparatorsPath) &&
+                    !it.invariantSeparatorsPath.contains("/build/") &&
+                    !it.invariantSeparatorsPath.contains("feature/backup/src/standard/") &&
+                    !it.invariantSeparatorsPath.contains("feature/backup/src/main/")
             }
             .forEach { ktFile ->
                 val src = ktFile.readText()

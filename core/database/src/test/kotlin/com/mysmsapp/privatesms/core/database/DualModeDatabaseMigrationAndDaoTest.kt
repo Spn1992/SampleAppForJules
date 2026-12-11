@@ -38,12 +38,12 @@ class DualModeDatabaseMigrationAndDaoTest {
     }
 
     @Test
-    fun migration3To4_preservesExistingAppMetadata_andCreatesAllDualModeCustodyTables() {
+    fun migration4To5_preservesExistingAppMetadata_andCreatesAllDualModeCustodyTables() {
         val helper = FrameworkSQLiteOpenHelperFactory().create(
             SupportSQLiteOpenHelper.Configuration.builder(context)
                 .name(null) // in-memory SQLite
                 .callback(
-                    object : SupportSQLiteOpenHelper.Callback(3) {
+                    object : SupportSQLiteOpenHelper.Callback(4) {
                         override fun onCreate(db: SupportSQLiteDatabase) {
                             db.execSQL(
                                 """
@@ -71,9 +71,9 @@ class DualModeDatabaseMigrationAndDaoTest {
             sqlDb.execSQL(
                 "INSERT INTO `app_metadata_kv` (`key`, `value`, `updated_at_epoch_millis`) VALUES ('schema_seed', 'ok', 1700000000000)",
             )
-            DatabaseMigrations.MIGRATION_3_4.migrate(sqlDb)
+            DatabaseMigrations.MIGRATION_4_5.migrate(sqlDb)
 
-            // Verify v3 row survived intact
+            // Verify v4 row survived intact
             sqlDb.query("SELECT `value` FROM `app_metadata_kv` WHERE `key` = 'schema_seed'").use { cursor ->
                 assertTrue(cursor.moveToFirst())
                 assertEquals("ok", cursor.getString(0))
@@ -92,7 +92,7 @@ class DualModeDatabaseMigrationAndDaoTest {
                     "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
                     arrayOf(table),
                 ).use { cursor ->
-                    assertTrue("Expected table $table after MIGRATION_3_4", cursor.moveToFirst())
+                    assertTrue("Expected table $table after MIGRATION_4_5", cursor.moveToFirst())
                 }
             }
         }

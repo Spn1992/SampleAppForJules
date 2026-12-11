@@ -1,19 +1,26 @@
 package com.mysmsapp.privatesms.core.security
 
+import java.security.SecureRandom
+
 object RecoveryKeyGenerator {
-    private const val LEGACY_V1_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-    private const val LEGACY_V1_NORMALIZED_LENGTH = 32
+    private const val ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    private const val KEY_GROUPS = 8
+    private const val CHARS_PER_GROUP = 4
+    private const val EXPECTED_NORMALIZED_LENGTH = KEY_GROUPS * CHARS_PER_GROUP
+    private val secureRandom = SecureRandom()
 
-    /**
-     * Generates a 256-bit (32-byte) printable recovery key encoded in unambiguous Crockford Base32
-     * (`13` groups of `4` characters separated by `-`).
-     */
-    fun generatePrintableRecoveryKey(): String = RecoveryKey.generate().printableCode
+    fun generatePrintableRecoveryKey(): String {
+        val raw = StringBuilder(EXPECTED_NORMALIZED_LENGTH + KEY_GROUPS - 1)
+        for (group in 0 until KEY_GROUPS) {
+            if (group > 0) raw.append('-')
+            repeat(CHARS_PER_GROUP) {
+                val index = secureRandom.nextInt(ALPHABET.length)
+                raw.append(ALPHABET[index])
+            }
+        }
+        return raw.toString()
+    }
 
-    /**
-     * Normalizes a legacy v1 (32-character) printable recovery key for backward-compatible
-     * decryption of `formatVersion = 1` archives.
-     */
     fun normalize(recoveryKey: String): CharArray {
         val cleaned = buildString {
             for (ch in recoveryKey) {
@@ -22,8 +29,8 @@ object RecoveryKeyGenerator {
                 }
             }
         }
-        require(cleaned.length == LEGACY_V1_NORMALIZED_LENGTH && cleaned.all { it in LEGACY_V1_ALPHABET }) {
-            "Invalid legacy v1 printable recovery key format"
+        require(cleaned.length == EXPECTED_NORMALIZED_LENGTH && cleaned.all { it in ALPHABET }) {
+            "Invalid printable recovery key format"
         }
         return cleaned.toCharArray()
     }

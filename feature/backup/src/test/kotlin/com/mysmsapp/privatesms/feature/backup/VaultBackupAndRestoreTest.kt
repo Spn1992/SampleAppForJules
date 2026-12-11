@@ -13,10 +13,9 @@ import com.mysmsapp.privatesms.core.model.VaultedMmsAddrBackupRecord
 import com.mysmsapp.privatesms.core.model.VaultedMmsBackupRecord
 import com.mysmsapp.privatesms.core.model.VaultedMmsPartBackupRecord
 import com.mysmsapp.privatesms.core.model.VaultedSmsBackupRecord
+import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
-import com.mysmsapp.privatesms.core.security.KdfAlgorithm
-import com.mysmsapp.privatesms.core.security.KdfSpec
-import com.mysmsapp.privatesms.core.security.RecoveryKeyGenerator
+import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
@@ -105,7 +104,7 @@ class VaultBackupAndRestoreTest {
         var mirroredDriveBytes: ByteArray? = null
         val capturingDriveClient = object : DriveSyncClient {
             override val isSupportedInFlavor: Boolean = true
-            override suspend fun uploadEncryptedArchive(
+            override suspend fun uploadEncryptedArchiveStream(
                 accessToken: String,
                 scopeMode: DriveSyncScopeMode,
                 fileName: String,
@@ -122,7 +121,7 @@ class VaultBackupAndRestoreTest {
             }
         }
 
-        val recoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
+        val recoveryKey = RecoveryKey.generate().printableCode
         val configRepo = object : BackupConfigRepository {
             private var safConfig: SafFolderConfig? = SafFolderConfig(
                 treeUri = treeUri,
@@ -177,11 +176,10 @@ class VaultBackupAndRestoreTest {
             safStorage = SafBackupStorage(safGateway, logger),
             driveSyncClient = capturingDriveClient,
             logger = logger,
-            kdfSpec = KdfSpec(
-                algorithm = KdfAlgorithm.ARGON2ID,
-                argon2MemoryKiB = KdfSpec.MIN_ARGON2_MEMORY_KIB,
-                argon2Iterations = KdfSpec.MIN_ARGON2_ITERATIONS,
-                argon2Parallelism = 1,
+            argon2Config = Argon2idConfig(
+                memoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
+                iterations = 2,
+                parallelism = 1,
             ),
         )
 
