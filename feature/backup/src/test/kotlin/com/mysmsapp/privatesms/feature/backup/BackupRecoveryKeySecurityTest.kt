@@ -191,4 +191,75 @@ class BackupRecoveryKeySecurityTest {
         assertFalse(viewModel.uiState.value.showRecoveryKeyDialog)
         assertEquals("", viewModel.uiState.value.printableRecoveryKey)
     }
+
+    @Test
+    fun recoveryKey_surfacesVisibleErrorBannerWhenNoPinConfiguredAndBiometricsUnavailable() {
+        val safDir = tempFolder.newFolder("recovery_err_saf")
+        val syncthingUri = "content://com.nutomic.syncthingandroid.documents/tree/Documents%2FSMSBackups"
+        val safGateway = DirectoryBackedSafTreeGateway(safDir).apply {
+            grantPersistablePermission(syncthingUri)
+        }
+        val logger = PrivacySafeLogger()
+        val repo = FakeBackupConfigRepository(
+            safFolderConfig = SafFolderConfig(
+                treeUri = syncthingUri,
+                displayPath = "Documents/SMSBackups",
+                providerType = SafProviderType.SYNCTHING,
+                hasPersistedReadWritePermission = true,
+            ),
+            driveSyncStatus = DriveSyncStatus(
+                enabled = false,
+                scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                publishingMode = OAuthPublishingMode.TESTING,
+            ),
+        )
+        val viewModel = BackupSettingsViewModel(
+            configRepository = repo,
+            orchestrator = BackupOrchestrator(
+                configRepository = repo,
+                safStorage = SafBackupStorage(safGateway, logger),
+                driveSyncClient = DriveSyncClientFactory.create(logger),
+                logger = logger,
+                argon2Config = Argon2idConfig(
+                    memoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
+                    iterations = Argon2idConfig.MIN_ITERATIONS,
+                    parallelism = 1,
+                ),
+            ),
+            restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),
+            isDriveSupportedOverride = true,
+        )
+        val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
+        val unavailableBiometric = object : VaultBiometricAuthenticator {
+            override fun checkAvailability(
+                context: Context,
+                allowDeviceCredentialFallback: Boolean,
+            ): VaultBiometricAvailability = VaultBiometricAvailability.NONE_ENROLLED
+
+            override fun authenticate(
+                activity: Activity,
+                request: VaultBiometricPromptRequest,
+                onResult: (VaultBiometricAuthResult) -> Unit,
+            ) {
+                onResult(VaultBiometricAuthResult.Unavailable)
+            }
+        }
+
+        composeRule.setContent {
+            MySmsTheme {
+                BackupSettingsRoute(
+                    viewModel = viewModel,
+                    authSessionManager = authSession,
+                    biometricAuthenticator = unavailableBiometric,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("recovery_key_row").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertFalse(viewModel.uiState.value.showRecoveryKeyDialog)
+        composeRule.onNodeWithTag("recovery_auth_error_banner").performScrollTo().assertIsDisplayed()
+    }
 }
