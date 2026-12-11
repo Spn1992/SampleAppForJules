@@ -351,6 +351,7 @@ class MainActivity : FragmentActivity() {
                     var pendingVaultLockAction by remember { mutableStateOf<PendingVaultLockAction?>(null) }
                     var preLockPinError by remember { mutableStateOf<String?>(null) }
                     var isConfiguringPreLockPin by remember { mutableStateOf(false) }
+                    var activeSection by remember { mutableStateOf(PrimarySectionTab.MESSAGES) }
                     val startDestination = remember {
                         if (onboardingState == OnboardingCompletionState.Completed) {
                             AppRoutes.INBOX
@@ -369,6 +370,20 @@ class MainActivity : FragmentActivity() {
                                 body = draft.body,
                             ),
                         )
+                    }
+
+                    LaunchedEffect(conversationDeepLink) {
+                        val payload = conversationDeepLink ?: return@LaunchedEffect
+                        pendingConversationDeepLink.value = null
+                        clearConversationDeepLinkExtras(intent)
+                        navController.navigate(
+                            AppRoutes.conversationRoute(
+                                senderAddress = payload.senderAddress,
+                                threadId = payload.threadId,
+                            ),
+                        ) {
+                            launchSingleTop = true
+                        }
                     }
 
                     Box(modifier = Modifier.fillMaxSize()) {
@@ -394,7 +409,6 @@ class MainActivity : FragmentActivity() {
                             val sortState by backgroundInboxSorter.sortingState.collectAsStateWithLifecycle()
                             val threads by backgroundInboxSorter.threads.collectAsStateWithLifecycle()
                             var isRoleHeld by remember { mutableStateOf(smsRoleController.isSmsRoleHeld()) }
-                            var activeSection by remember { mutableStateOf(PrimarySectionTab.MESSAGES) }
                             var inboxStatusBanner by remember { mutableStateOf<String?>(null) }
                             var retryingMmsThreadKeys by remember { mutableStateOf(setOf<String>()) }
                             val resumeScope = rememberCoroutineScope()
@@ -945,6 +959,17 @@ class MainActivity : FragmentActivity() {
                                         }
                                     }
                                 },
+                                onOpenScheduleSheet = conversationViewModel::onOpenScheduleSheet,
+                                onDismissScheduleSheet = conversationViewModel::onDismissScheduleSheet,
+                                onSelectSchedulePreset = conversationViewModel::onSelectSchedulePreset,
+                                onAdjustCustomSchedule = conversationViewModel::onAdjustCustomSchedule,
+                                onConfirmScheduleReply = conversationViewModel::onConfirmScheduleReply,
+                                onDismissScheduleConfirmation = conversationViewModel::onDismissScheduleConfirmation,
+                                onOpenSchedulerClick = {
+                                    navController.navigate(AppRoutes.SCHEDULER) {
+                                        launchSingleTop = true
+                                    }
+                                },
                             )
                         }
 
@@ -977,6 +1002,7 @@ class MainActivity : FragmentActivity() {
                                 onOpenSchedulerClick = { navController.navigate(AppRoutes.SCHEDULER) },
                                 capabilities = capabilities,
                                 onOpenSourceSms = { smsId ->
+                                    activeSection = PrimarySectionTab.MESSAGES
                                     passbookViewModel.highlightSourceSms(smsId)
                                     navController.navigate(AppRoutes.INBOX) {
                                         launchSingleTop = true
@@ -984,13 +1010,25 @@ class MainActivity : FragmentActivity() {
                                 },
                                 onNavigateBottomTab = { tab ->
                                     when (tab) {
-                                        PrimaryBottomNavTab.MESSAGES -> navController.navigate(AppRoutes.INBOX) {
-                                            launchSingleTop = true
+                                        PrimaryBottomNavTab.MESSAGES -> {
+                                            activeSection = PrimarySectionTab.MESSAGES
+                                            navController.navigate(AppRoutes.INBOX) {
+                                                launchSingleTop = true
+                                            }
+                                        }
+                                        PrimaryBottomNavTab.FINANCE -> {
+                                            activeSection = PrimarySectionTab.FINANCE
+                                            navController.navigate(AppRoutes.INBOX) {
+                                                launchSingleTop = true
+                                            }
+                                        }
+                                        PrimaryBottomNavTab.SEARCH -> {
+                                            activeSection = PrimarySectionTab.SEARCH
+                                            navController.navigate(AppRoutes.INBOX) {
+                                                launchSingleTop = true
+                                            }
                                         }
                                         PrimaryBottomNavTab.REMINDERS -> Unit
-                                        PrimaryBottomNavTab.FINANCE,
-                                        PrimaryBottomNavTab.SEARCH,
-                                        -> Unit
                                     }
                                 },
                             )
@@ -1013,15 +1051,27 @@ class MainActivity : FragmentActivity() {
                                 },
                                 onNavigateBottomTab = { tab ->
                                     when (tab) {
-                                        PrimaryBottomNavTab.MESSAGES -> navController.navigate(AppRoutes.INBOX) {
-                                            launchSingleTop = true
+                                        PrimaryBottomNavTab.MESSAGES -> {
+                                            activeSection = PrimarySectionTab.MESSAGES
+                                            navController.navigate(AppRoutes.INBOX) {
+                                                launchSingleTop = true
+                                            }
+                                        }
+                                        PrimaryBottomNavTab.FINANCE -> {
+                                            activeSection = PrimarySectionTab.FINANCE
+                                            navController.navigate(AppRoutes.INBOX) {
+                                                launchSingleTop = true
+                                            }
+                                        }
+                                        PrimaryBottomNavTab.SEARCH -> {
+                                            activeSection = PrimarySectionTab.SEARCH
+                                            navController.navigate(AppRoutes.INBOX) {
+                                                launchSingleTop = true
+                                            }
                                         }
                                         PrimaryBottomNavTab.REMINDERS -> navController.navigate(AppRoutes.REMINDERS) {
                                             launchSingleTop = true
                                         }
-                                        PrimaryBottomNavTab.FINANCE,
-                                        PrimaryBottomNavTab.SEARCH,
-                                        -> Unit
                                     }
                                 },
                             )
@@ -1267,6 +1317,11 @@ class MainActivity : FragmentActivity() {
         target?.removeExtra(NotificationActionContract.EXTRA_CONVERSATION_THREAD_ID)
     }
 }
+
+private data class ConversationDeepLinkPayload(
+    val senderAddress: String,
+    val threadId: Long,
+)
 
 private enum class PassbookAuthMode {
     UNLOCK,
@@ -1756,75 +1811,10 @@ fun InboxHomeScreen(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
 
-            if (visibleThreads.isEmpty()) {
-                InboxEmptyThreadsCard(
-                    selectedTab = selectedTab,
-                    onShowAllClick = { selectedTab = InboxFilterTab.ALL_MESSAGES },
-                    modifier = Modifier
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                        .testTag(InboxTestTags.EMPTY_STATE),
-                )
-                if (capabilities.hasUpcomingGatedCapabilities) {
-                    InboxCapabilityNoticeCard(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    )
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag(InboxTestTags.THREADS_LIST),
-                    contentPadding = PaddingValues(bottom = 96.dp),
-                ) {
-                    itemsIndexed(
-                        items = visibleThreads,
-                        key = { _, item -> item.threadKey },
-                    ) { index, thread ->
-                        val isThreadSelected = thread.threadKey in selectedThreadKeys
-                        val isThreadRetryingMms = thread.threadKey in retryingMmsThreadKeys
-                        InboxThreadRow(
-                            thread = thread,
-                            paletteIndex = index,
-                            isSelected = isThreadSelected,
-                            isRetryingMms = isThreadRetryingMms,
-                            onClick = {
-                                if (isSelectionMode) {
-                                    selectedThreadKeys = if (isThreadSelected) {
-                                        selectedThreadKeys - thread.threadKey
-                                    } else {
-                                        selectedThreadKeys + thread.threadKey
-                                    }
-                                } else {
-                                    onOpenThreadClick(thread)
-                                }
-                            },
-                            onLongClick = {
-                                selectedThreadKeys = if (isThreadSelected) {
-                                    selectedThreadKeys - thread.threadKey
-                                } else {
-                                    selectedThreadKeys + thread.threadKey
-                                }
-                            },
-                            onRetryMmsClick = { onRetryMmsClick(thread) },
-                        )
-                        if (index < visibleThreads.lastIndex) {
-                            HorizontalDivider(
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                            )
-                        }
-                    }
-                    if (capabilities.hasUpcomingGatedCapabilities) {
-                        item(key = "gated_capabilities_notice") {
-                            InboxCapabilityNoticeCard(
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                            )
-                        }
-                    }
-                }
-            }
-
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Surface(
@@ -1884,6 +1874,74 @@ fun InboxHomeScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                }
+            }
+
+            if (visibleThreads.isEmpty()) {
+                InboxEmptyThreadsCard(
+                    selectedTab = selectedTab,
+                    onShowAllClick = { selectedTab = InboxFilterTab.ALL_MESSAGES },
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .testTag(InboxTestTags.EMPTY_STATE),
+                )
+                if (capabilities.hasUpcomingGatedCapabilities) {
+                    InboxCapabilityNoticeCard(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .testTag(InboxTestTags.THREADS_LIST),
+                    contentPadding = PaddingValues(bottom = 96.dp),
+                ) {
+                    itemsIndexed(
+                        items = visibleThreads,
+                        key = { _, item -> item.threadKey },
+                    ) { index, thread ->
+                        val isThreadSelected = thread.threadKey in selectedThreadKeys
+                        val isThreadRetryingMms = thread.threadKey in retryingMmsThreadKeys
+                        InboxThreadRow(
+                            thread = thread,
+                            paletteIndex = index,
+                            isSelected = isThreadSelected,
+                            isRetryingMms = isThreadRetryingMms,
+                            onClick = {
+                                if (isSelectionMode) {
+                                    selectedThreadKeys = if (isThreadSelected) {
+                                        selectedThreadKeys - thread.threadKey
+                                    } else {
+                                        selectedThreadKeys + thread.threadKey
+                                    }
+                                } else {
+                                    onOpenThreadClick(thread)
+                                }
+                            },
+                            onLongClick = {
+                                selectedThreadKeys = if (isThreadSelected) {
+                                    selectedThreadKeys - thread.threadKey
+                                } else {
+                                    selectedThreadKeys + thread.threadKey
+                                }
+                            },
+                            onRetryMmsClick = { onRetryMmsClick(thread) },
+                        )
+                        if (index < visibleThreads.lastIndex) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                            )
+                        }
+                    }
+                    if (capabilities.hasUpcomingGatedCapabilities) {
+                        item(key = "gated_capabilities_notice") {
+                            InboxCapabilityNoticeCard(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            )
+                        }
                     }
                 }
             }

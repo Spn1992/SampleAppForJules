@@ -51,6 +51,7 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SimCard
 import androidx.compose.material.icons.outlined.Videocam
@@ -101,6 +102,8 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
@@ -171,6 +174,12 @@ data class ConversationMoveUiState(
     val showSimPermissionRationale: Boolean = false,
     val isSendingReply: Boolean = false,
     val isSmsRoleHeld: Boolean = true,
+    val showScheduleSheet: Boolean = false,
+    val canScheduleExactAlarms: Boolean = true,
+    val selectedSchedulePreset: ScheduleSendPreset = ScheduleSendPreset.TOMORROW_MORNING,
+    val customScheduledEpochMillis: Long? = null,
+    val scheduleValidationError: String? = null,
+    val scheduleConfirmationMessage: String? = null,
 ) {
     val selectedItem: EvaluatedSmsMessage?
         get() = messages.firstOrNull { it.sms.messageId == selectedMessageId }
@@ -189,6 +198,9 @@ data class ConversationMoveUiState(
 
     val canSendReply: Boolean
         get() = isSmsRoleHeld && !isSendingReply && (replyDraft.isNotBlank() || pendingAttachments.isNotEmpty())
+
+    val canScheduleReply: Boolean
+        get() = isSmsRoleHeld && !isSendingReply && replyDraft.isNotBlank() && pendingAttachments.isEmpty()
 }
 
 @Composable
@@ -206,6 +218,13 @@ fun ConversationMoveRuleScreen(
     onDismissSheet: () -> Unit = {},
     onReplyDraftChanged: (String) -> Unit = {},
     onSendReply: () -> Unit = {},
+    onOpenScheduleSheet: () -> Unit = {},
+    onDismissScheduleSheet: () -> Unit = {},
+    onSelectSchedulePreset: (ScheduleSendPreset) -> Unit = {},
+    onAdjustCustomSchedule: (Long, Long) -> Unit = { _, _ -> },
+    onConfirmScheduleReply: () -> Unit = {},
+    onDismissScheduleConfirmation: () -> Unit = {},
+    onOpenSchedulerClick: () -> Unit = {},
     onRetryFailedMessage: (String) -> Unit = {},
     onRetryMmsDownload: (Long) -> Unit = {},
     onAttachClick: () -> Unit = {},
@@ -371,6 +390,47 @@ fun ConversationMoveRuleScreen(
                 }
             }
 
+            state.scheduleConfirmationMessage?.let { confirmationText ->
+                Surface(
+                    color = colors.secondaryContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("conversation_schedule_confirmation_banner")
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = confirmationText,
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = colors.onSecondaryContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(
+                                onClick = onOpenSchedulerClick,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("conversation_open_scheduler_button"),
+                            ) {
+                                Text("View queue", color = colors.primary)
+                            }
+                            TextButton(
+                                onClick = onDismissScheduleConfirmation,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text("Dismiss", color = colors.onSecondaryContainer)
+                            }
+                        }
+                    }
+                }
+            }
+
             ConversationReplyBar(
                 draft = state.replyDraft,
                 pendingAttachments = state.pendingAttachments,
@@ -378,8 +438,10 @@ fun ConversationMoveRuleScreen(
                 availableSims = state.availableSims,
                 hasReadPhoneStatePermission = state.hasReadPhoneStatePermission,
                 canSend = state.canSendReply,
+                canSchedule = state.canScheduleReply,
                 onDraftChanged = onReplyDraftChanged,
                 onSendClick = onSendReply,
+                onScheduleClick = onOpenScheduleSheet,
                 onAttachClick = onAttachClick,
                 onRemoveAttachment = onRemoveAttachment,
                 onSelectSim = onSelectSim,
@@ -387,7 +449,29 @@ fun ConversationMoveRuleScreen(
             )
         }
 
-        if (state.activeSheetMode != ActiveSheetMode.NONE && selectedItem != null) {
+        if (state.showScheduleSheet) {
+            val segmentMetrics = remember(state.replyDraft) { SmsSegmentCounter.calculate(state.replyDraft) }
+            val partLabel = if (segmentMetrics.segmentCount == 1) "1 SMS part" else "${segmentMetrics.segmentCount} SMS parts"
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(colors.onSurface.copy(alpha = 0.35f))
+                    .clickable(onClick = onDismissScheduleSheet)
+                    .testTag("conversation_schedule_scrim"),
+            )
+            ScheduleSendBottomSheet(
+                selectedPreset = state.selectedSchedulePreset,
+                customScheduledEpochMillis = state.customScheduledEpochMillis,
+                simAndPartSummary = "${state.selectedSimChipLabel} · $partLabel",
+                canScheduleExactAlarms = state.canScheduleExactAlarms,
+                validationError = state.scheduleValidationError,
+                onSelectPreset = onSelectSchedulePreset,
+                onAdjustCustomSchedule = onAdjustCustomSchedule,
+                onConfirmClick = onConfirmScheduleReply,
+                onCancelClick = onDismissScheduleSheet,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        } else if (state.activeSheetMode != ActiveSheetMode.NONE && selectedItem != null) {
             // Dimmed Scrim Overlay
             Box(
                 modifier = Modifier
@@ -1206,8 +1290,10 @@ private fun ConversationReplyBar(
     availableSims: List<ActiveSimSlot>,
     hasReadPhoneStatePermission: Boolean,
     canSend: Boolean,
+    canSchedule: Boolean,
     onDraftChanged: (String) -> Unit,
     onSendClick: () -> Unit,
+    onScheduleClick: () -> Unit,
     onAttachClick: () -> Unit,
     onRemoveAttachment: (String) -> Unit,
     onSelectSim: (Int) -> Unit,
@@ -1433,6 +1519,29 @@ private fun ConversationReplyBar(
                             unfocusedContainerColor = colors.surfaceContainerLowest,
                         ),
                     )
+
+                    Surface(
+                        color = if (canSchedule) colors.secondaryContainer else colors.surfaceContainerHigh,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("conversation_schedule_button")
+                            .clickable(
+                                enabled = canSchedule,
+                                role = Role.Button,
+                                onClickLabel = "Schedule SMS",
+                                onClick = onScheduleClick,
+                            ),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.Schedule,
+                                contentDescription = "Schedule SMS",
+                                tint = if (canSchedule) colors.primary else colors.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
 
                     Surface(
                         color = if (canSend) colors.primaryContainer else colors.surfaceContainerHigh,

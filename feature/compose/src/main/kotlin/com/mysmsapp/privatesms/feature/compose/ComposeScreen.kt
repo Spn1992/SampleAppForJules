@@ -36,8 +36,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Description
@@ -74,6 +72,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -87,6 +86,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendSheetTestTags
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
@@ -99,12 +102,12 @@ import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
 import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
+import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
-import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
@@ -179,14 +182,13 @@ object SchedulePresetCalculator {
             }
 
             SchedulePresetOption.CUSTOM -> {
-                val candidate = customEpochMillis
+                customEpochMillis
                     ?: nowZdt.toLocalDate()
                         .plusDays(1)
                         .atTime(LocalTime.of(9, 0))
                         .atZone(zoneId)
                         .toInstant()
                         .toEpochMilli()
-                candidate.coerceAtLeast(nowEpochMillis + 60_000L)
             }
         }
     }
@@ -213,8 +215,10 @@ data class ComposeUiState(
     val showSimPermissionRationale: Boolean = false,
     val editingScheduleUuid: String? = null,
     val showScheduleSheet: Boolean = false,
+    val canScheduleExactAlarms: Boolean = true,
     val selectedPreset: SchedulePresetOption = SchedulePresetOption.TOMORROW_MORNING,
     val customScheduledEpochMillis: Long? = null,
+    val scheduleValidationError: String? = null,
 ) {
     val parsedRecipients: List<String>
         get() = recipients
@@ -232,7 +236,11 @@ data class ComposeUiState(
             (body.isNotBlank() || pendingAttachments.isNotEmpty())
 
     val canSchedule: Boolean
-        get() = isSmsRoleHeld && !isSending && recipients.isNotBlank() && body.isNotBlank()
+        get() = isSmsRoleHeld &&
+            !isSending &&
+            recipients.isNotBlank() &&
+            body.isNotBlank() &&
+            pendingAttachments.isEmpty()
 
     val isEditingScheduledSms: Boolean
         get() = !editingScheduleUuid.isNullOrBlank()
@@ -262,6 +270,7 @@ class ComposeViewModel(
     private val mmsAttachmentUriLoader: MmsAttachmentUriLoader? = null,
     private val scheduledSmsRadioDispatcher: ScheduledSmsRadioDispatcher? = null,
     private val scheduledMessageLedgerDao: ScheduledMessageLedgerDao? = null,
+    private val exactAlarmCapability: ExactAlarmCapability? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
@@ -275,6 +284,7 @@ class ComposeViewModel(
         mmsAttachmentUriLoader: MmsAttachmentUriLoader,
         scheduledSmsRadioDispatcher: ScheduledSmsRadioDispatcher,
         scheduledMessageLedgerDao: ScheduledMessageLedgerDao,
+        exactAlarmCapability: ExactAlarmCapability,
     ) : this(
         savedStateHandle = savedStateHandle,
         smsRoleController = smsRoleController,
@@ -284,6 +294,7 @@ class ComposeViewModel(
         mmsAttachmentUriLoader = mmsAttachmentUriLoader,
         scheduledSmsRadioDispatcher = scheduledSmsRadioDispatcher,
         scheduledMessageLedgerDao = scheduledMessageLedgerDao,
+        exactAlarmCapability = exactAlarmCapability,
         ioDispatcher = Dispatchers.IO,
     )
 
@@ -321,6 +332,7 @@ class ComposeViewModel(
             hasReadPhoneStatePermission = hasPerm,
             editingScheduleUuid = initialScheduleUuid,
             showScheduleSheet = canOpenSheetImmediately,
+            canScheduleExactAlarms = exactAlarmCapability?.canScheduleExactAlarms() ?: true,
         )
     }
 
@@ -446,31 +458,46 @@ class ComposeViewModel(
     fun onOpenScheduleSheet() {
         val snapshot = _uiState.value
         if (!snapshot.canSchedule) return
+        val canExact = exactAlarmCapability?.canScheduleExactAlarms() ?: true
         val defaultCustom = snapshot.customScheduledEpochMillis
             ?: SchedulePresetCalculator.computePresetEpochMillis(SchedulePresetOption.CUSTOM)
         _uiState.update {
             it.copy(
                 showScheduleSheet = true,
+                canScheduleExactAlarms = canExact,
                 customScheduledEpochMillis = defaultCustom,
+                scheduleValidationError = null,
                 statusMessage = null,
             )
         }
     }
 
     fun onDismissScheduleSheet() {
-        _uiState.update { it.copy(showScheduleSheet = false) }
+        _uiState.update { it.copy(showScheduleSheet = false, scheduleValidationError = null) }
     }
 
     fun onSelectSchedulePreset(preset: SchedulePresetOption) {
+        val now = System.currentTimeMillis()
         _uiState.update { current ->
             val customMillis = if (preset == SchedulePresetOption.CUSTOM && current.customScheduledEpochMillis == null) {
-                SchedulePresetCalculator.computePresetEpochMillis(SchedulePresetOption.CUSTOM)
+                SchedulePresetCalculator.computePresetEpochMillis(SchedulePresetOption.CUSTOM, now)
             } else {
                 current.customScheduledEpochMillis
+            }
+            val targetMillis = SchedulePresetCalculator.computePresetEpochMillis(
+                preset = preset,
+                nowEpochMillis = now,
+                customEpochMillis = customMillis,
+            )
+            val error = if (ScheduleSendTimeCalculator.isFutureTimestamp(targetMillis, now)) {
+                null
+            } else {
+                "Choose a future date and time"
             }
             current.copy(
                 selectedPreset = preset,
                 customScheduledEpochMillis = customMillis,
+                scheduleValidationError = error,
             )
         }
     }
@@ -480,16 +507,20 @@ class ComposeViewModel(
         _uiState.update { current ->
             val baseMillis = current.customScheduledEpochMillis
                 ?: SchedulePresetCalculator.computePresetEpochMillis(SchedulePresetOption.CUSTOM, now)
-            val baseZdt = Instant.ofEpochMilli(baseMillis).atZone(ZoneId.systemDefault())
-            val adjusted = baseZdt
-                .plusDays(deltaDays)
-                .plusMinutes(deltaMinutes)
-                .toInstant()
-                .toEpochMilli()
-                .coerceAtLeast(now + 60_000L)
+            val adjusted = ScheduleSendTimeCalculator.adjustCustomEpochMillis(
+                baseEpochMillis = baseMillis,
+                deltaDays = deltaDays,
+                deltaMinutes = deltaMinutes,
+            )
+            val error = if (ScheduleSendTimeCalculator.isFutureTimestamp(adjusted, now)) {
+                null
+            } else {
+                "Choose a future date and time"
+            }
             current.copy(
                 selectedPreset = SchedulePresetOption.CUSTOM,
                 customScheduledEpochMillis = adjusted,
+                scheduleValidationError = error,
             )
         }
     }
@@ -530,31 +561,52 @@ class ComposeViewModel(
             nowEpochMillis = nowEpochMillis,
             customEpochMillis = snapshot.customScheduledEpochMillis,
         )
+        if (!ScheduleSendTimeCalculator.isFutureTimestamp(scheduledEpochMillis, nowEpochMillis)) {
+            _uiState.update {
+                it.copy(scheduleValidationError = "Choose a future date and time")
+            }
+            return
+        }
         val effectiveSubId = snapshot.selectedSubscriptionId
             .takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID }
         val simLabel = snapshot.selectedSim?.chipLabel
 
-        _uiState.update { it.copy(isSending = true, showScheduleSheet = false, statusMessage = null) }
+        _uiState.update {
+            it.copy(
+                isSending = true,
+                showScheduleSheet = false,
+                scheduleValidationError = null,
+                statusMessage = null,
+            )
+        }
         viewModelScope.launch {
             val outcome = runCatching {
                 withContext(ioDispatcher) {
                     recipientList.forEachIndexed { index, recipient ->
-                        val targetUuid = if (index == 0 && !snapshot.editingScheduleUuid.isNullOrBlank()) {
-                            snapshot.editingScheduleUuid
+                        val editingUuid = snapshot.editingScheduleUuid?.takeIf { it.isNotBlank() }
+                        if (index == 0 && editingUuid != null) {
+                            dispatcher.updateScheduledMessage(
+                                scheduleUuid = editingUuid,
+                                scheduledForEpochMillis = scheduledEpochMillis,
+                                bodyText = snapshot.body,
+                                subId = effectiveSubId,
+                                updateSubId = true,
+                                simLabel = simLabel,
+                                nowEpochMillis = nowEpochMillis,
+                            )
                         } else {
-                            UUID.randomUUID().toString()
+                            dispatcher.scheduleMessage(
+                                scheduleUuid = UUID.randomUUID().toString(),
+                                conversationId = 0L,
+                                recipientAddress = recipient,
+                                recipientDisplayName = recipient,
+                                bodyText = snapshot.body,
+                                subId = effectiveSubId,
+                                simLabel = simLabel,
+                                scheduledForEpochMillis = scheduledEpochMillis,
+                                nowEpochMillis = nowEpochMillis,
+                            )
                         }
-                        dispatcher.scheduleMessage(
-                            scheduleUuid = targetUuid,
-                            conversationId = 0L,
-                            recipientAddress = recipient,
-                            recipientDisplayName = recipient,
-                            bodyText = snapshot.body,
-                            subId = effectiveSubId,
-                            simLabel = simLabel,
-                            scheduledForEpochMillis = scheduledEpochMillis,
-                            nowEpochMillis = nowEpochMillis,
-                        )
                     }
                 }
             }
@@ -1059,7 +1111,8 @@ fun ComposeScreen(
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
-                            .testTag(ComposeTestTags.SCHEDULE_BUTTON),
+                            .testTag(ComposeTestTags.SCHEDULE_BUTTON)
+                            .semantics { contentDescription = "Schedule send" },
                         shape = CircleShape,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     ) {
@@ -1070,7 +1123,7 @@ fun ComposeScreen(
                                 .padding(end = 6.dp)
                                 .size(18.dp),
                         )
-                        Text("Schedule")
+                        Text("Schedule send")
                     }
 
                     Button(
@@ -1099,248 +1152,54 @@ fun ComposeScreen(
         }
 
         if (uiState.showScheduleSheet) {
+            val segmentMetrics = remember(uiState.body) { SmsSegmentCounter.calculate(uiState.body) }
+            val partLabel = if (segmentMetrics.segmentCount == 1) "1 SMS part" else "${segmentMetrics.segmentCount} SMS parts"
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f))
+                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f))
                     .clickable(onClick = onDismissScheduleSheet),
             )
             ScheduleSendBottomSheet(
-                selectedPreset = uiState.selectedPreset,
+                selectedPreset = uiState.selectedPreset.toSharedPreset(),
                 customScheduledEpochMillis = uiState.customScheduledEpochMillis,
-                isEditing = uiState.isEditingScheduledSms,
-                onSelectPreset = onSelectSchedulePreset,
+                simAndPartSummary = "${uiState.selectedSimChipLabel} · $partLabel",
+                canScheduleExactAlarms = uiState.canScheduleExactAlarms,
+                laterTodayLabel = "Tonight, 8:00 PM",
+                laterTodayTimeText = "",
+                tomorrowMorningLabel = "Tomorrow, 8:30 AM",
+                tomorrowMorningTimeText = "",
+                confirmButtonText = if (uiState.isEditingScheduledSms) "Update schedule" else "Schedule SMS",
+                validationError = uiState.scheduleValidationError,
+                onSelectPreset = { sharedPreset -> onSelectSchedulePreset(sharedPreset.toComposePreset()) },
                 onAdjustCustomSchedule = onAdjustCustomSchedule,
-                onConfirmScheduleClick = onConfirmScheduleClick,
+                onConfirmClick = onConfirmScheduleClick,
+                onCancelClick = onDismissScheduleSheet,
+                testTags = ScheduleSendSheetTestTags(
+                    sheet = ComposeTestTags.SCHEDULE_SHEET,
+                    presetLaterToday = ComposeTestTags.SCHEDULE_PRESET_TONIGHT,
+                    presetTomorrowMorning = ComposeTestTags.SCHEDULE_PRESET_TOMORROW,
+                    presetCustom = ComposeTestTags.SCHEDULE_PRESET_CUSTOM,
+                    customPlusDay = ComposeTestTags.CUSTOM_DATE_PLUS_DAY,
+                    customPlusHour = ComposeTestTags.CUSTOM_TIME_PLUS_HOUR,
+                    confirmButton = ComposeTestTags.CONFIRM_SCHEDULE_BUTTON,
+                ),
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
     }
 }
 
-@Composable
-private fun ScheduleSendBottomSheet(
-    selectedPreset: SchedulePresetOption,
-    customScheduledEpochMillis: Long?,
-    isEditing: Boolean,
-    onSelectPreset: (SchedulePresetOption) -> Unit,
-    onAdjustCustomSchedule: (Long, Long) -> Unit,
-    onConfirmScheduleClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag(ComposeTestTags.SCHEDULE_SHEET),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        tonalElevation = 4.dp,
-        shadowElevation = 8.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .width(36.dp)
-                    .height(4.dp)
-                    .background(
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                        shape = CircleShape,
-                    ),
-            )
-
-            Column(
-                modifier = Modifier.padding(horizontal = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = "Schedule send",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.semantics { heading() },
-                )
-                Text(
-                    text = "Saves to All Messages once sent · Direct Boot ready",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            SchedulePresetRow(
-                label = "Tonight, 8:00 PM",
-                selected = selectedPreset == SchedulePresetOption.TONIGHT,
-                showChevron = false,
-                onClick = { onSelectPreset(SchedulePresetOption.TONIGHT) },
-                testTag = ComposeTestTags.SCHEDULE_PRESET_TONIGHT,
-            )
-
-            SchedulePresetRow(
-                label = "Tomorrow, 8:30 AM",
-                selected = selectedPreset == SchedulePresetOption.TOMORROW_MORNING,
-                showChevron = false,
-                onClick = { onSelectPreset(SchedulePresetOption.TOMORROW_MORNING) },
-                testTag = ComposeTestTags.SCHEDULE_PRESET_TOMORROW,
-            )
-
-            val customLabel = if (selectedPreset == SchedulePresetOption.CUSTOM && customScheduledEpochMillis != null) {
-                "Pick date & time · ${SchedulePresetCalculator.formatScheduleTime(customScheduledEpochMillis)}"
-            } else {
-                "Pick date & time"
-            }
-            SchedulePresetRow(
-                label = customLabel,
-                selected = selectedPreset == SchedulePresetOption.CUSTOM,
-                showChevron = selectedPreset != SchedulePresetOption.CUSTOM,
-                onClick = { onSelectPreset(SchedulePresetOption.CUSTOM) },
-                testTag = ComposeTestTags.SCHEDULE_PRESET_CUSTOM,
-            )
-
-            if (selectedPreset == SchedulePresetOption.CUSTOM) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = { onAdjustCustomSchedule(-1L, 0L) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Text("-1 Day")
-                    }
-                    OutlinedButton(
-                        onClick = { onAdjustCustomSchedule(1L, 0L) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag(ComposeTestTags.CUSTOM_DATE_PLUS_DAY),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Text("+1 Day")
-                    }
-                    OutlinedButton(
-                        onClick = { onAdjustCustomSchedule(0L, 60L) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag(ComposeTestTags.CUSTOM_TIME_PLUS_HOUR),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Text("+1 Hr")
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(2.dp))
-
-            Button(
-                onClick = onConfirmScheduleClick,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag(ComposeTestTags.CONFIRM_SCHEDULE_BUTTON),
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                ),
-            ) {
-                Text(if (isEditing) "Update schedule" else "Confirm schedule")
-            }
-        }
-    }
+private fun SchedulePresetOption.toSharedPreset(): ScheduleSendPreset = when (this) {
+    SchedulePresetOption.TONIGHT -> ScheduleSendPreset.LATER_TODAY
+    SchedulePresetOption.TOMORROW_MORNING -> ScheduleSendPreset.TOMORROW_MORNING
+    SchedulePresetOption.CUSTOM -> ScheduleSendPreset.CUSTOM
 }
 
-@Composable
-private fun SchedulePresetRow(
-    label: String,
-    selected: Boolean,
-    showChevron: Boolean,
-    onClick: () -> Unit,
-    testTag: String,
-) {
-    val backgroundColor = if (selected) {
-        MaterialTheme.colorScheme.secondaryContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerLowest
-    }
-    val border = if (selected) {
-        null
-    } else {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-    }
-    val iconTint = if (selected) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
-
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 52.dp)
-            .testTag(testTag)
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
-        color = backgroundColor,
-        border = border,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.weight(1f),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Schedule,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(20.dp),
-                )
-                Text(
-                    text = label,
-                    style = if (selected) {
-                        MaterialTheme.typography.titleMedium
-                    } else {
-                        MaterialTheme.typography.bodyLarge
-                    },
-                    color = if (selected) {
-                        MaterialTheme.colorScheme.onSecondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                )
-            }
-            when {
-                selected -> Icon(
-                    imageVector = Icons.Filled.CheckCircle,
-                    contentDescription = "Selected",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
-                )
-                showChevron -> Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-        }
-    }
+private fun ScheduleSendPreset.toComposePreset(): SchedulePresetOption = when (this) {
+    ScheduleSendPreset.LATER_TODAY -> SchedulePresetOption.TONIGHT
+    ScheduleSendPreset.TOMORROW_MORNING -> SchedulePresetOption.TOMORROW_MORNING
+    ScheduleSendPreset.CUSTOM -> SchedulePresetOption.CUSTOM
 }
 
 @Composable
