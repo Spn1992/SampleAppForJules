@@ -9,11 +9,14 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import java.io.File
 import java.io.FileOutputStream
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -31,21 +34,23 @@ class SchedulerScreenComposeAndScreenshotTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun schedulerScreen_matchesApprovedStitchMockup_enforces48dpTouchTargets_andCapturesScreenshot() {
+    fun schedulerScreen_matchesApprovedStitchMockup_enforces48dpTouchTargets_andCapturesActionSheetScreenshot() {
         var exactAlarmClicked = 0
         var retriedScheduleUuid: String? = null
         var editedScheduleUuid: String? = null
         var newSmsClicked = 0
-        var cardEditUuid: String? = null
-        var cardCancelUuid: String? = null
+        var savedEditTriple: Triple<String, String, Long>? = null
+        var confirmedCancelUuid: String? = null
 
         composeRule.setContent {
             MySmsTheme {
                 SchedulerScreen(
                     state = SchedulerUiState.previewStitchMockupState(),
                     onScheduleSmsClick = { newSmsClicked++ },
-                    onEditScheduledSmsClick = { cardEditUuid = it },
-                    onCancelScheduledSmsClick = { cardCancelUuid = it },
+                    onSaveScheduledSmsEdit = { uuid, body, epoch ->
+                        savedEditTriple = Triple(uuid, body, epoch)
+                    },
+                    onCancelScheduledSmsClick = { confirmedCancelUuid = it },
                     onAllowExactTimingClick = { exactAlarmClicked++ },
                     onRetryFailedPartsClick = { retriedScheduleUuid = it },
                     onEditOrCancelClick = { editedScheduleUuid = it },
@@ -95,25 +100,86 @@ class SchedulerScreenComposeAndScreenshotTest {
         saveAllRootViewsScreenshot(screenshotFile)
         assertTrue("Scheduler Stitch screenshot must be non-empty", screenshotFile.length() > 1024)
 
-        // Verify interactive callbacks
+        // Verify base screen callbacks
         composeRule.onNodeWithTag("scheduler_new_sms_button").performScrollTo().performClick()
         composeRule.onNodeWithTag("allow_exact_timing_button").performScrollTo().performClick()
         composeRule.onNodeWithTag(retryTag).performScrollTo().performClick()
-        composeRule.onNodeWithTag(editTag).performScrollTo().performClick()
-        composeRule.onNodeWithTag("scheduled_edit_22222222-3333-4444-8555-666666666666")
-            .performScrollTo()
-            .performClick()
-        composeRule.onNodeWithTag("scheduled_cancel_22222222-3333-4444-8555-666666666666")
-            .performScrollTo()
-            .performClick()
         composeRule.waitForIdle()
 
         assertEquals(1, exactAlarmClicked)
         assertEquals(1, newSmsClicked)
         assertEquals("11111111-2222-4333-8444-555555555555", retriedScheduleUuid)
+
+        // Tap ScheduledQueueCard -> opens ScheduledMessageActionSheet for Rohan Sharma
+        composeRule.onNodeWithTag("scheduled_queue_card_22222222-3333-4444-8555-666666666666")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.SHEET).assertIsDisplayed()
+        composeRule.onNodeWithText("Manage scheduled message").assertIsDisplayed()
+        composeRule.onNodeWithText("Rohan Sharma · Tomorrow, 8:30 AM").assertIsDisplayed()
+        composeRule.onNodeWithText("Edit message & time").assertIsDisplayed()
+        composeRule.onNodeWithText("Cancel scheduled message").assertIsDisplayed()
+        composeRule.onNodeWithText("Dismiss").assertIsDisplayed()
+
+        val sheetScreenshotFile = File("/tmp/scheduler_action_sheet_stitch.png")
+        saveAllRootViewsScreenshot(sheetScreenshotFile)
+        assertTrue("Action sheet screenshot must be non-empty", sheetScreenshotFile.length() > 1024)
+
+        // Tap Cancel -> requires confirmation dialog; dismissing keeps schedule intact
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.CANCEL_ROW).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.CANCEL_CONFIRM_DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.CANCEL_DISMISS_BUTTON).performClick()
+        composeRule.waitForIdle()
+        assertNull("Dismissing confirmation must not cancel schedule", confirmedCancelUuid)
+
+        // Confirm cancel -> invokes onCancelScheduledSmsClick
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.CANCEL_ROW).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.CANCEL_CONFIRM_BUTTON).performClick()
+        composeRule.waitForIdle()
+        assertEquals("22222222-3333-4444-8555-666666666666", confirmedCancelUuid)
+
+        // Tap "Edit or cancel" on PerSegmentNeedsAttentionCard -> opens action sheet (never cancels directly!)
+        confirmedCancelUuid = null
+        composeRule.onNodeWithTag(editTag).performScrollTo().performClick()
+        composeRule.waitForIdle()
         assertEquals("11111111-2222-4333-8444-555555555555", editedScheduleUuid)
-        assertEquals("22222222-3333-4444-8555-666666666666", cardEditUuid)
-        assertEquals("22222222-3333-4444-8555-666666666666", cardCancelUuid)
+        assertNull("Tapping Edit or cancel must not cancel immediately", confirmedCancelUuid)
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.SHEET).assertIsDisplayed()
+        composeRule.onNodeWithText("Maa (+91 98201 44120) · Today, 6:00 AM").assertIsDisplayed()
+
+        // Tap "Edit message & time" -> shows inline editor with partial-send warning and saves updated body
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_ROW).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Already sent parts (2) will not be sent again.").assertIsDisplayed()
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BODY_FIELD).performTextClearance()
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BODY_FIELD).performTextInput("Updated message text")
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.PRESET_PLUS_1H).performClick()
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_SAVE_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("11111111-2222-4333-8444-555555555555", savedEditTriple?.first)
+        assertEquals("Updated message text", savedEditTriple?.second)
+        assertTrue((savedEditTriple?.third ?: 0L) > 0L)
+    }
+
+    @Test
+    fun schedulerScreen_initialSelectedScheduleUuid_opensActionSheetAutomatically() {
+        composeRule.setContent {
+            MySmsTheme {
+                SchedulerScreen(
+                    state = SchedulerUiState.previewStitchMockupState(),
+                    initialSelectedScheduleUuid = "11111111-2222-4333-8444-555555555555",
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.SHEET).assertIsDisplayed()
+        composeRule.onNodeWithText("Maa (+91 98201 44120) · Today, 6:00 AM").assertIsDisplayed()
     }
 
     private fun saveAllRootViewsScreenshot(outputFile: File) {

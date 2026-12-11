@@ -24,6 +24,7 @@ import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.RoborazziTaskType
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionDialogTestTags
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.HiddenThreadSummary
 import com.mysmsapp.privatesms.core.model.MessageProtocol
@@ -675,10 +676,33 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
             roborazziOptions = recordScreenshotOptions,
         )
 
-        // Navigate back to Hub and tap Empty Bin while locked -> purges ONLY Inbox-originated trash!
+        // Navigate back to Hub and tap Empty Bin while locked -> opens confirmation dialog first!
         composeRule.onNodeWithTag("nav_back_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("empty_recycle_bin_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithText("Empty Recycle Bin?").assertIsDisplayed()
+        composeRule.onNodeWithText("2 standard trashed messages", substring = true).assertIsDisplayed()
+
+        // Dismissing keeps all 4 trashed messages intact
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DISMISS_BUTTON).performClick()
+        composeRule.waitForIdle()
+        assertEquals(
+            4,
+            kotlinx.coroutines.runBlocking {
+                dao.getMessagesByState(MessageStorageState.TRASH_OWNED).size
+            },
+        )
+
+        // Tap Empty Bin again and confirm -> purges ONLY Inbox-originated trash!
+        composeRule.onNodeWithTag("empty_recycle_bin_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DIALOG).captureRoboImage(
+            file = File("/tmp/recycle_bin_confirm_dialog.png"),
+            roborazziOptions = recordScreenshotOptions,
+        )
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.CONFIRM_BUTTON).performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
             kotlinx.coroutines.runBlocking {
                 dao.getMessagesByState(MessageStorageState.TRASH_OWNED).size == 2
@@ -764,6 +788,142 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         assertTrue(authSession.isUnlocked.value)
         composeRule.onNodeWithText("+919877711111").assertIsDisplayed()
         composeRule.onNodeWithText("Restore 2 selected & switch SMS app").assertIsDisplayed()
+    }
+
+    @Test
+    fun defaultSmsOffboarding_emptySelectionWithLockedVaultLaunchesPickerImmediately_whileSelectingVaultStillPromptsAuth() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val provider = UiTestTelephonyProvider()
+        val vaultSmsId = provider.seedSms("+919877733333", "Confidential vaulted chat")
+
+        val dao = db.vaultTrashDao()
+        val crypto = TinkStreamingAttachmentCrypto(tempFolder.newFolder("offboard_empty_sel_files"), EphemeralAesGcmKeyWrapper())
+        val stateMachine = VaultTrashStateMachine(dao, provider, crypto)
+        val reconciler = TelephonySyncReconciler(dao, provider, stateMachine)
+        val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
+        authSession.configureVaultPin("135790".toCharArray())
+        val fakeBiometric = FakeVaultBiometricAuthenticator(nextResult = VaultBiometricAuthResult.Cancelled)
+        val roleController = DefaultSmsRoleController(context)
+
+        kotlinx.coroutines.runBlocking {
+            reconciler.reconcileWithProvider()
+            val vId = dao.findByProviderMessage(MessageProtocol.SMS, vaultSmsId)!!.messageMetaId
+            stateMachine.lockToVault(listOf(vId))
+        }
+
+        var pickerLaunched = false
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                    VaultAndRecycleBinStatefulRoute(
+                        stateMachine = stateMachine,
+                        dao = dao,
+                        authSessionManager = authSession,
+                        roleController = roleController,
+                        biometricAuthenticator = fakeBiometric,
+                        onNavigateUpFromHub = {},
+                        onLaunchSystemDefaultSmsPicker = { pickerLaunched = true },
+                        onRequestEncryptedSafBackup = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("restore_or_backup_before_switching_button")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        // Selecting a locked vaulted thread must still prompt biometric unlock
+        val vaultMeta = kotlinx.coroutines.runBlocking {
+            dao.getMessagesByState(MessageStorageState.VAULT_OWNED).single()
+        }
+        composeRule.onNodeWithTag("offboarding_thread_row_VAULT_OWNED_${vaultMeta.threadId}")
+            .performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, fakeBiometric.invocationCount)
+        assertFalse(pickerLaunched)
+
+        // Tapping "Keep encrypted & open SMS app picker" with 0 selected threads launches picker immediately without biometric prompt
+        composeRule.onNodeWithText("Keep encrypted & open SMS app picker").assertIsDisplayed()
+        composeRule.onNodeWithTag("offboarding_confirm_restore_and_switch_btn").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) { pickerLaunched }
+        composeRule.waitForIdle()
+
+        assertTrue("SMS app picker must launch immediately when keeping vaulted chats encrypted", pickerLaunched)
+        assertEquals(
+            "Biometric prompt must not be invoked again for empty selection",
+            1,
+            fakeBiometric.invocationCount,
+        )
+        assertEquals("Vaulted chat must remain out of TelephonyProvider", 0, provider.smsRows.size)
+    }
+
+    @Test
+    fun recycleBinReviewScreen_emptyActionOpensConfirmDialog_andDismissKeepsItemsIntact() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val provider = UiTestTelephonyProvider()
+        val sms1 = provider.seedSms("Parcel Express", "Trashed delivery alert 1")
+        val sms2 = provider.seedSms("City Gym", "Trashed gym reminder 2")
+
+        val dao = db.vaultTrashDao()
+        val crypto = TinkStreamingAttachmentCrypto(tempFolder.newFolder("bin_review_confirm_files"), EphemeralAesGcmKeyWrapper())
+        val stateMachine = VaultTrashStateMachine(dao, provider, crypto)
+        val reconciler = TelephonySyncReconciler(dao, provider, stateMachine)
+        val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
+        val fakeBiometric = FakeVaultBiometricAuthenticator(nextResult = VaultBiometricAuthResult.Succeeded)
+        val roleController = DefaultSmsRoleController(context)
+
+        kotlinx.coroutines.runBlocking {
+            reconciler.reconcileWithProvider()
+            val id1 = dao.findByProviderMessage(MessageProtocol.SMS, sms1)!!.messageMetaId
+            val id2 = dao.findByProviderMessage(MessageProtocol.SMS, sms2)!!.messageMetaId
+            stateMachine.moveToTrash(listOf(id1, id2))
+        }
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                    VaultAndRecycleBinStatefulRoute(
+                        stateMachine = stateMachine,
+                        dao = dao,
+                        authSessionManager = authSession,
+                        roleController = roleController,
+                        biometricAuthenticator = fakeBiometric,
+                        onNavigateUpFromHub = {},
+                        onLaunchSystemDefaultSmsPicker = {},
+                        onRequestEncryptedSafBackup = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("review_recycle_bin_button").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bin_review_empty_all_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithText("Permanently delete 2 trashed messages? This action cannot be undone.")
+            .assertIsDisplayed()
+
+        // Dismiss -> all items remain intact
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DISMISS_BUTTON).performClick()
+        composeRule.waitForIdle()
+        assertEquals(
+            2,
+            kotlinx.coroutines.runBlocking { dao.getMessagesByState(MessageStorageState.TRASH_OWNED).size },
+        )
+
+        // Confirm -> all items purged
+        composeRule.onNodeWithTag("bin_review_empty_all_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.CONFIRM_BUTTON).performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            kotlinx.coroutines.runBlocking { dao.getMessagesByState(MessageStorageState.TRASH_OWNED).isEmpty() }
+        }
     }
 }
 

@@ -88,4 +88,12 @@
     <string name="bin_standard_section_single">Standard Recycle Bin (1 message)</string>
     <string name="bin_standard_section_plural">Standard Recycle Bin (%1$d messages)</string>
     <string name="bin_locked_purge_requires_unlock">Unlock Private Vault to purge private Recycle Bin items.</string>
+
+    <string name="recycle_bin_empty_confirm_title">Empty Recycle Bin?</string>
+    <string name="recycle_bin_empty_confirm_body_singular">Permanently delete 1 trashed message? This action cannot be undone.</string>
+    <string name="recycle_bin_empty_confirm_body_plural">Permanently delete %1$d trashed messages? This action cannot be undone.</string>
+    <string name="recycle_bin_empty_confirm_body_locked_partial_singular">Permanently delete 1 standard trashed message? This cannot be undone. %2$d locked Private Vault item(s) will remain until Private Vault is unlocked.</string>
+    <string name="recycle_bin_empty_confirm_body_locked_partial_plural">Permanently delete %1$d standard trashed messages? This cannot be undone. %2$d locked Private Vault item(s) will remain until Private Vault is unlocked.</string>
+    <string name="recycle_bin_empty_confirm_cta">Empty bin</string>
+    <string name="recycle_bin_empty_cancel_cta">Cancel</string>
 </resources>
