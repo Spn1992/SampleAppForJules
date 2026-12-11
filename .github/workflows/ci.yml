@@ -164,6 +164,38 @@ jobs:
       - name: Self-test CI restricted-settings adb orchestration script
         run: ./scripts/ci/verify_restricted_onboarding.sh --self-test
 
+      - name: Upload standard debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-standard-debug
+          path: app/build/outputs/apk/standard/debug/app-standard-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload offline debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-offline-debug
+          path: app/build/outputs/apk/offline/debug/app-offline-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload standard release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-standard-release
+          path: app/build/outputs/apk/standard/release/app-standard-release.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload offline release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-offline-release
+          path: app/build/outputs/apk/offline/release/app-offline-release.apk
+          if-no-files-found: error
+          retention-days: 14
+
   instrumented-sideload-matrix:
     name: Instrumented Sideload Matrix (API ${{ matrix.api-level }})
     if: github.event_name == 'workflow_dispatch'
