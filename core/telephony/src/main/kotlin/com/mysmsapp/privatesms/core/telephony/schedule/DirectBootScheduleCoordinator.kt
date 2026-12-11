@@ -54,6 +54,7 @@ enum class ReconcileReason {
     TIME_OR_TIMEZONE_CHANGED,
     EXACT_ALARM_PERMISSION_CHANGED,
     WORK_MANAGER_FALLBACK,
+    BACKUP_RESTORED,
 }
 
 interface FallbackWorkScheduler {

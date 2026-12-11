@@ -591,81 +591,90 @@ class BackupProductionWiringTest {
     }
 
     @Test
-    fun restoreWithoutDefaultSmsRole_returnsRoleRequired_writesZeroRows_andShowsRecoveryPromptInViewModel() {
-        Shadows.shadowOf(application).grantPermissions(Manifest.permission.READ_SMS)
-        val logger = PrivacySafeLogger()
-        val passphrase = "role-gate-passphrase".toCharArray()
-        val recoveryKey = RecoveryKey.generate()
-
-        smsProvider.clearAll()
-        smsProvider.seedRow(
-            address = "+919876543210",
-            body = "Important message that must not silently disappear",
-            date = 1_764_900_001_000L,
-            type = Telephony.Sms.MESSAGE_TYPE_INBOX,
-        )
-        val payload = DeviceBackupPayloadProvider(
-            context = application,
-            databaseProvider = Provider { database },
-        ).collectPayload(1_764_900_005_000L)
-        val archiveBytes = encryptPayloadToPsmsbk01Bytes(
-            payload = payload,
-            passphrase = passphrase,
-            recoveryKey = recoveryKey,
-        )
-
-        smsProvider.clearAll()
-        val targetDb = PrivateSmsDatabase.buildInMemoryForTest(application)
+    fun restoreWithoutDefaultSmsRole_returnsRoleRequired_writesZeroRows_andShowsRecoveryPromptInViewModel() = runTest {
+        val mainDispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(mainDispatcher)
         try {
-            val noRoleStore = PersistentSmsRestoreStore(
-                context = application,
-                databaseProvider = Provider { targetDb },
-                smsRoleController = FakeSmsRoleController(held = false),
-                logger = logger,
-            )
-            val restoreManager = BackupRestoreManager(noRoleStore, logger)
+            Shadows.shadowOf(application).grantPermissions(Manifest.permission.READ_SMS)
+            val logger = PrivacySafeLogger()
+            val passphrase = "role-gate-passphrase".toCharArray()
+            val recoveryKey = RecoveryKey.generate()
 
-            val outcome = restoreManager.restoreFromArchiveBytes(
-                archiveBytes = archiveBytes,
-                credential = BackupUnlockCredential.Passphrase(passphrase),
+            smsProvider.clearAll()
+            smsProvider.seedRow(
+                address = "+919876543210",
+                body = "Important message that must not silently disappear",
+                date = 1_764_900_001_000L,
+                type = Telephony.Sms.MESSAGE_TYPE_INBOX,
             )
-            assertTrue("Expected RoleRequired when ROLE_SMS is not held, got $outcome", outcome is RestoreOutcome.RoleRequired)
-            assertEquals(0, smsProvider.rowCount())
-
-            val safDir = tempFolder.newFolder("saf_no_role")
-            val safGateway = DirectoryBackedSafTreeGateway(safDir)
-            val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
-            val credentialStore = KeystoreBackupCredentialStore(
-                noBackupDir = tempFolder.newFolder("no_backup_no_role"),
-                wrappingKeyProvider = { wrappingKey },
-            )
-            val prefs = application.getSharedPreferences("no_role_restore_prefs", Context.MODE_PRIVATE)
-            val configRepo = SharedPrefsBackupConfigRepository(
+            val payload = DeviceBackupPayloadProvider(
                 context = application,
-                prefs = prefs,
-                credentialStore = credentialStore,
+                databaseProvider = Provider { database },
+            ).collectPayload(1_764_900_005_000L)
+            val archiveBytes = encryptPayloadToPsmsbk01Bytes(
+                payload = payload,
+                passphrase = passphrase,
+                recoveryKey = recoveryKey,
             )
-            configRepo.updatePassphraseChars(passphrase)
-            val viewModel = BackupSettingsViewModel(
-                configRepository = configRepo,
-                orchestrator = BackupOrchestrator(
-                    configRepository = configRepo,
-                    safStorage = SafBackupStorage(safGateway, logger),
-                    driveSyncClient = DriveSyncClientFactory.create(logger),
+
+            smsProvider.clearAll()
+            val targetDb = PrivateSmsDatabase.buildInMemoryForTest(application)
+            try {
+                val noRoleStore = PersistentSmsRestoreStore(
+                    context = application,
+                    databaseProvider = Provider { targetDb },
+                    smsRoleController = FakeSmsRoleController(held = false),
                     logger = logger,
-                    argon2Config = testArgon2Config,
-                ),
-                restoreManager = restoreManager,
-            )
+                )
+                val restoreManager = BackupRestoreManager(noRoleStore, logger)
 
-            viewModel.onRestoreArchiveSelected(archiveBytes)
-            val status = viewModel.uiState.value.statusMessage.orEmpty()
-            assertTrue("Expected default SMS role recovery prompt, got: $status", status.contains("ROLE_SMS"))
-            assertFalse("Must never show 'Restored N messages' without ROLE_SMS, got: $status", status.contains("Restored"))
-            assertEquals(null, viewModel.uiState.value.lastRestoreSummary)
-            assertEquals(0, smsProvider.rowCount())
+                val outcome = restoreManager.restoreFromArchiveBytes(
+                    archiveBytes = archiveBytes,
+                    credential = BackupUnlockCredential.Passphrase(passphrase),
+                )
+                assertTrue("Expected RoleRequired when ROLE_SMS is not held, got $outcome", outcome is RestoreOutcome.RoleRequired)
+                assertEquals(0, smsProvider.rowCount())
+
+                val safDir = tempFolder.newFolder("saf_no_role")
+                val safGateway = DirectoryBackedSafTreeGateway(safDir)
+                val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+                val credentialStore = KeystoreBackupCredentialStore(
+                    noBackupDir = tempFolder.newFolder("no_backup_no_role"),
+                    wrappingKeyProvider = { wrappingKey },
+                )
+                val prefs = application.getSharedPreferences("no_role_restore_prefs", Context.MODE_PRIVATE)
+                val configRepo = SharedPrefsBackupConfigRepository(
+                    context = application,
+                    prefs = prefs,
+                    credentialStore = credentialStore,
+                )
+                configRepo.updatePassphraseChars(passphrase)
+                val viewModel = BackupSettingsViewModel(
+                    configRepository = configRepo,
+                    orchestrator = BackupOrchestrator(
+                        configRepository = configRepo,
+                        safStorage = SafBackupStorage(safGateway, logger),
+                        driveSyncClient = DriveSyncClientFactory.create(logger),
+                        logger = logger,
+                        argon2Config = testArgon2Config,
+                    ),
+                    restoreManager = restoreManager,
+                    ioDispatcher = mainDispatcher,
+                )
+
+                viewModel.onRestoreArchiveBytesSelected(archiveBytes)
+                viewModel.onUnlockAndRestore(BackupUnlockCredential.Passphrase(passphrase.copyOf()))
+                advanceUntilIdle()
+                val status = viewModel.uiState.value.statusMessage.orEmpty()
+                assertTrue("Expected default SMS role recovery prompt, got: $status", status.contains("ROLE_SMS"))
+                assertFalse("Must never show 'Restored N messages' without ROLE_SMS, got: $status", status.contains("Restored"))
+                assertEquals(null, viewModel.uiState.value.lastRestoreSummary)
+                assertEquals(0, smsProvider.rowCount())
+            } finally {
+                targetDb.close()
+            }
         } finally {
-            targetDb.close()
+            Dispatchers.resetMain()
         }
     }
 

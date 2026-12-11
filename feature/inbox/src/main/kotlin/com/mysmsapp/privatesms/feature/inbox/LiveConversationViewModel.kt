@@ -8,6 +8,7 @@ import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.model.IncomingSms
+import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
@@ -19,6 +20,12 @@ import com.mysmsapp.privatesms.core.telephony.SubscriptionIdExtractor
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
+import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferState
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
+import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Instant
@@ -38,11 +45,12 @@ import kotlinx.coroutines.withContext
 
 /**
  * Live conversation ViewModel wired to [TelephonyThreadRepository], [OutboundSmsCustodyHandler],
- * [ActiveSimProvider], [ScopedInboxRepository], and [OfflinePassbookRepository].
+ * [MmsTransportCoordinator], [MmsAttachmentUriLoader], [ActiveSimProvider],
+ * [ScopedInboxRepository], and [OfflinePassbookRepository].
  *
- * Loads inbound + outbound messages by `threadId` in chronological order, marks unread inbound
- * rows as `Telephony.Sms.READ = 1` on open, supports in-thread SMS replies with dual-SIM selection,
- * and retries failed outbound messages.
+ * Loads inbound + outbound SMS and MMS messages by `threadId` in chronological order, marks unread
+ * inbound SMS and MMS rows as `READ = 1` on open, supports in-thread SMS/MMS replies with dual-SIM
+ * selection and local attachments, and retries failed outbound messages and inbound MMS downloads.
  */
 @HiltViewModel
 class LiveConversationViewModel(
@@ -53,6 +61,8 @@ class LiveConversationViewModel(
     private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
     private val smsRoleController: SmsRoleController? = null,
     private val backgroundInboxSorter: BackgroundInboxSorter? = null,
+    private val mmsTransportCoordinator: MmsTransportCoordinator? = null,
+    private val mmsAttachmentUriLoader: MmsAttachmentUriLoader? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
@@ -65,6 +75,8 @@ class LiveConversationViewModel(
         activeSimProvider: ActiveSimProvider,
         smsRoleController: SmsRoleController,
         backgroundInboxSorter: BackgroundInboxSorter,
+        mmsTransportCoordinator: MmsTransportCoordinator,
+        mmsAttachmentUriLoader: MmsAttachmentUriLoader,
     ) : this(
         scopedInboxRepository = scopedInboxRepository,
         offlinePassbookRepository = offlinePassbookRepository,
@@ -73,11 +85,14 @@ class LiveConversationViewModel(
         activeSimProvider = activeSimProvider,
         smsRoleController = smsRoleController,
         backgroundInboxSorter = backgroundInboxSorter,
+        mmsTransportCoordinator = mmsTransportCoordinator,
+        mmsAttachmentUriLoader = mmsAttachmentUriLoader,
         ioDispatcher = Dispatchers.IO,
     )
 
     private var observeJob: Job? = null
     private var smsChangesJob: Job? = null
+    private var mmsTransferJob: Job? = null
     private var currentIncomingMessages: List<IncomingSms> = emptyList()
     private var boundSenderAddress: String? = null
     private var boundThreadId: Long = -1L
@@ -109,6 +124,7 @@ class LiveConversationViewModel(
         boundThreadId = threadId
         observeJob?.cancel()
         smsChangesJob?.cancel()
+        mmsTransferJob?.cancel()
 
         val initialHeaderDisplay = normalized.ifBlank { "Unknown sender" }
         _uiState.update { current ->
@@ -128,13 +144,13 @@ class LiveConversationViewModel(
             }
             boundThreadId = resolvedThreadId
 
-            // Load and display messages first so conversation opens immediately
+            // Load and display SMS + MMS messages first so conversation opens immediately
             val loadedFromTelephony = refreshThreadFromTelephony(
                 senderAddress = normalized,
                 threadId = resolvedThreadId,
             )
 
-            // Mark unread inbound rows as READ = 1 concurrently without stalling thread rendering
+            // Mark unread inbound SMS + MMS rows as READ = 1 concurrently without stalling thread rendering
             launch(ioDispatcher) {
                 telephonyThreadRepository.markThreadAsRead(
                     threadId = resolvedThreadId,
@@ -142,13 +158,21 @@ class LiveConversationViewModel(
                 )
             }
 
-            // Observe TelephonyProvider updates so Sending -> Sent / Failed updates live
+            // Observe TelephonyProvider SMS + MMS updates so Sending -> Sent / Failed / Downloaded updates live
             smsChangesJob = viewModelScope.launch {
                 telephonyThreadRepository.observeSmsChanges().collect {
                     refreshThreadFromTelephony(
                         senderAddress = boundSenderAddress.orEmpty(),
                         threadId = boundThreadId,
                     )
+                }
+            }
+
+            mmsTransportCoordinator?.let { coordinator ->
+                mmsTransferJob = viewModelScope.launch {
+                    coordinator.transferStates.collect { states ->
+                        applyLiveMmsTransferStates(states, normalized)
+                    }
                 }
             }
 
@@ -180,12 +204,52 @@ class LiveConversationViewModel(
                             dateLabel = latestDateLabel,
                             messages = evaluated,
                             outboundMetaByMessageId = emptyMap(),
+                            mmsMetaByMessageId = emptyMap(),
                             selectedMessageId = selected?.sms?.messageId,
                             selectedDestination = selected?.decision?.category ?: current.selectedDestination,
                         )
                     }
                 }
             }
+        }
+    }
+
+    private suspend fun applyLiveMmsTransferStates(
+        states: Map<String, MmsTransferState>,
+        senderAddress: String,
+    ) {
+        if (states.isEmpty()) return
+        var shouldRefresh = false
+        val downloadingIds = HashSet<Long>()
+        val failedIds = HashSet<Long>()
+        for (state in states.values) {
+            when (state) {
+                is MmsTransferState.Downloading -> downloadingIds += state.mmsId
+                is MmsTransferState.Downloaded,
+                is MmsTransferState.Sent,
+                -> shouldRefresh = true
+                is MmsTransferState.Failed -> state.mmsId?.let { failedIds += it }
+                is MmsTransferState.Sending -> Unit
+            }
+        }
+
+        if (downloadingIds.isNotEmpty() || failedIds.isNotEmpty()) {
+            _uiState.update { current ->
+                if (current.mmsMetaByMessageId.isEmpty()) return@update current
+                val updatedMeta = current.mmsMetaByMessageId.mapValues { (_, meta) ->
+                    when {
+                        meta.mmsId in downloadingIds -> meta.copy(downloadState = MmsDownloadState.DOWNLOADING)
+                        meta.mmsId in failedIds && meta.downloadState == MmsDownloadState.DOWNLOADING ->
+                            meta.copy(downloadState = MmsDownloadState.RETRYABLE_FAILURE)
+                        else -> meta
+                    }
+                }
+                current.copy(mmsMetaByMessageId = updatedMeta)
+            }
+        }
+
+        if (shouldRefresh && boundSenderAddress == senderAddress) {
+            refreshThreadFromTelephony(senderAddress, boundThreadId)
         }
     }
 
@@ -221,6 +285,7 @@ class LiveConversationViewModel(
             scopedInboxRepository.evaluateAndPersistBatch(incomingModels)
         }
         val outboundMeta = buildOutboundMetaMap(threadRecords)
+        val mmsMeta = buildMmsMetaMap(threadRecords)
         val latestDateLabel = threadRecords.lastOrNull()?.let {
             SmsDateFormatter.formatDayMonth(it.timestampEpochMs)
         } ?: "Today"
@@ -233,6 +298,7 @@ class LiveConversationViewModel(
                 dateLabel = latestDateLabel,
                 messages = evaluated,
                 outboundMetaByMessageId = outboundMeta,
+                mmsMetaByMessageId = mmsMeta,
                 selectedMessageId = selected?.sms?.messageId,
                 selectedDestination = selected?.decision?.category ?: current.selectedDestination,
             )
@@ -257,6 +323,33 @@ class LiveConversationViewModel(
                 providerUri = rec.providerUri.toString(),
                 status = uiStatus,
                 simLabel = simLabel,
+                subscriptionId = rec.subId,
+            )
+        }
+        return result
+    }
+
+    private fun buildMmsMetaMap(records: List<ThreadSmsRecord>): Map<String, MmsMessageMeta> {
+        val activeDownloadingIds = mmsTransportCoordinator?.transferStates?.value?.values
+            ?.filterIsInstance<MmsTransferState.Downloading>()
+            ?.map { it.mmsId }
+            ?.toSet()
+            .orEmpty()
+        val result = LinkedHashMap<String, MmsMessageMeta>()
+        for (rec in records) {
+            if (!rec.isMms) continue
+            val effectiveDownloadState = if (rec.providerId in activeDownloadingIds) {
+                MmsDownloadState.DOWNLOADING
+            } else {
+                rec.mmsDownloadState
+            }
+            result[rec.stableMessageId] = MmsMessageMeta(
+                mmsId = rec.providerId,
+                parts = rec.mmsParts,
+                downloadState = effectiveDownloadState,
+                contentLocation = rec.mmsContentLocation,
+                transactionId = rec.mmsTransactionId,
+                messageSizeBytes = rec.mmsMessageSizeBytes,
                 subscriptionId = rec.subId,
             )
         }
@@ -290,7 +383,43 @@ class LiveConversationViewModel(
     }
 
     fun onReplyDraftChanged(next: String) {
-        _uiState.update { it.copy(replyDraft = next) }
+        _uiState.update { it.copy(replyDraft = next, mmsStatusMessage = null) }
+    }
+
+    fun onAddAttachment(uri: Uri) {
+        val loader = mmsAttachmentUriLoader
+        viewModelScope.launch {
+            val attachment = withContext(ioDispatcher) {
+                loader?.inspectUri(uri) ?: DraftMmsAttachment(
+                    uri = uri.toString(),
+                    contentType = "image/jpeg",
+                    displayName = uri.lastPathSegment?.substringAfterLast('/').orEmpty().ifBlank { "attachment" },
+                )
+            }
+            _uiState.update { current ->
+                if (current.pendingAttachments.any { it.uri == attachment.uri }) {
+                    current
+                } else {
+                    current.copy(
+                        pendingAttachments = current.pendingAttachments + attachment,
+                        mmsStatusMessage = null,
+                    )
+                }
+            }
+        }
+    }
+
+    fun onRemoveAttachment(uriString: String) {
+        _uiState.update { current ->
+            current.copy(
+                pendingAttachments = current.pendingAttachments.filterNot { it.uri == uriString },
+                mmsStatusMessage = null,
+            )
+        }
+    }
+
+    fun onDismissMmsStatus() {
+        _uiState.update { it.copy(mmsStatusMessage = null) }
     }
 
     fun onSelectSim(subscriptionId: Int) {
@@ -324,11 +453,21 @@ class LiveConversationViewModel(
         val recipient = boundSenderAddress?.trim().orEmpty()
         val snapshot = _uiState.value
         val draft = snapshot.replyDraft
-        if (recipient.isEmpty() || draft.isBlank() || snapshot.isSendingReply || !snapshot.isSmsRoleHeld) {
+        val attachments = snapshot.pendingAttachments
+        if (recipient.isEmpty() ||
+            (draft.isBlank() && attachments.isEmpty()) ||
+            snapshot.isSendingReply ||
+            !snapshot.isSmsRoleHeld
+        ) {
             return
         }
 
-        _uiState.update { it.copy(isSendingReply = true, replyDraft = "") }
+        if (attachments.isNotEmpty()) {
+            sendMmsReply(recipient = recipient, draft = draft, attachments = attachments, subId = snapshot.selectedSubscriptionId)
+            return
+        }
+
+        _uiState.update { it.copy(isSendingReply = true, replyDraft = "", mmsStatusMessage = null) }
         viewModelScope.launch {
             withContext(ioDispatcher) {
                 outboundSmsCustodyHandler.sendAndPersistSms(
@@ -345,6 +484,122 @@ class LiveConversationViewModel(
             boundThreadId = resolvedTid
             refreshThreadFromTelephony(recipient, resolvedTid)
             _uiState.update { it.copy(isSendingReply = false) }
+        }
+    }
+
+    private fun sendMmsReply(
+        recipient: String,
+        draft: String,
+        attachments: List<DraftMmsAttachment>,
+        subId: Int,
+    ) {
+        val coordinator = mmsTransportCoordinator
+        val loader = mmsAttachmentUriLoader
+        if (coordinator == null || loader == null) {
+            _uiState.update {
+                it.copy(mmsStatusMessage = "MMS sending is not available on this screen.")
+            }
+            return
+        }
+
+        _uiState.update { it.copy(isSendingReply = true, mmsStatusMessage = null) }
+        viewModelScope.launch {
+            val result = withContext(ioDispatcher) {
+                val inputs = attachments.mapNotNull { att ->
+                    runCatching { Uri.parse(att.uri) }.getOrNull()?.let { loader.readAttachmentInput(it) }
+                }
+                if (inputs.isEmpty()) {
+                    return@withContext null
+                }
+                val effectiveSubId = if (subId >= 0) subId else SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+                coordinator.sendMultimediaMessage(
+                    OutboundMmsRequest(
+                        recipients = listOf(recipient),
+                        textBody = draft.takeIf { it.isNotBlank() },
+                        attachments = inputs,
+                        subscriptionId = effectiveSubId,
+                    ),
+                )
+            }
+
+            when (result) {
+                null -> {
+                    _uiState.update {
+                        it.copy(
+                            isSendingReply = false,
+                            mmsStatusMessage = "Could not read selected attachment. Please pick the file again.",
+                        )
+                    }
+                }
+                is MmsSubmissionResult.InFlight -> {
+                    _uiState.update {
+                        it.copy(
+                            replyDraft = "",
+                            pendingAttachments = emptyList(),
+                            isSendingReply = false,
+                            mmsStatusMessage = null,
+                        )
+                    }
+                    val resolvedTid = if (boundThreadId > 0L) {
+                        boundThreadId
+                    } else {
+                        telephonyThreadRepository.resolveThreadId(recipient) ?: -1L
+                    }
+                    boundThreadId = resolvedTid
+                    refreshThreadFromTelephony(recipient, resolvedTid)
+                    backgroundInboxSorter?.refreshInboxIfAuthorized()
+                }
+                is MmsSubmissionResult.Rejected -> {
+                    _uiState.update {
+                        it.copy(
+                            isSendingReply = false,
+                            mmsStatusMessage = result.error.userMessage,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun onRetryMmsDownload(mmsId: Long) {
+        val coordinator = mmsTransportCoordinator ?: return
+        val messageKey = "mms:$mmsId"
+        val meta = _uiState.value.mmsMetaByMessageId[messageKey] ?: return
+        val contentLocation = meta.contentLocation?.takeIf { it.isNotBlank() } ?: return
+        val transactionId = meta.transactionId.orEmpty()
+        val effectiveSubId = when {
+            meta.subscriptionId >= 0 -> meta.subscriptionId
+            _uiState.value.selectedSubscriptionId >= 0 -> _uiState.value.selectedSubscriptionId
+            else -> SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+        }
+
+        _uiState.update { current ->
+            val updated = current.mmsMetaByMessageId.toMutableMap()
+            updated[messageKey] = meta.copy(downloadState = MmsDownloadState.DOWNLOADING)
+            current.copy(mmsMetaByMessageId = updated, mmsStatusMessage = null)
+        }
+
+        viewModelScope.launch {
+            val result = withContext(ioDispatcher) {
+                coordinator.retryDownloadNotification(
+                    notificationMmsId = mmsId,
+                    contentLocation = contentLocation,
+                    transactionId = transactionId,
+                    subscriptionId = effectiveSubId,
+                )
+            }
+            if (result is MmsSubmissionResult.Rejected) {
+                _uiState.update { current ->
+                    val updated = current.mmsMetaByMessageId.toMutableMap()
+                    updated[messageKey] = meta.copy(downloadState = MmsDownloadState.RETRYABLE_FAILURE)
+                    current.copy(
+                        mmsMetaByMessageId = updated,
+                        mmsStatusMessage = result.error.userMessage,
+                    )
+                }
+            } else {
+                backgroundInboxSorter?.refreshInboxIfAuthorized()
+            }
         }
     }
 
