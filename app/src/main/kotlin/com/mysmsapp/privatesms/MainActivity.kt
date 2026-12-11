@@ -142,7 +142,6 @@ import com.mysmsapp.privatesms.feature.onboarding.OnboardingRoute
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingViewModel
 import com.mysmsapp.privatesms.feature.reminders.RemindersDestination
 import com.mysmsapp.privatesms.feature.reminders.RemindersRoute
-import com.mysmsapp.privatesms.feature.reminders.RemindersScreen
 import com.mysmsapp.privatesms.feature.reminders.RemindersViewModel
 import com.mysmsapp.privatesms.feature.scheduler.SchedulerDestination
 import com.mysmsapp.privatesms.feature.scheduler.SchedulerRoute
@@ -564,6 +563,14 @@ class MainActivity : FragmentActivity() {
                                     type = NavType.StringType
                                     defaultValue = ""
                                 },
+                                navArgument(ComposeDestination.ARG_SCHEDULE_UUID) {
+                                    type = NavType.StringType
+                                    defaultValue = ""
+                                },
+                                navArgument(ComposeDestination.ARG_OPEN_SCHEDULE_SHEET) {
+                                    type = NavType.BoolType
+                                    defaultValue = false
+                                },
                             ),
                         ) { backStackEntry ->
                             val vm: ComposeViewModel = hiltViewModel()
@@ -578,6 +585,7 @@ class MainActivity : FragmentActivity() {
                                 initialRecipients = recipientsArg,
                                 initialBody = bodyArg,
                                 onBackClick = { navController.popBackStack() },
+                                onMessageScheduled = { navController.popBackStack() },
                             )
                         }
 
@@ -697,6 +705,13 @@ class MainActivity : FragmentActivity() {
                                 viewModel = vm,
                                 onBackClick = { navController.popBackStack() },
                                 onOpenSchedulerClick = { navController.navigate(AppRoutes.SCHEDULER) },
+                                capabilities = capabilities,
+                                onOpenSourceSms = { smsId ->
+                                    passbookViewModel.highlightSourceSms(smsId)
+                                    navController.navigate(AppRoutes.INBOX) {
+                                        launchSingleTop = true
+                                    }
+                                },
                                 onNavigateBottomTab = { tab ->
                                     when (tab) {
                                         PrimaryBottomNavTab.MESSAGES -> navController.navigate(AppRoutes.INBOX) {
@@ -716,6 +731,16 @@ class MainActivity : FragmentActivity() {
                             SchedulerRoute(
                                 viewModel = vm,
                                 onBackClick = { navController.popBackStack() },
+                                onScheduleSmsClick = {
+                                    navController.navigate(
+                                        ComposeDestination.createRoute(openSchedule = true),
+                                    )
+                                },
+                                onEditScheduledSmsClick = { scheduleUuid ->
+                                    navController.navigate(
+                                        ComposeDestination.createRoute(scheduleUuid = scheduleUuid),
+                                    )
+                                },
                                 onNavigateBottomTab = { tab ->
                                     when (tab) {
                                         PrimaryBottomNavTab.MESSAGES -> navController.navigate(AppRoutes.INBOX) {
@@ -975,13 +1000,16 @@ private fun MainWorkspaceShell(
                     },
                 )
 
-                PrimarySectionTab.REMINDERS -> RemindersScreen(
-                    reminders = passbookState.summary.syncedReminders,
+                PrimarySectionTab.REMINDERS -> RemindersRoute(
+                    viewModel = hiltViewModel(),
+                    onBackClick = null,
+                    onOpenSchedulerClick = onOpenSchedulerClick,
                     capabilities = capabilities,
                     onOpenSourceSms = { smsId ->
                         onHighlightSms(smsId)
                         onSelectSection(PrimarySectionTab.MESSAGES)
                     },
+                    showBottomNavBar = false,
                 )
 
                 PrimarySectionTab.SEARCH -> OfflineSearchSection(
