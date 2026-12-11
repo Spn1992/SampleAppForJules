@@ -412,7 +412,7 @@ private data class RawPartRow(
  * ambiguity regardless of punctuation, newlines, or arbitrary Unicode characters in message text.
  */
 private class CanonicalFrameDigester(domainTag: String) {
-    private val digest: MessageDigest = MessageDigest.getInstance("SHA-256")
+    private val digest: MessageDigest = THREAD_LOCAL_SHA256.get()!!.apply { reset() }
 
     init {
         appendField(domainTag)
@@ -431,6 +431,8 @@ private class CanonicalFrameDigester(domainTag: String) {
 
     companion object {
         private const val NEWLINE_BYTE: Byte = '\n'.code.toByte()
+        private val THREAD_LOCAL_SHA256: ThreadLocal<MessageDigest> =
+            ThreadLocal.withInitial { MessageDigest.getInstance("SHA-256") }
     }
 }
 

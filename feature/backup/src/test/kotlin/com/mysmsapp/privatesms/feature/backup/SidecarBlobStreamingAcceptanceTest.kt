@@ -4,6 +4,7 @@ import com.google.crypto.tink.aead.AeadConfig
 import com.google.crypto.tink.subtle.AesGcmJce
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
+import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.DriveSyncStatus
@@ -31,8 +32,11 @@ import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
+import com.mysmsapp.privatesms.feature.backup.restore.MessageDeduplicator
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
 import com.mysmsapp.privatesms.feature.backup.restore.SafSidecarBlobSource
+import com.mysmsapp.privatesms.feature.backup.restore.SmsBatchMergeStats
+import com.mysmsapp.privatesms.feature.backup.restore.SmsRestoreSession
 import com.mysmsapp.privatesms.feature.backup.restore.SmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
@@ -205,6 +209,78 @@ class SidecarBlobStreamingAcceptanceTest {
         assertEquals(0, restoreOutcome.summary.missingAttachments)
         assertTrue(restoreOutcome.summary.warnings.isEmpty())
         assertEquals(partCount * partSizeBytes, streamingRestoreStore.totalRestoredAttachmentBytes)
+    }
+
+    @Test
+    fun hundredThousandArchivedSmsOntoPopulatedStore_completesUnderXmx256m() {
+        val maxHeapBytes = Runtime.getRuntime().maxMemory()
+        assertTrue(
+            "Expected test JVM maxMemory <= 256 MiB (268435456 bytes), got $maxHeapBytes",
+            maxHeapBytes <= 268_435_456L,
+        )
+
+        val logger = PrivacySafeLogger()
+        val passphrase = "populated-100k-heap-passphrase!".toCharArray()
+        val recoveryKey = RecoveryKey.generate()
+        val archiveFile = File(tempFolder.root, "populated-100k.psmsbak")
+        val artifactStore = object : BackupArtifactStore {
+            override val storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF
+            override fun openOutputStream(): OutputStream = archiveFile.outputStream()
+            override fun openInputStream(): InputStream = archiveFile.inputStream()
+        }
+
+        val totalArchiveSms = 100_000
+        val seededDuplicateCount = 10_000
+        StreamingBackupEngine().createAndVerifyBackup(
+            destinationStore = artifactStore,
+            passphrase = passphrase.copyOf(),
+            recoveryKey = recoveryKey,
+            argon2Config = fastArgon2,
+            backupId = java.util.UUID.randomUUID(),
+            createdAtEpochMillis = 1_765_000_000_000L,
+        ) { plaintextSink ->
+            val writer = BackupArchiveNdjsonCodec.openWriter(plaintextSink)
+            writer.writeRecord(
+                NdjsonArchiveRecord.Header(
+                    schemaVersion = BackupPayload.CURRENT_SCHEMA_VERSION,
+                    backupId = "populated-100k",
+                    createdAtEpochMs = 1_765_000_000_000L,
+                    appVersion = "1.0.0",
+                ),
+            )
+            for (i in 0 until totalArchiveSms) {
+                writer.writeRecord(
+                    NdjsonArchiveRecord.Sms(
+                        SmsMessageRecord(
+                            address = "+9198765${String.format("%05d", i % 10_000)}",
+                            timestampEpochMs = 1_760_000_000_000L + i * 1_000L,
+                            body = "Populated restore SMS #$i with realistic payload text for heap test",
+                            isIncoming = (i % 2 == 0),
+                        ),
+                    ),
+                )
+            }
+            writer.flush()
+        }
+
+        // Populated store indexed by compact fingerprint -> providerId and slotKey only (zero retained body strings).
+        val populatedStore = PopulatedIndexedStreamingRestoreStore(seededDuplicateCount)
+        val restoreManager = BackupRestoreManager(populatedStore, logger)
+        val outcome = restoreManager.restoreFromStream(
+            openArchiveStream = { archiveFile.inputStream() },
+            credential = BackupUnlockCredential.Passphrase(passphrase),
+            conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
+            stagingDirectory = tempFolder.newFolder("restore_staging_100k_populated"),
+        ) as RestoreOutcome.Completed
+
+        assertEquals(totalArchiveSms, outcome.summary.totalInArchive)
+        assertEquals(seededDuplicateCount, outcome.summary.duplicatesSkipped)
+        assertEquals(totalArchiveSms - seededDuplicateCount, outcome.summary.messagesInserted)
+        assertEquals(0, outcome.summary.conflictsPreserved)
+        assertEquals(0, outcome.summary.conflictsOverwritten)
+        assertEquals(1, populatedStore.sessionsOpened)
+        assertEquals(1, populatedStore.sessionsClosed)
+        assertEquals(1, populatedStore.indexBuilds)
     }
 
     @Test
@@ -565,6 +641,107 @@ class SidecarBlobStreamingAcceptanceTest {
             return written
         }
 
+        override fun currentSenderRules(): List<SenderRuleRecord> = emptyList()
+        override fun replaceSenderRules(rules: List<SenderRuleRecord>) = Unit
+        override fun currentReminders(): List<ReminderRecord> = emptyList()
+        override fun replaceReminders(reminders: List<ReminderRecord>) = Unit
+        override fun currentFinanceTransactions(): List<FinanceTransactionRecord> = emptyList()
+        override fun replaceFinanceTransactions(transactions: List<FinanceTransactionRecord>) = Unit
+    }
+
+    private class PopulatedIndexedStreamingRestoreStore(
+        private val initialLocalCount: Int,
+    ) : SmsRestoreStore {
+        var sessionsOpened: Int = 0
+            private set
+        var sessionsClosed: Int = 0
+            private set
+        var indexBuilds: Int = 0
+            private set
+
+        override fun openSmsRestoreSession(): SmsRestoreSession {
+            sessionsOpened++
+            return object : SmsRestoreSession {
+                private var byFingerprint: HashMap<String, Long>? = null
+                private var bySlot: HashSet<String>? = null
+                private var nextId: Long = initialLocalCount.toLong() + 1L
+
+                private fun ensureIndex() {
+                    if (byFingerprint != null) return
+                    indexBuilds++
+                    val cap = (initialLocalCount * 4) / 3 + 1
+                    val fps = HashMap<String, Long>(cap)
+                    val slots = HashSet<String>(cap)
+                    for (i in 0 until initialLocalCount) {
+                        val address = "+9198765${String.format("%05d", i % 10_000)}"
+                        val ts = 1_760_000_000_000L + i * 1_000L
+                        val body = "Populated restore SMS #$i with realistic payload text for heap test"
+                        val type = if (i % 2 == 0) 1 else 2
+                        val fp = MessageDeduplicator.messageFingerprint(address, ts, body, type)
+                        val slot = MessageDeduplicator.slotIdentityKey(address, ts, type)
+                        fps[fp] = i.toLong() + 1L
+                        slots.add(slot)
+                    }
+                    byFingerprint = fps
+                    bySlot = slots
+                }
+
+                override fun isSmsStoreEmpty(): Boolean {
+                    ensureIndex()
+                    return byFingerprint!!.isEmpty()
+                }
+
+                override fun hasSmsConflict(record: SmsMessageRecord): Boolean {
+                    ensureIndex()
+                    val fp = MessageDeduplicator.messageFingerprint(record)
+                    if (byFingerprint!!.containsKey(fp)) return false
+                    return MessageDeduplicator.slotIdentityKey(record) in bySlot!!
+                }
+
+                override fun mergeSmsBatch(
+                    batch: List<SmsMessageRecord>,
+                    conflictPolicy: ConflictResolutionPolicy,
+                ): SmsBatchMergeStats {
+                    ensureIndex()
+                    val fps = byFingerprint!!
+                    val slots = bySlot!!
+                    var inserted = 0
+                    var duplicates = 0
+                    var conflictsPreserved = 0
+                    for (record in batch) {
+                        val fp = MessageDeduplicator.messageFingerprint(record)
+                        if (fps.containsKey(fp)) {
+                            duplicates++
+                            continue
+                        }
+                        val slot = MessageDeduplicator.slotIdentityKey(record)
+                        if (slot in slots) {
+                            conflictsPreserved++
+                            continue
+                        }
+                        fps[fp] = nextId++
+                        slots.add(slot)
+                        inserted++
+                    }
+                    return SmsBatchMergeStats(
+                        inserted = inserted,
+                        duplicatesSkipped = duplicates,
+                        conflictsPreserved = conflictsPreserved,
+                    )
+                }
+
+                override fun close() {
+                    sessionsClosed++
+                    byFingerprint?.clear()
+                    bySlot?.clear()
+                    byFingerprint = null
+                    bySlot = null
+                }
+            }
+        }
+
+        override fun currentMessages(): List<SmsMessageRecord> = emptyList()
+        override fun replaceAllMessages(messages: List<SmsMessageRecord>) = Unit
         override fun currentSenderRules(): List<SenderRuleRecord> = emptyList()
         override fun replaceSenderRules(rules: List<SenderRuleRecord>) = Unit
         override fun currentReminders(): List<ReminderRecord> = emptyList()
