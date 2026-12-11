@@ -378,6 +378,20 @@ class MainActivity : FragmentActivity() {
                         )
                     }
 
+                    LaunchedEffect(conversationDeepLink) {
+                        val target = conversationDeepLink ?: return@LaunchedEffect
+                        pendingConversationDeepLink.value = null
+                        clearConversationDeepLinkExtras(intent)
+                        navController.navigate(
+                            AppRoutes.conversationRoute(
+                                senderAddress = target.senderAddress,
+                                threadId = target.threadId,
+                            ),
+                        ) {
+                            launchSingleTop = true
+                        }
+                    }
+
                     Box(modifier = Modifier.fillMaxSize()) {
                     NavHost(
                         navController = navController,
