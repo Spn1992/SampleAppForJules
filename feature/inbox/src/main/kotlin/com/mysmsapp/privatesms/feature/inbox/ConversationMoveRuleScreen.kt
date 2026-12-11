@@ -239,10 +239,12 @@ fun ConversationMoveRuleScreen(
 
                 // Requirement 2 & 8: Phishing banner with explicit Why explanation trigger
                 if (activePhishingBanner != null) {
-                    PromotionalPhishingWarningBanner(
-                        banner = activePhishingBanner,
-                        onWhyClick = onOpenPhishingWhy
-                    )
+                    item(key = "phishing_warning_banner") {
+                        PromotionalPhishingWarningBanner(
+                            banner = activePhishingBanner,
+                            onWhyClick = onOpenPhishingWhy
+                        )
+                    }
                 }
 
                 items(

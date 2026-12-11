@@ -147,6 +147,21 @@ interface PassbookDao {
     @Query("SELECT * FROM user_transaction_overrides")
     suspend fun getOverridesSnapshot(): List<UserTransactionOverrideEntity>
 
+    @Query("SELECT COUNT(*) FROM sms_message_meta")
+    suspend fun countMessages(): Int
+
+    @Query("SELECT COUNT(*) FROM financial_accounts")
+    suspend fun countAccounts(): Int
+
+    @Query("SELECT COUNT(*) FROM financial_transactions")
+    suspend fun countTransactions(): Int
+
+    @Query("SELECT COUNT(*) FROM user_transaction_overrides")
+    suspend fun countOverrides(): Int
+
+    @Query("SELECT COUNT(*) FROM smart_reminders")
+    suspend fun countReminders(): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertSearchIndex(entries: List<SmsSearchFtsEntity>)
 

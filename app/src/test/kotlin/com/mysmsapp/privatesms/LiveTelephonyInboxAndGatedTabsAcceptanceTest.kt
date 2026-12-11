@@ -204,7 +204,7 @@ class LiveTelephonyInboxAndGatedTabsAcceptanceTest {
             // Reminders tab shows live UPCOMING_MANDATE Netflix AutoPay reminder
             composeRule.onNodeWithTag("nav_tab_REMINDERS").performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithText("RBI AutoPay Notices (1)").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithText("Smart Reminders").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.waitForIdle()
             composeRule.onNodeWithText("₹649").assertIsDisplayed()

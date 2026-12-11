@@ -106,6 +106,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.mysmsapp.privatesms.core.database.LegacyDatabaseImporter
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
@@ -162,6 +163,7 @@ import com.mysmsapp.privatesms.feature.onboarding.OnboardingRoute
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingViewModel
 import com.mysmsapp.privatesms.feature.reminders.RemindersDestination
 import com.mysmsapp.privatesms.feature.reminders.RemindersRoute
+import com.mysmsapp.privatesms.feature.reminders.RemindersScreen
 import com.mysmsapp.privatesms.feature.reminders.RemindersViewModel
 import com.mysmsapp.privatesms.feature.scheduler.SchedulerDestination
 import com.mysmsapp.privatesms.feature.scheduler.SchedulerRoute
@@ -342,7 +344,13 @@ class MainActivity : FragmentActivity() {
                     ) {}
                 } else {
                     val navController = rememberNavController()
+                    val passbookViewModel: PassbookViewModel = hiltViewModel()
+                    val passbookState by passbookViewModel.uiState.collectAsStateWithLifecycle()
                     val capabilities = IntelligenceCapabilityFlags.ReleaseDefault
+                    val preLockScope = rememberCoroutineScope()
+                    var pendingVaultLockAction by remember { mutableStateOf<PendingVaultLockAction?>(null) }
+                    var preLockPinError by remember { mutableStateOf<String?>(null) }
+                    var isConfiguringPreLockPin by remember { mutableStateOf(false) }
 
                     LaunchedEffect(liveMessages) {
                         if (liveMessages.isNotEmpty()) {
@@ -388,8 +396,6 @@ class MainActivity : FragmentActivity() {
 
                         composable(AppRoutes.INBOX) {
                             val context = LocalContext.current
-                            val passbookViewModel: PassbookViewModel = hiltViewModel()
-                            val passbookState by passbookViewModel.uiState.collectAsStateWithLifecycle()
                             val sortState by backgroundInboxSorter.sortingState.collectAsStateWithLifecycle()
                             val threads by backgroundInboxSorter.threads.collectAsStateWithLifecycle()
                             var isRoleHeld by remember { mutableStateOf(smsRoleController.isSmsRoleHeld()) }
@@ -1270,7 +1276,8 @@ private fun MainWorkspaceShell(
                     results = if (resolvedSearchQuery == searchQuery) searchResults else emptyList(),
                     query = searchQuery,
                     onQueryChange = { searchQuery = it },
-                    onOpenConversation = onOpenSearchConversation,
+                    onOpenConversation = { sender -> onOpenSearchConversation(sender, -1L) },
+                    onOpenConversationThread = onOpenSearchConversation,
                     passbookState = passbookState,
                     onSearchFts = onSearchFts,
                     onOpenSourceSms = { smsId ->
@@ -1905,42 +1912,12 @@ private fun InboxCapabilityNoticeCard(
 }
 
 @Composable
-private fun OfflineSearchSection(
-    visibleInboxMessagesFlow: Flow<List<MessageMetaRecord>>,
-    searchInboxMessages: suspend (String) -> List<MessageMetaRecord>,
-    onOpenConversation: (String, Long) -> Unit,
-) {
-    var searchQuery by remember { mutableStateOf("") }
-    val visibleInboxMessages by visibleInboxMessagesFlow.collectAsStateWithLifecycle(
-        initialValue = emptyList(),
-    )
-    var searchResults by remember { mutableStateOf<List<MessageMetaRecord>>(emptyList()) }
-
-    LaunchedEffect(searchQuery, visibleInboxMessages) {
-        searchResults = if (searchQuery.isBlank()) {
-            visibleInboxMessages.filter { it.storageState == MessageStorageState.PROVIDER_BACKED }
-        } else {
-            runCatching { searchInboxMessages(searchQuery) }
-                .getOrDefault(emptyList())
-                .filter { it.storageState == MessageStorageState.PROVIDER_BACKED }
-        }
-    }
-
-    OfflineSearchTab(
-        results = searchResults,
-        query = searchQuery,
-        onQueryChange = { searchQuery = it },
-        onOpenConversation = { sender -> onOpenConversation(sender, -1L) },
-        onOpenConversationThread = onOpenConversation,
-    )
-}
-
-@Composable
 internal fun OfflineSearchTab(
     results: List<MessageMetaRecord>,
     query: String,
     onQueryChange: (String) -> Unit,
     onOpenConversation: (String) -> Unit,
+    onOpenConversationThread: ((String, Long) -> Unit)? = null,
     passbookState: PassbookUiState? = null,
     onSearchFts: (suspend (String) -> List<PassbookSmsRecord>)? = null,
     onOpenSourceSms: ((String) -> Unit)? = null,

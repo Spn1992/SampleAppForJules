@@ -645,12 +645,28 @@ object DatabaseMigrations {
     }
 
     /**
-     * Non-destructive v3 -> v4 migration adding `sms_search_fts` FTS4 virtual table and
-     * multi-domain reminder columns (`category`, `confirmationStatus`, `referenceCode`,
-     * `subtitle`, `confidence`, nullable `accountLast4`) on `smart_reminders`.
+     * Non-destructive v3 -> v4 migration adding:
+     * 1. nullable `provider_message_uri` to `scheduled_messages` for Telephony.Sms custody alignment,
+     * 2. `sms_search_fts` FTS4 virtual table, and
+     * 3. multi-domain reminder columns (`category`, `confirmationStatus`, `referenceCode`,
+     *    `subtitle`, `confidence`, nullable `accountLast4`) on `smart_reminders`.
      */
     val MIGRATION_3_4: Migration = object : Migration(3, 4) {
         override fun migrate(db: SupportSQLiteDatabase) {
+            val existingColumns = mutableSetOf<String>()
+            db.query("PRAGMA table_info(`scheduled_messages`)").use { cursor ->
+                val nameIndex = cursor.getColumnIndex("name")
+                while (cursor.moveToNext()) {
+                    if (nameIndex >= 0) {
+                        existingColumns += cursor.getString(nameIndex)
+                    }
+                }
+            }
+            if ("provider_message_uri" !in existingColumns) {
+                db.execSQL(
+                    "ALTER TABLE `scheduled_messages` ADD COLUMN `provider_message_uri` TEXT",
+                )
+            }
             db.execSQL(
                 """
                 CREATE VIRTUAL TABLE IF NOT EXISTS `sms_search_fts` USING FTS4(

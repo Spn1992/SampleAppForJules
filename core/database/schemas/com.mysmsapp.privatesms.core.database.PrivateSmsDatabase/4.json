@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 4,
-    "identityHash": "b16a0216446acd67ac4858d33d243222",
+    "identityHash": "95cac1c2978a00c00732fe023f0a6f26",
     "entities": [
       {
         "tableName": "app_metadata",
@@ -2066,7 +2066,7 @@
       },
       {
         "tableName": "scheduled_messages",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`schedule_uuid` TEXT NOT NULL, `conversation_id` INTEGER NOT NULL, `recipient_address` TEXT NOT NULL, `recipient_display_name` TEXT NOT NULL, `body_text` TEXT NOT NULL, `sub_id` INTEGER, `sim_label` TEXT, `scheduled_for_epoch_millis` INTEGER NOT NULL, `exact_alarm_granted` INTEGER NOT NULL, `state` TEXT NOT NULL, `attempt_count` INTEGER NOT NULL, `created_at_epoch_millis` INTEGER NOT NULL, `updated_at_epoch_millis` INTEGER NOT NULL, PRIMARY KEY(`schedule_uuid`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`schedule_uuid` TEXT NOT NULL, `conversation_id` INTEGER NOT NULL, `recipient_address` TEXT NOT NULL, `recipient_display_name` TEXT NOT NULL, `body_text` TEXT NOT NULL, `sub_id` INTEGER, `sim_label` TEXT, `scheduled_for_epoch_millis` INTEGER NOT NULL, `exact_alarm_granted` INTEGER NOT NULL, `state` TEXT NOT NULL, `attempt_count` INTEGER NOT NULL, `provider_message_uri` TEXT, `created_at_epoch_millis` INTEGER NOT NULL, `updated_at_epoch_millis` INTEGER NOT NULL, PRIMARY KEY(`schedule_uuid`))",
         "fields": [
           {
             "fieldPath": "scheduleUuid",
@@ -2131,6 +2131,11 @@
             "columnName": "attempt_count",
             "affinity": "INTEGER",
             "notNull": true
+          },
+          {
+            "fieldPath": "providerMessageUri",
+            "columnName": "provider_message_uri",
+            "affinity": "TEXT"
           },
           {
             "fieldPath": "createdAtEpochMillis",
@@ -2302,7 +2307,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'b16a0216446acd67ac4858d33d243222')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '95cac1c2978a00c00732fe023f0a6f26')"
     ]
   }
 }

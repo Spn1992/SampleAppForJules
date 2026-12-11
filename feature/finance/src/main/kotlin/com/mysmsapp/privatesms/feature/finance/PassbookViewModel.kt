@@ -403,8 +403,4 @@ class PassbookViewModel(
             }
         }
     }
-
-    companion object {
-        private const val BACKGROUND_COMPUTE_THRESHOLD = 32
-    }
 }

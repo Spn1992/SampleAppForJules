@@ -38,7 +38,8 @@ class ScopedInboxRepository(
     private val scorer: JointSmsScorer = JointSmsScorer(diagnosticLogger = diagnosticLogger),
     private val passbookLedgerEngine: PassbookLedgerEngine = PassbookLedgerEngine(scorer = scorer),
     private val passbookRepository: OfflinePassbookRepository = OfflinePassbookRepository(database.passbookDao()),
-    private val scamDetector: ScamSignalDetector = ScamSignalDetector()
+    private val scamDetector: ScamSignalDetector = ScamSignalDetector(),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
 
     suspend fun evaluateAndPersistBatch(
@@ -102,7 +103,7 @@ class ScopedInboxRepository(
             }
         }
 
-        return evaluatedRaw.map { (sms, decision, scam) ->
+        evaluatedRaw.map { (sms, decision, scam) ->
             EvaluatedSmsMessage(
                 sms = sms,
                 decision = decision,
