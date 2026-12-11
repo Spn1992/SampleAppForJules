@@ -27,29 +27,20 @@ Per the official [Android Guide for App Modules](https://developer.android.com/b
    ```bash
    keytool -list -v -keystore ~/secrets/privatesms-release.jks -alias privatesms_upload | grep "SHA256:"
    ```
-3. Supply signing credentials at release build time via environment variables (`ORG_GRADLE_PROJECT_RELEASE_STORE_FILE`, `..._STORE_PASSWORD`, `..._KEY_ALIAS`, `..._KEY_PASSWORD`) or an untracked `signing.properties` file wired in Phase 8.
+3. Supply signing credentials at release build time via environment variables (`ORG_GRADLE_PROJECT_RELEASE_STORE_FILE`, `ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD`, `ORG_GRADLE_PROJECT_RELEASE_KEY_ALIAS`, `ORG_GRADLE_PROJECT_RELEASE_KEY_PASSWORD`) or an untracked `signing.properties` file wired in `AndroidApplicationConventionPlugin`.
 
 ---
 
 ## 3. Release Hardening & Pre-Release Verification Checklist
 Before producing any release APK or AAB:
 
-1. **Run Full Static, Native 16 KB, Unit & Lint Verification**:
+1. **Run Full Static, Checksum, License, Alignment & Unit Verification**:
    ```bash
-   ./gradlew \
-     verifyNetworkIsolation \
-     verifyNative16KbAlignment \
-     assembleStandardDebug \
-     assembleOfflineDebug \
-     verifyOfflineManifestNoInternet \
-     testStandardDebugUnitTest \
-     testOfflineDebugUnitTest \
-     lintStandardDebug \
-     lintOfflineDebug
+   ./gradlew --dependency-verification=strict check test --max-workers=2
    ```
-2. **Verify Release R8 Shrinking & Debug Log Stripping**:
-   - `isMinifyEnabled = true` and `isShrinkResources = true` are active on `release` buildTypes in `AndroidApplicationConventionPlugin`.
-   - `core/logging/consumer-rules.pro` and `app/proguard-rules.pro` strip `PrivacySafeLogger` logcat calls and non-fatal `android.util.Log` (`v`, `d`, `i`, `w`, `e`) via `-assumenosideeffects` while preserving SQLCipher JNI bindings, Tink keyset serialization classes, and Room generated adapters.
+2. **Verify Release R8 Shrinking, Narrow Tink Seeds, Log Stripping & Metadata Stripping**:
+   - `isMinifyEnabled = true` and `isShrinkResources = true` are active on `release` buildTypes in `AndroidApplicationConventionPlugin`, with `dependenciesInfo.includeInApk = false`, `dependenciesInfo.includeInBundle = false`, and `vcsInfo.include = false` omitting `sdkDependencyData.pb` and `META-INF/version-control-info.textproto`.
+   - `core/logging/consumer-rules.pro` and `app/proguard-rules.pro` strip `PrivacySafeLogger` logcat calls and non-fatal `android.util.Log` (`v`, `d`, `i`, `w`, `e`) via `-assumenosideeffects` while preserving SQLCipher JNI bindings, and `core/security/consumer-rules.pro` scopes Tink keeps narrowly to registered key managers and active protobuf messages.
 3. **Verify `offline` Release APK Contains Zero Network Permissions**:
    ```bash
    $ANDROID_HOME/build-tools/35.0.0/aapt2 dump permissions app/build/outputs/apk/offline/release/app-offline-release*.apk

@@ -4,6 +4,8 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -53,15 +55,96 @@ interface ClassificationAuditDao {
 
 @Dao
 interface PassbookDao {
+    @Upsert
+    suspend fun upsertSmsMessages(messages: List<SmsMessageMetaEntity>)
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertIgnoreDuplicate(entity: PassbookEntryEntity): Long
+    suspend fun insertSmsMessagesIgnore(messages: List<SmsMessageMetaEntity>)
 
-    @Query("DELETE FROM passbook_entries WHERE sourceMessageId = :sourceMessageId")
-    suspend fun deleteBySourceMessageId(sourceMessageId: String)
+    @Upsert
+    suspend fun upsertAccounts(accounts: List<FinancialAccountEntity>)
 
-    @Query("SELECT * FROM passbook_entries ORDER BY timestampEpochMs DESC")
-    suspend fun getAllEntries(): List<PassbookEntryEntity>
+    @Upsert
+    suspend fun upsertTransactions(transactions: List<FinancialTransactionEntity>)
 
-    @Query("SELECT * FROM passbook_entries WHERE sourceMessageId = :sourceMessageId LIMIT 1")
-    suspend fun getBySourceMessageId(sourceMessageId: String): PassbookEntryEntity?
+    @Upsert
+    suspend fun upsertReminders(reminders: List<SmartReminderEntity>)
+
+    @Upsert
+    suspend fun upsertUserOverride(override: UserTransactionOverrideEntity)
+
+    @Query("DELETE FROM financial_transactions WHERE sourceSmsId = :sourceSmsId")
+    suspend fun deleteTransactionsBySourceSmsId(sourceSmsId: String)
+
+    @Query("SELECT * FROM sms_message_meta ORDER BY timestampEpochMillis DESC")
+    fun observeAllMessages(): Flow<List<SmsMessageMetaEntity>>
+
+    @Query("SELECT * FROM sms_message_meta ORDER BY timestampEpochMillis DESC")
+    suspend fun getAllMessagesSnapshot(): List<SmsMessageMetaEntity>
+
+    @Query(
+        """
+        SELECT * FROM sms_message_meta
+        WHERE previewBody LIKE '%' || :query || '%' COLLATE NOCASE
+           OR senderAddress LIKE '%' || :query || '%' COLLATE NOCASE
+           OR smsId LIKE '%' || :query || '%' COLLATE NOCASE
+        ORDER BY timestampEpochMillis DESC
+        """
+    )
+    fun searchMessages(query: String): Flow<List<SmsMessageMetaEntity>>
+
+    @Query(
+        """
+        SELECT * FROM sms_message_meta
+        WHERE senderAddress = :senderAddress COLLATE NOCASE
+        ORDER BY timestampEpochMillis ASC
+        """
+    )
+    fun observeMessagesBySender(senderAddress: String): Flow<List<SmsMessageMetaEntity>>
+
+    @Query("SELECT * FROM financial_accounts ORDER BY accountKind ASC, displayName ASC")
+    fun observeAccounts(): Flow<List<FinancialAccountEntity>>
+
+    @Query("SELECT * FROM financial_transactions ORDER BY occurredAtEpochMillis DESC")
+    fun observeTransactions(): Flow<List<FinancialTransactionEntity>>
+
+    @Query("SELECT * FROM user_transaction_overrides")
+    fun observeUserOverrides(): Flow<List<UserTransactionOverrideEntity>>
+
+    @Query("SELECT * FROM smart_reminders ORDER BY dueAtEpochMillis ASC")
+    fun observeReminders(): Flow<List<SmartReminderEntity>>
+
+    @Query("SELECT * FROM financial_transactions ORDER BY occurredAtEpochMillis DESC")
+    suspend fun getTransactionsSnapshot(): List<FinancialTransactionEntity>
+
+    @Query("SELECT * FROM user_transaction_overrides")
+    suspend fun getOverridesSnapshot(): List<UserTransactionOverrideEntity>
+
+    @Transaction
+    suspend fun replaceDerivedSnapshot(
+        messages: List<SmsMessageMetaEntity>,
+        accounts: List<FinancialAccountEntity>,
+        transactions: List<FinancialTransactionEntity>,
+        reminders: List<SmartReminderEntity>
+    ) {
+        upsertSmsMessages(messages)
+        upsertAccounts(accounts)
+        upsertTransactions(transactions)
+        upsertReminders(reminders)
+    }
+}
+
+@Dao
+interface ReminderDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(reminders: List<ReminderEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(reminder: ReminderEntity)
+
+    @Query("SELECT * FROM reminders ORDER BY event_epoch_millis ASC")
+    suspend fun getAllReminders(): List<ReminderEntity>
+
+    @Query("DELETE FROM reminders WHERE reminder_id = :reminderId")
+    suspend fun deleteById(reminderId: String)
 }

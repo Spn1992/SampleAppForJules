@@ -10,7 +10,9 @@ Per `SPEC.md` Section 3 and Section 15:
 
 | Artifact Coordinate | Version | Scope | Licence | Maintenance & Compatibility | Security / CVE & Isolation Notes |
 |---|---|---|---|---|---|
-| `com.android.tools.build:gradle` (AGP) | `8.8.2` | Build plugin | Apache-2.0 | Official Google Android Gradle Plugin; supports `compileSdk 35` & JDK 21 | Build-time only. |
+| `com.android.tools.build:gradle` (AGP) | `8.8.2` | Build plugin | Apache-2.0 | Official Google Android Gradle Plugin; supports `compileSdk 35` & JDK 21 | Build-time only; `dependenciesInfo` & `vcsInfo` disabled on release APKs for sideload privacy. |
+| `io.gitlab.arturbosch.detekt` | `1.23.8` | Build plugin | Apache-2.0 | Kotlin static code analysis plugin (`config/detekt/detekt.yml`) | Build-time only; enforced in `./gradlew check` and GitHub Actions. |
+| `app.cash.licensee` | `1.14.1` | Build plugin (`:app`) | Apache-2.0 | Cash App dependency licence validator & JSON inventory generator | Build-time only; rejects GPL-3.0 / AGPL-3.0 and generates `artifacts.json` + CycloneDX 1.5 SBOMs for `osv-scanner`. |
 | `org.jetbrains.kotlin:*` + Compose Compiler | `2.1.20` | Build & Runtime | Apache-2.0 | Official JetBrains Kotlin K2 stable toolchain | Memory-safe JVM/Android stdlib including `@JvmInline value class` (`EpochMillis`, `RestoreFingerprint`). |
 | `com.google.devtools.ksp:symbol-processing-gradle-plugin` | `2.1.20-1.0.32` | Build plugin | Apache-2.0 | Official Google/JetBrains Kotlin Symbol Processing | Build-time codegen for Hilt & Room. |
 | `org.jetbrains.kotlinx:kotlinx-coroutines-core` / `-android` | `1.10.2` | Runtime | Apache-2.0 | Official JetBrains structured concurrency | Zero network permissions. |
@@ -18,7 +20,7 @@ Per `SPEC.md` Section 3 and Section 15:
 | `androidx.core:core-ktx` | `1.16.0` | Runtime | Apache-2.0 | Official AndroidX Core (`compileSdk 35` compatible) | Provides `RoleManager` / `ClipDescription` compat helpers. |
 | `androidx.activity:activity-compose` | `1.10.1` | Runtime (`:app`, `:feature:onboarding`, `:feature:settings`, `:feature:backup`) | Apache-2.0 | Official AndroidX Activity Compose integration | Edge-to-edge & `rememberLauncherForActivityResult` (`OpenDocumentTree`, `OpenDocument`) contracts. |
 | `androidx.documentfile:documentfile` | `1.0.1` | Runtime (`:feature:backup`) | Apache-2.0 | Official AndroidX DocumentFile | Persistent SAF (`DocumentFile`) tree traversal and `.psmsbak` archive rotation. |
-| `androidx.work:work-runtime-ktx` | `2.9.1` | Runtime (`:core:telephony`, `:feature:backup`, `:app`) | Apache-2.0 | Official AndroidX WorkManager | Offline-safe orphaned MMS staged-PDU pruning (`MmsStagedFilePruneWorker`), unattended scheduled SAF backups (`ScheduledBackupWorker`, `NetworkType.NOT_REQUIRED`), and persistent 30-day Recycle Bin purge (`TrashPurgeWorker`); `ACCESS_NETWORK_STATE` stripped in `offline` flavor and `SystemForegroundService` stripped in `:app`. |
+| `androidx.work:work-runtime-ktx` | `2.9.1` | Runtime (`:core:telephony`, `:feature:backup`) | Apache-2.0 | Official AndroidX WorkManager | Offline-safe orphaned MMS staged-PDU pruning (`MmsStagedFilePruneWorker`), inexact alarm fallback jobs (`ScheduleFallbackWorker`), and unattended scheduled SAF backups (`NetworkType.NOT_REQUIRED`; `ACCESS_NETWORK_STATE` and `INTERNET` stripped in `offline` flavor and `SystemForegroundService` stripped in `:app`). |
 | `androidx.lifecycle:lifecycle-runtime-*` / `-viewmodel-*` | `2.9.0` | Runtime | Apache-2.0 | Official AndroidX Lifecycle & UDF state collection | Lifecycle-aware `LifecycleResumeEffect` & `collectAsStateWithLifecycle`. |
 | `androidx.navigation:navigation-compose` | `2.9.0` | Runtime | Apache-2.0 | Official AndroidX Compose Navigation | Local Onboarding / Inbox / Settings / Vault screen routing only. |
 | `androidx.datastore:datastore-preferences` | `1.1.1` | Runtime (`:core:telephony`) | Apache-2.0 | Official AndroidX Preferences DataStore | Local onboarding completion state persistence (`OnboardingStateStore`). |
@@ -28,7 +30,7 @@ Per `SPEC.md` Section 3 and Section 15:
 | `androidx.room:room-runtime` / `room-ktx` / `room-compiler` | `2.7.1` | Runtime & KSP (`:core:database`) | Apache-2.0 | Official AndroidX Room ORM with KSP Kotlin codegen | Parameterised SQLite queries; `@Transaction` safety; exports schema JSON for tested migrations. |
 | `androidx.sqlite:sqlite-ktx` / `sqlite-framework` | `2.5.1` | Runtime (`:core:database`) | Apache-2.0 | Official AndroidX `SupportSQLiteOpenHelper` interface | Bridges Room to SQLCipher (`SupportOpenHelperFactory`) and migration tests. |
 | `net.zetetic:sqlcipher-android` | `4.17.0` | Runtime (`:core:database`) & `:verifyNative16KbAlignment` | BSD-style (SQLCipher Community Edition) | Actively maintained by Zetetic; replaces deprecated `android-database-sqlcipher`; ships `0x4000` (16 KB) aligned `libsqlcipher.so` and supports `compileSdk 35` | Full-database AES-256 encryption for Room (`SPEC.md` Section 3 & 5.1). |
-| `com.google.crypto.tink:tink-android` | `1.24.0` | Runtime (`:core:security`, `:feature:backup`) | Apache-2.0 | Official Google cryptographic library (pure Java/Kotlin, no unaligned JNI `.so`) | Provides `StreamingAead` (`AES256_GCM_HKDF_1MB`), `TinkProtoKeysetFormat` encrypted keyset wrapping (`AES256_GCM`), `HMAC_SHA256_256BITTAG` header commitment, and `Hkdf` (`HMACSHA256`). |
+| `com.google.crypto.tink:tink-android` | `1.24.0` | Runtime (`:core:security`, `:feature:backup`) | Apache-2.0 | Official Google cryptographic library (pure Java/Kotlin, no unaligned JNI `.so`) | Provides `StreamingAead` (`AES256_GCM_HKDF_1MB`), `Aead` (`AES256_GCM`) for the zero-PII Direct Boot trigger index in device-protected storage, `TinkProtoKeysetFormat` encrypted keyset wrapping, `HMAC_SHA256_256BITTAG` header commitment, and `Hkdf` (`HMACSHA256`). |
 | `com.lambdapioneer.argon2kt:argon2kt` | `1.6.0` | Runtime (`:core:security`) & `:verifyNative16KbAlignment` | MIT | Android JNI wrapper around PHC reference `libargon2` (Argon2id v1.3); ships `0x4000` (16 KB) aligned `PT_LOAD` segments across all ABIs | Slot 1 memory-hard passphrase KEK derivation (`m = 64 MiB, t = 3, p = 2`). |
 | `org.bouncycastle:bcprov-jdk18on` | `1.87` | Runtime (`:core:security`) | MIT-style (Bouncy Castle License) | Pure-JVM cryptographic provider | Pure-JVM `Argon2BytesGenerator` (RFC 9106 Argon2id v1.3) fallback when Android JNI `libargon2jni.so` is unavailable. |
 | `androidx.biometric:biometric` | `1.1.0` | Runtime (`:core:security`) | Apache-2.0 | Official AndroidX BiometricPrompt integration | Biometric prompt authentication for Private Vault session gate (never bound to DB/Tink encryption keys). |
@@ -50,7 +52,7 @@ Per `SPEC.md` Section 3 and Section 15:
 | `androidx.compose.ui:ui-test-junit4` / `ui-test-manifest` | `2025.05.01` (BOM) | `testImplementation` / `androidTestImplementation` | Apache-2.0 | Compose UI semantics, touch-target (`>= 48.dp`), and screenshot verification tests. |
 | `androidx.test:core-ktx` / `ext:junit-ktx` / `runner` | `1.6.1` / `1.2.1` / `1.6.2` | `testImplementation` / `androidTestImplementation` | Apache-2.0 | AndroidX test application context and instrumentation runner. |
 | `androidx.test.uiautomator:uiautomator` | `2.3.0` | `androidTestImplementation` | Apache-2.0 | End-to-end emulator instrumentation testing for Android 13–15 restricted settings (`RestrictedSettingsInstrumentationTest`). |
-| `androidx.work:work-testing` | `2.9.1` | `testImplementation` (`:core:telephony`, `:feature:backup`) | Apache-2.0 | Deterministic `WorkManager` testing for `TrashPurgeWorker` and 14+ simulated offline backup days. |
+| `androidx.work:work-testing` | `2.9.1` | `testImplementation` (`:core:telephony`, `:feature:backup`) | Apache-2.0 | Deterministic `WorkManager` testing across schedule fallback jobs and 14+ simulated offline backup days. |
 | `com.squareup.okhttp3:mockwebserver` | `4.12.0` | `testImplementation` (`:feature:backup`) | Apache-2.0 | Local loopback HTTP server testing `drive.file` upload & OAuth error handling. |
 | `io.mockk:mockk` | `1.14.2` | `testImplementation` | Apache-2.0 | Kotlin-idiomatic mocking in unit tests. |
 | `app.cash.turbine:turbine` | `1.2.1` | `testImplementation` | Apache-2.0 | Deterministic `Flow` testing. |
@@ -65,9 +67,9 @@ Android 15+ devices configured with 16 KB memory pages require all native shared
 
 ### Automated Gradle Enforcement
 Root `build.gradle.kts` registers the **`verifyNative16KbAlignment`** task and hooks it into `check` (`./gradlew verifyNative16KbAlignment` / `./gradlew check`). On every build, Gradle:
-1. Resolves `net.zetetic:sqlcipher-android:4.17.0`, `com.lambdapioneer.argon2kt:argon2kt:1.6.0`, and `com.google.ai.edge.litert:litert:2.4.1`.
-2. Verifies both `arm64-v8a` and `x86_64` ABIs are present in every native AAR.
-3. Parses the binary ELF32/ELF64 headers of every `jni/**/*.so` entry and fails the build if any `PT_LOAD` segment has `p_align < 0x4000`, non-power-of-two alignment, or incongruent `p_vaddr`/`p_offset`.
+1. Resolves transitive native AARs (`sqlcipher-android`, `argon2kt`, `litert`, `litert-api`) without `isTransitive = false` and verifies `PT_LOAD` `0x4000` ELF alignment across `jni/<abi>/*.so`.
+2. Inspects assembled `app-standard-release.apk` and `app-offline-release.apk` across **100% of packaged `lib/<abi>/*.so` libraries (20 shared libraries per APK across `arm64-v8a`, `armeabi-v7a`, `x86`, and `x86_64` — including transitive `libandroidx.graphics.path.so` and `libdatastore_shared_counter.so`)**.
+3. Enforces both uncompressed ZIP storage (`STORED`, method `0`) at `0x4000` (`16,384`-byte) aligned ZIP file data offsets and binary ELF32/ELF64 `PT_LOAD` program header `p_align >= 0x4000` with power-of-two congruent `(p_vaddr - p_offset) % p_align == 0`.
 
 ### Verified Native Shared Library Matrix
 

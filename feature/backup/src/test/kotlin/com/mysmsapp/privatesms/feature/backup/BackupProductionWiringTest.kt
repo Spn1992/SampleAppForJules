@@ -11,10 +11,23 @@ import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
 import android.provider.Telephony
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import com.mysmsapp.privatesms.core.database.PassbookEntryEntity
+import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
+import com.mysmsapp.privatesms.core.database.DatabaseMigrations
+import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
-import com.mysmsapp.privatesms.core.database.SmsAppDatabase
+import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
+import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
+import com.mysmsapp.privatesms.core.model.PaymentRail
+import com.mysmsapp.privatesms.core.model.ReminderStatus
+import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SafProviderType
@@ -25,7 +38,7 @@ import com.mysmsapp.privatesms.core.security.KdfAlgorithm
 import com.mysmsapp.privatesms.core.security.KdfSpec
 import com.mysmsapp.privatesms.core.security.KeystoreBackupCredentialStore
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
-import com.mysmsapp.privatesms.core.security.RedactingPrivacySafeLogger
+import com.mysmsapp.privatesms.core.security.RecoveryKeyGenerator
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClientFactory
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
@@ -74,7 +87,7 @@ class BackupProductionWiringTest {
 
     private lateinit var application: Application
     private lateinit var smsProvider: InMemoryTelephonySmsProvider
-    private lateinit var database: SmsAppDatabase
+    private lateinit var database: PrivateSmsDatabase
 
     private val testArgon2Spec = KdfSpec(
         algorithm = KdfAlgorithm.ARGON2ID,
@@ -90,7 +103,7 @@ class BackupProductionWiringTest {
             InMemoryTelephonySmsProvider::class.java,
             Telephony.Sms.CONTENT_URI.authority,
         )
-        database = SmsAppDatabase.buildInMemoryForTest(application)
+        database = PrivateSmsDatabase.buildInMemoryForTest(application)
     }
 
     @After
@@ -161,7 +174,7 @@ class BackupProductionWiringTest {
                 type = Telephony.Sms.MESSAGE_TYPE_SENT,
             )
 
-            // Populate SQLCipher/Room SmsAppDatabase rows.
+            // Populate SQLCipher/Room PrivateSmsDatabase rows.
             runBlocking {
                 database.scopedMoveRuleDao().upsertRule(
                     ScopedMoveRuleEntity(
@@ -178,22 +191,54 @@ class BackupProductionWiringTest {
                         updatedAtEpochMs = 1_764_900_005_000L,
                     ),
                 )
-                database.passbookDao().insertIgnoreDuplicate(
-                    PassbookEntryEntity(
-                        entryId = "pb-1",
-                        sourceMessageId = "msg-1",
-                        deduplicationKey = "dedup-1",
-                        senderHeader = "AX-HDFCBK-S",
-                        direction = TransactionDirection.DEBIT.name,
-                        amountPaise = 249_900L,
-                        amountFormatted = "INR 2499.00",
-                        currency = "INR",
-                        accountOrCardLast4 = "4821",
-                        merchantOrPayee = "SWIGGY",
-                        availableBalancePaise = null,
-                        referenceId = null,
-                        ruleId = "rule_debit_v1",
-                        timestampEpochMs = 1_764_900_001_000L,
+                database.passbookDao().upsertSmsMessages(
+                    listOf(
+                        SmsMessageMetaEntity(
+                            smsId = "msg-1",
+                            senderAddress = "AX-HDFCBK-S",
+                            previewBody = "HDFC Bank Card XX4821 spent INR 2,499.00 at SWIGGY",
+                            timestampEpochMillis = 1_764_900_001_000L,
+                            simSlot = 1,
+                            category = SmsCategory.TRANSACTIONS.name,
+                            createdAt = 1_764_900_001_000L,
+                            updatedAt = 1_764_900_001_000L,
+                        ),
+                    ),
+                )
+                database.passbookDao().upsertTransactions(
+                    listOf(
+                        FinancialTransactionEntity(
+                            id = "pb-1",
+                            sourceSmsId = "msg-1",
+                            pairedSourceSmsId = null,
+                            accountId = "hdfc_4821",
+                            counterpartyAccountId = null,
+                            institution = "AX-HDFCBK-S",
+                            accountKind = AccountKind.BANK_ACCOUNT,
+                            last4 = "4821",
+                            counterpartyLast4 = null,
+                            state = FinancialTransactionState.POSTED_EXPENSE,
+                            mandateStatus = MandateLifecycleStatus.NONE,
+                            supersededByTransactionId = null,
+                            matchedMandateId = null,
+                            umnOrMandateRef = null,
+                            rrn = null,
+                            merchantRaw = "SWIGGY",
+                            merchantNormalized = "swiggy",
+                            merchantDisplayName = "SWIGGY",
+                            amountPaise = 249_900L,
+                            maxMandateCapPaise = null,
+                            scheduledDebitEpochMillis = null,
+                            occurredAtEpochMillis = 1_764_900_001_000L,
+                            paymentRail = PaymentRail.CARD,
+                            direction = TransactionDirection.DEBIT,
+                            reportedBalanceAfterPaise = null,
+                            availableLimitAfterPaise = null,
+                            confidence = 0.98f,
+                            userOverridden = false,
+                            createdAt = 1_764_900_001_000L,
+                            updatedAt = 1_764_900_001_000L,
+                        ),
                     ),
                 )
             }
@@ -203,7 +248,7 @@ class BackupProductionWiringTest {
             val safGateway = DirectoryBackedSafTreeGateway(safDir).apply {
                 grantPersistablePermission(safUri)
             }
-            val logger = RedactingPrivacySafeLogger()
+            val logger = PrivacySafeLogger()
             val safStorage = SafBackupStorage(safGateway, logger)
 
             val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
@@ -274,7 +319,7 @@ class BackupProductionWiringTest {
 
             // Simulate a clean device restore into an empty SMS provider & empty Room database.
             smsProvider.clearAll()
-            val restoredDb = SmsAppDatabase.buildInMemoryForTest(application)
+            val restoredDb = PrivateSmsDatabase.buildInMemoryForTest(application)
             try {
                 val persistentStore = PersistentSmsRestoreStore(
                     context = application,
@@ -293,7 +338,7 @@ class BackupProductionWiringTest {
                 assertEquals(1, firstRestore.summary.financeRecordsMerged)
                 assertEquals(2, smsProvider.rowCount())
                 assertEquals(1, runBlocking { restoredDb.scopedMoveRuleDao().getAllRules().size })
-                assertEquals(1, runBlocking { restoredDb.passbookDao().getAllEntries().size })
+                assertEquals(1, runBlocking { restoredDb.passbookDao().getTransactionsSnapshot().size })
 
                 // Simulate app restart & re-restore of the same archive: zero duplicates.
                 val secondStore = PersistentSmsRestoreStore(
@@ -310,7 +355,7 @@ class BackupProductionWiringTest {
                 assertEquals(2, secondRestore.summary.duplicatesSkipped)
                 assertEquals(2, smsProvider.rowCount())
                 assertEquals(1, runBlocking { restoredDb.scopedMoveRuleDao().getAllRules().size })
-                assertEquals(1, runBlocking { restoredDb.passbookDao().getAllEntries().size })
+                assertEquals(1, runBlocking { restoredDb.passbookDao().getTransactionsSnapshot().size })
             } finally {
                 restoredDb.close()
             }
@@ -331,7 +376,7 @@ class BackupProductionWiringTest {
             val safGateway = DirectoryBackedSafTreeGateway(safDir).apply {
                 grantPersistablePermission(safUri)
             }
-            val logger = RedactingPrivacySafeLogger()
+            val logger = PrivacySafeLogger()
             val safStorage = SafBackupStorage(safGateway, logger)
 
             val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
@@ -395,6 +440,450 @@ class BackupProductionWiringTest {
             Dispatchers.resetMain()
         }
     }
+
+    @Test
+    fun crossDeviceRestore_withOverlappingProviderIds_insertsAll50WithoutOverwritesOrFalseConflicts_andReRestoreSkips100Percent() {
+        Shadows.shadowOf(application).grantPermissions(Manifest.permission.READ_SMS)
+        val logger = PrivacySafeLogger()
+        val passphrase = "cross-device-50-passphrase".toCharArray()
+        val recoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
+
+        // Device A: 50 SMS messages with local _id 1..50.
+        smsProvider.clearAll()
+        smsProvider.resetSequence(1L)
+        for (i in 1..50) {
+            smsProvider.seedRow(
+                address = "+91980000${"%04d".format(i)}",
+                body = "Device A archived message #$i",
+                date = 1_764_800_000_000L + i * 1_000L,
+                type = Telephony.Sms.MESSAGE_TYPE_INBOX,
+            )
+        }
+        assertEquals(50, smsProvider.rowCount())
+
+        val payloadProvider = DeviceBackupPayloadProvider(
+            context = application,
+            databaseProvider = Provider { database },
+        )
+        val deviceAPayload = payloadProvider.collectPayload(1_764_850_000_000L)
+        assertEquals(50, deviceAPayload.messages.size)
+
+        val archiveOut = java.io.ByteArrayOutputStream()
+        PsmsbakArchiveCodec.encryptArchiveStream(
+            source = com.mysmsapp.privatesms.core.security.BackupStreamSource.fromPayload(deviceAPayload),
+            outputStream = archiveOut,
+            passphrase = passphrase,
+            printableRecoveryKey = recoveryKey,
+            kdfSpec = testArgon2Spec,
+        )
+        val archiveBytes = archiveOut.toByteArray()
+
+        // Device B: 50 DIFFERENT messages that ALSO have local _id 1..50.
+        smsProvider.clearAll()
+        smsProvider.resetSequence(1L)
+        val deviceBOriginalBodies = mutableListOf<String>()
+        for (i in 1..50) {
+            val body = "Device B existing local message #$i"
+            deviceBOriginalBodies += body
+            smsProvider.seedRow(
+                address = "+91970000${"%04d".format(i)}",
+                body = body,
+                date = 1_764_900_000_000L + i * 1_000L,
+                type = Telephony.Sms.MESSAGE_TYPE_INBOX,
+            )
+        }
+        assertEquals(50, smsProvider.rowCount())
+        smsProvider.resetUpdateCallCount()
+
+        val deviceBDb = PrivateSmsDatabase.buildInMemoryForTest(application)
+        try {
+            val restoreStore = PersistentSmsRestoreStore(
+                context = application,
+                databaseProvider = Provider { deviceBDb },
+                smsRoleController = FakeSmsRoleController(held = true),
+                logger = logger,
+            )
+            val restoreManager = BackupRestoreManager(restoreStore, logger)
+
+            // Restore with REQUIRE_USER_CONFIRMATION -> zero false conflict prompts, inserts all 50!
+            val firstOutcome = restoreManager.restoreFromArchiveBytes(
+                archiveBytes = archiveBytes,
+                credential = BackupUnlockCredential.Passphrase(passphrase),
+                conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
+            )
+            assertTrue("Expected Completed without false conflicts, got $firstOutcome", firstOutcome is RestoreOutcome.Completed)
+            val firstSummary = (firstOutcome as RestoreOutcome.Completed).summary
+            assertEquals(50, firstSummary.messagesInserted)
+            assertEquals(0, firstSummary.duplicatesSkipped)
+            assertEquals(0, firstSummary.conflictsPreserved)
+            assertEquals(0, firstSummary.conflictsOverwritten)
+            assertEquals(100, smsProvider.rowCount())
+            assertEquals(0, smsProvider.updateCallCount())
+
+            // Verify every single original Device B message is untouched.
+            val currentBodies = smsProvider.allRows().map { it.body }.toSet()
+            for (originalBody in deviceBOriginalBodies) {
+                assertTrue("Original Device B message was lost/overwritten: $originalBody", originalBody in currentBodies)
+            }
+
+            // Re-restoring the same archive on Device B skips 100% as duplicates and keeps total count unchanged.
+            val secondOutcome = restoreManager.restoreFromArchiveBytes(
+                archiveBytes = archiveBytes,
+                credential = BackupUnlockCredential.Passphrase(passphrase),
+                conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
+            )
+            assertTrue("Expected Completed on re-restore, got $secondOutcome", secondOutcome is RestoreOutcome.Completed)
+            val secondSummary = (secondOutcome as RestoreOutcome.Completed).summary
+            assertEquals(0, secondSummary.messagesInserted)
+            assertEquals(50, secondSummary.duplicatesSkipped)
+            assertEquals(100, smsProvider.rowCount())
+            assertEquals(0, smsProvider.updateCallCount())
+        } finally {
+            deviceBDb.close()
+        }
+    }
+
+    @Test
+    fun restoreWithoutDefaultSmsRole_returnsRoleRequired_writesZeroRows_andShowsRecoveryPromptInViewModel() {
+        Shadows.shadowOf(application).grantPermissions(Manifest.permission.READ_SMS)
+        val logger = PrivacySafeLogger()
+        val passphrase = "role-gate-passphrase".toCharArray()
+        val recoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
+
+        smsProvider.clearAll()
+        smsProvider.seedRow(
+            address = "+919876543210",
+            body = "Important message that must not silently disappear",
+            date = 1_764_900_001_000L,
+            type = Telephony.Sms.MESSAGE_TYPE_INBOX,
+        )
+        val payload = DeviceBackupPayloadProvider(
+            context = application,
+            databaseProvider = Provider { database },
+        ).collectPayload(1_764_900_005_000L)
+        val archiveOut = java.io.ByteArrayOutputStream()
+        PsmsbakArchiveCodec.encryptArchiveStream(
+            source = com.mysmsapp.privatesms.core.security.BackupStreamSource.fromPayload(payload),
+            outputStream = archiveOut,
+            passphrase = passphrase,
+            printableRecoveryKey = recoveryKey,
+            kdfSpec = testArgon2Spec,
+        )
+        val archiveBytes = archiveOut.toByteArray()
+
+        smsProvider.clearAll()
+        val targetDb = PrivateSmsDatabase.buildInMemoryForTest(application)
+        try {
+            val noRoleStore = PersistentSmsRestoreStore(
+                context = application,
+                databaseProvider = Provider { targetDb },
+                smsRoleController = FakeSmsRoleController(held = false),
+                logger = logger,
+            )
+            val restoreManager = BackupRestoreManager(noRoleStore, logger)
+
+            val outcome = restoreManager.restoreFromArchiveBytes(
+                archiveBytes = archiveBytes,
+                credential = BackupUnlockCredential.Passphrase(passphrase),
+            )
+            assertTrue("Expected RoleRequired when ROLE_SMS is not held, got $outcome", outcome is RestoreOutcome.RoleRequired)
+            assertEquals(0, smsProvider.rowCount())
+
+            val safDir = tempFolder.newFolder("saf_no_role")
+            val safGateway = DirectoryBackedSafTreeGateway(safDir)
+            val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+            val credentialStore = KeystoreBackupCredentialStore(
+                noBackupDir = tempFolder.newFolder("no_backup_no_role"),
+                wrappingKeyProvider = { wrappingKey },
+            )
+            val prefs = application.getSharedPreferences("no_role_restore_prefs", Context.MODE_PRIVATE)
+            val configRepo = SharedPrefsBackupConfigRepository(
+                context = application,
+                prefs = prefs,
+                credentialStore = credentialStore,
+            )
+            configRepo.updatePassphraseChars(passphrase)
+            val viewModel = BackupSettingsViewModel(
+                configRepository = configRepo,
+                orchestrator = BackupOrchestrator(
+                    configRepository = configRepo,
+                    safStorage = SafBackupStorage(safGateway, logger),
+                    driveSyncClient = DriveSyncClientFactory.create(logger),
+                    logger = logger,
+                    kdfSpec = testArgon2Spec,
+                ),
+                restoreManager = restoreManager,
+            )
+
+            viewModel.onRestoreArchiveSelected(archiveBytes)
+            val status = viewModel.uiState.value.statusMessage.orEmpty()
+            assertTrue("Expected default SMS role recovery prompt, got: $status", status.contains("ROLE_SMS"))
+            assertFalse("Must never show 'Restored N messages' without ROLE_SMS, got: $status", status.contains("Restored"))
+            assertEquals(null, viewModel.uiState.value.lastRestoreSummary)
+            assertEquals(0, smsProvider.rowCount())
+        } finally {
+            targetDb.close()
+        }
+    }
+
+    @Test
+    fun fullMetadataRoundTrip_preservesCategoriesLabelsRemindersPassbookFieldsReadSeenAndSmsTypesAcrossDbReopen() {
+        Shadows.shadowOf(application).grantPermissions(Manifest.permission.READ_SMS)
+        val logger = PrivacySafeLogger()
+        val passphrase = "full-metadata-passphrase".toCharArray()
+        val recoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
+
+        smsProvider.clearAll()
+        smsProvider.resetSequence(1L)
+        val inboxUnreadId = smsProvider.seedRow(
+            address = "AX-HDFCBK-S",
+            body = "HDFC Bank Card XX4821 spent INR 2,499.00 at SWIGGY",
+            date = 1_764_900_001_000L,
+            type = Telephony.Sms.MESSAGE_TYPE_INBOX,
+            read = 0,
+            seen = 0,
+        )
+        smsProvider.seedRow(
+            address = "+919876543211",
+            body = "Queued outbound message",
+            date = 1_764_900_002_000L,
+            type = Telephony.Sms.MESSAGE_TYPE_QUEUED,
+            read = 1,
+            seen = 1,
+        )
+        smsProvider.seedRow(
+            address = "+919876543212",
+            body = "Outbox outbound message",
+            date = 1_764_900_003_000L,
+            type = Telephony.Sms.MESSAGE_TYPE_OUTBOX,
+            read = 1,
+            seen = 0,
+        )
+        smsProvider.seedRow(
+            address = "+919876543213",
+            body = "Failed outbound message",
+            date = 1_764_900_004_000L,
+            type = Telephony.Sms.MESSAGE_TYPE_FAILED,
+            read = 0,
+            seen = 1,
+        )
+        val draftId = smsProvider.seedRow(
+            address = "+919876543214",
+            body = "Draft unsent message",
+            date = 1_764_900_005_000L,
+            type = Telephony.Sms.MESSAGE_TYPE_DRAFT,
+            read = 1,
+            seen = 1,
+        )
+
+        runBlocking {
+            database.classificationAuditDao().upsertAll(
+                listOf(
+                    ClassificationAuditEntity(
+                        messageId = inboxUnreadId.toString(),
+                        category = SmsCategory.TRANSACTIONS.name,
+                        customFolderName = null,
+                        labelsCsv = "BANKING,CARD",
+                        transactionScore = 0.98,
+                        promotionScore = 0.01,
+                        confidence = 0.99,
+                        traiSuffix = "S",
+                        traiPriorWeight = 0.2,
+                        winningRuleId = "rule_bank_txn",
+                        rulePackVersion = "1.0",
+                        normalizedTemplateHash = "hash-1",
+                        phishingFlagged = false,
+                        passbookEligible = true,
+                        visibleInAllMessages = true,
+                        evaluatedAtEpochMs = 1_764_900_001_000L,
+                    ),
+                    ClassificationAuditEntity(
+                        messageId = draftId.toString(),
+                        category = "Travel",
+                        customFolderName = null,
+                        labelsCsv = "FLIGHT",
+                        transactionScore = 0.0,
+                        promotionScore = 0.0,
+                        confidence = 1.0,
+                        traiSuffix = "NONE",
+                        traiPriorWeight = 0.0,
+                        winningRuleId = "manual",
+                        rulePackVersion = "1.0",
+                        normalizedTemplateHash = "",
+                        phishingFlagged = false,
+                        passbookEligible = false,
+                        visibleInAllMessages = true,
+                        evaluatedAtEpochMs = 1_764_900_005_000L,
+                    ),
+                ),
+            )
+            database.reminderDao().upsert(
+                ReminderEntity(
+                    reminderId = "rem-bill-1",
+                    reminderType = ReminderType.BILL.name,
+                    title = "Pay HDFC Credit Card Bill",
+                    eventEpochMillis = 1_765_100_000_000L,
+                    amountPaise = 249_900L,
+                    referenceCode = "fp-hdfc-bill-1",
+                    status = ReminderStatus.ACTIVE.name,
+                    createdAtEpochMillis = 1_764_900_001_000L,
+                    updatedAtEpochMillis = 1_764_900_001_000L,
+                ),
+            )
+            database.passbookDao().upsertSmsMessages(
+                listOf(
+                    SmsMessageMetaEntity(
+                        smsId = "fp-hdfc-msg-1",
+                        senderAddress = "AX-HDFCBK-S",
+                        previewBody = "HDFC Bank Card XX4821 spent INR 2,499.00 at SWIGGY",
+                        timestampEpochMillis = 1_764_900_001_000L,
+                        simSlot = 1,
+                        category = SmsCategory.TRANSACTIONS.name,
+                        createdAt = 1_764_900_001_000L,
+                        updatedAt = 1_764_900_001_000L,
+                    ),
+                ),
+            )
+            database.passbookDao().upsertTransactions(
+                listOf(
+                    FinancialTransactionEntity(
+                        id = "pb-full-1",
+                        sourceSmsId = "fp-hdfc-msg-1",
+                        pairedSourceSmsId = null,
+                        accountId = "hdfc_4821",
+                        counterpartyAccountId = null,
+                        institution = "AX-HDFCBK-S",
+                        accountKind = AccountKind.BANK_ACCOUNT,
+                        last4 = "4821",
+                        counterpartyLast4 = null,
+                        state = FinancialTransactionState.POSTED_EXPENSE,
+                        mandateStatus = MandateLifecycleStatus.NONE,
+                        supersededByTransactionId = null,
+                        matchedMandateId = null,
+                        umnOrMandateRef = null,
+                        rrn = "UTR432198765432",
+                        merchantRaw = "SWIGGY",
+                        merchantNormalized = "swiggy",
+                        merchantDisplayName = "SWIGGY",
+                        amountPaise = 249_900L,
+                        maxMandateCapPaise = null,
+                        scheduledDebitEpochMillis = null,
+                        occurredAtEpochMillis = 1_764_900_001_000L,
+                        paymentRail = PaymentRail.CARD,
+                        direction = TransactionDirection.DEBIT,
+                        reportedBalanceAfterPaise = 12_345_600L,
+                        availableLimitAfterPaise = null,
+                        confidence = 0.99f,
+                        userOverridden = false,
+                        createdAt = 1_764_900_001_000L,
+                        updatedAt = 1_764_900_001_000L,
+                    ),
+                ),
+            )
+        }
+
+        val payload = DeviceBackupPayloadProvider(
+            context = application,
+            databaseProvider = Provider { database },
+        ).collectPayload(1_764_900_010_000L)
+        assertEquals(5, payload.messages.size)
+        assertEquals(1, payload.reminders.size)
+        assertEquals(1, payload.financeTransactions.size)
+
+        val archiveOut = java.io.ByteArrayOutputStream()
+        PsmsbakArchiveCodec.encryptArchiveStream(
+            source = com.mysmsapp.privatesms.core.security.BackupStreamSource.fromPayload(payload),
+            outputStream = archiveOut,
+            passphrase = passphrase,
+            printableRecoveryKey = recoveryKey,
+            kdfSpec = testArgon2Spec,
+        )
+        val archiveBytes = archiveOut.toByteArray()
+
+        // Restore onto a clean Device B with a file-backed Room database and offset local _id sequence (starting at 500).
+        smsProvider.clearAll()
+        smsProvider.resetSequence(500L)
+        val dbName = "full_metadata_roundtrip_test.db"
+        application.deleteDatabase(dbName)
+
+        val restoredDb = Room.databaseBuilder(application, PrivateSmsDatabase::class.java, dbName)
+            .addMigrations(*DatabaseMigrations.allMigrations)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val restoreStore = PersistentSmsRestoreStore(
+                context = application,
+                databaseProvider = Provider { restoredDb },
+                smsRoleController = FakeSmsRoleController(held = true),
+                logger = logger,
+            )
+            val outcome = BackupRestoreManager(restoreStore, logger).restoreFromArchiveBytes(
+                archiveBytes = archiveBytes,
+                credential = BackupUnlockCredential.Passphrase(passphrase),
+            ) as RestoreOutcome.Completed
+            assertEquals(5, outcome.summary.messagesInserted)
+            assertEquals(1, outcome.summary.remindersMerged)
+            assertEquals(1, outcome.summary.financeRecordsMerged)
+        } finally {
+            restoredDb.close()
+        }
+
+        // Verify Telephony.Sms rows preserved exact TYPE, READ, and SEEN values.
+        val restoredRowsByBody = smsProvider.allRows().associateBy { it.body }
+        assertEquals(5, restoredRowsByBody.size)
+        val restoredInbox = restoredRowsByBody.getValue("HDFC Bank Card XX4821 spent INR 2,499.00 at SWIGGY")
+        assertEquals(Telephony.Sms.MESSAGE_TYPE_INBOX, restoredInbox.type)
+        assertEquals(0, restoredInbox.read)
+        assertEquals(0, restoredInbox.seen)
+        assertTrue("Expected new local _id >= 500, got ${restoredInbox.id}", restoredInbox.id >= 500L)
+
+        assertEquals(Telephony.Sms.MESSAGE_TYPE_QUEUED, restoredRowsByBody.getValue("Queued outbound message").type)
+        val restoredOutbox = restoredRowsByBody.getValue("Outbox outbound message")
+        assertEquals(Telephony.Sms.MESSAGE_TYPE_OUTBOX, restoredOutbox.type)
+        assertEquals(1, restoredOutbox.read)
+        assertEquals(0, restoredOutbox.seen)
+        val restoredFailed = restoredRowsByBody.getValue("Failed outbound message")
+        assertEquals(Telephony.Sms.MESSAGE_TYPE_FAILED, restoredFailed.type)
+        assertEquals(0, restoredFailed.read)
+        assertEquals(1, restoredFailed.seen)
+        val restoredDraft = restoredRowsByBody.getValue("Draft unsent message")
+        assertEquals(Telephony.Sms.MESSAGE_TYPE_DRAFT, restoredDraft.type)
+
+        // Reopen database to verify all metadata survives process restart.
+        val reopenedDb = Room.databaseBuilder(application, PrivateSmsDatabase::class.java, dbName)
+            .addMigrations(*DatabaseMigrations.allMigrations)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            runBlocking {
+                val inboxAudit = reopenedDb.classificationAuditDao().getByMessageId(restoredInbox.id.toString())
+                assertNotNull("Expected restored audit linked to new local _id ${restoredInbox.id}", inboxAudit)
+                assertEquals(SmsCategory.TRANSACTIONS.name, inboxAudit!!.category)
+                assertEquals("BANKING,CARD", inboxAudit.labelsCsv)
+
+                val draftAudit = reopenedDb.classificationAuditDao().getByMessageId(restoredDraft.id.toString())
+                assertNotNull("Expected restored draft audit linked to new local _id ${restoredDraft.id}", draftAudit)
+                assertEquals("Travel", draftAudit!!.category)
+                assertEquals("FLIGHT", draftAudit.labelsCsv)
+
+                val reminders = reopenedDb.reminderDao().getAllReminders()
+                assertEquals(1, reminders.size)
+                assertEquals("rem-bill-1", reminders.first().reminderId)
+                assertEquals("Pay HDFC Credit Card Bill", reminders.first().title)
+                assertEquals(249_900L, reminders.first().amountPaise)
+                assertEquals("fp-hdfc-bill-1", reminders.first().referenceCode)
+
+                val passbook = reopenedDb.passbookDao().getTransactionsSnapshot()
+                assertEquals(1, passbook.size)
+                assertEquals("SWIGGY", passbook.first().merchantDisplayName)
+                assertEquals(12_345_600L, passbook.first().reportedBalanceAfterPaise)
+                assertEquals("UTR432198765432", passbook.first().rrn)
+            }
+        } finally {
+            reopenedDb.close()
+            application.deleteDatabase(dbName)
+        }
+    }
 }
 
 private class FakeSmsRoleController(private val held: Boolean) : SmsRoleController {
@@ -408,36 +897,53 @@ private class FakeSmsRoleController(private val held: Boolean) : SmsRoleControll
 }
 
 class InMemoryTelephonySmsProvider : ContentProvider() {
-    private data class Row(
+    data class Row(
         val id: Long,
         val address: String,
         val body: String,
         val date: Long,
         val dateSent: Long,
         val type: Int,
+        val read: Int,
+        val seen: Int,
         val subId: Int,
         val locked: Int,
     )
 
     private val nextId = AtomicLong(1L)
     private val rows = mutableListOf<Row>()
+    private var updates = 0
 
     fun seedRow(
         address: String,
         body: String,
         date: Long,
         type: Int = Telephony.Sms.MESSAGE_TYPE_INBOX,
+        read: Int = 1,
+        seen: Int = 1,
         subId: Int = 1,
         locked: Int = 0,
     ): Long {
         val id = nextId.getAndIncrement()
-        rows += Row(id, address, body, date, date, type, subId, locked)
+        rows += Row(id, address, body, date, date, type, read, seen, subId, locked)
         return id
     }
 
     fun clearAll() {
         rows.clear()
     }
+
+    fun resetSequence(startId: Long) {
+        nextId.set(startId)
+    }
+
+    fun resetUpdateCallCount() {
+        updates = 0
+    }
+
+    fun updateCallCount(): Int = updates
+
+    fun allRows(): List<Row> = rows.toList()
 
     fun rowCount(): Int = rows.size
 
@@ -457,19 +963,23 @@ class InMemoryTelephonySmsProvider : ContentProvider() {
             Telephony.Sms.DATE,
             Telephony.Sms.DATE_SENT,
             Telephony.Sms.TYPE,
+            Telephony.Sms.READ,
+            Telephony.Sms.SEEN,
             Telephony.Sms.SUBSCRIPTION_ID,
             Telephony.Sms.LOCKED,
         )
         val cursor = MatrixCursor(cols)
         for (row in rows) {
             cursor.addRow(
-                arrayOf(
+                arrayOf<Any>(
                     row.id,
                     row.address,
                     row.body,
                     row.date,
                     row.dateSent,
                     row.type,
+                    row.read,
+                    row.seen,
                     row.subId,
                     row.locked,
                 ),
@@ -487,6 +997,8 @@ class InMemoryTelephonySmsProvider : ContentProvider() {
             body = v.getAsString(Telephony.Sms.BODY).orEmpty(),
             date = v.getAsLong(Telephony.Sms.DATE) ?: 0L,
             type = v.getAsInteger(Telephony.Sms.TYPE) ?: Telephony.Sms.MESSAGE_TYPE_INBOX,
+            read = v.getAsInteger(Telephony.Sms.READ) ?: 1,
+            seen = v.getAsInteger(Telephony.Sms.SEEN) ?: 1,
             subId = v.getAsInteger(Telephony.Sms.SUBSCRIPTION_ID) ?: 1,
             locked = v.getAsInteger(Telephony.Sms.LOCKED) ?: 0,
         )
@@ -501,6 +1013,7 @@ class InMemoryTelephonySmsProvider : ContentProvider() {
         selection: String?,
         selectionArgs: Array<out String>?,
     ): Int {
+        updates++
         val id = runCatching { ContentUris.parseId(uri) }.getOrNull() ?: return 0
         val idx = rows.indexOfFirst { it.id == id }
         if (idx < 0 || values == null) return 0
@@ -510,6 +1023,8 @@ class InMemoryTelephonySmsProvider : ContentProvider() {
             body = values.getAsString(Telephony.Sms.BODY) ?: current.body,
             date = values.getAsLong(Telephony.Sms.DATE) ?: current.date,
             type = values.getAsInteger(Telephony.Sms.TYPE) ?: current.type,
+            read = values.getAsInteger(Telephony.Sms.READ) ?: current.read,
+            seen = values.getAsInteger(Telephony.Sms.SEEN) ?: current.seen,
         )
         return 1
     }
