@@ -6,9 +6,6 @@ plugins {
 
 android {
     namespace = "com.mysmsapp.privatesms.intelligence.rules"
-    testOptions {
-        unitTests.isIncludeAndroidResources = true
-    }
 }
 
 dependencies {

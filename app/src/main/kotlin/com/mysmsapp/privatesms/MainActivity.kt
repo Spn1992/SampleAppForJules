@@ -8,9 +8,9 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Telephony
 import android.view.WindowManager
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -112,6 +112,7 @@ import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.OnboardingCompletionState
@@ -210,7 +211,7 @@ enum class PrimarySectionTab(val label: String) {
 }
 
 @AndroidEntryPoint
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     @Inject
     lateinit var getBootstrapMetadataUseCase: GetBootstrapMetadataUseCase
@@ -250,6 +251,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var defaultSmsRoleController: Lazy<DefaultSmsRoleController>
+
+    @Inject
+    lateinit var vaultBiometricAuthenticator: VaultBiometricAuthenticator
 
     private val pendingComposeDraft = MutableStateFlow<ComposeDraftPayload?>(null)
 
@@ -668,6 +672,7 @@ class MainActivity : ComponentActivity() {
                                 dao = privateSmsDatabase.get().vaultTrashDao(),
                                 authSessionManager = authSessionManager,
                                 roleController = defaultSmsRoleController.get(),
+                                biometricAuthenticator = vaultBiometricAuthenticator,
                                 onNavigateUpFromHub = { navController.popBackStack() },
                                 onLaunchSystemDefaultSmsPicker = {
                                     runCatching {
@@ -694,6 +699,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onStop() {
+        vaultAuthSessionManager.get().lockSession()
+        super.onStop()
     }
 
     override fun onDestroy() {
