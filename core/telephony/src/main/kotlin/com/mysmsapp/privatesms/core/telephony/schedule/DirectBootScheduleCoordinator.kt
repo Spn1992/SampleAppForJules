@@ -322,6 +322,94 @@ class DirectBootScheduleCoordinator @Inject constructor(
     }
 
     /**
+     * Snoozes a fired or pending reminder schedule by [snoozeDurationMillis] and re-arms its
+     * alarm and Direct Boot index entry.
+     */
+    suspend fun snoozeReminder(
+        scheduleId: String,
+        snoozeDurationMillis: Long = DEFAULT_REMINDER_SNOOZE_MILLIS,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): Boolean {
+        if (!userUnlockedChecker.isUserUnlocked()) return false
+        val canonicalScheduleId = runCatching {
+            UUID.fromString(scheduleId).toString().lowercase()
+        }.getOrNull() ?: return false
+
+        val reminderDao = reminderDaoProvider.get()
+        val schedule = reminderDao.getScheduleById(canonicalScheduleId) ?: return false
+        val reminder = reminderDao.getReminderWithSchedules(schedule.reminderId)?.reminder ?: return false
+        val reminderType = runCatching { ReminderType.valueOf(reminder.reminderType) }
+            .getOrDefault(ReminderType.CUSTOM)
+        val exactAllowed = refreshExactAlarmCapabilityState()
+        val snoozedUntil = nowEpochMillis + snoozeDurationMillis.coerceAtLeast(60_000L)
+
+        reminderDao.upsertSchedule(
+            schedule.copy(
+                triggerEpochMillis = snoozedUntil,
+                exactAlarmGranted = exactAllowed,
+                firedAtEpochMillis = null,
+                firedInDirectBoot = false,
+                snoozedUntilMillis = snoozedUntil,
+                updatedAtEpochMillis = nowEpochMillis,
+            ),
+        )
+        val entry = DirectBootTriggerEntry(
+            scheduleUuid = canonicalScheduleId,
+            triggerEpochMillis = snoozedUntil,
+            itemType = reminderType.toDirectBootItemType(),
+        )
+        directBootIndexStore.upsertEntry(entry, nowEpochMillis)
+        armSingleTrigger(
+            entry = entry,
+            exactAllowed = exactAllowed,
+            isUnlocked = true,
+            nowEpochMillis = nowEpochMillis,
+        )
+        _armedDirectBootCount.value = runCatching { directBootIndexStore.readEntries().size }.getOrDefault(0)
+        return true
+    }
+
+    /**
+     * Marks the reminder owning [scheduleId] as [ReminderStatus.COMPLETED], cancels its pending
+     * alarm and WorkManager fallback, and removes it from the Direct Boot trigger index.
+     */
+    suspend fun markReminderDone(
+        scheduleId: String,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): Boolean {
+        if (!userUnlockedChecker.isUserUnlocked()) return false
+        val canonicalScheduleId = runCatching {
+            UUID.fromString(scheduleId).toString().lowercase()
+        }.getOrNull() ?: return false
+
+        val reminderDao = reminderDaoProvider.get()
+        val schedule = reminderDao.getScheduleById(canonicalScheduleId) ?: return false
+        val reminder = reminderDao.getReminderWithSchedules(schedule.reminderId)?.reminder ?: return false
+        val reminderType = runCatching { ReminderType.valueOf(reminder.reminderType) }
+            .getOrDefault(ReminderType.CUSTOM)
+        val itemType = reminderType.toDirectBootItemType()
+
+        reminderDao.updateReminderStatus(
+            reminderId = reminder.reminderId,
+            status = ReminderStatus.COMPLETED.name,
+            updatedAtEpochMillis = nowEpochMillis,
+        )
+        directBootIndexStore.removeEntry(itemType, canonicalScheduleId, nowEpochMillis)
+
+        val alarmManager = context.getSystemService(AlarmManager::class.java)
+        val pendingIntent = AlarmTriggerIntentFactory.createAlarmPendingIntent(
+            context = context,
+            itemType = itemType,
+            scheduleUuid = canonicalScheduleId,
+        )
+        runCatching { alarmManager?.cancel(pendingIntent) }
+        runCatching { pendingIntent.cancel() }
+        fallbackWorkScheduler.cancelInexactFallbackWork("${itemType.name}:$canonicalScheduleId")
+        _armedDirectBootCount.value = runCatching { directBootIndexStore.readEntries().size }.getOrDefault(0)
+        return true
+    }
+
+    /**
      * Reconciles exact-alarm permission state, Direct Boot triggers, pre-unlock notifications,
      * post-unlock card hydration, and due/stuck scheduled SMS messages.
      */
@@ -667,5 +755,6 @@ class DirectBootScheduleCoordinator @Inject constructor(
 
     companion object {
         const val RADIO_CALLBACK_GRACE_WINDOW_MILLIS = 5 * 60 * 1_000L
+        const val DEFAULT_REMINDER_SNOOZE_MILLIS = 15 * 60 * 1_000L
     }
 }

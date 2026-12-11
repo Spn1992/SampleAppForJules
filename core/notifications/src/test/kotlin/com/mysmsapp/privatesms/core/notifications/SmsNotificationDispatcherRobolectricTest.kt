@@ -430,4 +430,64 @@ class SmsNotificationDispatcherRobolectricTest {
         assertEquals("Message #6", style.messages.first().text.toString())
         assertEquals("Message #25", style.messages.last().text.toString())
     }
+
+    @Test
+    fun `attaches Copy & Delete on OTP, Block sender on personal, and messageUri plus recipient on launch intents`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val app = context as Application
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        registerLauncherActivity(context)
+
+        val dispatcher = AndroidSmsNotificationDispatcher(context)
+        val otpUri = Uri.parse("content://sms/inbox/901")
+        dispatcher.notifyIncomingSms(
+            messageUri = otpUri,
+            sender = "VM-HDFCBK-T",
+            body = "Your verification code is 482916. Do not share.",
+            subId = 1,
+            threadId = 301L,
+        )
+        val personalUri = Uri.parse("content://sms/inbox/902")
+        dispatcher.notifyIncomingSms(
+            messageUri = personalUri,
+            sender = "+919811223344",
+            body = "Lunch at 1 PM?",
+            subId = 1,
+            threadId = 302L,
+        )
+        val failedUri = Uri.parse("content://sms/failed/903")
+        dispatcher.notifyFailedMessage(
+            messageUri = failedUri,
+            recipient = "+919822334455",
+        )
+
+        val manager = context.getSystemService(NotificationManager::class.java)!!
+        val otpNotifId = dispatcher.threadNotificationId(301L, "VM-HDFCBK-T")
+        val personalNotifId = dispatcher.threadNotificationId(302L, "+919811223344")
+
+        val otpNotif = manager.activeNotifications.first { it.id == otpNotifId }.notification
+        val copyDeleteAction = otpNotif.actions.firstOrNull { it.title == "Copy & Delete" }
+        assertNotNull("Expected Copy & Delete action on OTP notification", copyDeleteAction)
+        val shadowCopyDeletePi = shadowOf(copyDeleteAction!!.actionIntent)
+        assertTrue((shadowCopyDeletePi.flags and PendingIntent.FLAG_IMMUTABLE) != 0)
+        assertEquals(NotificationActionContract.ACTION_COPY_AND_DELETE_OTP, shadowCopyDeletePi.savedIntent.action)
+        assertEquals("482916", shadowCopyDeletePi.savedIntent.getStringExtra(NotificationActionContract.EXTRA_OTP_CODE))
+        assertEquals(otpUri.toString(), shadowCopyDeletePi.savedIntent.getStringExtra(NotificationActionContract.EXTRA_MESSAGE_URI))
+        assertEquals(otpUri.toString(), shadowOf(otpNotif.contentIntent).savedIntent.getStringExtra(NotificationActionContract.EXTRA_MESSAGE_URI))
+
+        val personalNotif = manager.activeNotifications.first { it.id == personalNotifId }.notification
+        val blockAction = personalNotif.actions.firstOrNull { it.title == "Block sender" }
+        assertNotNull("Expected Block sender action on personal notification", blockAction)
+        val shadowBlockPi = shadowOf(blockAction!!.actionIntent)
+        assertTrue((shadowBlockPi.flags and PendingIntent.FLAG_IMMUTABLE) != 0)
+        assertEquals(NotificationActionContract.ACTION_BLOCK_SENDER, shadowBlockPi.savedIntent.action)
+        assertEquals("+919811223344", shadowBlockPi.savedIntent.getStringExtra(NotificationActionContract.EXTRA_SENDER))
+        assertEquals(personalUri.toString(), shadowOf(personalNotif.contentIntent).savedIntent.getStringExtra(NotificationActionContract.EXTRA_MESSAGE_URI))
+
+        val failedNotif = shadowOf(manager).allNotifications.first { it.channelId == "failed_messages" }
+        val failedLaunchIntent = shadowOf(failedNotif.contentIntent).savedIntent
+        assertTrue(failedLaunchIntent.getBooleanExtra(NotificationActionContract.EXTRA_OPEN_CONVERSATION, false))
+        assertEquals("+919822334455", failedLaunchIntent.getStringExtra(NotificationActionContract.EXTRA_CONVERSATION_SENDER))
+        assertEquals(failedUri.toString(), failedLaunchIntent.getStringExtra(NotificationActionContract.EXTRA_MESSAGE_URI))
+    }
 }

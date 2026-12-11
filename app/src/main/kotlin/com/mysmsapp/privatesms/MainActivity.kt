@@ -296,6 +296,7 @@ class MainActivity : FragmentActivity() {
 
     private val pendingComposeDraft = MutableStateFlow<ComposeDraftPayload?>(null)
     private val pendingConversationDeepLink = MutableStateFlow<ConversationDeepLinkPayload?>(null)
+    private val pendingRouteDeepLink = MutableStateFlow<String?>(null)
 
     private val newIntentListener = Consumer<Intent> { incoming ->
         extractComposeDraftFromActivityIntent(incoming)?.let { draft ->
@@ -304,6 +305,10 @@ class MainActivity : FragmentActivity() {
         extractConversationDeepLinkFromActivityIntent(incoming)?.let { deepLink ->
             clearConversationDeepLinkExtras(incoming)
             pendingConversationDeepLink.value = deepLink
+        }
+        extractRouteDeepLinkFromActivityIntent(incoming)?.let { route ->
+            clearRouteDeepLinkExtras(incoming)
+            pendingRouteDeepLink.value = route
         }
     }
 
@@ -324,6 +329,9 @@ class MainActivity : FragmentActivity() {
         extractConversationDeepLinkFromActivityIntent(intent)?.let { deepLink ->
             pendingConversationDeepLink.value = deepLink
         }
+        extractRouteDeepLinkFromActivityIntent(intent)?.let { route ->
+            pendingRouteDeepLink.value = route
+        }
         addOnNewIntentListener(newIntentListener)
 
         setContent {
@@ -331,6 +339,7 @@ class MainActivity : FragmentActivity() {
                 val onboardingState by onboardingStateStore.completionState.collectAsStateWithLifecycle()
                 val composeDraft by pendingComposeDraft.collectAsStateWithLifecycle()
                 val conversationDeepLink by pendingConversationDeepLink.collectAsStateWithLifecycle()
+                val routeDeepLink by pendingRouteDeepLink.collectAsStateWithLifecycle()
 
                 // Hold NavHost creation until OnboardingCompletionState leaves Loading (Requirement 14)
                 if (onboardingState == OnboardingCompletionState.Loading) {
@@ -369,6 +378,31 @@ class MainActivity : FragmentActivity() {
                                 body = draft.body,
                             ),
                         )
+                    }
+
+                    LaunchedEffect(onboardingState, conversationDeepLink) {
+                        if (onboardingState != OnboardingCompletionState.Completed) return@LaunchedEffect
+                        val deepLink = conversationDeepLink ?: return@LaunchedEffect
+                        pendingConversationDeepLink.value = null
+                        clearConversationDeepLinkExtras(intent)
+                        navController.navigate(
+                            AppRoutes.conversationRoute(
+                                senderAddress = deepLink.senderAddress,
+                                threadId = deepLink.threadId,
+                            ),
+                        ) {
+                            launchSingleTop = true
+                        }
+                    }
+
+                    LaunchedEffect(onboardingState, routeDeepLink) {
+                        if (onboardingState != OnboardingCompletionState.Completed) return@LaunchedEffect
+                        val targetRoute = routeDeepLink ?: return@LaunchedEffect
+                        pendingRouteDeepLink.value = null
+                        clearRouteDeepLinkExtras(intent)
+                        navController.navigate(targetRoute) {
+                            launchSingleTop = true
+                        }
                     }
 
                     Box(modifier = Modifier.fillMaxSize()) {
@@ -1265,8 +1299,29 @@ class MainActivity : FragmentActivity() {
         target?.removeExtra(NotificationActionContract.EXTRA_OPEN_CONVERSATION)
         target?.removeExtra(NotificationActionContract.EXTRA_CONVERSATION_SENDER)
         target?.removeExtra(NotificationActionContract.EXTRA_CONVERSATION_THREAD_ID)
+        target?.removeExtra(NotificationActionContract.EXTRA_MESSAGE_URI)
+    }
+
+    private fun extractRouteDeepLinkFromActivityIntent(source: Intent?): String? {
+        val rawRoute = source?.getStringExtra(NotificationActionContract.EXTRA_DEEP_LINK_ROUTE)
+            ?.trim()
+            .orEmpty()
+        return when (rawRoute) {
+            NotificationActionContract.ROUTE_REMINDERS -> AppRoutes.REMINDERS
+            NotificationActionContract.ROUTE_SCHEDULER -> AppRoutes.SCHEDULER
+            else -> null
+        }
+    }
+
+    private fun clearRouteDeepLinkExtras(target: Intent?) {
+        target?.removeExtra(NotificationActionContract.EXTRA_DEEP_LINK_ROUTE)
     }
 }
+
+private data class ConversationDeepLinkPayload(
+    val senderAddress: String,
+    val threadId: Long,
+)
 
 private enum class PassbookAuthMode {
     UNLOCK,

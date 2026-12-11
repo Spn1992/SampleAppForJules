@@ -63,6 +63,10 @@ class NotificationDeepLinkNavigationTest {
             NotificationActionContract.ACTION_REPLY,
             NotificationActionContract.ACTION_MARK_AS_READ,
             NotificationActionContract.ACTION_COPY_OTP,
+            NotificationActionContract.ACTION_COPY_AND_DELETE_OTP,
+            NotificationActionContract.ACTION_BLOCK_SENDER,
+            NotificationActionContract.ACTION_REMINDER_SNOOZE,
+            NotificationActionContract.ACTION_REMINDER_MARK_DONE,
         )
         for (action in actions) {
             val receivers = pm.queryBroadcastReceivers(
@@ -156,6 +160,44 @@ class NotificationDeepLinkNavigationTest {
             assertEquals(
                 false,
                 controller.get().intent.hasExtra(NotificationActionContract.EXTRA_OPEN_CONVERSATION),
+            )
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun `MainActivity routes cold-start REMINDERS and warm-start SCHEDULER notification deep links and clears extras`() {
+        runBlocking {
+            DataStoreOnboardingStateStore(context).markOnboardingCompleted()
+        }
+
+        val coldRemindersIntent = Intent(context, MainActivity::class.java).apply {
+            putExtra(NotificationActionContract.EXTRA_DEEP_LINK_ROUTE, NotificationActionContract.ROUTE_REMINDERS)
+        }
+        val controller = Robolectric.buildActivity(MainActivity::class.java, coldRemindersIntent).setup()
+        try {
+            composeRule.waitUntil(timeoutMillis = 15_000L) {
+                composeRule.onAllNodesWithText("Reminders", substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.waitForIdle()
+            assertFalse(
+                "EXTRA_DEEP_LINK_ROUTE must be cleared after cold-start consumption",
+                controller.get().intent.hasExtra(NotificationActionContract.EXTRA_DEEP_LINK_ROUTE),
+            )
+
+            val warmSchedulerIntent = Intent(context, MainActivity::class.java).apply {
+                putExtra(NotificationActionContract.EXTRA_DEEP_LINK_ROUTE, NotificationActionContract.ROUTE_SCHEDULER)
+            }
+            controller.newIntent(warmSchedulerIntent)
+
+            composeRule.waitUntil(timeoutMillis = 15_000L) {
+                composeRule.onAllNodesWithText("Scheduled", substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.waitForIdle()
+            assertFalse(
+                "EXTRA_DEEP_LINK_ROUTE must be cleared after warm-start consumption",
+                warmSchedulerIntent.hasExtra(NotificationActionContract.EXTRA_DEEP_LINK_ROUTE),
             )
         } finally {
             controller.pause().stop().destroy()

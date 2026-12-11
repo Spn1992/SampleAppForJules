@@ -79,17 +79,9 @@ object NotificationChannelRouter {
     const val CHANNEL_PROMOTIONS = "messages_promotions"
     const val CHANNEL_FAILED = "failed_messages"
 
-    private val otpKeywordRegex = Regex(
-        pattern = "\\b(otp|one[-\\s]?time\\s+password|verification\\s+code|login\\s+code|passcode)\\b",
-        option = RegexOption.IGNORE_CASE,
-    )
-    private val otpDigitsRegex = Regex("\\b\\d{4,8}\\b")
+    fun isOtpMessage(body: String): Boolean = OtpCodeExtractor.isOtpMessage(body)
 
-    fun isOtpMessage(body: String): Boolean =
-        otpKeywordRegex.containsMatchIn(body) && otpDigitsRegex.containsMatchIn(body)
-
-    fun extractOtpCode(body: String): String? =
-        if (isOtpMessage(body)) otpDigitsRegex.find(body)?.value else null
+    fun extractOtpCode(body: String): String? = OtpCodeExtractor.extractOtpCode(body)
 
     fun selectIncomingChannelId(sender: String?, body: String?): String {
         val text = body.orEmpty()
@@ -210,6 +202,7 @@ class AndroidSmsNotificationDispatcher private constructor(
             redactedText = "New message",
             threadId = threadId,
             subId = subId,
+            messageUri = messageUri,
             entries = entries,
             otpCode = otpCode,
             silentOverride = false,
@@ -264,6 +257,7 @@ class AndroidSmsNotificationDispatcher private constructor(
             redactedText = "New multimedia message",
             threadId = threadId,
             subId = subId,
+            messageUri = mmsUri,
             entries = entries,
             otpCode = otpCode,
             silentOverride = false,
@@ -313,6 +307,7 @@ class AndroidSmsNotificationDispatcher private constructor(
             redactedText = "New message",
             threadId = effectiveThreadId,
             subId = effectiveSubId,
+            messageUri = null,
             entries = entries,
             otpCode = null,
             silentOverride = true,
@@ -365,7 +360,11 @@ class AndroidSmsNotificationDispatcher private constructor(
             .setPublicVersion(publicRedacted)
             .setAutoCancel(true)
             .apply {
-                buildLaunchPendingIntent(requestCode = notificationIdFor(messageUri, "failed"))?.let {
+                buildLaunchPendingIntent(
+                    requestCode = notificationIdFor(messageUri, "failed"),
+                    sender = recipient.takeIf { it.isNotBlank() },
+                    messageUri = messageUri,
+                )?.let {
                     setContentIntent(it)
                 }
             }
@@ -383,6 +382,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         redactedText: String,
         threadId: Long?,
         subId: Int,
+        messageUri: Uri?,
         entries: List<ThreadMessageEntry>,
         otpCode: String?,
         silentOverride: Boolean,
@@ -424,6 +424,7 @@ class AndroidSmsNotificationDispatcher private constructor(
             requestCode = notificationId,
             sender = sender.takeIf { it.isNotBlank() },
             threadId = threadId,
+            messageUri = messageUri,
         )?.let { builder.setContentIntent(it) }
 
         if (otpCode != null) {
@@ -435,24 +436,50 @@ class AndroidSmsNotificationDispatcher private constructor(
                     threadId = threadId,
                 ),
             )
-        } else if (channelId != NotificationChannelRouter.CHANNEL_OTP && sender.isNotBlank()) {
             builder.addAction(
-                buildReplyAction(
+                buildCopyAndDeleteOtpAction(
+                    notificationId = notificationId,
+                    otpCode = otpCode,
+                    sender = sender,
+                    threadId = threadId,
+                    messageUri = messageUri,
+                ),
+            )
+            builder.addAction(
+                buildMarkAsReadAction(
                     notificationId = notificationId,
                     sender = sender,
                     threadId = threadId,
-                    subId = subId,
                 ),
             )
+        } else {
+            if (channelId != NotificationChannelRouter.CHANNEL_OTP && sender.isNotBlank()) {
+                builder.addAction(
+                    buildReplyAction(
+                        notificationId = notificationId,
+                        sender = sender,
+                        threadId = threadId,
+                        subId = subId,
+                    ),
+                )
+            }
+            builder.addAction(
+                buildMarkAsReadAction(
+                    notificationId = notificationId,
+                    sender = sender,
+                    threadId = threadId,
+                ),
+            )
+            if (sender.isNotBlank()) {
+                builder.addAction(
+                    buildBlockSenderAction(
+                        notificationId = notificationId,
+                        sender = sender,
+                        threadId = threadId,
+                    ),
+                )
+            }
         }
-
-        builder.addAction(
-            buildMarkAsReadAction(
-                notificationId = notificationId,
-                sender = sender,
-                threadId = threadId,
-            ),
-        )
 
         return builder.build()
     }
@@ -590,6 +617,71 @@ class AndroidSmsNotificationDispatcher private constructor(
             .build()
     }
 
+    private fun buildCopyAndDeleteOtpAction(
+        notificationId: Int,
+        otpCode: String,
+        sender: String,
+        threadId: Long?,
+        messageUri: Uri?,
+    ): NotificationCompat.Action {
+        val copyDeleteIntent = Intent(NotificationActionContract.ACTION_COPY_AND_DELETE_OTP).apply {
+            component = ComponentName(
+                context.packageName,
+                NotificationActionContract.ACTION_RECEIVER_CLASS_NAME,
+            )
+            putExtra(NotificationActionContract.EXTRA_OTP_CODE, otpCode)
+            putExtra(NotificationActionContract.EXTRA_THREAD_ID, threadId ?: -1L)
+            putExtra(NotificationActionContract.EXTRA_SENDER, sender)
+            putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, notificationId)
+            messageUri?.toString()?.let { uri ->
+                putExtra(NotificationActionContract.EXTRA_MESSAGE_URI, uri)
+            }
+        }
+        val copyDeletePendingIntent = PendingIntent.getBroadcast(
+            context,
+            requestCodeForAction(notificationId, ACTION_SALT_COPY_AND_DELETE_OTP),
+            copyDeleteIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Action.Builder(
+            android.R.drawable.ic_menu_delete,
+            "Copy & Delete",
+            copyDeletePendingIntent,
+        )
+            .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_DELETE)
+            .setShowsUserInterface(false)
+            .build()
+    }
+
+    private fun buildBlockSenderAction(
+        notificationId: Int,
+        sender: String,
+        threadId: Long?,
+    ): NotificationCompat.Action {
+        val blockIntent = Intent(NotificationActionContract.ACTION_BLOCK_SENDER).apply {
+            component = ComponentName(
+                context.packageName,
+                NotificationActionContract.ACTION_RECEIVER_CLASS_NAME,
+            )
+            putExtra(NotificationActionContract.EXTRA_SENDER, sender)
+            putExtra(NotificationActionContract.EXTRA_THREAD_ID, threadId ?: -1L)
+            putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, notificationId)
+        }
+        val blockPendingIntent = PendingIntent.getBroadcast(
+            context,
+            requestCodeForAction(notificationId, ACTION_SALT_BLOCK_SENDER),
+            blockIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Action.Builder(
+            android.R.drawable.ic_menu_close_clear_cancel,
+            "Block sender",
+            blockPendingIntent,
+        )
+            .setShowsUserInterface(false)
+            .build()
+    }
+
     private fun pruneInactiveThreadStates() {
         if (threadStates.isEmpty()) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -642,6 +734,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         requestCode: Int,
         sender: String? = null,
         threadId: Long? = null,
+        messageUri: Uri? = null,
     ): PendingIntent? {
         val launchIntent = context.packageManager
             .getLaunchIntentForPackage(context.packageName)
@@ -653,6 +746,9 @@ class AndroidSmsNotificationDispatcher private constructor(
                     putExtra(NotificationActionContract.EXTRA_OPEN_CONVERSATION, true)
                     putExtra(NotificationActionContract.EXTRA_CONVERSATION_SENDER, sender)
                     putExtra(NotificationActionContract.EXTRA_CONVERSATION_THREAD_ID, threadId ?: -1L)
+                }
+                messageUri?.toString()?.let { uri ->
+                    putExtra(NotificationActionContract.EXTRA_MESSAGE_URI, uri)
                 }
             } ?: return null
         return PendingIntent.getActivity(
@@ -737,6 +833,8 @@ class AndroidSmsNotificationDispatcher private constructor(
         private const val ACTION_SALT_REPLY = 1
         private const val ACTION_SALT_MARK_READ = 2
         private const val ACTION_SALT_COPY_OTP = 3
+        private const val ACTION_SALT_COPY_AND_DELETE_OTP = 4
+        private const val ACTION_SALT_BLOCK_SENDER = 5
     }
 }
 
