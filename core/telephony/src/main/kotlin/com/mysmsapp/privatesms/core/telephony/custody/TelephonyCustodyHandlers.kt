@@ -16,20 +16,25 @@ import com.mysmsapp.privatesms.core.logging.AppLogger
 import com.mysmsapp.privatesms.core.logging.LogAttributeValue
 import com.mysmsapp.privatesms.core.logging.LogEvent
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
+import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.core.telephony.MmsTimestampStore
 import com.mysmsapp.privatesms.core.telephony.MmsUris
 import com.mysmsapp.privatesms.core.telephony.NormalizedMessageTimestamps
+import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.manifest.MmsDownloadResultReceiver
 import com.mysmsapp.privatesms.core.telephony.manifest.QuickReplySendStatusReceiver
 import com.mysmsapp.privatesms.core.telephony.mms.MmsNotificationIndParser
 import com.mysmsapp.privatesms.core.telephony.mms.MmsStagingProvider
 import com.mysmsapp.privatesms.core.telephony.putSmsTimestamps
+import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 
 /**
  * Provider URI and download status constants aligned with AOSP `SmsProvider` and `MmsProvider`.
@@ -179,12 +184,47 @@ class AndroidSmsTransportGateway @Inject constructor(
  * inserts into `Telephony.Sms.Inbox.CONTENT_URI`, and posts redacted notifications.
  */
 @Singleton
-class InboundSmsPersistenceHandler @Inject constructor(
-    @ApplicationContext private val context: Context,
+class InboundSmsPersistenceHandler private constructor(
+    private val context: Context,
     private val notificationDispatcher: SmsNotificationDispatcher,
     private val backgroundInboxSorter: BackgroundInboxSorter,
-    private val logger: AppLogger = PrivacySafeLogger(),
+    private val notificationPrivacyFilterProvider: (() -> MessageNotificationPrivacyFilter?)?,
+    private val telephonySyncReconcilerProvider: (() -> TelephonySyncReconciler?)?,
+    private val logger: AppLogger,
 ) {
+
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        notificationDispatcher: SmsNotificationDispatcher,
+        backgroundInboxSorter: BackgroundInboxSorter,
+        notificationPrivacyFilter: Lazy<MessageNotificationPrivacyFilter>,
+        telephonySyncReconciler: Lazy<TelephonySyncReconciler>,
+        logger: AppLogger,
+    ) : this(
+        context = context,
+        notificationDispatcher = notificationDispatcher,
+        backgroundInboxSorter = backgroundInboxSorter,
+        notificationPrivacyFilterProvider = { notificationPrivacyFilter.get() },
+        telephonySyncReconcilerProvider = { telephonySyncReconciler.get() },
+        logger = logger,
+    )
+
+    constructor(
+        context: Context,
+        notificationDispatcher: SmsNotificationDispatcher,
+        backgroundInboxSorter: BackgroundInboxSorter,
+        logger: AppLogger = PrivacySafeLogger(),
+        notificationPrivacyFilter: MessageNotificationPrivacyFilter? = null,
+        telephonySyncReconciler: TelephonySyncReconciler? = null,
+    ) : this(
+        context = context,
+        notificationDispatcher = notificationDispatcher,
+        backgroundInboxSorter = backgroundInboxSorter,
+        notificationPrivacyFilterProvider = notificationPrivacyFilter?.let { filter -> { filter } },
+        telephonySyncReconcilerProvider = telephonySyncReconciler?.let { reconciler -> { reconciler } },
+        logger = logger,
+    )
 
     fun persistInboundSms(
         messages: Array<SmsMessage>,
@@ -203,6 +243,7 @@ class InboundSmsPersistenceHandler @Inject constructor(
 
         val firstPart = messages.first()
         val carrierDateSentMs = firstPart.timestampMillis.coerceAtLeast(0L)
+        val resolvedThreadId = resolveOrCreateThreadIdSafely(sender)
 
         val values = ContentValues().apply {
             put(Telephony.Sms.ADDRESS, sender)
@@ -222,7 +263,7 @@ class InboundSmsPersistenceHandler @Inject constructor(
             firstPart.serviceCenterAddress?.takeIf { it.isNotBlank() }?.let { smsc ->
                 put(Telephony.Sms.SERVICE_CENTER, smsc)
             }
-            resolveOrCreateThreadIdSafely(sender)?.let { threadId ->
+            resolvedThreadId?.let { threadId ->
                 put(Telephony.Sms.THREAD_ID, threadId)
             }
         }
@@ -233,12 +274,37 @@ class InboundSmsPersistenceHandler @Inject constructor(
             LogEvent.INBOUND_SMS_PERSISTED,
             mapOf("segments" to LogAttributeValue.of(messages.size)),
         )
-        notificationDispatcher.notifyIncomingSms(
-            messageUri = insertedUri,
-            sender = sender,
-            body = fullBody,
-            subId = subId,
-        )
+        telephonySyncReconcilerProvider?.let { provider ->
+            runCatching {
+                provider.invoke()?.let { reconciler ->
+                    runBlocking(Dispatchers.IO) {
+                        reconciler.reconcileWithProvider(triggeredUri = insertedUri?.toString())
+                    }
+                }
+            }
+        }
+        val allowNotification = notificationPrivacyFilterProvider?.let { provider ->
+            runCatching {
+                provider.invoke()?.let { filter ->
+                    runBlocking(Dispatchers.IO) {
+                        filter.shouldPostIncomingNotification(
+                            threadId = resolvedThreadId,
+                            senderAddress = sender,
+                            providerMessageUri = insertedUri?.toString(),
+                        )
+                    }
+                }
+            }.getOrNull()
+        } ?: true
+        if (allowNotification) {
+            notificationDispatcher.notifyIncomingSms(
+                messageUri = insertedUri,
+                sender = sender,
+                body = fullBody,
+                subId = subId,
+                threadId = resolvedThreadId,
+            )
+        }
         backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
         return insertedUri
     }
@@ -265,14 +331,57 @@ data class PersistedInboundMmsResult(
  * is unavailable or transfer initiation fails.
  */
 @Singleton
-class InboundMmsPersistenceHandler @Inject constructor(
-    @ApplicationContext private val context: Context,
+class InboundMmsPersistenceHandler private constructor(
+    private val context: Context,
     private val smsTransportGateway: SmsTransportGateway,
     private val mobileDataChecker: MobileDataAvailabilityChecker,
     private val notificationDispatcher: SmsNotificationDispatcher,
     private val backgroundInboxSorter: BackgroundInboxSorter,
-    private val logger: AppLogger = PrivacySafeLogger(),
+    private val notificationPrivacyFilterProvider: (() -> MessageNotificationPrivacyFilter?)?,
+    private val telephonySyncReconcilerProvider: (() -> TelephonySyncReconciler?)?,
+    private val logger: AppLogger,
 ) {
+
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        smsTransportGateway: SmsTransportGateway,
+        mobileDataChecker: MobileDataAvailabilityChecker,
+        notificationDispatcher: SmsNotificationDispatcher,
+        backgroundInboxSorter: BackgroundInboxSorter,
+        notificationPrivacyFilter: Lazy<MessageNotificationPrivacyFilter>,
+        telephonySyncReconciler: Lazy<TelephonySyncReconciler>,
+        logger: AppLogger,
+    ) : this(
+        context = context,
+        smsTransportGateway = smsTransportGateway,
+        mobileDataChecker = mobileDataChecker,
+        notificationDispatcher = notificationDispatcher,
+        backgroundInboxSorter = backgroundInboxSorter,
+        notificationPrivacyFilterProvider = { notificationPrivacyFilter.get() },
+        telephonySyncReconcilerProvider = { telephonySyncReconciler.get() },
+        logger = logger,
+    )
+
+    constructor(
+        context: Context,
+        smsTransportGateway: SmsTransportGateway,
+        mobileDataChecker: MobileDataAvailabilityChecker,
+        notificationDispatcher: SmsNotificationDispatcher,
+        backgroundInboxSorter: BackgroundInboxSorter,
+        logger: AppLogger = PrivacySafeLogger(),
+        notificationPrivacyFilter: MessageNotificationPrivacyFilter? = null,
+        telephonySyncReconciler: TelephonySyncReconciler? = null,
+    ) : this(
+        context = context,
+        smsTransportGateway = smsTransportGateway,
+        mobileDataChecker = mobileDataChecker,
+        notificationDispatcher = notificationDispatcher,
+        backgroundInboxSorter = backgroundInboxSorter,
+        notificationPrivacyFilterProvider = notificationPrivacyFilter?.let { filter -> { filter } },
+        telephonySyncReconcilerProvider = telephonySyncReconciler?.let { reconciler -> { reconciler } },
+        logger = logger,
+    )
 
     fun persistAndDownloadInboundMms(
         wapPushPduBytes: ByteArray,
@@ -376,13 +485,38 @@ class InboundMmsPersistenceHandler @Inject constructor(
                 "retryPending" to LogAttributeValue.of(retryablePending),
             ),
         )
-        notificationDispatcher.notifyIncomingMms(
-            mmsUri = mmsUri,
-            sender = parsed.fromAddress,
-            subject = parsed.subject,
-            retryableDownloadPending = retryablePending,
-            subId = subId,
-        )
+        telephonySyncReconcilerProvider?.let { provider ->
+            runCatching {
+                provider.invoke()?.let { reconciler ->
+                    runBlocking(Dispatchers.IO) {
+                        reconciler.reconcileWithProvider(triggeredUri = mmsUri.toString())
+                    }
+                }
+            }
+        }
+        val allowNotification = notificationPrivacyFilterProvider?.let { provider ->
+            runCatching {
+                provider.invoke()?.let { filter ->
+                    runBlocking(Dispatchers.IO) {
+                        filter.shouldPostIncomingNotification(
+                            threadId = threadId,
+                            senderAddress = parsed.fromAddress,
+                            providerMessageUri = mmsUri.toString(),
+                        )
+                    }
+                }
+            }.getOrNull()
+        } ?: true
+        if (allowNotification) {
+            notificationDispatcher.notifyIncomingMms(
+                mmsUri = mmsUri,
+                sender = parsed.fromAddress,
+                subject = parsed.subject,
+                retryableDownloadPending = retryablePending,
+                subId = subId,
+                threadId = threadId,
+            )
+        }
         backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
 
         return PersistedInboundMmsResult(

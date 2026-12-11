@@ -9,12 +9,16 @@ import android.provider.Telephony
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ListenableWorker
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
-import com.mysmsapp.privatesms.core.database.SqlCipherDatabaseFactory
-import com.mysmsapp.privatesms.core.security.AndroidKeystoreMasterKeyWrapper
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import dagger.Lazy
+import javax.inject.Inject
+import javax.inject.Singleton
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,7 +31,13 @@ import java.util.concurrent.TimeUnit
 class TrashPurgeWorker(
     appContext: Context,
     params: WorkerParameters,
+    private val injectedStateMachine: VaultTrashStateMachine? = null,
 ) : CoroutineWorker(appContext, params) {
+
+    constructor(
+        appContext: Context,
+        params: WorkerParameters,
+    ) : this(appContext, params, null)
 
     override suspend fun doWork(): Result {
         val overrideCoordinator = testCoordinatorOverride
@@ -36,22 +46,12 @@ class TrashPurgeWorker(
             return Result.success()
         }
 
-        val keyWrapper = AndroidKeystoreMasterKeyWrapper()
-        val database = SqlCipherDatabaseFactory.createEncryptedDatabase(applicationContext, keyWrapper)
+        val coordinator = injectedStateMachine ?: return Result.retry()
         return try {
-            val crypto = TinkStreamingAttachmentCrypto(applicationContext.filesDir, keyWrapper)
-            val providerGateway = NoOpReadOnlyProviderGuardGateway()
-            val coordinator = VaultTrashStateMachine(
-                dao = database.vaultTrashDao(),
-                providerGateway = providerGateway,
-                attachmentCrypto = crypto,
-            )
             coordinator.purgeExpiredTrash()
             Result.success()
         } catch (_: Exception) {
             Result.retry()
-        } finally {
-            database.close()
         }
     }
 
@@ -79,6 +79,53 @@ class TrashPurgeWorker(
                 request,
             )
         }
+    }
+}
+
+/**
+ * Hilt-backed [WorkerFactory] creating [TrashPurgeWorker] with the Hilt singleton
+ * [PrivateSmsDatabase] and a [VaultTrashStateMachine] guarded by [NoOpReadOnlyProviderGuardGateway]
+ * so 30-day purges open `privatesms_encrypted.db` with the unified SQLCipher key and never touch
+ * `TelephonyProvider`.
+ */
+@Singleton
+class TrashPurgeWorkerFactory @Inject constructor(
+    private val database: Lazy<PrivateSmsDatabase>,
+    private val attachmentCrypto: Lazy<TinkStreamingAttachmentCrypto>,
+) : WorkerFactory() {
+
+    private var clockMillis: () -> Long = { System.currentTimeMillis() }
+
+    internal constructor(
+        database: PrivateSmsDatabase,
+        attachmentCrypto: TinkStreamingAttachmentCrypto,
+        clockMillis: () -> Long = { System.currentTimeMillis() },
+    ) : this(
+        database = Lazy { database },
+        attachmentCrypto = Lazy { attachmentCrypto },
+    ) {
+        this.clockMillis = clockMillis
+    }
+
+    override fun createWorker(
+        appContext: Context,
+        workerClassName: String,
+        workerParameters: WorkerParameters,
+    ): ListenableWorker? {
+        if (workerClassName != TrashPurgeWorker::class.java.name) {
+            return null
+        }
+        val stateMachine = VaultTrashStateMachine(
+            dao = database.get().vaultTrashDao(),
+            providerGateway = NoOpReadOnlyProviderGuardGateway(),
+            attachmentCrypto = attachmentCrypto.get(),
+            clockMillis = clockMillis,
+        )
+        return TrashPurgeWorker(
+            appContext = appContext,
+            params = workerParameters,
+            injectedStateMachine = stateMachine,
+        )
     }
 }
 
