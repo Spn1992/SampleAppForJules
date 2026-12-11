@@ -283,10 +283,14 @@ class AndroidTelephonyProviderGateway(
                     }
                 }
             }
+        } catch (e: IOException) {
+            // Roll back incomplete PDU row so no broken/partial message remains in TelephonyProvider
+            runCatching { deleteMms(newPduId) }
+            throw e
         } catch (t: Throwable) {
             // Roll back incomplete PDU row so no broken/partial message remains in TelephonyProvider
             runCatching { deleteMms(newPduId) }
-            throw if (t is IOException) t else IOException("Failed to restore MMS parts/addresses.", t)
+            throw IOException("Failed to restore MMS parts/addresses.", t)
         }
 
         return InsertedProviderMessage(
