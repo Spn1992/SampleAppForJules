@@ -63,6 +63,21 @@ data class SmsBatchMergeStats(
     val conflictsOverwritten: Int = 0,
 )
 
+/**
+ * Scoped restore session opened once per restore run to reuse local SMS indices across
+ * emptiness checks, Pass 1 conflict scanning, and Pass 2 batched merges.
+ */
+interface SmsRestoreSession : AutoCloseable {
+    fun isSmsStoreEmpty(): Boolean
+    fun hasSmsConflict(record: SmsMessageRecord): Boolean
+    fun mergeSmsBatch(
+        batch: List<SmsMessageRecord>,
+        conflictPolicy: ConflictResolutionPolicy,
+    ): SmsBatchMergeStats
+
+    override fun close() = Unit
+}
+
 interface SmsRestoreStore {
     fun currentMessages(): List<SmsMessageRecord>
     fun replaceAllMessages(messages: List<SmsMessageRecord>)
@@ -83,6 +98,25 @@ interface SmsRestoreStore {
     fun beginRestoreSession() = Unit
 
     fun endRestoreSession() = Unit
+
+    fun openSmsRestoreSession(): SmsRestoreSession {
+        beginRestoreSession()
+        return object : SmsRestoreSession {
+            override fun isSmsStoreEmpty(): Boolean = this@SmsRestoreStore.isSmsStoreEmpty()
+
+            override fun hasSmsConflict(record: SmsMessageRecord): Boolean =
+                this@SmsRestoreStore.hasSmsConflict(record)
+
+            override fun mergeSmsBatch(
+                batch: List<SmsMessageRecord>,
+                conflictPolicy: ConflictResolutionPolicy,
+            ): SmsBatchMergeStats = this@SmsRestoreStore.mergeSmsBatch(batch, conflictPolicy)
+
+            override fun close() {
+                endRestoreSession()
+            }
+        }
+    }
 
     fun hasSmsConflict(record: SmsMessageRecord): Boolean {
         val fp = MessageDeduplicator.messageFingerprint(record)
@@ -337,8 +371,18 @@ object MessageDeduplicator {
 
     fun slotIdentityKey(record: SmsMessageRecord): String {
         val messageType = resolvedMessageType(record)
-        return "slot:${normalizeAddress(record.address)}|${record.timestampEpochMs}|$messageType"
+        return slotIdentityKey(
+            address = record.address,
+            timestampEpochMs = record.timestampEpochMs,
+            messageType = messageType,
+        )
     }
+
+    fun slotIdentityKey(
+        address: String,
+        timestampEpochMs: Long,
+        messageType: Int,
+    ): String = "slot:${normalizeAddress(address)}|$timestampEpochMs|$messageType"
 
     fun normalizeAddress(rawAddress: String): String = addressNormalizer.normalize(rawAddress)
 }
@@ -450,75 +494,77 @@ class BackupRestoreManager(
         }
 
         try {
-            store.beginRestoreSession()
+            return store.openSmsRestoreSession().use { session ->
+                // Scan pass (zero-disk-plaintext): authenticate archive, detect SMS conflicts, and build
+                // the compact sidecar blob reference table before applying any mutations.
+                var schemaVersion = BackupPayload.CURRENT_SCHEMA_VERSION
+                var totalSmsInArchive = 0
+                var conflictingCount = 0
+                val blobTable = LinkedHashMap<String, SidecarBlobReference>()
+                val checkConflictsInPass1 =
+                    conflictPolicy == ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION &&
+                        !session.isSmsStoreEmpty()
 
-            // Scan pass (zero-disk-plaintext): authenticate archive, detect SMS conflicts, and build
-            // the compact sidecar blob reference table before applying any mutations.
-            var schemaVersion = BackupPayload.CURRENT_SCHEMA_VERSION
-            var totalSmsInArchive = 0
-            var conflictingCount = 0
-            val blobTable = LinkedHashMap<String, SidecarBlobReference>()
-
-            val verifiedPayloadSha256 = streamingEngine.restoreBackup(
-                sourceStore = sourceStore,
-                credential = createStreamingCredential(),
-                stagingDirectory = effectiveStagingDir,
-            ) { verifiedScanStream, scanMetadata ->
-                BackupArchiveNdjsonCodec.forEachRecord(verifiedScanStream) { record ->
-                    when (record) {
-                        is NdjsonArchiveRecord.Header -> schemaVersion = record.schemaVersion
-                        is NdjsonArchiveRecord.Sms -> {
-                            totalSmsInArchive++
-                            if (store.hasSmsConflict(record.record)) {
-                                conflictingCount++
+                val verifiedPayloadSha256 = streamingEngine.restoreBackup(
+                    sourceStore = sourceStore,
+                    credential = createStreamingCredential(),
+                    stagingDirectory = effectiveStagingDir,
+                ) { verifiedScanStream, scanMetadata ->
+                    BackupArchiveNdjsonCodec.forEachRecord(verifiedScanStream) { record ->
+                        when (record) {
+                            is NdjsonArchiveRecord.Header -> schemaVersion = record.schemaVersion
+                            is NdjsonArchiveRecord.Sms -> {
+                                totalSmsInArchive++
+                                if (checkConflictsInPass1 && session.hasSmsConflict(record.record)) {
+                                    conflictingCount++
+                                }
                             }
+                            is NdjsonArchiveRecord.BlobRef -> {
+                                val sha = record.record.sha256Hex.lowercase()
+                                blobTable[sha] = record.record.copy(sha256Hex = sha)
+                            }
+                            else -> Unit
                         }
-                        is NdjsonArchiveRecord.BlobRef -> {
-                            val sha = record.record.sha256Hex.lowercase()
-                            blobTable[sha] = record.record.copy(sha256Hex = sha)
-                        }
-                        else -> Unit
                     }
+                    scanMetadata.plaintextSha256Hex
                 }
-                scanMetadata.plaintextSha256Hex
-            }
 
-            if (conflictingCount > 0 &&
-                conflictPolicy == ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION
-            ) {
-                logger.warn(
-                    event = "restore_confirmation_required",
-                    attributes = mapOf("archiveCount" to totalSmsInArchive.toString()),
-                )
-                return RestoreOutcome.ConfirmationRequired(
-                    conflictingMessageCount = conflictingCount,
-                    totalArchiveMessages = totalSmsInArchive,
-                    verifiedPayloadSha256 = verifiedPayloadSha256,
-                )
-            }
-
-            // Apply pass (zero-disk-plaintext): re-stream verified NDJSON pinned to the scanned SHA-256.
-            return streamingEngine.restoreBackup(
-                sourceStore = sourceStore,
-                credential = createStreamingCredential(),
-                stagingDirectory = effectiveStagingDir,
-                expectedPlaintextSha256Hex = verifiedPayloadSha256,
-            ) { verifiedStream, metadata ->
-                val smsBatch = ArrayList<SmsMessageRecord>(SMS_MERGE_BATCH_SIZE)
-                var insertedCount = 0
-                var duplicatesSkipped = 0
-                var conflictsPreserved = 0
-                var conflictsOverwritten = 0
-
-                fun flushSmsBatch() {
-                    if (smsBatch.isEmpty()) return
-                    val stats = store.mergeSmsBatch(smsBatch, conflictPolicy)
-                    insertedCount += stats.inserted
-                    duplicatesSkipped += stats.duplicatesSkipped
-                    conflictsPreserved += stats.conflictsPreserved
-                    conflictsOverwritten += stats.conflictsOverwritten
-                    smsBatch.clear()
+                if (conflictingCount > 0 &&
+                    conflictPolicy == ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION
+                ) {
+                    logger.warn(
+                        event = "restore_confirmation_required",
+                        attributes = mapOf("archiveCount" to totalSmsInArchive.toString()),
+                    )
+                    return@use RestoreOutcome.ConfirmationRequired(
+                        conflictingMessageCount = conflictingCount,
+                        totalArchiveMessages = totalSmsInArchive,
+                        verifiedPayloadSha256 = verifiedPayloadSha256,
+                    )
                 }
+
+                // Apply pass (zero-disk-plaintext): re-stream verified NDJSON pinned to the scanned SHA-256.
+                streamingEngine.restoreBackup(
+                    sourceStore = sourceStore,
+                    credential = createStreamingCredential(),
+                    stagingDirectory = effectiveStagingDir,
+                    expectedPlaintextSha256Hex = verifiedPayloadSha256,
+                ) { verifiedStream, metadata ->
+                    val smsBatch = ArrayList<SmsMessageRecord>(SMS_MERGE_BATCH_SIZE)
+                    var insertedCount = 0
+                    var duplicatesSkipped = 0
+                    var conflictsPreserved = 0
+                    var conflictsOverwritten = 0
+
+                    fun flushSmsBatch() {
+                        if (smsBatch.isEmpty()) return
+                        val stats = session.mergeSmsBatch(smsBatch, conflictPolicy)
+                        insertedCount += stats.inserted
+                        duplicatesSkipped += stats.duplicatesSkipped
+                        conflictsPreserved += stats.conflictsPreserved
+                        conflictsOverwritten += stats.conflictsOverwritten
+                        smsBatch.clear()
+                    }
 
                 val existingMms = store.currentMmsMessages()
                 val mergedMms = existingMms.toMutableList()
@@ -667,8 +713,8 @@ class BackupRestoreManager(
                     ),
                 )
             }
+            }
         } finally {
-            store.endRestoreSession()
             if (createdTempDir) {
                 effectiveStagingDir.deleteRecursively()
             }
@@ -680,12 +726,15 @@ class BackupRestoreManager(
         verifiedPayloadSha256: String,
         conflictPolicy: ConflictResolutionPolicy,
     ): RestoreOutcome {
-        store.beginRestoreSession()
-        try {
+        return store.openSmsRestoreSession().use { session ->
             var conflictingCount = 0
-            for (incoming in payload.messages) {
-                if (store.hasSmsConflict(incoming)) {
-                    conflictingCount++
+            if (conflictPolicy == ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION &&
+                !session.isSmsStoreEmpty()
+            ) {
+                for (incoming in payload.messages) {
+                    if (session.hasSmsConflict(incoming)) {
+                        conflictingCount++
+                    }
                 }
             }
 
@@ -696,7 +745,7 @@ class BackupRestoreManager(
                     event = "restore_confirmation_required",
                     attributes = mapOf("archiveCount" to payload.messages.size.toString()),
                 )
-                return RestoreOutcome.ConfirmationRequired(
+                return@use RestoreOutcome.ConfirmationRequired(
                     conflictingMessageCount = conflictingCount,
                     totalArchiveMessages = payload.messages.size,
                     verifiedPayloadSha256 = verifiedPayloadSha256,
@@ -709,7 +758,7 @@ class BackupRestoreManager(
             var conflictsOverwritten = 0
 
             for (chunk in payload.messages.chunked(SMS_MERGE_BATCH_SIZE)) {
-                val stats = store.mergeSmsBatch(chunk, conflictPolicy)
+                val stats = session.mergeSmsBatch(chunk, conflictPolicy)
                 insertedCount += stats.inserted
                 duplicatesSkipped += stats.duplicatesSkipped
                 conflictsPreserved += stats.conflictsPreserved
@@ -745,7 +794,7 @@ class BackupRestoreManager(
                 ),
             )
 
-            return RestoreOutcome.Completed(
+            RestoreOutcome.Completed(
                 RestoreSummary(
                     totalInArchive = payload.messages.size,
                     messagesInserted = insertedCount,
@@ -758,8 +807,6 @@ class BackupRestoreManager(
                     verifiedPayloadSha256 = verifiedPayloadSha256,
                 ),
             )
-        } finally {
-            store.endRestoreSession()
         }
     }
 
