@@ -109,6 +109,9 @@ interface PassbookDao {
     @Query("SELECT * FROM sms_message_meta ORDER BY timestampEpochMillis DESC")
     suspend fun getAllMessagesSnapshot(): List<SmsMessageMetaEntity>
 
+    @Query("SELECT * FROM sms_message_meta WHERE smsId = :smsId LIMIT 1")
+    suspend fun getSmsById(smsId: String): SmsMessageMetaEntity?
+
     @Query(
         """
         SELECT * FROM sms_message_meta
@@ -117,6 +120,18 @@ interface PassbookDao {
         """
     )
     suspend fun getMessagesByCategorySnapshot(category: String): List<SmsMessageMetaEntity>
+
+    @Query(
+        """
+        SELECT m.* FROM sms_message_meta AS m
+        INNER JOIN classification_audit_records AS a
+            ON a.messageId = m.smsId
+        WHERE a.passbookEligible = 1
+          AND a.phishingFlagged = 0
+        ORDER BY m.timestampEpochMillis DESC
+        """
+    )
+    suspend fun getFinancialEligibleMessagesSnapshot(): List<SmsMessageMetaEntity>
 
     @Query(
         """
