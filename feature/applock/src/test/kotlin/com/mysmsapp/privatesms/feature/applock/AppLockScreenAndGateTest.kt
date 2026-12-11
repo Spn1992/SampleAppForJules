@@ -59,6 +59,7 @@ class AppLockScreenAndGateTest {
     @Test
     fun appLockSettings_enablesAndRequiresAuthToDisable() {
         val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+            unlockWithBiometricSuccess()
             configureVaultPin("7391".toCharArray())
             lockSession()
         }
@@ -127,6 +128,7 @@ class AppLockScreenAndGateTest {
             clockMillis = { now },
             pbkdf2Iterations = 10_000,
         ).apply {
+            unlockWithBiometricSuccess()
             configureVaultPin("2468".toCharArray())
             setAppLockEnabled(true)
             lockSession()

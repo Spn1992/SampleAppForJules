@@ -52,6 +52,7 @@ class VaultPinStoreAndAuthSessionTest {
         )
         assertFalse(session1.isPinConfigured.value)
 
+        session1.unlockWithBiometricSuccess()
         val pinBuffer = "482915".toCharArray()
         session1.configureVaultPin(pinBuffer)
         assertTrue(session1.isPinConfigured.value)
@@ -122,6 +123,7 @@ class VaultPinStoreAndAuthSessionTest {
     @Test
     fun `configureVaultPin enforces 4 to 8 digit range and numeric characters`() {
         val session = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
+        session.unlockWithBiometricSuccess()
         assertThrows(IllegalArgumentException::class.java) {
             session.configureVaultPin("123".toCharArray())
         }
@@ -132,46 +134,109 @@ class VaultPinStoreAndAuthSessionTest {
             session.configureVaultPin("12ab".toCharArray())
         }
         session.configureVaultPin("12345678".toCharArray())
+        session.lockSession()
         assertTrue(session.unlockWithPin("12345678".toCharArray()))
     }
 
     @Test
-    fun `configureVaultPin blocks unauthenticated overwrite or setup when vault items exist`() {
-        val sessionWithItems = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
-        val blockedFirstPin = "2468".toCharArray()
+    fun `configureVaultPin rejects calls while locked on fresh and existing PINs`() {
+        // Bypass path 1: fresh locked session with no PIN configured
+        val sessionA = VaultAuthSessionManager(
+            pinStore = InMemoryVaultPinStore(),
+            pbkdf2Iterations = 10_000,
+        )
+        val blockedFirstPin = "1234".toCharArray()
         assertThrows(IllegalStateException::class.java) {
-            sessionWithItems.configureVaultPin(blockedFirstPin, hasExistingVaultItems = true)
+            sessionA.configureVaultPin(blockedFirstPin)
         }
-        assertFalse(sessionWithItems.isPinConfigured.value)
         assertTrue(blockedFirstPin.all { it == '\u0000' })
+        assertFalse(sessionA.isPinConfigured.value)
+        assertFalse(sessionA.isUnlocked.value)
+        assertFalse(sessionA.unlockWithPin("1234".toCharArray()))
+        assertFalse(sessionA.isUnlocked.value)
 
-        // Once unlocked via biometric/device credential, configuring PIN succeeds
-        sessionWithItems.unlockWithBiometricSuccess()
-        sessionWithItems.configureVaultPin("2468".toCharArray(), hasExistingVaultItems = true)
-        assertTrue(sessionWithItems.isPinConfigured.value)
+        // Bypass path 2: overwriting an existing PIN while locked must fail and preserve salt, hash, and throttle counters
+        var now = 1_000_000L
+        val storeB = InMemoryVaultPinStore()
+        val sessionB = VaultAuthSessionManager(
+            pinStore = storeB,
+            clockMillis = { now },
+            pbkdf2Iterations = 10_000,
+        )
+        sessionB.unlockWithBiometricSuccess()
+        sessionB.configureVaultPin("9876".toCharArray())
+        assertTrue(sessionB.isPinConfigured.value)
+        sessionB.lockSession()
 
-        // Lock session -> attempting to overwrite existing PIN while locked must throw and keep old PIN hash intact
-        sessionWithItems.lockSession()
-        val overwriteAttempt = "9999".toCharArray()
+        // Record a failed attempt so throttle counters are non-zero
+        assertFalse(sessionB.unlockWithPin("0000".toCharArray()))
+        assertEquals(1, sessionB.failedAttempts.value)
+        val recordBeforeLockedOverwrite = storeB.read()
+
+        val overwriteAttempt = "1234".toCharArray()
         assertThrows(IllegalStateException::class.java) {
-            sessionWithItems.configureVaultPin(overwriteAttempt)
+            sessionB.configureVaultPin(overwriteAttempt)
         }
         assertTrue(overwriteAttempt.all { it == '\u0000' })
-        assertFalse(sessionWithItems.unlockWithPin("9999".toCharArray()))
+        assertEquals(recordBeforeLockedOverwrite, storeB.read())
+        assertEquals(1, sessionB.failedAttempts.value)
+        assertTrue(sessionB.isThrottled(now))
 
-        // Advance past 2s backoff by using a fresh session or verifying original PIN on a clean manager
-        val session2 = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
-        session2.configureVaultPin("1357".toCharArray())
-        assertFalse(session2.isUnlocked.value)
-        assertThrows(IllegalStateException::class.java) {
-            session2.configureVaultPin("8642".toCharArray())
+        // After backoff expires, original PIN still unlocks and new PIN works once unlocked
+        now += 3_000L
+        assertFalse(sessionB.unlockWithPin("1234".toCharArray()))
+        now += 5_000L
+        assertTrue(sessionB.unlockWithPin("9876".toCharArray()))
+        assertTrue(sessionB.isUnlocked.value)
+        sessionB.configureVaultPin("8642".toCharArray())
+        sessionB.lockSession()
+        assertTrue(sessionB.unlockWithPin("8642".toCharArray()))
+    }
+
+    @Test
+    fun `pinStore read failure fails closed and blocks unauthenticated PIN reconfiguration`() {
+        var shouldThrowOnRead = true
+        val delegate = InMemoryVaultPinStore()
+        val failingStore = object : VaultPinStore {
+            override val policy: VaultPinKeyPolicy = delegate.policy
+            override fun read(): VaultPinRecord {
+                if (shouldThrowOnRead) {
+                    throw RuntimeException("Simulated Keystore or I/O read failure")
+                }
+                return delegate.read()
+            }
+
+            override fun write(record: VaultPinRecord) = delegate.write(record)
+            override fun clear() = delegate.clear()
         }
-        // Original PIN hash is untouched and still unlocks
-        assertTrue(session2.unlockWithPin("1357".toCharArray()))
-        // Now that session is unlocked, changing PIN succeeds
-        session2.configureVaultPin("8642".toCharArray())
-        session2.lockSession()
-        assertTrue(session2.unlockWithPin("8642".toCharArray()))
+
+        // Bypass path 3: storage read error must NOT reset isPinConfigured to false or allow unauthenticated setup
+        val session = VaultAuthSessionManager(
+            pinStore = failingStore,
+            pbkdf2Iterations = 10_000,
+        )
+        assertTrue(session.hasPinStorageReadError.value)
+        assertTrue(session.isPinConfigured.value)
+        assertFalse(session.isUnlocked.value)
+
+        val attemptPin = "1234".toCharArray()
+        assertThrows(IllegalStateException::class.java) {
+            session.configureVaultPin(attemptPin)
+        }
+        assertTrue(attemptPin.all { it == '\u0000' })
+        assertFalse(session.unlockWithPin("1234".toCharArray()))
+        assertFalse(session.isUnlocked.value)
+        assertTrue(session.hasPinStorageReadError.value)
+
+        // Biometric / device-credential recovery unlocks session and allows configuring a new PIN
+        shouldThrowOnRead = false
+        session.unlockWithBiometricSuccess()
+        assertTrue(session.isUnlocked.value)
+        session.configureVaultPin("5678".toCharArray())
+        assertFalse(session.hasPinStorageReadError.value)
+        assertTrue(session.isPinConfigured.value)
+        session.lockSession()
+        assertTrue(session.unlockWithPin("5678".toCharArray()))
     }
 
     @Test
@@ -216,6 +281,7 @@ class VaultPinStoreAndAuthSessionTest {
         assertFalse(session1.isFinanceLockEnabled.value)
         assertFalse(session1.isAppLockEnabled.value)
 
+        session1.unlockWithBiometricSuccess()
         session1.configureVaultPin("5678".toCharArray())
         session1.setFinanceLockEnabled(true)
         session1.setAppLockEnabled(true)

@@ -254,6 +254,7 @@ class PassbookComposeUiAndScreenshotTest {
     @Test
     fun `locked Passbook renders Stitch-aligned gate, requires auth to unlock or disable, and relocks on session lock`() {
         val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+            unlockWithBiometricSuccess()
             configureVaultPin("4829".toCharArray())
             setFinanceLockEnabled(true)
             lockSession()

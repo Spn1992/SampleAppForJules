@@ -1100,17 +1100,8 @@ class MainActivity : FragmentActivity() {
                                     preLockScope.launch {
                                         try {
                                             val configured = withContext(Dispatchers.Default) {
-                                                val dao = privateSmsDatabase.get().vaultTrashDao()
-                                                val hasLegacyVaultItems =
-                                                    dao.getMessagesByState(MessageStorageState.VAULT_OWNED).isNotEmpty() ||
-                                                        dao.getMessagesByState(MessageStorageState.TRASH_OWNED).any {
-                                                            it.originBeforeTrash == MessageStorageState.VAULT_OWNED
-                                                        }
                                                 runCatching {
-                                                    vaultAuthSessionManager.get().configureVaultPin(
-                                                        pin = pin,
-                                                        hasExistingVaultItems = hasLegacyVaultItems,
-                                                    )
+                                                    vaultAuthSessionManager.get().configureVaultPin(pin = pin)
                                                 }
                                             }
                                             if (configured.isSuccess) {

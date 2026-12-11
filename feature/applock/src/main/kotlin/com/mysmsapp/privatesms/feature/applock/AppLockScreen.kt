@@ -203,7 +203,45 @@ fun AppLockRoute(
             },
             onSetupPinClick = {
                 pinError = null
-                activePinPurpose = AppLockPinSheetPurpose.CONFIGURE_PIN
+                if (authSessionManager.isUnlocked.value) {
+                    activePinPurpose = AppLockPinSheetPurpose.CONFIGURE_PIN
+                } else {
+                    val activity = context.findHostActivity()
+                    if (activity == null) {
+                        feedbackMessage = "Authenticate with biometrics or device lock before setting a Vault PIN."
+                    } else {
+                        biometricAuthenticator.authenticate(
+                            activity = activity,
+                            request = VaultBiometricPromptRequest(
+                                title = "Set up Vault PIN",
+                                subtitle = "Verify your identity before setting or changing the Vault PIN",
+                                negativeButtonText = "Cancel",
+                                allowDeviceCredentialFallback = true,
+                            ),
+                            onResult = { result ->
+                                when (result) {
+                                    VaultBiometricAuthResult.Succeeded -> {
+                                        authSessionManager.unlockWithBiometricSuccess()
+                                        pinError = null
+                                        activePinPurpose = AppLockPinSheetPurpose.CONFIGURE_PIN
+                                    }
+
+                                    VaultBiometricAuthResult.Cancelled -> {
+                                        feedbackMessage = "Verification cancelled. Authenticate before setting a Vault PIN."
+                                    }
+
+                                    VaultBiometricAuthResult.Unavailable -> {
+                                        feedbackMessage = "Biometrics or device lock verification is required to set a Vault PIN."
+                                    }
+
+                                    is VaultBiometricAuthResult.Failed -> {
+                                        feedbackMessage = "Verification failed. Authenticate before setting a Vault PIN."
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
             },
         )
 
@@ -276,10 +314,7 @@ fun AppLockRoute(
                                 try {
                                     val configured = withContext(Dispatchers.Default) {
                                         runCatching {
-                                            authSessionManager.configureVaultPin(
-                                                pin = pin,
-                                                hasExistingVaultItems = false,
-                                            )
+                                            authSessionManager.configureVaultPin(pin = pin)
                                         }
                                     }
                                     if (configured.isSuccess) {
