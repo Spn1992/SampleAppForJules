@@ -215,9 +215,6 @@ class MainActivity : FragmentActivity() {
     lateinit var directBootScheduleCoordinator: DirectBootScheduleCoordinator
 
     @Inject
-    lateinit var encryptedDatabase: dagger.Lazy<PrivateSmsDatabase>
-
-    @Inject
     lateinit var vaultAuthSessionManager: VaultAuthSessionManager
 
     @Inject
@@ -603,7 +600,7 @@ class MainActivity : FragmentActivity() {
                                     vaultDeps.authSessionManager.lockSession()
                                 }
                             }
-                            PrivateSmsTheme {
+                            MySmsTheme {
                                 VaultAndRecycleBinStatefulRoute(
                                     stateMachine = vaultDeps.stateMachine,
                                     dao = vaultDeps.db.vaultTrashDao(),

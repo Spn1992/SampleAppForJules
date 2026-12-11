@@ -4,6 +4,7 @@
 # 2. Android Keystore key-alias name constants (DEFAULT_KEYSTORE_ALIAS / DEFAULT_VAULT_KEYSTORE_ALIAS)
 d410ad0d5e2dfd985a6ca85d1b0ef5dbb7dc2ee4:core/security/src/main/kotlin/com/mysmsapp/privatesms/core/security/KeystoreDatabaseKeyManager.kt:generic-api-key:51
 1a9f388a5ce8c95d0683857eb9b652c35f443dda:core/security/src/main/kotlin/com/mysmsapp/privatesms/core/security/VaultMediaCryptoEngine.kt:generic-api-key:62
+30775b6b10e023ab9307023f92e6d3331e32e9a7:core/security/src/main/kotlin/com/mysmsapp/privatesms/core/security/VaultPinStore.kt:generic-api-key:54
 # 3. Synthetic sequential 0123-4567-89AB... Crockford Base32 unit test redaction fixtures
 cdb607bcf865f72d7a9703b55eb7ce0362409e90:core/logging/src/test/kotlin/com/mysmsapp/privatesms/core/logging/SensitiveDataRedactorTest.kt:generic-api-key:29
 cdb607bcf865f72d7a9703b55eb7ce0362409e90:core/logging/src/test/kotlin/com/mysmsapp/privatesms/core/logging/SensitiveDataRedactorTest.kt:generic-api-key:31
