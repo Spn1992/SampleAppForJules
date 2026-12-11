@@ -56,6 +56,10 @@ All changes in this repository must follow these rules:
   ```bash
   ./gradlew verifyNetworkIsolation verifyNative16KbAlignment :app:assembleStandardDebug :app:assembleOfflineDebug :app:assembleOfflineDebugAndroidTest :app:assembleStandardDebugAndroidTest verifyOfflineManifestNoInternet :domain:test :core:model:test testStandardDebugUnitTest testOfflineDebugUnitTest lintStandardDebug lintOfflineDebug
   ```
+- Run Detekt static analysis across all Kotlin sources (do not regenerate `config/detekt/baseline.xml` to hide new issues):
+  ```bash
+  ./gradlew detekt
+  ```
 - Verify CI restricted-settings orchestration script:
   ```bash
   ./scripts/ci/verify_restricted_onboarding.sh --self-test

@@ -37,10 +37,11 @@ detekt {
     buildUponDefaultConfig = true
     parallel = true
     config.setFrom(files("$rootDir/config/detekt/detekt.yml"))
+    baseline = file("$rootDir/config/detekt/baseline.xml")
     source.setFrom(
         fileTree(rootDir) {
-            include("**/src/main/kotlin/**/*.kt", "**/src/standard/kotlin/**/*.kt", "**/src/offline/kotlin/**/*.kt")
-            exclude("**/build/**", "build-logic/**")
+            include("**/src/*/kotlin/**/*.kt")
+            exclude("**/build/**", "**/.gradle/**", "**/.kotlin/**")
         }
     )
 }
