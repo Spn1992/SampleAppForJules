@@ -5,6 +5,9 @@ import android.graphics.Canvas
 import android.view.View
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -341,6 +344,36 @@ class BackupSettingsComposeAndScreenshotTest {
         val recoveryBannerScreenshot = File("/tmp/backup_settings_recovery_notice.png")
         saveAllRootViewsScreenshot(recoveryBannerScreenshot)
         assertTrue("Recovery banner screenshot must be non-empty", recoveryBannerScreenshot.length() > 1024)
+    }
+
+    @Test
+    fun backupSettingsScreen_exposesHeadingSemanticsOnTopBarAndSectionHeaders() {
+        composeRule.setContent {
+            MySmsTheme {
+                BackupSettingsScreen(
+                    state = BackupSettingsUiState.previewMockupState(),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Backup & restore")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule.onNodeWithText("AES-256-GCM Encrypted")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
+        composeRule.onNodeWithText("Primary Backup Folder · SAF")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule.onNodeWithText("Optional Google Drive Sync")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule.onNodeWithText("Schedule & Encryption")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
     }
 
     private fun saveAllRootViewsScreenshot(outputFile: File) {

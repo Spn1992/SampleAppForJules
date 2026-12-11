@@ -9,6 +9,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -500,6 +503,70 @@ class ConversationMoveRuleScreenTest {
         val darkPng = File("/tmp/conversation_thread_dark.png")
         saveRootScreenshot(darkPng)
         assertTrue(darkPng.exists() && darkPng.length() > 0)
+    }
+
+    @Test
+    fun `conversation top bar and both bottom sheet titles expose Heading semantics`() {
+        val controller = InboxMoveRuleController(
+            repository = repository,
+            senderHeader = "AX-HDFCBK-S",
+            initialMessages = threadMessages,
+            initialSelectedMessageId = "msg-loan-2",
+            initialSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
+        )
+        runBlocking { controller.refresh() }
+
+        composeRule.setContent {
+            val state by controller.uiState.collectAsState()
+            MySmsTheme {
+                Box(
+                    modifier = Modifier
+                        .width(390.dp)
+                        .height(844.dp),
+                ) {
+                    ConversationMoveRuleScreen(
+                        state = state,
+                        onOpenWhyIsThisHere = controller::openWhyIsThisHere,
+                        onDismissSheet = controller::dismissSheet,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("AX-HDFCBK-S")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule.onNodeWithText("Move message & set rule")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+
+        composeRule.onNodeWithTag("why_is_this_here_card").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Why is this here?")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+    }
+
+    @Test
+    fun `AllMessagesScreen title exposes Heading semantics and subtitle does not`() {
+        composeRule.setContent {
+            MySmsTheme {
+                AllMessagesScreen(
+                    messages = emptyList(),
+                    highlightedSmsId = null,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("All Messages (0)")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule.onNodeWithText("System Telephony source of truth · Every SMS preserved")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
     }
 
     @OptIn(ExperimentalRoborazziApi::class)

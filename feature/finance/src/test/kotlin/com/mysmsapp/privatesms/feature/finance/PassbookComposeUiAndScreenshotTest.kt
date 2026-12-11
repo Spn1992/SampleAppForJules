@@ -31,6 +31,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
@@ -394,6 +397,49 @@ class PassbookComposeUiAndScreenshotTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Smart Reminders").assertIsDisplayed()
         composeRule.saveScreenshot("/tmp/passbook_reminders_sync.png")
+    }
+
+    @Test
+    fun `Passbook screen, section, and detail sheet titles expose Heading semantics`() {
+        val viewModel = createSeededViewModel()
+
+        composeRule.setContent {
+            MySmsTheme {
+                val uiState by viewModel.uiState.collectAsState()
+                PassbookScreen(
+                    state = uiState,
+                    onToggleHideBalances = viewModel::toggleHideBalances,
+                    onHeaderLockClick = viewModel::enableFinanceLock,
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = viewModel::selectTransaction,
+                    onApplyOverride = viewModel::applyTransactionOverride,
+                    onOpenSourceSms = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Passbook")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule.onNodeWithText("Offline · As per SMS alerts")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
+        composeRule.onNodeWithText("Upcoming AutoPay · 24h RBI Notice")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule.onNodeWithText("Settled Activity")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+
+        val firstTxnId = viewModel.uiState.value.summary.settledActivity.first().id
+        composeRule.runOnIdle { viewModel.selectTransaction(firstTxnId) }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Transaction & Ledger State")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
     }
 
     private fun ComposeContentTestRule.saveScreenshot(targetPath: String) {

@@ -6,7 +6,13 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -764,6 +770,100 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         assertTrue(authSession.isUnlocked.value)
         composeRule.onNodeWithText("+919877711111").assertIsDisplayed()
         composeRule.onNodeWithText("Restore 2 selected & switch SMS app").assertIsDisplayed()
+    }
+
+    @Test
+    fun vaultAndRecycleBinScreens_exposeHeadingSemanticsOnTopBarsAndSectionHeaders() {
+        var screenIndex by mutableIntStateOf(0)
+        val sampleInventory = VaultTrashInventory(
+            vaultConversationCount = 2,
+            vaultMessageCount = 4,
+            vaultMmsPhotoCount = 1,
+            isVaultBiometricLocked = true,
+            recycleBinMessageCount = 3,
+            recycleBinMmsCount = 1,
+            recycleBinLeadItemTitle = "Clinic Lab Report",
+            hiddenThreads = emptyList(),
+        )
+
+        composeRule.setContent {
+            MySmsTheme {
+                when (screenIndex) {
+                    0 -> VaultAndRecycleBinScreen(
+                        inventory = sampleInventory,
+                        onNavigateBack = {},
+                        onManageVaultClick = {},
+                        onReviewRecycleBinClick = {},
+                        onEmptyRecycleBinClick = {},
+                        onRestoreOrBackupBeforeSwitchingClick = {},
+                        onCheckDefaultSmsStatusClick = {},
+                    )
+                    1 -> DefaultSmsOffboardingScreen(
+                        inventory = sampleInventory,
+                        onNavigateBack = {},
+                        onSaveEncryptedBackupClick = {},
+                        onRestoreSelectedAndLaunchSystemPicker = {},
+                    )
+                    2 -> PrivateVaultManagementScreen(
+                        isUnlocked = false,
+                        vaultMessages = emptyList(),
+                        onNavigateBack = {},
+                        onRequestBiometricUnlock = {},
+                        onUnvaultMessageToInbox = {},
+                        onMoveVaultMessageToTrash = {},
+                    )
+                    else -> RecycleBinReviewScreen(
+                        trashedMessages = emptyList(),
+                        nowMillis = 1_765_000_000_000L,
+                        onNavigateBack = {},
+                        onRestoreToInbox = {},
+                        onRestoreToVault = {},
+                        onEmptyBinClick = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val activity = composeRule.activity
+        // 1. VaultAndRecycleBinScreen
+        composeRule.onNodeWithText(activity.getString(R.string.vault_bin_screen_title))
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule.onNodeWithText(activity.getString(R.string.private_vault_title))
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule.onNodeWithText(activity.getString(R.string.recycle_bin_title))
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule.onNodeWithText(activity.getString(R.string.offboarding_card_title))
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+
+        // 2. DefaultSmsOffboardingScreen
+        composeRule.runOnIdle { screenIndex = 1 }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(activity.getString(R.string.offboarding_flow_title))
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+
+        // 3. PrivateVaultManagementScreen (locked)
+        composeRule.runOnIdle { screenIndex = 2 }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(activity.getString(R.string.private_vault_title))
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule.onNodeWithText(activity.getString(R.string.vault_detail_locked_title))
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+
+        // 4. RecycleBinReviewScreen
+        composeRule.runOnIdle { screenIndex = 3 }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(activity.getString(R.string.recycle_bin_title))
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
     }
 }
 
