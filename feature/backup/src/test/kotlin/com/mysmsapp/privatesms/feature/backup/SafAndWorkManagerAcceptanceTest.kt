@@ -426,9 +426,11 @@ internal open class FakeBackupConfigRepository(
     private var safFolderConfig: SafFolderConfig? = null,
     private var driveSyncStatus: DriveSyncStatus = DriveSyncStatus(),
     private var scheduleConfig: BackupScheduleConfig = BackupScheduleConfig(),
-    private val passphrase: CharArray = "test-passphrase-123".toCharArray(),
+    private var passphrase: CharArray = "test-passphrase-123".toCharArray(),
     private val recoveryKey: String = RecoveryKey.generate().printableCode,
     private var driveAccessToken: String? = "valid-oauth-token",
+    private var driveRefreshToken: String? = null,
+    private var driveAccessTokenExpiresAtEpochMs: Long? = null,
     var credentialRecoveryNotice: Boolean = false,
     var networkAvailable: Boolean = false,
     var wifiConnected: Boolean = false,
@@ -456,10 +458,24 @@ internal open class FakeBackupConfigRepository(
     }
 
     override fun getPassphraseChars(): CharArray = passphrase.copyOf()
+    override fun updatePassphraseChars(passphrase: CharArray) {
+        this.passphrase = passphrase.copyOf()
+    }
     override fun getPrintableRecoveryKey(): String = recoveryKey
     override fun getDriveAccessToken(): String? = driveAccessToken
     override fun updateDriveAccessToken(token: String?) {
         driveAccessToken = token
+    }
+    override fun getDriveRefreshToken(): String? = driveRefreshToken
+    override fun getDriveAccessTokenExpiresAtEpochMs(): Long? = driveAccessTokenExpiresAtEpochMs
+    override fun updateDriveOAuthTokens(
+        accessToken: String?,
+        refreshToken: String?,
+        expiresAtEpochMs: Long?,
+    ) {
+        driveAccessToken = accessToken
+        driveRefreshToken = refreshToken
+        driveAccessTokenExpiresAtEpochMs = expiresAtEpochMs
     }
     override fun consumeCredentialRecoveryNotice(): Boolean {
         val current = credentialRecoveryNotice

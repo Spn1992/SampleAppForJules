@@ -65,7 +65,7 @@ class SharedPrefsBackupConfigRepository(
         generated
     }
 
-    fun updatePassphraseChars(passphrase: CharArray) = synchronized(secretLock) {
+    override fun updatePassphraseChars(passphrase: CharArray) = synchronized(secretLock) {
         migrateLegacySecretsIfNeeded()
         credentialStore.setPassphraseChars(passphrase)
     }
@@ -86,6 +86,29 @@ class SharedPrefsBackupConfigRepository(
     override fun updateDriveAccessToken(token: String?) = synchronized(secretLock) {
         migrateLegacySecretsIfNeeded()
         credentialStore.setDriveAccessToken(token)
+    }
+
+    override fun getDriveRefreshToken(): String? = synchronized(secretLock) {
+        migrateLegacySecretsIfNeeded()
+        credentialStore.getDriveRefreshToken()
+    }
+
+    override fun getDriveAccessTokenExpiresAtEpochMs(): Long? = synchronized(secretLock) {
+        migrateLegacySecretsIfNeeded()
+        credentialStore.getDriveAccessTokenExpiresAtEpochMs()
+    }
+
+    override fun updateDriveOAuthTokens(
+        accessToken: String?,
+        refreshToken: String?,
+        expiresAtEpochMs: Long?,
+    ) = synchronized(secretLock) {
+        migrateLegacySecretsIfNeeded()
+        credentialStore.setDriveOAuthTokens(
+            accessToken = accessToken,
+            refreshToken = refreshToken,
+            expiresAtEpochMs = expiresAtEpochMs,
+        )
     }
 
     override fun consumeCredentialRecoveryNotice(): Boolean = synchronized(secretLock) {
