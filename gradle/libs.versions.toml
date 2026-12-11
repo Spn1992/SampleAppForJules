@@ -19,7 +19,7 @@ documentfile = "1.0.1"
 work = "2.9.1"
 datastore = "1.1.1"
 
-hilt = "2.56.2"
+hilt = "2.61"
 hiltNavigationCompose = "1.2.0"
 
 room = "2.7.1"
