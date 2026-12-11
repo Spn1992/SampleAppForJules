@@ -13,6 +13,9 @@ data class SmsMessageRecord(
     val category: String = "Personal",
     val labels: List<String> = emptyList(),
     val providerMessageId: Long? = null,
+    val smsType: Int? = null,
+    val isRead: Boolean = true,
+    val isSeen: Boolean = true,
 )
 
 @Serializable
@@ -41,6 +44,9 @@ data class FinanceTransactionRecord(
     val maskedAccountLast4: String,
     val timestampEpochMs: Long,
     val sourceMessageFingerprint: String,
+    val merchantOrPayee: String? = null,
+    val availableBalancePaise: Long? = null,
+    val referenceId: String? = null,
 )
 
 @Serializable

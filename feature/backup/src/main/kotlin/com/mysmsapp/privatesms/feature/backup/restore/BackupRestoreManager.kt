@@ -56,6 +56,13 @@ class SafSidecarBlobSource(
         safStorage.openBlobStream(treeUri, sha256Hex)
 }
 
+data class SmsBatchMergeStats(
+    val inserted: Int = 0,
+    val duplicatesSkipped: Int = 0,
+    val conflictsPreserved: Int = 0,
+    val conflictsOverwritten: Int = 0,
+)
+
 interface SmsRestoreStore {
     fun currentMessages(): List<SmsMessageRecord>
     fun replaceAllMessages(messages: List<SmsMessageRecord>)
@@ -68,6 +75,94 @@ interface SmsRestoreStore {
 
     fun currentMmsMessages(): List<MmsMessageRecord> = emptyList()
     fun replaceAllMmsMessages(messages: List<MmsMessageRecord>) {}
+
+    fun isSmsStoreEmpty(): Boolean = currentMessages().isEmpty()
+
+    fun canWriteSmsToDevice(): Boolean = true
+
+    fun hasSmsConflict(record: SmsMessageRecord): Boolean {
+        val fp = MessageDeduplicator.messageFingerprint(record)
+        val existing = currentMessages()
+        if (existing.any { MessageDeduplicator.messageFingerprint(it) == fp }) {
+            return false
+        }
+        val slotKey = MessageDeduplicator.slotIdentityKey(record)
+        return existing.any { MessageDeduplicator.slotIdentityKey(it) == slotKey }
+    }
+
+    fun mergeSmsBatch(
+        batch: List<SmsMessageRecord>,
+        conflictPolicy: ConflictResolutionPolicy,
+    ): SmsBatchMergeStats {
+        val existingMessages = currentMessages()
+        val existingByFingerprint = existingMessages.associateBy { MessageDeduplicator.messageFingerprint(it) }
+            .toMutableMap()
+        val existingBySlot = existingMessages.associateBy { MessageDeduplicator.slotIdentityKey(it) }
+            .toMutableMap()
+        val mergedMessages = existingMessages.toMutableList()
+
+        var insertedCount = 0
+        var duplicatesSkipped = 0
+        var conflictsPreserved = 0
+        var conflictsOverwritten = 0
+
+        for (incoming in batch) {
+            val fp = MessageDeduplicator.messageFingerprint(incoming)
+            val exactExisting = existingByFingerprint[fp]
+            if (exactExisting != null) {
+                duplicatesSkipped++
+                val enriched = exactExisting.copy(
+                    isStarred = exactExisting.isStarred || incoming.isStarred,
+                    category = if (exactExisting.category == "Personal" && incoming.category != "Personal") {
+                        incoming.category
+                    } else {
+                        exactExisting.category
+                    },
+                    labels = (exactExisting.labels + incoming.labels).distinct(),
+                )
+                if (enriched != exactExisting) {
+                    val idx = mergedMessages.indexOfFirst { MessageDeduplicator.messageFingerprint(it) == fp }
+                    if (idx >= 0) mergedMessages[idx] = enriched
+                    existingByFingerprint[fp] = enriched
+                }
+                continue
+            }
+
+            val slotKey = MessageDeduplicator.slotIdentityKey(incoming)
+            val conflictingExisting = existingBySlot[slotKey]
+            if (conflictingExisting != null) {
+                if (conflictPolicy == ConflictResolutionPolicy.OVERWRITE_CONFIRMED) {
+                    val idx = mergedMessages.indexOfFirst { MessageDeduplicator.slotIdentityKey(it) == slotKey }
+                    if (idx >= 0) {
+                        mergedMessages[idx] = incoming
+                    } else {
+                        mergedMessages.add(incoming)
+                    }
+                    existingBySlot[slotKey] = incoming
+                    existingByFingerprint[fp] = incoming
+                    conflictsOverwritten++
+                } else {
+                    conflictsPreserved++
+                }
+                continue
+            }
+
+            mergedMessages.add(incoming)
+            existingByFingerprint[fp] = incoming
+            existingBySlot[slotKey] = incoming
+            insertedCount++
+        }
+
+        mergedMessages.sortBy { it.timestampEpochMs }
+        replaceAllMessages(mergedMessages)
+
+        return SmsBatchMergeStats(
+            inserted = insertedCount,
+            duplicatesSkipped = duplicatesSkipped,
+            conflictsPreserved = conflictsPreserved,
+            conflictsOverwritten = conflictsOverwritten,
+        )
+    }
 
     /**
      * Streams a decrypted MMS attachment directly from `SidecarBlobCipher.decryptBlob` into storage
@@ -153,22 +248,39 @@ sealed interface RestoreOutcome {
         val totalArchiveMessages: Int,
         val verifiedPayloadSha256: String,
     ) : RestoreOutcome
+    data class RoleRequired(
+        val reason: String = DEFAULT_ROLE_REQUIRED_MESSAGE,
+    ) : RestoreOutcome
+
+    companion object {
+        const val DEFAULT_ROLE_REQUIRED_MESSAGE: String =
+            "Default SMS app role (ROLE_SMS) is required to restore messages. " +
+                "Set MySMSApp as your default SMS app and retry."
+    }
 }
 
 object MessageDeduplicator {
     private val addressNormalizer = SenderAddressNormalizer()
     private val fingerprinter = RestoreFingerprinter(addressNormalizer)
 
+    fun resolvedMessageType(record: SmsMessageRecord): Int {
+        val explicit = record.smsType
+        if (explicit != null && explicit > 0) {
+            return explicit
+        }
+        return if (record.isIncoming) {
+            Telephony.Sms.MESSAGE_TYPE_INBOX
+        } else {
+            Telephony.Sms.MESSAGE_TYPE_SENT
+        }
+    }
+
     /**
      * Computes deterministic canonical SMS restore fingerprint (`restore-fingerprint:v2:sms`)
      * from normalized address, millisecond EpochMillis timestamp, SMS direction/type, and Unicode NFC body text.
      */
     fun messageFingerprint(record: SmsMessageRecord): String {
-        val messageType = if (record.isIncoming) {
-            Telephony.Sms.MESSAGE_TYPE_INBOX
-        } else {
-            Telephony.Sms.MESSAGE_TYPE_SENT
-        }
+        val messageType = resolvedMessageType(record)
         return messageFingerprint(
             address = record.address,
             timestampEpochMs = record.timestampEpochMs,
@@ -219,17 +331,8 @@ object MessageDeduplicator {
     }
 
     fun slotIdentityKey(record: SmsMessageRecord): String {
-        val providerId = record.providerMessageId
-        return if (providerId != null) {
-            "provider:$providerId"
-        } else {
-            val messageType = if (record.isIncoming) {
-                Telephony.Sms.MESSAGE_TYPE_INBOX
-            } else {
-                Telephony.Sms.MESSAGE_TYPE_SENT
-            }
-            "slot:${normalizeAddress(record.address)}|${record.timestampEpochMs}|$messageType"
-        }
+        val messageType = resolvedMessageType(record)
+        return "slot:${normalizeAddress(record.address)}|${record.timestampEpochMs}|$messageType"
     }
 
     fun normalizeAddress(rawAddress: String): String = addressNormalizer.normalize(rawAddress)
@@ -277,6 +380,11 @@ class BackupRestoreManager(
         blobSource: SidecarBlobSource? = null,
         stagingDirectory: File? = null,
     ): RestoreOutcome {
+        if (!store.canWriteSmsToDevice()) {
+            logger.warn(event = "restore_blocked_not_default_role")
+            return RestoreOutcome.RoleRequired()
+        }
+
         val magic = ByteArray(8)
         var readCount = 0
         openArchiveStream().use { input ->
