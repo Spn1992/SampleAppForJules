@@ -349,7 +349,7 @@ class InboundSmsPersistenceHandler private constructor(
                 threadId = resolvedThreadId,
             )
         }
-        backgroundInboxSorter.refreshInboxIfAuthorized()
+        backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
         return insertedUri
     }
 
@@ -561,7 +561,7 @@ class InboundMmsPersistenceHandler private constructor(
                 threadId = threadId,
             )
         }
-        backgroundInboxSorter.refreshInboxIfAuthorized()
+        backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
 
         return PersistedInboundMmsResult(
             mmsUri = mmsUri,
@@ -591,7 +591,7 @@ class InboundMmsPersistenceHandler private constructor(
         if (stagingUri != null) {
             runCatching { context.contentResolver.delete(stagingUri, null, null) }
         }
-        backgroundInboxSorter.refreshInboxIfAuthorized()
+        backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
     }
 
     private fun buildMmsDownloadResultPendingIntent(mmsId: Long, stagingUri: Uri): PendingIntent {
