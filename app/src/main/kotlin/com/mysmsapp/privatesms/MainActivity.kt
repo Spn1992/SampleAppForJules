@@ -67,6 +67,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -157,6 +158,8 @@ import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -169,7 +172,7 @@ object AppRoutes {
     const val CONVERSATION_ARG_SENDER = "senderAddress"
     const val CONVERSATION_ARG_THREAD_ID = "threadId"
     const val CONVERSATION_PATTERN =
-        "$CONVERSATION/{$CONVERSATION_ARG_SENDER}?$CONVERSATION_ARG_THREAD_ID={$CONVERSATION_ARG_THREAD_ID}"
+        "$CONVERSATION?$CONVERSATION_ARG_SENDER={$CONVERSATION_ARG_SENDER}&$CONVERSATION_ARG_THREAD_ID={$CONVERSATION_ARG_THREAD_ID}"
     const val COMPOSE = ComposeDestination.ROUTE
     const val REMINDERS = RemindersDestination.ROUTE
     const val SCHEDULER = SchedulerDestination.ROUTE
@@ -178,7 +181,7 @@ object AppRoutes {
     const val BACKUP = "backup"
 
     fun conversationRoute(senderAddress: String, threadId: Long = -1L): String =
-        "$CONVERSATION/${Uri.encode(senderAddress)}?$CONVERSATION_ARG_THREAD_ID=$threadId"
+        "$CONVERSATION?$CONVERSATION_ARG_SENDER=${Uri.encode(senderAddress)}&$CONVERSATION_ARG_THREAD_ID=$threadId"
 }
 
 object InboxTestTags {
@@ -290,8 +293,6 @@ class MainActivity : FragmentActivity() {
                     ) {}
                 } else {
                     val navController = rememberNavController()
-                    val passbookViewModel: PassbookViewModel = hiltViewModel()
-                    val passbookState by passbookViewModel.uiState.collectAsStateWithLifecycle()
                     val capabilities = IntelligenceCapabilityFlags.ReleaseDefault
                     val startDestination = remember {
                         if (onboardingState == OnboardingCompletionState.Completed) {
@@ -331,6 +332,8 @@ class MainActivity : FragmentActivity() {
 
                         composable(AppRoutes.INBOX) {
                             val context = LocalContext.current
+                            val passbookViewModel: PassbookViewModel = hiltViewModel()
+                            val passbookState by passbookViewModel.uiState.collectAsStateWithLifecycle()
                             val sortState by backgroundInboxSorter.sortingState.collectAsStateWithLifecycle()
                             val threads by backgroundInboxSorter.threads.collectAsStateWithLifecycle()
                             var isRoleHeld by remember { mutableStateOf(smsRoleController.isSmsRoleHeld()) }
@@ -338,16 +341,21 @@ class MainActivity : FragmentActivity() {
                             var inboxStatusBanner by remember { mutableStateOf<String?>(null) }
                             val resumeScope = rememberCoroutineScope()
 
-                            val vaultInventoryFlow = remember {
-                                val authMgr = vaultAuthSessionManager.get()
-                                val lockedFlow = authMgr.isUnlocked.map { unlocked -> !unlocked }
-                                vaultTrashStateMachine.get().observeInventory(lockedFlow)
+                            val vaultInventory by produceState(initialValue = emptyVaultTrashInventory()) {
+                                val inventoryFlow = withContext(Dispatchers.IO) {
+                                    val authMgr = vaultAuthSessionManager.get()
+                                    val lockedFlow = authMgr.isUnlocked.map { unlocked -> !unlocked }
+                                    vaultTrashStateMachine.get().observeInventory(lockedFlow)
+                                }
+                                inventoryFlow.collect { value = it }
                             }
-                            val vaultInventory by vaultInventoryFlow.collectAsStateWithLifecycle(
-                                initialValue = emptyVaultTrashInventory(),
-                            )
                             val visibleInboxMessagesFlow = remember {
-                                inboxMessagesRepository.get().observeVisibleInboxMessages()
+                                flow {
+                                    val repo = withContext(Dispatchers.IO) {
+                                        inboxMessagesRepository.get()
+                                    }
+                                    emitAll(repo.observeVisibleInboxMessages())
+                                }
                             }
 
                             DisposableEffect(activeSection) {
@@ -405,28 +413,40 @@ class MainActivity : FragmentActivity() {
                                 } else {
                                     null
                                 }
-                                val syncObserver = if (
+                                var disposed = false
+                                var syncObserver: TelephonyContentObserver? = null
+                                val syncRegistrationJob = if (
                                     onboardingState == OnboardingCompletionState.Completed &&
                                     isRoleHeld
                                 ) {
-                                    TelephonyContentObserver(
-                                        reconciler = telephonySyncReconciler.get(),
-                                        scope = resumeScope,
-                                    ).also { obs ->
+                                    resumeScope.launch(Dispatchers.IO) {
+                                        val reconciler = telephonySyncReconciler.get()
+                                        if (disposed) return@launch
+                                        val obs = TelephonyContentObserver(
+                                            reconciler = reconciler,
+                                            scope = resumeScope,
+                                            ioDispatcher = Dispatchers.IO,
+                                        )
+                                        syncObserver = obs
                                         runCatching { obs.registerOn(context.contentResolver) }
+                                        if (disposed) {
+                                            runCatching { obs.unregisterFrom(context.contentResolver) }
+                                        }
                                     }
                                 } else {
                                     null
                                 }
                                 onDispose {
+                                    disposed = true
+                                    syncRegistrationJob?.cancel()
                                     if (sorterObserver != null) {
                                         runCatching {
                                             context.contentResolver.unregisterContentObserver(sorterObserver)
                                         }
                                     }
-                                    if (syncObserver != null) {
+                                    syncObserver?.let { obs ->
                                         runCatching {
-                                            syncObserver.unregisterFrom(context.contentResolver)
+                                            obs.unregisterFrom(context.contentResolver)
                                         }
                                     }
                                 }
@@ -456,19 +476,29 @@ class MainActivity : FragmentActivity() {
                                 onApplyOverride = passbookViewModel::applyTransactionOverride,
                                 onHighlightSms = passbookViewModel::highlightSourceSms,
                                 onOpenSettingsClick = {
-                                    navController.navigate(AppRoutes.SETTINGS)
+                                    navController.navigate(AppRoutes.SETTINGS) {
+                                        launchSingleTop = true
+                                    }
                                 },
                                 onOpenVaultAndRecycleBinClick = {
-                                    navController.navigate(AppRoutes.VAULT_AND_RECYCLE_BIN)
+                                    navController.navigate(AppRoutes.VAULT_AND_RECYCLE_BIN) {
+                                        launchSingleTop = true
+                                    }
                                 },
                                 onOpenComposeClick = {
-                                    navController.navigate(ComposeDestination.ROUTE)
+                                    navController.navigate(ComposeDestination.ROUTE) {
+                                        launchSingleTop = true
+                                    }
                                 },
                                 onOpenRemindersClick = {
-                                    navController.navigate(AppRoutes.REMINDERS)
+                                    navController.navigate(AppRoutes.REMINDERS) {
+                                        launchSingleTop = true
+                                    }
                                 },
                                 onOpenSchedulerClick = {
-                                    navController.navigate(AppRoutes.SCHEDULER)
+                                    navController.navigate(AppRoutes.SCHEDULER) {
+                                        launchSingleTop = true
+                                    }
                                 },
                                 onOpenThreadClick = { thread ->
                                     navController.navigate(
@@ -476,10 +506,19 @@ class MainActivity : FragmentActivity() {
                                             senderAddress = thread.senderAddress,
                                             threadId = thread.threadId,
                                         ),
-                                    )
+                                    ) {
+                                        launchSingleTop = true
+                                    }
                                 },
-                                onOpenSearchConversation = { sender ->
-                                    navController.navigate(AppRoutes.conversationRoute(sender))
+                                onOpenSearchConversation = { sender, threadId ->
+                                    navController.navigate(
+                                        AppRoutes.conversationRoute(
+                                            senderAddress = sender,
+                                            threadId = threadId,
+                                        ),
+                                    ) {
+                                        launchSingleTop = true
+                                    }
                                 },
                                 onLockThreadsToVault = { selectedThreads ->
                                     resumeScope.launch(Dispatchers.IO) {
@@ -555,10 +594,10 @@ class MainActivity : FragmentActivity() {
                                 },
                             ),
                         ) { backStackEntry ->
-                            val encodedSender = backStackEntry.arguments
+                            // Navigation Compose decodes query parameter arguments once automatically.
+                            val senderAddress = backStackEntry.arguments
                                 ?.getString(AppRoutes.CONVERSATION_ARG_SENDER)
                                 .orEmpty()
-                            val senderAddress = Uri.decode(encodedSender)
                             val threadId = backStackEntry.arguments
                                 ?.getLong(AppRoutes.CONVERSATION_ARG_THREAD_ID)
                                 ?: -1L
@@ -851,26 +890,10 @@ private fun MainWorkspaceShell(
     onOpenRemindersClick: () -> Unit = {},
     onOpenSchedulerClick: () -> Unit = {},
     onOpenThreadClick: (InboxThreadSummary) -> Unit = {},
-    onOpenSearchConversation: (String) -> Unit = {},
+    onOpenSearchConversation: (String, Long) -> Unit = { _, _ -> },
     onLockThreadsToVault: (List<InboxThreadSummary>) -> Unit = {},
     onMoveThreadsToTrash: (List<InboxThreadSummary>) -> Unit = {},
 ) {
-    var searchQuery by remember { mutableStateOf("") }
-    val visibleInboxMessages by visibleInboxMessagesFlow.collectAsStateWithLifecycle(
-        initialValue = emptyList(),
-    )
-    var searchResults by remember { mutableStateOf<List<MessageMetaRecord>>(emptyList()) }
-
-    LaunchedEffect(searchQuery, visibleInboxMessages) {
-        searchResults = if (searchQuery.isBlank()) {
-            visibleInboxMessages.filter { it.storageState == MessageStorageState.PROVIDER_BACKED }
-        } else {
-            runCatching { searchInboxMessages(searchQuery) }
-                .getOrDefault(emptyList())
-                .filter { it.storageState == MessageStorageState.PROVIDER_BACKED }
-        }
-    }
-
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surface,
@@ -961,10 +984,9 @@ private fun MainWorkspaceShell(
                     },
                 )
 
-                PrimarySectionTab.SEARCH -> OfflineSearchTab(
-                    results = searchResults,
-                    query = searchQuery,
-                    onQueryChange = { searchQuery = it },
+                PrimarySectionTab.SEARCH -> OfflineSearchSection(
+                    visibleInboxMessagesFlow = visibleInboxMessagesFlow,
+                    searchInboxMessages = searchInboxMessages,
                     onOpenConversation = onOpenSearchConversation,
                 )
             }
@@ -1423,11 +1445,43 @@ private fun InboxCapabilityNoticeCard(
 }
 
 @Composable
+private fun OfflineSearchSection(
+    visibleInboxMessagesFlow: Flow<List<MessageMetaRecord>>,
+    searchInboxMessages: suspend (String) -> List<MessageMetaRecord>,
+    onOpenConversation: (String, Long) -> Unit,
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    val visibleInboxMessages by visibleInboxMessagesFlow.collectAsStateWithLifecycle(
+        initialValue = emptyList(),
+    )
+    var searchResults by remember { mutableStateOf<List<MessageMetaRecord>>(emptyList()) }
+
+    LaunchedEffect(searchQuery, visibleInboxMessages) {
+        searchResults = if (searchQuery.isBlank()) {
+            visibleInboxMessages.filter { it.storageState == MessageStorageState.PROVIDER_BACKED }
+        } else {
+            runCatching { searchInboxMessages(searchQuery) }
+                .getOrDefault(emptyList())
+                .filter { it.storageState == MessageStorageState.PROVIDER_BACKED }
+        }
+    }
+
+    OfflineSearchTab(
+        results = searchResults,
+        query = searchQuery,
+        onQueryChange = { searchQuery = it },
+        onOpenConversation = { sender -> onOpenConversation(sender, -1L) },
+        onOpenConversationThread = onOpenConversation,
+    )
+}
+
+@Composable
 internal fun OfflineSearchTab(
     results: List<MessageMetaRecord>,
     query: String,
     onQueryChange: (String) -> Unit,
     onOpenConversation: (String) -> Unit,
+    onOpenConversationThread: ((String, Long) -> Unit)? = null,
 ) {
     val providerBackedResults = remember(results) {
         results.filter { it.storageState == MessageStorageState.PROVIDER_BACKED }
@@ -1482,7 +1536,13 @@ internal fun OfflineSearchTab(
                             .clickable(
                                 role = Role.Button,
                                 onClickLabel = "Open ${record.displayTitle} conversation",
-                                onClick = { onOpenConversation(record.address) },
+                                onClick = {
+                                    if (onOpenConversationThread != null) {
+                                        onOpenConversationThread(record.address, record.threadId)
+                                    } else {
+                                        onOpenConversation(record.address)
+                                    }
+                                },
                             )
                             .testTag("offline_search_result_${record.messageMetaId}"),
                         shape = RoundedCornerShape(12.dp),
