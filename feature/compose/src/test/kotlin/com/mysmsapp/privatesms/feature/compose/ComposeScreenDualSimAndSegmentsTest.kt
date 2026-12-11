@@ -12,6 +12,10 @@ import android.graphics.Canvas
 import android.net.Uri
 import android.provider.Telephony
 import android.view.View
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -289,6 +293,34 @@ class ComposeScreenDualSimAndSegmentsTest {
         // Verify ViewModel can toggle schedule sheet without auto-sending
         viewModel.onOpenScheduleSheet()
         assertTrue(viewModel.uiState.value.showScheduleSheet)
+    }
+
+    @Test
+    fun `ComposeScreen role warning banner exposes polite live region when default SMS role is not held`() {
+        composeRule.setContent {
+            MySmsTheme {
+                ComposeScreen(
+                    uiState = ComposeUiState(
+                        isSmsRoleHeld = false,
+                        recipients = "+919820144120",
+                        body = "Draft text",
+                    ),
+                    onBackClick = {},
+                    onRecipientsChanged = {},
+                    onBodyChanged = {},
+                    onSelectSim = {},
+                    onRequestSimPermissionRationale = {},
+                    onAttachClick = {},
+                    onRemoveAttachment = {},
+                    onSendClick = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(ComposeTestTags.ROLE_WARNING_BANNER)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }
 
     private fun saveAllRootViewsScreenshot(outputFile: File) {

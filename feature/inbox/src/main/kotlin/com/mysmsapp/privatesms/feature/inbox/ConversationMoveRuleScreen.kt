@@ -78,6 +78,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -665,42 +667,14 @@ fun PromotionalPhishingWarningBanner(
     banner: PhishingBanner,
     modifier: Modifier = Modifier
 ) {
-    val colors = MaterialTheme.colorScheme
-    Surface(
-        color = colors.errorContainer,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, colors.error.copy(alpha = 0.5f)),
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("phishing_warning_banner")
-    ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.Top
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.WarningAmber,
-                contentDescription = "Phishing warning",
-                tint = colors.error,
-                modifier = Modifier
-                    .size(22.dp)
-                    .padding(top = 1.dp)
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    text = banner.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = colors.onErrorContainer
-                )
-                Text(
-                    text = banner.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onErrorContainer
-                )
-            }
-        }
-    }
+    AccessibleStatusBanner(
+        title = banner.title,
+        message = banner.description,
+        severity = AccessibleStatusBannerSeverity.SecurityAlert,
+        leadingIcon = Icons.Outlined.WarningAmber,
+        leadingIconContentDescription = "Phishing warning",
+        modifier = modifier.testTag("phishing_warning_banner"),
+    )
 }
 
 @Composable
