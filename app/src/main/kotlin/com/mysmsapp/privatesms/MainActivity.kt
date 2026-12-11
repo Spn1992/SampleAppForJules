@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -1435,6 +1437,7 @@ internal fun OfflineSearchTab(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .imePadding()
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -1516,7 +1519,7 @@ internal fun OfflineSearchTab(
 }
 
 @Composable
-private fun PrimaryBottomNavigation(
+internal fun PrimaryBottomNavigation(
     currentTab: PrimarySectionTab,
     onSelectTab: (PrimarySectionTab) -> Unit,
 ) {
@@ -1528,6 +1531,7 @@ private fun PrimaryBottomNavigation(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically,
