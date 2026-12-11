@@ -205,7 +205,7 @@ class LiveTelephonyInboxAndGatedTabsAcceptanceTest {
             // Reminders tab shows live UPCOMING_MANDATE Netflix AutoPay reminder + scope notice
             composeRule.onNodeWithTag("nav_tab_REMINDERS").performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithText("Smart Reminders").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithText("RBI AutoPay Notices (1)").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.waitForIdle()
             composeRule.onNodeWithText("₹649").assertIsDisplayed()
@@ -254,7 +254,7 @@ class LiveTelephonyInboxAndGatedTabsAcceptanceTest {
                 composeRule.onAllNodesWithTag(RemindersTestTags.EMPTY_STATE).fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("No RBI AutoPay notices yet").assertIsDisplayed()
+            composeRule.onNodeWithText("No RBI AutoPay notices yet", substring = true).assertIsDisplayed()
             saveScreenshot(scenario, "/tmp/live_reminders_empty_state.png")
         }
     }
