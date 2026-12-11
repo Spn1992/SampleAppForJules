@@ -216,10 +216,22 @@ class SmsNotificationDispatcherRobolectricTest {
         )
         assertEquals(NotificationActionContract.ACTION_MARK_AS_READ, shadowMarkReadPi.savedIntent.action)
 
-        // Verify per-thread conversation deep-link PendingIntents have distinct request codes and extras
+        // Verify per-thread conversation deep-link PendingIntents have distinct request codes, extras, and SINGLE_TOP flag
         val contentPi15 = shadowOf(notif15.contentIntent)
         val contentPi16 = shadowOf(notif16.contentIntent)
         assertNotEquals(contentPi15.requestCode, contentPi16.requestCode)
+        val expectedLaunchFlags = Intent.FLAG_ACTIVITY_NEW_TASK or
+            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+            Intent.FLAG_ACTIVITY_SINGLE_TOP
+        assertEquals(
+            "Launch intent must include NEW_TASK, CLEAR_TOP, and SINGLE_TOP for warm-start onNewIntent delivery",
+            expectedLaunchFlags,
+            contentPi15.savedIntent.flags and expectedLaunchFlags,
+        )
+        assertEquals(
+            expectedLaunchFlags,
+            contentPi16.savedIntent.flags and expectedLaunchFlags,
+        )
         assertTrue(contentPi15.savedIntent.getBooleanExtra(NotificationActionContract.EXTRA_OPEN_CONVERSATION, false))
         assertEquals(
             "+919876543210",
@@ -343,5 +355,79 @@ class SmsNotificationDispatcherRobolectricTest {
         } finally {
             db.close()
         }
+    }
+
+    @Test
+    fun `prunes stale threadStates against activeNotifications when notification is dismissed outside dispatcher`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val app = context as Application
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        registerLauncherActivity(context)
+
+        val dispatcher = AndroidSmsNotificationDispatcher(context)
+        val manager = context.getSystemService(NotificationManager::class.java)!!
+
+        // Post an initial OTP notification on thread 70
+        dispatcher.notifyIncomingSms(
+            messageUri = Uri.parse("content://sms/inbox/701"),
+            sender = "AD-BANK-S",
+            body = "Your OTP is 111222 for login.",
+            subId = 1,
+            threadId = 70L,
+        )
+        val thread70Id = dispatcher.threadNotificationId(70L, "AD-BANK-S")
+
+        // Simulate user swiping away or tapping (autoCancel) the notification directly in NotificationManager
+        manager.cancel(thread70Id)
+
+        // When a subsequent message arrives on the same thread, stale prior OTP must not resurface
+        dispatcher.notifyIncomingSms(
+            messageUri = Uri.parse("content://sms/inbox/702"),
+            sender = "AD-BANK-S",
+            body = "Your OTP is 999888 for login.",
+            subId = 1,
+            threadId = 70L,
+        )
+
+        val refreshedNotif = manager.activeNotifications.first { it.id == thread70Id }.notification
+        val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(refreshedNotif)
+        assertNotNull(style)
+        assertEquals(
+            "Dismissed notification history must be pruned before recording new messages",
+            1,
+            style!!.messages.size,
+        )
+        assertEquals("Your OTP is 999888 for login.", style.messages.single().text.toString())
+    }
+
+    @Test
+    fun `bounds per-thread MessagingStyle history to 20 entries using immutable snapshots`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val app = context as Application
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        registerLauncherActivity(context)
+
+        val dispatcher = AndroidSmsNotificationDispatcher(context)
+        val manager = context.getSystemService(NotificationManager::class.java)!!
+        val threadId = 91L
+        val sender = "+919876543299"
+
+        for (index in 1..25) {
+            dispatcher.notifyIncomingSms(
+                messageUri = Uri.parse("content://sms/inbox/$index"),
+                sender = sender,
+                body = "Message #$index",
+                subId = 1,
+                threadId = threadId,
+            )
+        }
+
+        val notifId = dispatcher.threadNotificationId(threadId, sender)
+        val notif = manager.activeNotifications.first { it.id == notifId }.notification
+        val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notif)
+        assertNotNull(style)
+        assertEquals(20, style!!.messages.size)
+        assertEquals("Message #6", style.messages.first().text.toString())
+        assertEquals("Message #25", style.messages.last().text.toString())
     }
 }

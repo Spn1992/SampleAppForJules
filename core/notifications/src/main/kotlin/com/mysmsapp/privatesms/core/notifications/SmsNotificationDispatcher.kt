@@ -124,7 +124,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         val sender: String,
         val threadId: Long?,
         val subId: Int,
-        val messages: MutableList<ThreadMessageEntry> = mutableListOf(),
+        val messages: List<ThreadMessageEntry> = emptyList(),
     )
 
     private val threadStates = ConcurrentHashMap<Int, ThreadNotificationState>()
@@ -590,6 +590,15 @@ class AndroidSmsNotificationDispatcher private constructor(
             .build()
     }
 
+    private fun pruneInactiveThreadStates() {
+        if (threadStates.isEmpty()) return
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val activeIds = runCatching {
+            manager.activeNotifications.mapTo(HashSet()) { it.id }
+        }.getOrNull() ?: return
+        threadStates.keys.retainAll(activeIds)
+    }
+
     private fun recordThreadMessage(
         notificationId: Int,
         channelId: String,
@@ -598,25 +607,25 @@ class AndroidSmsNotificationDispatcher private constructor(
         subId: Int,
         entry: ThreadMessageEntry,
     ): List<ThreadMessageEntry> {
+        pruneInactiveThreadStates()
         val state = threadStates.compute(notificationId) { _, existing ->
-            val updated = existing?.copy(
+            val updatedMessages = (existing?.messages.orEmpty() + entry)
+                .takeLast(MAX_THREAD_HISTORY_MESSAGES)
+            existing?.copy(
                 channelId = channelId,
                 sender = sender.ifBlank { existing.sender },
                 threadId = threadId?.takeIf { it > 0L } ?: existing.threadId,
                 subId = if (subId >= 0) subId else existing.subId,
+                messages = updatedMessages,
             ) ?: ThreadNotificationState(
                 channelId = channelId,
                 sender = sender,
                 threadId = threadId?.takeIf { it > 0L },
                 subId = subId,
+                messages = updatedMessages,
             )
-            updated.messages.add(entry)
-            while (updated.messages.size > MAX_THREAD_HISTORY_MESSAGES) {
-                updated.messages.removeAt(0)
-            }
-            updated
         }
-        return state?.messages?.toList() ?: listOf(entry)
+        return state?.messages ?: listOf(entry)
     }
 
     private fun buildRedactedPublicNotification(
@@ -637,7 +646,9 @@ class AndroidSmsNotificationDispatcher private constructor(
         val launchIntent = context.packageManager
             .getLaunchIntentForPackage(context.packageName)
             ?.apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
                 if (!sender.isNullOrBlank()) {
                     putExtra(NotificationActionContract.EXTRA_OPEN_CONVERSATION, true)
                     putExtra(NotificationActionContract.EXTRA_CONVERSATION_SENDER, sender)

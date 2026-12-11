@@ -136,14 +136,21 @@ class NotificationActionReceiver(
             ?.trim()
             .orEmpty()
         val sender = intent.getStringExtra(NotificationActionContract.EXTRA_SENDER)?.trim().orEmpty()
-        if (replyText.isEmpty() || sender.isEmpty()) return
+        val notificationId = intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1)
+        if (replyText.isEmpty() || sender.isEmpty()) {
+            if (notificationId > 0) {
+                val dispatcher = notificationDispatcherOverride
+                    ?: NotificationActionDependencyResolver.resolve(context).notificationDispatcher
+                dispatcher.cancelThreadNotification(notificationId)
+            }
+            return
+        }
 
         val threadId = intent.getLongExtra(NotificationActionContract.EXTRA_THREAD_ID, -1L)
         val subId = intent.getIntExtra(
             NotificationActionContract.EXTRA_SUB_ID,
             SubscriptionManager.INVALID_SUBSCRIPTION_ID,
         )
-        val notificationId = intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1)
 
         val resolved = if (outboundSmsHandlerOverride != null && notificationDispatcherOverride != null) {
             null

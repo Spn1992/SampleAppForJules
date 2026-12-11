@@ -21,7 +21,6 @@ import android.provider.Telephony
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import androidx.test.core.app.ApplicationProvider
-import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.notifications.AndroidSmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
@@ -43,6 +42,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLog
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -171,6 +171,98 @@ class NotificationActionReceiverRobolectricTest {
     }
 
     @Test
+    fun `whitespace-only inline Reply does not send SMS and cancels notification to clear RemoteInput spinner`() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val notifications = AndroidSmsNotificationDispatcher(context)
+        val recordedSends = mutableListOf<Triple<Int, String, String>>()
+        val fakeGateway = object : SmsTransportGateway {
+            override fun sendTextSms(
+                subId: Int,
+                destinationAddress: String,
+                body: String,
+                sentIntent: PendingIntent?,
+            ) {
+                recordedSends += Triple(subId, destinationAddress, body)
+            }
+
+            override fun sendTextSms(
+                subId: Int,
+                destinationAddress: String,
+                body: String,
+                sentIntentFactory: (partIndex: Int, totalParts: Int) -> PendingIntent?,
+            ) {
+                recordedSends += Triple(subId, destinationAddress, body)
+            }
+
+            override fun downloadMultimediaMessage(
+                subId: Int,
+                contentLocation: String,
+                destinationContentUri: Uri,
+                downloadedIntent: PendingIntent?,
+            ) = Unit
+        }
+        val store = CompletedOnboardingStoreStub()
+        val roleController = RoleHeldControllerStub()
+        val guard = TelephonyAccessGuard(store, roleController)
+        val sorter = DefaultBackgroundInboxSorter(
+            onboardingStateStore = store,
+            smsRoleController = roleController,
+            accessGuard = guard,
+            inboxCounter = ContentResolverTelephonyInboxCounter(context, guard),
+            ioDispatcher = dispatcher,
+        )
+        val outboundHandler = OutboundSmsCustodyHandler(
+            context = context,
+            smsTransportGateway = fakeGateway,
+            notificationDispatcher = notifications,
+            backgroundInboxSorter = sorter,
+        )
+
+        notifications.notifyIncomingSms(
+            messageUri = Uri.parse("content://sms/inbox/11"),
+            sender = "+919876543210",
+            body = "Hello there",
+            subId = 2,
+            threadId = 22L,
+        )
+        val notifManager = context.getSystemService(NotificationManager::class.java)!!
+        val childNotif = notifManager.activeNotifications.first {
+            it.id != NotificationActionContract.GROUP_SUMMARY_NOTIFICATION_ID
+        }
+        assertEquals(2, notifManager.activeNotifications.size)
+
+        val replyIntent = Intent(NotificationActionContract.ACTION_REPLY).apply {
+            putExtra(NotificationActionContract.EXTRA_SENDER, "+919876543210")
+            putExtra(NotificationActionContract.EXTRA_THREAD_ID, 22L)
+            putExtra(NotificationActionContract.EXTRA_SUB_ID, 2)
+            putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, childNotif.id)
+        }
+        val remoteInputBundle = Bundle().apply {
+            putCharSequence(NotificationActionContract.KEY_TEXT_REPLY, "   \t\n  ")
+        }
+        RemoteInput.addResultsToIntent(
+            arrayOf(RemoteInput.Builder(NotificationActionContract.KEY_TEXT_REPLY).build()),
+            replyIntent,
+            remoteInputBundle,
+        )
+
+        val receiver = NotificationActionReceiver(
+            outboundSmsHandlerOverride = outboundHandler,
+            notificationDispatcherOverride = notifications,
+            asyncDispatcher = dispatcher,
+        )
+        receiver.onReceive(context, replyIntent)
+        receiver.lastAsyncJob?.join()
+
+        assertTrue("Whitespace-only inline reply must not send an SMS", recordedSends.isEmpty())
+        assertEquals(
+            "Whitespace-only inline reply must cancel notification and empty group summary to clear spinner",
+            0,
+            notifManager.activeNotifications.size,
+        )
+    }
+
+    @Test
     fun `Mark as read action updates unread SMS rows and cancels notification and empty group summary`() = runTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
         val notifications = AndroidSmsNotificationDispatcher(context)
@@ -229,9 +321,9 @@ class NotificationActionReceiverRobolectricTest {
 
     @Test
     fun `Copy OTP action sets ClipDescription EXTRA_IS_SENSITIVE on API 33+, does not log OTP, marks thread read, and cancels notification`() = runTest {
+        ShadowLog.clear()
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
         val notifications = AndroidSmsNotificationDispatcher(context)
-        val logger = PrivacySafeLogger()
         val store = CompletedOnboardingStoreStub()
         val roleController = RoleHeldControllerStub()
         val guard = TelephonyAccessGuard(store, roleController)
@@ -290,10 +382,14 @@ class NotificationActionReceiverRobolectricTest {
             primaryClip.description.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false) == true,
         )
 
-        // Verify OTP value is never logged
+        // Verify OTP value is never logged via Android Log / Robolectric ShadowLog
         assertFalse(
-            "OTP value must never appear in recorded logs",
-            logger.recordedEntries().any { it.toString().contains("739104") },
+            "OTP value must never appear in log output",
+            ShadowLog.getLogs().any { logItem ->
+                logItem.msg.orEmpty().contains("739104") ||
+                    logItem.tag.orEmpty().contains("739104") ||
+                    logItem.throwable?.stackTraceToString().orEmpty().contains("739104")
+            },
         )
 
         assertEquals(0, smsProvider.unreadCountForThread(44L))
