@@ -509,6 +509,19 @@ class BackupSettingsViewModel(
                         )
                     }
                 }
+                is RestoreOutcome.RoleRequired -> {
+                    clearPendingRestoreCredential()
+                    if (credential is BackupUnlockCredential.Passphrase) {
+                        SecretMemory.zeroize(credential.value)
+                    }
+                    _uiState.update {
+                        it.copy(
+                            passphrasePrompt = if (closePromptOnSuccess) null else it.passphrasePrompt,
+                            pendingRestoreConfirmation = null,
+                            statusMessage = outcome.reason,
+                        )
+                    }
+                }
             }
         } catch (e: Exception) {
             if (credential is BackupUnlockCredential.Passphrase) {
@@ -545,19 +558,43 @@ class BackupSettingsViewModel(
         } else {
             ConflictResolutionPolicy.KEEP_EXISTING
         }
+        var keepPendingCredential = false
         try {
-            val outcome = restoreManager.restoreFromArchiveBytes(
-                archiveBytes = pending.archiveBytes,
-                credential = credential,
-                conflictPolicy = policy,
-            )
-            if (outcome is RestoreOutcome.Completed) {
-                _uiState.update {
-                    it.copy(
-                        pendingRestoreConfirmation = null,
-                        lastRestoreSummary = outcome.summary,
-                        statusMessage = "Restored ${outcome.summary.messagesInserted} messages (${outcome.summary.duplicatesSkipped} duplicates skipped)",
-                    )
+            when (
+                val outcome = restoreManager.restoreFromArchiveBytes(
+                    archiveBytes = pending.archiveBytes,
+                    credential = credential,
+                    conflictPolicy = policy,
+                )
+            ) {
+                is RestoreOutcome.Completed -> {
+                    _uiState.update {
+                        it.copy(
+                            pendingRestoreConfirmation = null,
+                            lastRestoreSummary = outcome.summary,
+                            statusMessage = "Restored ${outcome.summary.messagesInserted} messages (${outcome.summary.duplicatesSkipped} duplicates skipped)",
+                        )
+                    }
+                }
+                is RestoreOutcome.RoleRequired -> {
+                    _uiState.update {
+                        it.copy(
+                            pendingRestoreConfirmation = null,
+                            statusMessage = outcome.reason,
+                        )
+                    }
+                }
+                is RestoreOutcome.ConfirmationRequired -> {
+                    keepPendingCredential = true
+                    _uiState.update {
+                        it.copy(
+                            pendingRestoreConfirmation = PendingRestoreConfirmation(
+                                archiveBytes = pending.archiveBytes,
+                                conflictingMessageCount = outcome.conflictingMessageCount,
+                                totalArchiveMessages = outcome.totalArchiveMessages,
+                            ),
+                        )
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -571,7 +608,9 @@ class BackupSettingsViewModel(
             if (credential is BackupUnlockCredential.Passphrase) {
                 SecretMemory.zeroize(credential.value)
             }
-            clearPendingRestoreCredential()
+            if (!keepPendingCredential) {
+                clearPendingRestoreCredential()
+            }
         }
     }
 

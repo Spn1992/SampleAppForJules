@@ -25,7 +25,6 @@ class SharedPrefsBackupConfigRepository(
 ) : BackupConfigRepository {
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-    private val secretLock = Any()
 
     init {
         purgeLegacyPlaintextSecrets()
