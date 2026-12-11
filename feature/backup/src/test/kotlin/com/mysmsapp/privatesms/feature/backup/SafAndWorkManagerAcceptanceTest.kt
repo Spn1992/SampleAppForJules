@@ -422,13 +422,14 @@ class SafAndWorkManagerAcceptanceTest {
     }
 }
 
-internal class FakeBackupConfigRepository(
+internal open class FakeBackupConfigRepository(
     private var safFolderConfig: SafFolderConfig? = null,
     private var driveSyncStatus: DriveSyncStatus = DriveSyncStatus(),
     private var scheduleConfig: BackupScheduleConfig = BackupScheduleConfig(),
     private val passphrase: CharArray = "test-passphrase-123".toCharArray(),
     private val recoveryKey: String = RecoveryKey.generate().printableCode,
-    private val driveAccessToken: String? = "valid-oauth-token",
+    private var driveAccessToken: String? = "valid-oauth-token",
+    var credentialRecoveryNotice: Boolean = false,
     var networkAvailable: Boolean = false,
     var wifiConnected: Boolean = false,
     var messages: List<SmsMessageRecord> = listOf(
@@ -457,6 +458,14 @@ internal class FakeBackupConfigRepository(
     override fun getPassphraseChars(): CharArray = passphrase.copyOf()
     override fun getPrintableRecoveryKey(): String = recoveryKey
     override fun getDriveAccessToken(): String? = driveAccessToken
+    override fun updateDriveAccessToken(token: String?) {
+        driveAccessToken = token
+    }
+    override fun consumeCredentialRecoveryNotice(): Boolean {
+        val current = credentialRecoveryNotice
+        credentialRecoveryNotice = false
+        return current
+    }
     override fun isUnmeteredWifiConnected(): Boolean = wifiConnected
     override fun isNetworkAvailable(): Boolean = networkAvailable
     override fun collectCurrentPayload(nowEpochMs: Long): BackupPayload = BackupPayload(
