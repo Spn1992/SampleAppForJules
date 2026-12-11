@@ -24,10 +24,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -211,83 +212,78 @@ fun ConversationMoveRuleScreen(
                 onMoveConversationToTrash = onMoveConversationToTrash,
             )
 
-            val distinctDates = remember(state.messages) {
-                state.messages
-                    .mapNotNull { it.sms.timestampEpochMs.takeIf { ts -> ts > 0L }?.toLocalDateOrNull() }
-                    .distinct()
+            val activePhishingBanner = remember(state.messages) {
+                state.messages.firstNotNullOfOrNull { it.decision.phishingBanner }
             }
-            val usePerDaySeparators = distinctDates.size > 1
+            val messageListState = remember(state.messages, state.outboundMetaByMessageId) {
+                buildConversationMessageEntries(
+                    messages = state.messages,
+                    outboundMetaByMessageId = state.outboundMetaByMessageId,
+                )
+            }
 
-            Column(
+            LazyColumn(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             ) {
-                if (!usePerDaySeparators && state.dateLabel.isNotBlank()) {
-                    ConversationDateSeparator(
-                        label = state.dateLabel,
-                        modifier = Modifier.padding(top = 2.dp, bottom = 12.dp),
-                    )
+                if (!messageListState.usePerDaySeparators && state.dateLabel.isNotBlank()) {
+                    item(key = "conversation_date_pill") {
+                        ConversationDateSeparator(
+                            label = state.dateLabel,
+                            modifier = Modifier.padding(top = 2.dp, bottom = 12.dp),
+                        )
+                    }
                 }
 
                 // Requirement 2: Phishing banner when OTP or banking text arrives on -P
-                val activePhishingBanner = state.messages
-                    .firstNotNullOfOrNull { it.decision.phishingBanner }
                 if (activePhishingBanner != null) {
-                    PromotionalPhishingWarningBanner(
-                        banner = activePhishingBanner,
-                        modifier = Modifier.padding(bottom = 12.dp),
-                    )
+                    item(key = "conversation_phishing_banner") {
+                        PromotionalPhishingWarningBanner(
+                            banner = activePhishingBanner,
+                            modifier = Modifier.padding(bottom = 12.dp),
+                        )
+                    }
                 }
 
-                var previousDate: LocalDate? = null
-                var previousWasOutbound: Boolean? = null
+                items(
+                    items = messageListState.entries,
+                    key = { it.item.sms.messageId },
+                ) { entry ->
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        val dateSeparatorLabel = entry.dateSeparatorLabel
+                        if (dateSeparatorLabel != null) {
+                            ConversationDateSeparator(
+                                label = dateSeparatorLabel,
+                                modifier = Modifier.padding(
+                                    top = if (entry.isFirstMessage) 2.dp else 16.dp,
+                                    bottom = 10.dp,
+                                ),
+                            )
+                        } else if (entry.topGapDp > 0) {
+                            Spacer(modifier = Modifier.height(entry.topGapDp.dp))
+                        }
 
-                state.messages.forEachIndexed { index, item ->
-                    val outboundMeta = state.outboundMetaByMessageId[item.sms.messageId]
-                    val isOutbound = outboundMeta != null
-                    val currentDate = item.sms.timestampEpochMs.takeIf { it > 0L }?.toLocalDateOrNull()
-                    val isNewDay = usePerDaySeparators && currentDate != null && currentDate != previousDate
-
-                    if (isNewDay) {
-                        ConversationDateSeparator(
-                            label = formatThreadDateSeparator(checkNotNull(currentDate)),
-                            modifier = Modifier.padding(
-                                top = if (index == 0) 2.dp else 16.dp,
-                                bottom = 10.dp,
-                            ),
-                        )
-                    } else if (index > 0) {
-                        val gap = if (previousWasOutbound == isOutbound) 6.dp else 14.dp
-                        Spacer(modifier = Modifier.height(gap))
+                        val outboundMeta = entry.outboundMeta
+                        if (outboundMeta != null) {
+                            OutboundSmsBubble(
+                                item = entry.item,
+                                meta = outboundMeta,
+                                isFirstInGroup = entry.isFirstInGroup,
+                                onRetryClick = { onRetryFailedMessage(outboundMeta.providerUri) },
+                            )
+                        } else {
+                            val isHighlighted = state.activeSheetMode != ActiveSheetMode.NONE &&
+                                entry.item.sms.messageId == selectedItem?.sms?.messageId
+                            IncomingSmsBubble(
+                                item = entry.item,
+                                isHighlighted = isHighlighted,
+                                isFirstInGroup = entry.isFirstInGroup,
+                                onClick = { onSelectMessage(entry.item.sms.messageId) },
+                            )
+                        }
                     }
-
-                    val isFirstInGroup = isNewDay || previousWasOutbound != isOutbound
-
-                    if (outboundMeta != null) {
-                        OutboundSmsBubble(
-                            item = item,
-                            meta = outboundMeta,
-                            isFirstInGroup = isFirstInGroup,
-                            onRetryClick = { onRetryFailedMessage(outboundMeta.providerUri) },
-                        )
-                    } else {
-                        val isHighlighted = state.activeSheetMode != ActiveSheetMode.NONE &&
-                            item.sms.messageId == selectedItem?.sms?.messageId
-                        IncomingSmsBubble(
-                            item = item,
-                            isHighlighted = isHighlighted,
-                            isFirstInGroup = isFirstInGroup,
-                            onClick = { onSelectMessage(item.sms.messageId) },
-                        )
-                    }
-
-                    if (currentDate != null) {
-                        previousDate = currentDate
-                    }
-                    previousWasOutbound = isOutbound
                 }
             }
 
@@ -345,6 +341,70 @@ fun ConversationMoveRuleScreen(
             }
         }
     }
+}
+
+private data class ConversationMessageEntry(
+    val item: EvaluatedSmsMessage,
+    val outboundMeta: OutboundMessageMeta?,
+    val dateSeparatorLabel: String?,
+    val isFirstMessage: Boolean,
+    val topGapDp: Int,
+    val isFirstInGroup: Boolean,
+)
+
+private data class ConversationMessageListState(
+    val usePerDaySeparators: Boolean,
+    val entries: List<ConversationMessageEntry>,
+)
+
+private fun buildConversationMessageEntries(
+    messages: List<EvaluatedSmsMessage>,
+    outboundMetaByMessageId: Map<String, OutboundMessageMeta>,
+): ConversationMessageListState {
+    val distinctDates = messages
+        .mapNotNull { it.sms.timestampEpochMs.takeIf { ts -> ts > 0L }?.toLocalDateOrNull() }
+        .distinct()
+    val usePerDaySeparators = distinctDates.size > 1
+
+    var previousDate: LocalDate? = null
+    var previousWasOutbound: Boolean? = null
+
+    val entries = messages.mapIndexed { index, item ->
+        val outboundMeta = outboundMetaByMessageId[item.sms.messageId]
+        val isOutbound = outboundMeta != null
+        val currentDate = item.sms.timestampEpochMs.takeIf { it > 0L }?.toLocalDateOrNull()
+        val isNewDay = usePerDaySeparators && currentDate != null && currentDate != previousDate
+        val dateSeparatorLabel = if (isNewDay) {
+            formatThreadDateSeparator(checkNotNull(currentDate))
+        } else {
+            null
+        }
+        val topGapDp = when {
+            isNewDay || index == 0 -> 0
+            previousWasOutbound == isOutbound -> 6
+            else -> 14
+        }
+        val isFirstInGroup = isNewDay || previousWasOutbound != isOutbound
+
+        if (currentDate != null) {
+            previousDate = currentDate
+        }
+        previousWasOutbound = isOutbound
+
+        ConversationMessageEntry(
+            item = item,
+            outboundMeta = outboundMeta,
+            dateSeparatorLabel = dateSeparatorLabel,
+            isFirstMessage = index == 0,
+            topGapDp = topGapDp,
+            isFirstInGroup = isFirstInGroup,
+        )
+    }
+
+    return ConversationMessageListState(
+        usePerDaySeparators = usePerDaySeparators,
+        entries = entries,
+    )
 }
 
 @Composable
@@ -968,6 +1028,7 @@ fun MoveMessageBottomSheetContent(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(horizontal = 16.dp)
                 .padding(top = 12.dp, bottom = 18.dp)
         ) {
@@ -1267,6 +1328,7 @@ fun WhyIsThisHereSheetContent(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(horizontal = 16.dp)
                 .padding(top = 12.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)

@@ -12,7 +12,11 @@ object ComposeDestination {
     const val ROUTE = "messages/compose"
     const val ARG_RECIPIENTS = "recipients"
     const val ARG_BODY = "body"
-    const val ROUTE_PATTERN = "$ROUTE?$ARG_RECIPIENTS={$ARG_RECIPIENTS}&$ARG_BODY={$ARG_BODY}"
+    const val ARG_SCHEDULE_UUID = "scheduleUuid"
+    const val ARG_OPEN_SCHEDULE_SHEET = "openSchedule"
+    const val ROUTE_PATTERN =
+        "$ROUTE?$ARG_RECIPIENTS={$ARG_RECIPIENTS}&$ARG_BODY={$ARG_BODY}" +
+            "&$ARG_SCHEDULE_UUID={$ARG_SCHEDULE_UUID}&$ARG_OPEN_SCHEDULE_SHEET={$ARG_OPEN_SCHEDULE_SHEET}"
 
     const val EXTRA_OPEN_COMPOSE = "com.mysmsapp.privatesms.extra.OPEN_COMPOSE"
     const val EXTRA_RECIPIENTS = "com.mysmsapp.privatesms.extra.COMPOSE_RECIPIENTS"
@@ -21,10 +25,15 @@ object ComposeDestination {
     fun createRoute(
         recipients: String = "",
         body: String = "",
+        scheduleUuid: String = "",
+        openSchedule: Boolean = false,
     ): String {
-        if (recipients.isEmpty() && body.isEmpty()) {
+        if (recipients.isEmpty() && body.isEmpty() && scheduleUuid.isEmpty() && !openSchedule) {
             return ROUTE
         }
-        return "$ROUTE?$ARG_RECIPIENTS=${Uri.encode(recipients)}&$ARG_BODY=${Uri.encode(body)}"
+        return "$ROUTE?$ARG_RECIPIENTS=${Uri.encode(recipients)}" +
+            "&$ARG_BODY=${Uri.encode(body)}" +
+            "&$ARG_SCHEDULE_UUID=${Uri.encode(scheduleUuid)}" +
+            "&$ARG_OPEN_SCHEDULE_SHEET=$openSchedule"
     }
 }
