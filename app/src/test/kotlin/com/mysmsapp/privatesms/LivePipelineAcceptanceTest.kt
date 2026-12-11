@@ -222,10 +222,10 @@ class LivePipelineAcceptanceTest {
             }
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("phishing_warning_banner").assertIsDisplayed()
-            composeRule.onNodeWithTag("gated_link_sms_5").assertIsDisplayed()
+            composeRule.onNodeWithTag("gated_link_sms:5").assertIsDisplayed()
 
             // Tap gated link -> opens Link Confirmation Dialog
-            composeRule.onNodeWithTag("gated_link_sms_5").performClick()
+            composeRule.onNodeWithTag("gated_link_sms:5").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("link_confirmation_dialog").assertIsDisplayed()
             saveScreenshot(scenario, "/tmp/live_conversation_phishing_link_dialog.png")
