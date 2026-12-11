@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.backup.di
 import android.content.Context
 import android.net.Uri
 import androidx.work.WorkManager
+import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.BackupCredentialStore
@@ -18,8 +19,9 @@ import com.mysmsapp.privatesms.feature.backup.restore.SmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.saf.AndroidDocumentFileTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.saf.SafTreeGateway
-import com.mysmsapp.privatesms.feature.backup.ui.BackupArchiveReader
+import com.mysmsapp.privatesms.feature.backup.ui.BackupArchiveStreamOpener
 import com.mysmsapp.privatesms.feature.backup.ui.BackupScheduleApplier
+import com.mysmsapp.privatesms.feature.backup.ui.RestoreStagingDirectoryProvider
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import com.mysmsapp.privatesms.feature.backup.worker.BackupPayloadProvider
@@ -32,6 +34,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import java.io.File
 import java.io.IOException
 import javax.inject.Provider
 import javax.inject.Singleton
@@ -45,9 +48,11 @@ object BackupModule {
     fun provideBackupPayloadProvider(
         @ApplicationContext context: Context,
         databaseProvider: Provider<PrivateSmsDatabase>,
+        dispatcherProvider: DispatcherProvider,
     ): BackupPayloadProvider = DeviceBackupPayloadProvider(
         context = context,
         databaseProvider = databaseProvider,
+        dispatcherProvider = dispatcherProvider,
     )
 
     @Provides
@@ -92,12 +97,20 @@ object BackupModule {
 
     @Provides
     @Singleton
-    fun provideBackupArchiveReader(
+    fun provideBackupArchiveStreamOpener(
         @ApplicationContext context: Context,
-    ): BackupArchiveReader = BackupArchiveReader { uriString ->
+    ): BackupArchiveStreamOpener = BackupArchiveStreamOpener { uriString ->
         val uri = Uri.parse(uriString)
-        context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        context.contentResolver.openInputStream(uri)
             ?: throw IOException("Unable to open selected backup archive")
+    }
+
+    @Provides
+    @Singleton
+    fun provideRestoreStagingDirectoryProvider(
+        @ApplicationContext context: Context,
+    ): RestoreStagingDirectoryProvider = RestoreStagingDirectoryProvider {
+        File(context.cacheDir, "restore_staging").apply { mkdirs() }
     }
 
     @Provides
@@ -107,11 +120,13 @@ object BackupModule {
         safStorage: SafBackupStorage,
         driveSyncClient: DriveSyncClient,
         logger: PrivacySafeLogger,
+        dispatcherProvider: DispatcherProvider,
     ): BackupOrchestrator = BackupOrchestrator(
         configRepository = configRepository,
         safStorage = safStorage,
         driveSyncClient = driveSyncClient,
         logger = logger,
+        dispatcherProvider = dispatcherProvider,
     )
 
     @Provides
@@ -122,12 +137,14 @@ object BackupModule {
         smsRoleController: SmsRoleController,
         logger: PrivacySafeLogger,
         scheduleCoordinatorProvider: Provider<DirectBootScheduleCoordinator>,
+        dispatcherProvider: DispatcherProvider,
     ): SmsRestoreStore = PersistentSmsRestoreStore(
         context = context,
         databaseProvider = databaseProvider,
         smsRoleController = smsRoleController,
         logger = logger,
         scheduleCoordinatorProvider = scheduleCoordinatorProvider,
+        dispatcherProvider = dispatcherProvider,
     )
 
     @Provides
@@ -135,9 +152,11 @@ object BackupModule {
     fun provideBackupRestoreManager(
         store: SmsRestoreStore,
         logger: PrivacySafeLogger,
+        dispatcherProvider: DispatcherProvider,
     ): BackupRestoreManager = BackupRestoreManager(
         store = store,
         logger = logger,
+        dispatcherProvider = dispatcherProvider,
     )
 
     @Provides

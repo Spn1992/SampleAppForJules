@@ -534,13 +534,13 @@ class SidecarBlobStreamingAcceptanceTest {
         var totalRestoredAttachmentBytes: Long = 0L
             private set
 
-        override fun currentMessages(): List<SmsMessageRecord> = emptyList()
-        override fun replaceAllMessages(messages: List<SmsMessageRecord>) {
+        override suspend fun currentMessages(): List<SmsMessageRecord> = emptyList()
+        override suspend fun replaceAllMessages(messages: List<SmsMessageRecord>) {
             smsCount = messages.size
         }
 
-        override fun currentMmsMessages(): List<MmsMessageRecord> = mmsList
-        override fun replaceAllMmsMessages(messages: List<MmsMessageRecord>) {
+        override suspend fun currentMmsMessages(): List<MmsMessageRecord> = mmsList
+        override suspend fun replaceAllMmsMessages(messages: List<MmsMessageRecord>) {
             mmsList = messages
         }
 
@@ -565,12 +565,12 @@ class SidecarBlobStreamingAcceptanceTest {
             return written
         }
 
-        override fun currentSenderRules(): List<SenderRuleRecord> = emptyList()
-        override fun replaceSenderRules(rules: List<SenderRuleRecord>) = Unit
-        override fun currentReminders(): List<ReminderRecord> = emptyList()
-        override fun replaceReminders(reminders: List<ReminderRecord>) = Unit
-        override fun currentFinanceTransactions(): List<FinanceTransactionRecord> = emptyList()
-        override fun replaceFinanceTransactions(transactions: List<FinanceTransactionRecord>) = Unit
+        override suspend fun currentSenderRules(): List<SenderRuleRecord> = emptyList()
+        override suspend fun replaceSenderRules(rules: List<SenderRuleRecord>) = Unit
+        override suspend fun currentReminders(): List<ReminderRecord> = emptyList()
+        override suspend fun replaceReminders(reminders: List<ReminderRecord>) = Unit
+        override suspend fun currentFinanceTransactions(): List<FinanceTransactionRecord> = emptyList()
+        override suspend fun replaceFinanceTransactions(transactions: List<FinanceTransactionRecord>) = Unit
     }
 
     private class RecordingDriveSyncClient(
@@ -671,10 +671,10 @@ class SidecarBlobStreamingAcceptanceTest {
         }
         override fun isUnmeteredWifiConnected(): Boolean = wifiConnected
         override fun isNetworkAvailable(): Boolean = networkAvailable
-        override fun collectCurrentPayload(nowEpochMs: Long): BackupPayload =
+        override suspend fun collectCurrentPayload(nowEpochMs: Long): BackupPayload =
             BackupPayload(createdAtEpochMs = nowEpochMs, messages = emptyList())
 
-        override fun openStreamingBackupSource(nowEpochMs: Long): StreamingBackupDataSource =
+        override suspend fun openStreamingBackupSource(nowEpochMs: Long): StreamingBackupDataSource =
             sourceProvider(nowEpochMs)
     }
 }
