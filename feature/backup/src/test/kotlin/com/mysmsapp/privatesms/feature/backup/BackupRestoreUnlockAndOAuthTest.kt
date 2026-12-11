@@ -331,9 +331,10 @@ class BackupRestoreUnlockAndOAuthTest {
 
             advanceUntilIdle()
 
+            assertEquals("", viewModel.uiState.value.printableRecoveryKey)
             assertTrue(
                 "Fresh printable recovery key should be generated after recovery",
-                viewModel.uiState.value.printableRecoveryKey.isNotBlank(),
+                repo.getPrintableRecoveryKey().isNotBlank(),
             )
             assertEquals(
                 BackupSettingsViewModel.CREDENTIAL_RECOVERY_NOTICE_TEXT,

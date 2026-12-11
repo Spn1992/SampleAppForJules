@@ -296,16 +296,29 @@ class ArchitectureBootstrapVerificationTest {
         assertTrue(ciWorkflow.exists(), ".github/workflows/ci.yml must exist")
         val ciContent = ciWorkflow.readText()
 
+        val setupAction = File(repoRoot, ".github/actions/setup-android-gradle/action.yml")
+        val combinedCiContent = if (setupAction.exists()) {
+            ciContent + "\n" + setupAction.readText()
+        } else {
+            ciContent
+        }
+
         assertFalse(
-            ciContent.contains("android-actions/setup-android@v3"),
-            "ci.yml must not use android-actions/setup-android@v3 (its default 'tools' SDK package was removed upstream)",
+            combinedCiContent.contains("android-actions/setup-android@v3"),
+            "ci.yml and its composite actions must not use android-actions/setup-android@v3 (its default 'tools' SDK package was removed upstream)",
         )
         assertTrue(
-            ciContent.contains("android-actions/setup-android@v4"),
-            "ci.yml must use android-actions/setup-android@v4",
+            combinedCiContent.contains("android-actions/setup-android@v4"),
+            "ci.yml (or its setup-android-gradle composite action) must use android-actions/setup-android@v4",
         )
-        assertFalse(ciContent.contains("actions/setup-java@v4"), "ci.yml must not use deprecated actions/setup-java@v4")
-        assertFalse(ciContent.contains("actions/checkout@v4"), "ci.yml must not use Node 20 actions/checkout@v4")
+        assertFalse(
+            combinedCiContent.contains("actions/setup-java@v4"),
+            "ci.yml and its composite actions must not use deprecated actions/setup-java@v4",
+        )
+        assertFalse(
+            combinedCiContent.contains("actions/checkout@v4"),
+            "ci.yml and its composite actions must not use Node 20 actions/checkout@v4",
+        )
     }
 
     private fun stripComments(content: String): String =
