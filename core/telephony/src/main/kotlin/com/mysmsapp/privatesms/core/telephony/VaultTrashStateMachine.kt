@@ -138,6 +138,7 @@ class VaultTrashStateMachine(
     suspend fun restoreFromTrash(
         messageMetaIds: List<Long>,
         destinationOverride: MessageStorageState? = null,
+        allowVaultToCleartext: Boolean = false,
     ): List<MessageMetaRecord> = transitionMutex.withLock {
         messageMetaIds.map { id ->
             val current = requireMeta(id)
@@ -149,6 +150,15 @@ class VaultTrashStateMachine(
             val target = destinationOverride
                 ?: current.originBeforeTrash
                 ?: MessageStorageState.PROVIDER_BACKED
+            if (
+                target == MessageStorageState.PROVIDER_BACKED &&
+                current.originBeforeTrash == MessageStorageState.VAULT_OWNED &&
+                !allowVaultToCleartext
+            ) {
+                throw VaultTrashTransitionException(
+                    "Refusing to restore Vault-originated trashed message $id to cleartext Inbox without explicit Vault authorization."
+                )
+            }
             when (target) {
                 MessageStorageState.PROVIDER_BACKED -> rematerializeToProvider(
                     meta = current,
@@ -713,6 +723,7 @@ class VaultTrashStateMachine(
                         messageCount = msgs.size,
                         mmsAttachmentCount = msgs.sumOf { it.attachmentCount },
                         latestTimestampMillis = latest.timestampMillis,
+                        hasVaultOrigin = true,
                     )
                 )
             }
@@ -728,12 +739,18 @@ class VaultTrashStateMachine(
                         messageCount = msgs.size,
                         mmsAttachmentCount = msgs.sumOf { it.attachmentCount },
                         latestTimestampMillis = latest.timestampMillis,
+                        hasVaultOrigin = msgs.any { it.originBeforeTrash == MessageStorageState.VAULT_OWNED },
                     )
                 )
             }
         }.sortedByDescending { it.latestTimestampMillis }
 
-        val leadTrashTitle = trashMessages.firstOrNull()?.let { lead ->
+        val visibleTrashForLead = if (isBiometricLocked) {
+            trashMessages.filter { it.originBeforeTrash != MessageStorageState.VAULT_OWNED }
+        } else {
+            trashMessages
+        }
+        val leadTrashTitle = visibleTrashForLead.firstOrNull()?.let { lead ->
             if (lead.protocol == MessageProtocol.MMS && !lead.displayTitle.contains("(MMS)")) {
                 "${lead.displayTitle} (MMS)"
             } else {

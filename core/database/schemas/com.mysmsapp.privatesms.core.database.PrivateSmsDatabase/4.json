@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 4,
-    "identityHash": "3156055f4d87508218803f0fc1972cde",
+    "identityHash": "e1989f9337e97431d7889a77eb014c0b",
     "entities": [
       {
         "tableName": "app_metadata",
@@ -1777,205 +1777,6 @@
         "contentSyncTriggers": []
       },
       {
-        "tableName": "mms_message_meta",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `provider_mms_id` INTEGER NOT NULL, `thread_id` INTEGER NOT NULL, `subscription_id` INTEGER NOT NULL, `direction` TEXT NOT NULL, `transfer_state` TEXT NOT NULL, `failure_reason` TEXT NOT NULL, `raw_error_code` INTEGER NOT NULL, `message_size_bytes` INTEGER NOT NULL, `part_count` INTEGER NOT NULL, `is_group_mms` INTEGER NOT NULL, `transaction_id` TEXT, `created_at_millis` INTEGER NOT NULL, `updated_at_millis` INTEGER NOT NULL)",
-        "fields": [
-          {
-            "fieldPath": "id",
-            "columnName": "id",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "providerMmsId",
-            "columnName": "provider_mms_id",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "threadId",
-            "columnName": "thread_id",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "subscriptionId",
-            "columnName": "subscription_id",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "direction",
-            "columnName": "direction",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "transferState",
-            "columnName": "transfer_state",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "failureReason",
-            "columnName": "failure_reason",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "rawErrorCode",
-            "columnName": "raw_error_code",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "messageSizeBytes",
-            "columnName": "message_size_bytes",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "partCount",
-            "columnName": "part_count",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "isGroupMms",
-            "columnName": "is_group_mms",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "transactionId",
-            "columnName": "transaction_id",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "createdAtMillis",
-            "columnName": "created_at_millis",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "updatedAtMillis",
-            "columnName": "updated_at_millis",
-            "affinity": "INTEGER",
-            "notNull": true
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": true,
-          "columnNames": [
-            "id"
-          ]
-        },
-        "indices": [
-          {
-            "name": "index_mms_message_meta_provider_mms_id",
-            "unique": true,
-            "columnNames": [
-              "provider_mms_id"
-            ],
-            "orders": [],
-            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_mms_message_meta_provider_mms_id` ON `${TABLE_NAME}` (`provider_mms_id`)"
-          },
-          {
-            "name": "index_mms_message_meta_thread_id",
-            "unique": false,
-            "columnNames": [
-              "thread_id"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_mms_message_meta_thread_id` ON `${TABLE_NAME}` (`thread_id`)"
-          },
-          {
-            "name": "index_mms_message_meta_transaction_id",
-            "unique": false,
-            "columnNames": [
-              "transaction_id"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_mms_message_meta_transaction_id` ON `${TABLE_NAME}` (`transaction_id`)"
-          }
-        ]
-      },
-      {
-        "tableName": "mms_attachment_meta",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `provider_mms_id` INTEGER NOT NULL, `provider_part_id` INTEGER NOT NULL, `mime_type` TEXT NOT NULL, `size_bytes` INTEGER NOT NULL, FOREIGN KEY(`provider_mms_id`) REFERENCES `mms_message_meta`(`provider_mms_id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
-        "fields": [
-          {
-            "fieldPath": "id",
-            "columnName": "id",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "providerMmsId",
-            "columnName": "provider_mms_id",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "providerPartId",
-            "columnName": "provider_part_id",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "mimeType",
-            "columnName": "mime_type",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "sizeBytes",
-            "columnName": "size_bytes",
-            "affinity": "INTEGER",
-            "notNull": true
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": true,
-          "columnNames": [
-            "id"
-          ]
-        },
-        "indices": [
-          {
-            "name": "index_mms_attachment_meta_provider_mms_id",
-            "unique": false,
-            "columnNames": [
-              "provider_mms_id"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_mms_attachment_meta_provider_mms_id` ON `${TABLE_NAME}` (`provider_mms_id`)"
-          },
-          {
-            "name": "index_mms_attachment_meta_provider_part_id",
-            "unique": true,
-            "columnNames": [
-              "provider_part_id"
-            ],
-            "orders": [],
-            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_mms_attachment_meta_provider_part_id` ON `${TABLE_NAME}` (`provider_part_id`)"
-          }
-        ],
-        "foreignKeys": [
-          {
-            "table": "mms_message_meta",
-            "onDelete": "CASCADE",
-            "onUpdate": "NO ACTION",
-            "columns": [
-              "provider_mms_id"
-            ],
-            "referencedColumns": [
-              "provider_mms_id"
-            ]
-          }
-        ]
-      },
-      {
         "tableName": "reminders",
         "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`reminder_id` TEXT NOT NULL, `source_message_id` INTEGER, `reminder_type` TEXT NOT NULL, `title` TEXT NOT NULL, `provider_name` TEXT, `event_epoch_millis` INTEGER NOT NULL, `amount_paise` INTEGER, `reference_code` TEXT, `status` TEXT NOT NULL, `recurrence_rule` TEXT, `created_at_epoch_millis` INTEGER NOT NULL, `updated_at_epoch_millis` INTEGER NOT NULL, PRIMARY KEY(`reminder_id`))",
         "fields": [
@@ -2174,7 +1975,7 @@
       },
       {
         "tableName": "scheduled_messages",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`schedule_uuid` TEXT NOT NULL, `conversation_id` INTEGER NOT NULL, `recipient_address` TEXT NOT NULL, `recipient_display_name` TEXT NOT NULL, `body_text` TEXT NOT NULL, `sub_id` INTEGER, `sim_label` TEXT, `scheduled_for_epoch_millis` INTEGER NOT NULL, `exact_alarm_granted` INTEGER NOT NULL, `state` TEXT NOT NULL, `attempt_count` INTEGER NOT NULL, `created_at_epoch_millis` INTEGER NOT NULL, `updated_at_epoch_millis` INTEGER NOT NULL, PRIMARY KEY(`schedule_uuid`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`schedule_uuid` TEXT NOT NULL, `conversation_id` INTEGER NOT NULL, `recipient_address` TEXT NOT NULL, `recipient_display_name` TEXT NOT NULL, `body_text` TEXT NOT NULL, `sub_id` INTEGER, `sim_label` TEXT, `scheduled_for_epoch_millis` INTEGER NOT NULL, `exact_alarm_granted` INTEGER NOT NULL, `state` TEXT NOT NULL, `attempt_count` INTEGER NOT NULL, `provider_message_uri` TEXT, `created_at_epoch_millis` INTEGER NOT NULL, `updated_at_epoch_millis` INTEGER NOT NULL, PRIMARY KEY(`schedule_uuid`))",
         "fields": [
           {
             "fieldPath": "scheduleUuid",
@@ -2239,6 +2040,11 @@
             "columnName": "attempt_count",
             "affinity": "INTEGER",
             "notNull": true
+          },
+          {
+            "fieldPath": "providerMessageUri",
+            "columnName": "provider_message_uri",
+            "affinity": "TEXT"
           },
           {
             "fieldPath": "createdAtEpochMillis",
@@ -2410,7 +2216,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '3156055f4d87508218803f0fc1972cde')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'e1989f9337e97431d7889a77eb014c0b')"
     ]
   }
 }
