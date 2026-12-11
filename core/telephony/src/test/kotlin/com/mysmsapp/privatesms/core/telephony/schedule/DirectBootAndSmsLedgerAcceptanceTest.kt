@@ -7,11 +7,18 @@ import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ContentProvider
+import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.database.Cursor
+import android.database.MatrixCursor
+import android.net.Uri
 import android.os.Build
 import android.os.Looper
+import android.provider.Telephony
 import android.telephony.SmsManager
 import androidx.core.content.ContextCompat
 import androidx.room.Room
@@ -21,6 +28,7 @@ import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.model.DirectBootItemType
 import com.mysmsapp.privatesms.core.model.ExactAlarmDeliveryMode
+import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.PendingIntentRequestCodes
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
@@ -28,6 +36,12 @@ import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
 import com.mysmsapp.privatesms.core.security.DirectBootWrappingKeyProvider
+import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import org.robolectric.Robolectric
 import java.io.File
 import java.nio.charset.StandardCharsets
 import javax.crypto.KeyGenerator
@@ -64,6 +78,10 @@ class DirectBootAndSmsLedgerAcceptanceTest {
     private lateinit var userUnlockedChecker: MutableUserUnlockedChecker
     private lateinit var fallbackWorkScheduler: RecordingFallbackWorkScheduler
     private lateinit var smsRadioTransport: RecordingSmsRadioTransport
+    private lateinit var smsRoleController: MutableSmsRoleController
+    private lateinit var inboxSorter: CountingBackgroundInboxSorter
+    private lateinit var providerStore: TelephonySmsProviderStore
+    private lateinit var smsProvider: RecordingSmsContentProvider
 
     @Before
     fun setUp() {
@@ -73,6 +91,10 @@ class DirectBootAndSmsLedgerAcceptanceTest {
             Manifest.permission.SEND_SMS,
         )
         context = app
+        smsProvider = Robolectric.setupContentProvider(RecordingSmsContentProvider::class.java, "sms")
+        smsRoleController = MutableSmsRoleController(roleHeld = true, packageName = context.packageName)
+        inboxSorter = CountingBackgroundInboxSorter()
+        providerStore = TelephonySmsProviderStore(context, inboxSorter)
         val dpDir = context.createDeviceProtectedStorageContext().noBackupFilesDir
         dpDir.listFiles()?.forEach { it.deleteRecursively() }
 
@@ -536,14 +558,135 @@ class DirectBootAndSmsLedgerAcceptanceTest {
         assertTrue(finalBundle.orderedParts.all { it.state == ScheduledMessagePartState.SENT.name })
     }
 
-    private fun createRadioDispatcher(): ScheduledSmsRadioDispatcher = ScheduledSmsRadioDispatcher(
-        context = context,
-        ledgerDaoProvider = Provider { database.scheduledMessageLedgerDao() },
-        directBootIndexStore = directBootIndexStore,
-        notificationHelper = notificationHelper,
-        exactAlarmCapability = exactAlarmCapability,
-        smsRadioTransport = smsRadioTransport,
-    )
+    @Test
+    fun `scheduleMessage arms AlarmManager and FallbackWorkScheduler and cancelScheduledMessage cancels both`() = runTest {
+        exactAlarmCapability.allowed = false
+        val dispatcher = createRadioDispatcher()
+        val now = 1_765_100_000_000L
+        val triggerAt = now + 600_000L
+        val scheduleUuid = "77777777-8888-4999-8aaa-bbbbbbbbbbbb"
+
+        dispatcher.scheduleMessage(
+            scheduleUuid = scheduleUuid,
+            conversationId = 10L,
+            recipientAddress = "+919820144120",
+            recipientDisplayName = "Maa",
+            bodyText = "Reached Mumbai safely",
+            subId = 1,
+            simLabel = "Airtel SIM 1",
+            scheduledForEpochMillis = triggerAt,
+            nowEpochMillis = now,
+        )
+
+        val alarmManager = context.getSystemService(AlarmManager::class.java)!!
+        val shadowAlarmManager: ShadowAlarmManager = shadowOf(alarmManager)
+        assertTrue(
+            "Expected AlarmManager to have an armed scheduled SMS alarm",
+            shadowAlarmManager.scheduledAlarms.isNotEmpty(),
+        )
+        val workKey = "${DirectBootItemType.SCHEDULED_SMS.name}:$scheduleUuid"
+        assertTrue(
+            "Expected FallbackWorkScheduler to be armed when exact alarms are unavailable",
+            fallbackWorkScheduler.scheduledDelaysByKey.containsKey(workKey),
+        )
+
+        dispatcher.cancelScheduledMessage(scheduleUuid, nowEpochMillis = now + 1_000L)
+
+        assertTrue(
+            "Expected AlarmManager alarm to be cancelled",
+            shadowAlarmManager.scheduledAlarms.isEmpty(),
+        )
+        assertFalse(
+            "Expected FallbackWorkScheduler work to be cancelled",
+            fallbackWorkScheduler.scheduledDelaysByKey.containsKey(workKey),
+        )
+        assertEquals(null, database.scheduledMessageLedgerDao().getWithParts(scheduleUuid))
+    }
+
+    @Test
+    fun `dispatchDueMessage gates on ROLE_SMS and writes Outbox then transitions to SENT via TelephonySmsProviderStore`() = runTest {
+        val dispatcher = createRadioDispatcher()
+        val now = 1_765_200_000_000L
+        val blockedUuid = "88888888-1111-4222-8333-444444444444"
+
+        dispatcher.scheduleMessage(
+            scheduleUuid = blockedUuid,
+            conversationId = 11L,
+            recipientAddress = "+919820144120",
+            recipientDisplayName = "Maa",
+            bodyText = "Blocked without ROLE_SMS",
+            subId = 1,
+            simLabel = "Airtel SIM 1",
+            scheduledForEpochMillis = now,
+            nowEpochMillis = now - 60_000L,
+        )
+
+        smsRoleController.roleHeld = false
+        val blockedDispatched = dispatcher.dispatchDueMessage(blockedUuid, nowEpochMillis = now)
+        assertFalse("Must refuse dispatch when ROLE_SMS is not held", blockedDispatched)
+        assertEquals(0, smsRadioTransport.totalTransmissions)
+        assertEquals(0, smsProvider.smsRows.size)
+
+        // Restore ROLE_SMS and verify full Outbox -> Sent custody lifecycle
+        smsRoleController.roleHeld = true
+        val sentUuid = "99999999-1111-4222-8333-444444444444"
+        dispatcher.scheduleMessage(
+            scheduleUuid = sentUuid,
+            conversationId = 12L,
+            recipientAddress = "+919820144120",
+            recipientDisplayName = "Maa",
+            bodyText = "Reached Mumbai safely, will call after dinner.",
+            subId = 2,
+            simLabel = "Jio SIM 2",
+            scheduledForEpochMillis = now,
+            nowEpochMillis = now - 30_000L,
+        )
+
+        val dispatched = dispatcher.dispatchDueMessage(sentUuid, nowEpochMillis = now)
+        assertTrue(dispatched)
+        val afterDispatch = database.scheduledMessageLedgerDao().getWithParts(sentUuid)!!
+        assertNotNull(afterDispatch.message.providerMessageUri)
+        assertEquals(1, smsProvider.smsRows.size)
+        assertEquals(
+            Telephony.Sms.MESSAGE_TYPE_OUTBOX,
+            smsProvider.smsRows.values.single().getAsInteger(Telephony.Sms.TYPE).toInt(),
+        )
+        assertTrue("Expected BackgroundInboxSorter refresh on Outbox write", inboxSorter.refreshCount >= 1)
+
+        val refreshCountBeforeSent = inboxSorter.refreshCount
+        dispatcher.onSegmentRadioResult(
+            scheduleUuid = sentUuid,
+            partIndex = 0,
+            resultCode = Activity.RESULT_OK,
+            nowEpochMillis = now + 2_000L,
+        )
+        assertEquals(
+            Telephony.Sms.MESSAGE_TYPE_SENT,
+            smsProvider.smsRows.values.single().getAsInteger(Telephony.Sms.TYPE).toInt(),
+        )
+        assertTrue(
+            "Expected BackgroundInboxSorter refresh on Sent transition",
+            inboxSorter.refreshCount > refreshCountBeforeSent,
+        )
+    }
+
+    private fun createRadioDispatcher(): ScheduledSmsRadioDispatcher {
+        lateinit var dispatcher: ScheduledSmsRadioDispatcher
+        lateinit var coordinator: DirectBootScheduleCoordinator
+        dispatcher = ScheduledSmsRadioDispatcher(
+            context = context,
+            ledgerDaoProvider = Provider { database.scheduledMessageLedgerDao() },
+            directBootIndexStore = directBootIndexStore,
+            notificationHelper = notificationHelper,
+            exactAlarmCapability = exactAlarmCapability,
+            smsRadioTransport = smsRadioTransport,
+            providerStore = providerStore,
+            smsRoleController = smsRoleController,
+            coordinatorProvider = Provider { coordinator },
+        )
+        coordinator = createCoordinator(dispatcher)
+        return dispatcher
+    }
 
     private fun createCoordinator(
         radioDispatcher: ScheduledSmsRadioDispatcher,
@@ -571,6 +714,31 @@ class DirectBootAndSmsLedgerAcceptanceTest {
 
     private class MutableUserUnlockedChecker(var unlocked: Boolean) : UserUnlockedChecker {
         override fun isUserUnlocked(): Boolean = unlocked
+    }
+
+    private class MutableSmsRoleController(
+        var roleHeld: Boolean,
+        override val packageName: String,
+    ) : SmsRoleController {
+        override val sdkInt: Int = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        override fun isSmsRoleAvailable(): Boolean = true
+        override fun isSmsRoleHeld(): Boolean = roleHeld
+        override fun isNotificationsPermissionGranted(): Boolean = true
+        override fun createRequestSmsRoleIntent(): Intent = Intent()
+        override fun createAppInfoSettingsIntent(): Intent = Intent()
+    }
+
+    private class CountingBackgroundInboxSorter : BackgroundInboxSorter {
+        var refreshCount: Int = 0
+        override val sortingState: StateFlow<InboxSortingState> =
+            MutableStateFlow(InboxSortingState.UpToDate(0))
+        override fun syncAuthorizationState() = Unit
+        override fun startInitialSortIfAuthorized() {
+            refreshCount++
+        }
+        override fun refreshInboxIfAuthorized() {
+            refreshCount++
+        }
     }
 
     private class RecordingFallbackWorkScheduler : FallbackWorkScheduler {
@@ -630,5 +798,44 @@ class DirectBootAndSmsLedgerAcceptanceTest {
         ) {
             singlePartCalls += SinglePartCall(subId, recipientAddress, text, sentIntent)
         }
+    }
+
+    class RecordingSmsContentProvider : ContentProvider() {
+        private var nextId = 1L
+        val smsRows = LinkedHashMap<Long, ContentValues>()
+
+        override fun onCreate(): Boolean = true
+
+        override fun insert(uri: Uri, values: ContentValues?): Uri {
+            val id = nextId++
+            val row = ContentValues(values ?: ContentValues()).apply {
+                put(Telephony.Sms._ID, id)
+            }
+            smsRows[id] = row
+            return ContentUris.withAppendedId(uri, id)
+        }
+
+        override fun update(
+            uri: Uri,
+            values: ContentValues?,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+        ): Int {
+            val id = runCatching { ContentUris.parseId(uri) }.getOrNull() ?: return 0
+            val existing = smsRows[id] ?: return 0
+            values?.let { existing.putAll(it) }
+            return 1
+        }
+
+        override fun query(
+            uri: Uri,
+            projection: Array<out String>?,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+            sortOrder: String?,
+        ): Cursor = MatrixCursor(projection ?: arrayOf(Telephony.Sms._ID))
+
+        override fun getType(uri: Uri): String? = null
+        override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
     }
 }

@@ -117,6 +117,16 @@ fun RemindersScreen(
             }
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (reminders.isNotEmpty()) {
+                    item(key = "autopay_section_header") {
+                        Text(
+                            text = "RBI AutoPay Notices (${reminders.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 items(reminders, key = { it.reminderId }) { item ->
                     val (badgeBg, badgeFg, badgeLabel) = when (item.state) {
                         ReminderLifecycleState.ACTIVE -> Triple(
