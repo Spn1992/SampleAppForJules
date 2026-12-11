@@ -238,7 +238,7 @@ enum class PrimarySectionTab(val label: String) {
     SEARCH("Search"),
 }
 
-private const val CONTENT_OBSERVER_DEBOUNCE_MS = 250L
+private const val CONTENT_OBSERVER_DEBOUNCE_MS = 200L
 
 @AndroidEntryPoint
 class MainActivity : FragmentActivity() {
@@ -293,6 +293,11 @@ class MainActivity : FragmentActivity() {
 
     @Inject
     lateinit var telephonyThreadRepository: Lazy<TelephonyThreadRepository>
+
+    private data class ConversationDeepLinkPayload(
+        val senderAddress: String,
+        val threadId: Long,
+    )
 
     private val pendingComposeDraft = MutableStateFlow<ComposeDraftPayload?>(null)
     private val pendingConversationDeepLink = MutableStateFlow<ConversationDeepLinkPayload?>(null)
@@ -369,6 +374,20 @@ class MainActivity : FragmentActivity() {
                                 body = draft.body,
                             ),
                         )
+                    }
+
+                    LaunchedEffect(conversationDeepLink) {
+                        val target = conversationDeepLink ?: return@LaunchedEffect
+                        pendingConversationDeepLink.value = null
+                        clearConversationDeepLinkExtras(intent)
+                        navController.navigate(
+                            AppRoutes.conversationRoute(
+                                senderAddress = target.senderAddress,
+                                threadId = target.threadId,
+                            ),
+                        ) {
+                            launchSingleTop = true
+                        }
                     }
 
                     Box(modifier = Modifier.fillMaxSize()) {
@@ -520,7 +539,7 @@ class MainActivity : FragmentActivity() {
                             DisposableEffect(onboardingState, isRoleHeld) {
                                 val observerHandler = Handler(Looper.getMainLooper())
                                 val debouncedRefresh = Runnable {
-                                    backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
+                                    backgroundInboxSorter.refreshInboxIfAuthorized()
                                 }
                                 val sorterObserver = if (
                                     onboardingState == OnboardingCompletionState.Completed &&
@@ -564,6 +583,7 @@ class MainActivity : FragmentActivity() {
                                             reconciler = reconciler,
                                             scope = resumeScope,
                                             ioDispatcher = Dispatchers.IO,
+                                            debounceMillis = CONTENT_OBSERVER_DEBOUNCE_MS,
                                         )
                                         syncObserver = obs
                                         runCatching { obs.registerOn(context.contentResolver) }

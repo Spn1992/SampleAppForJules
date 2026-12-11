@@ -280,7 +280,10 @@ class AndroidTelephonyThreadRepository(
         val totalUpdated = updatedSms + updatedMms
 
         if (totalUpdated > 0) {
-            backgroundInboxSorter.refreshInboxIfAuthorized()
+            backgroundInboxSorter.markThreadReadInPlace(
+                threadId = threadId,
+                fallbackAddress = normalizedFallback.ifEmpty { null },
+            )
         }
         totalUpdated
     }
