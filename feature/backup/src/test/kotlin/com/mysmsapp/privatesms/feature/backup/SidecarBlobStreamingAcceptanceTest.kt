@@ -643,7 +643,7 @@ class SidecarBlobStreamingAcceptanceTest {
         private var scheduleConfig: BackupScheduleConfig = BackupScheduleConfig(),
         private val passphrase: CharArray,
         private val recoveryKey: String,
-        private val driveAccessToken: String? = "valid-oauth-token",
+        private var driveAccessToken: String? = "valid-oauth-token",
         private val networkAvailable: Boolean = false,
         private val wifiConnected: Boolean = false,
         private val sourceProvider: (Long) -> StreamingBackupDataSource,
@@ -666,6 +666,9 @@ class SidecarBlobStreamingAcceptanceTest {
         override fun getPassphraseChars(): CharArray = passphrase.copyOf()
         override fun getPrintableRecoveryKey(): String = recoveryKey
         override fun getDriveAccessToken(): String? = driveAccessToken
+        override fun updateDriveAccessToken(token: String?) {
+            driveAccessToken = token
+        }
         override fun isUnmeteredWifiConnected(): Boolean = wifiConnected
         override fun isNetworkAvailable(): Boolean = networkAvailable
         override fun collectCurrentPayload(nowEpochMs: Long): BackupPayload =

@@ -1,32 +1,52 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
+import android.content.IntentSender
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.DriveSyncStatus
 import com.mysmsapp.privatesms.core.model.RestoreSummary
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SafProviderType
+import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.feature.backup.drive.DriveBannerAlert
+
+enum class RestoreUnlockMode {
+    PASSPHRASE,
+    RECOVERY_KEY,
+}
+
+data class PendingRestoreUnlock(
+    val archiveUriString: String? = null,
+    val archiveBytes: ByteArray? = null,
+    val displayName: String = "archive.psmsbak",
+    val errorMessage: String? = null,
+)
 
 data class PendingRestoreConfirmation(
     val archiveBytes: ByteArray,
     val conflictingMessageCount: Int,
     val totalArchiveMessages: Int,
+    val credential: BackupUnlockCredential,
 )
 
 data class BackupSettingsUiState(
     val safFolder: SafFolderConfig? = null,
     val lastVerifiedLabel: String = "No verified backup yet · Select a SAF folder",
     val isBackingUp: Boolean = false,
+    val isRestoring: Boolean = false,
+    val isAuthorizingDrive: Boolean = false,
     val isDriveSupportedInFlavor: Boolean = true,
     val driveStatus: DriveSyncStatus = DriveSyncStatus(),
     val driveBannerAlert: DriveBannerAlert? = null,
+    val pendingDriveOAuthIntentSender: IntentSender? = null,
+    val credentialRecoveryNotice: String? = null,
     val showAppDataKeystoreWarningDialog: Boolean = false,
     val showScheduleDialog: Boolean = false,
     val showRetentionDialog: Boolean = false,
     val showRecoveryKeyDialog: Boolean = false,
     val printableRecoveryKey: String = "",
     val scheduleConfig: BackupScheduleConfig = BackupScheduleConfig(),
+    val pendingRestoreUnlock: PendingRestoreUnlock? = null,
     val pendingRestoreConfirmation: PendingRestoreConfirmation? = null,
     val lastRestoreSummary: RestoreSummary? = null,
     val statusMessage: String? = null,
@@ -38,6 +58,8 @@ data class BackupSettingsUiState(
                 message = "Drive OAuth token expires in 2 days (Testing mode)",
             ),
             showAppDataKeystoreWarningDialog: Boolean = false,
+            pendingRestoreUnlock: PendingRestoreUnlock? = null,
+            credentialRecoveryNotice: String? = null,
         ): BackupSettingsUiState {
             return BackupSettingsUiState(
                 safFolder = SafFolderConfig(
@@ -56,9 +78,11 @@ data class BackupSettingsUiState(
                     scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
                 ),
                 driveBannerAlert = driveBannerAlert,
+                credentialRecoveryNotice = credentialRecoveryNotice,
                 showAppDataKeystoreWarningDialog = showAppDataKeystoreWarningDialog,
                 scheduleConfig = BackupScheduleConfig(keepLastN = 10),
                 printableRecoveryKey = "K7M9-P4Q2-W8X3-R5T6-N2J8-H4V7-C9B3-L6D4",
+                pendingRestoreUnlock = pendingRestoreUnlock,
             )
         }
     }
