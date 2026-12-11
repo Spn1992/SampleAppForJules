@@ -209,8 +209,27 @@ class AndroidTelephonyThreadRepository(
         }
 
         val rows = ArrayList<ThreadSmsRecord>()
-        rows.addAll(querySmsRowsForThread(threadId, normalizedFallback))
-        rows.addAll(queryMmsRowsForThread(threadId, normalizedFallback))
+        if (threadId > 0L) {
+            rows += querySmsRows(
+                selection = "${Telephony.Sms.THREAD_ID} = ?",
+                selectionArgs = arrayOf(threadId.toString()),
+                threadIdFilter = threadId,
+                addressFilter = null,
+            )
+            rows += queryMmsRowsForThread(
+                threadId = threadId,
+                normalizedFallback = normalizedFallback,
+            )
+            if (rows.isEmpty() && normalizedFallback.isNotEmpty()) {
+                rows += querySmsRowsByAddressWithFallback(normalizedFallback)
+            }
+        } else {
+            rows += querySmsRowsByAddressWithFallback(normalizedFallback)
+            rows += queryMmsRowsForThread(
+                threadId = threadId,
+                normalizedFallback = normalizedFallback,
+            )
+        }
 
         rows.sortedWith(
             compareBy<ThreadSmsRecord> { it.timestampEpochMs }
@@ -333,16 +352,34 @@ class AndroidTelephonyThreadRepository(
         )
     }
 
-    private fun querySmsRowsForThread(
-        threadId: Long,
-        normalizedFallback: String,
-    ): List<ThreadSmsRecord> {
-        val (selection, selectionArgs) = if (threadId > 0L) {
-            "${Telephony.Sms.THREAD_ID} = ?" to arrayOf(threadId.toString())
-        } else {
-            "${Telephony.Sms.ADDRESS} = ?" to arrayOf(normalizedFallback)
+    private fun querySmsRowsByAddressWithFallback(address: String): List<ThreadSmsRecord> {
+        val exact = querySmsRows(
+            selection = "${Telephony.Sms.ADDRESS} = ?",
+            selectionArgs = arrayOf(address),
+            threadIdFilter = -1L,
+            addressFilter = address,
+        )
+        if (exact.isNotEmpty()) {
+            return exact
         }
+        val targetKey = normalizeAddressForMatch(address)
+        if (targetKey.isEmpty()) return emptyList()
+        return querySmsRows(
+            selection = null,
+            selectionArgs = null,
+            threadIdFilter = -1L,
+            addressFilter = null,
+            normalizedAddressKeyFilter = targetKey,
+        )
+    }
 
+    private fun querySmsRows(
+        selection: String?,
+        selectionArgs: Array<String>?,
+        threadIdFilter: Long,
+        addressFilter: String?,
+        normalizedAddressKeyFilter: String? = null,
+    ): List<ThreadSmsRecord> {
         val rows = ArrayList<ThreadSmsRecord>()
         runCatching {
             context.contentResolver.query(
@@ -380,10 +417,12 @@ class AndroidTelephonyThreadRepository(
                     val rowRead = if (readIdx >= 0 && !cursor.isNull(readIdx)) cursor.getInt(readIdx) != 0 else true
 
                     // Defensive filter when running against simple test providers that ignore selection
-                    val matchesThread = if (threadId > 0L) {
-                        rowThreadId == threadId
-                    } else {
-                        rowAddress.equals(normalizedFallback, ignoreCase = true)
+                    val matchesThread = when {
+                        threadIdFilter > 0L -> rowThreadId == threadIdFilter
+                        !addressFilter.isNullOrEmpty() -> rowAddress.equals(addressFilter, ignoreCase = true)
+                        !normalizedAddressKeyFilter.isNullOrEmpty() ->
+                            normalizeAddressForMatch(rowAddress) == normalizedAddressKeyFilter
+                        else -> true
                     }
                     if (!matchesThread) continue
 
@@ -440,8 +479,13 @@ class AndroidTelephonyThreadRepository(
                         mmsId = mmsId,
                         preferRecipient = isOutboundBox,
                     )
-                    if (threadId <= 0L && !resolvedAddress.equals(normalizedFallback, ignoreCase = true)) {
-                        continue
+                    if (threadId <= 0L) {
+                        val matchesExact = resolvedAddress.equals(normalizedFallback, ignoreCase = true)
+                        val matchesNormalized = resolvedAddress.isNotEmpty() &&
+                            normalizeAddressForMatch(resolvedAddress) == normalizeAddressForMatch(normalizedFallback)
+                        if (!matchesExact && !matchesNormalized) {
+                            continue
+                        }
                     }
 
                     val timestamps = cursor.readMmsTimestamps()
@@ -467,14 +511,18 @@ class AndroidTelephonyThreadRepository(
                         resolveMmsDownloadState(mmsType, status)
                     }
                     val partsResult = queryMmsParts(mmsId)
-                    val bodyText = partsResult.captionText
-                        ?: subject
-                        ?: ""
+                    val bodyText = when {
+                        !partsResult.captionText.isNullOrBlank() && !subject.isNullOrBlank() ->
+                            "$subject · ${partsResult.captionText}"
+                        !partsResult.captionText.isNullOrBlank() -> partsResult.captionText
+                        !subject.isNullOrBlank() -> subject
+                        else -> ""
+                    }
 
                     rows += ThreadSmsRecord(
                         providerId = mmsId,
                         threadId = rowThreadId,
-                        address = resolvedAddress,
+                        address = resolvedAddress.ifEmpty { normalizedFallback },
                         body = bodyText,
                         timestampEpochMs = effectiveDate,
                         smsType = mapMessageBoxToSmsType(msgBox),
@@ -720,5 +768,16 @@ class AndroidTelephonyThreadRepository(
             Telephony.Mms.Part.FILENAME,
             Telephony.Mms.Part.CONTENT_LOCATION,
         )
+
+        internal fun normalizeAddressForMatch(address: String): String {
+            val trimmed = address.trim()
+            if (trimmed.isEmpty()) return ""
+            val digitsOnly = trimmed.filter { it.isDigit() }
+            return if (digitsOnly.length >= 10 && trimmed.none { it.isLetter() }) {
+                digitsOnly.takeLast(10)
+            } else {
+                trimmed.uppercase(Locale.ROOT)
+            }
+        }
     }
 }

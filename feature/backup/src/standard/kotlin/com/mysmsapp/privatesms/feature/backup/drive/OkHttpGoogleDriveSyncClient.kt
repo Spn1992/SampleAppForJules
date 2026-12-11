@@ -4,6 +4,8 @@ import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
+import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
+import com.mysmsapp.privatesms.feature.backup.saf.parseBlobShaFromName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -18,8 +20,10 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okio.BufferedSink
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.security.GeneralSecurityException
 
 @Serializable
 private data class DriveFileListResponse(
@@ -50,7 +54,7 @@ class OkHttpGoogleDriveSyncClient(
 
     override val isSupportedInFlavor: Boolean = true
 
-    override suspend fun uploadEncryptedArchive(
+    override suspend fun uploadEncryptedArchiveStream(
         accessToken: String,
         scopeMode: DriveSyncScopeMode,
         fileName: String,
@@ -59,32 +63,31 @@ class OkHttpGoogleDriveSyncClient(
         keepLastN: Int,
     ): DriveUploadOutcome = withContext(Dispatchers.IO) {
         validateAllowedScope(scopeMode)
-        // Guardrail: validate the PSMSBAK1 v1/v2 JSON header directly from the stream before any upload.
-        openArchiveStream().use { headerStream ->
-            PsmsbakArchiveCodec.inspectHeader(headerStream)
-        }
+        // Guardrail: verify archive carries an encrypted PSMSBK01 (or legacy PSMSBAK1) magic header
+        // before any network upload without buffering the full archive in RAM.
+        verifyEncryptedMagicPrefix(openArchiveStream)
 
         try {
-            val parentFolderId = when (scopeMode) {
-                DriveSyncScopeMode.DRIVE_FILE_VISIBLE -> {
-                    when (val folderRes = getOrCreateVisibleBackupFolder(accessToken)) {
-                        is FolderResolution.Ok -> folderRes.folderId
-                        is FolderResolution.Error -> return@withContext folderRes.failure
-                    }
-                }
-                DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN -> "appDataFolder"
+            val parentFolderId = when (val folderRes = resolveBackupRootFolder(accessToken, scopeMode)) {
+                is FolderResolution.Ok -> folderRes.folderId
+                is FolderResolution.NotFound -> return@withContext DriveUploadOutcome.Failure(
+                    errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+                    diagnosticCode = "drive_folder_not_found",
+                )
+                is FolderResolution.Error -> return@withContext folderRes.failure
             }
 
             val metadata = DriveCreateFileMetadata(
                 name = fileName,
-                mimeType = "application/octet-stream",
+                mimeType = OCTET_STREAM_MIME,
                 parents = listOf(parentFolderId),
             )
             val metadataBody = json.encodeToString(metadata)
-                .toRequestBody("application/json; charset=utf-8".toMediaType())
-            val archiveBody = StreamingArchiveRequestBody(
-                contentLengthBytes = archiveSizeBytes,
-                openArchiveStream = openArchiveStream,
+                .toRequestBody(JSON_MEDIA_TYPE)
+            val archiveBody = streamingRequestBody(
+                contentLength = archiveSizeBytes,
+                contentType = OCTET_STREAM_MEDIA_TYPE,
+                openStream = openArchiveStream,
             )
 
             val multipart = MultipartBody.Builder()
@@ -142,35 +145,257 @@ class OkHttpGoogleDriveSyncClient(
         }
     }
 
-    private class StreamingArchiveRequestBody(
-        private val contentLengthBytes: Long,
-        private val openArchiveStream: () -> InputStream,
-    ) : RequestBody() {
-        override fun contentType(): MediaType = "application/octet-stream".toMediaType()
+    override suspend fun listRemoteBlobs(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+    ): Set<String> = withContext(Dispatchers.IO) {
+        validateAllowedScope(scopeMode)
+        val rootFolderId = when (val root = resolveBackupRootFolder(accessToken, scopeMode, createIfMissing = false)) {
+            is FolderResolution.Ok -> root.folderId
+            is FolderResolution.Error -> return@withContext emptySet()
+            is FolderResolution.NotFound -> return@withContext emptySet()
+        }
+        val blobsFolderId = when (val blobs = resolveSubfolder(accessToken, scopeMode, rootFolderId, DriveSyncClient.BLOBS_SUBFOLDER_NAME, createIfMissing = false)) {
+            is FolderResolution.Ok -> blobs.folderId
+            is FolderResolution.Error -> return@withContext emptySet()
+            is FolderResolution.NotFound -> return@withContext emptySet()
+        }
+        listBlobFilesInFolder(accessToken, scopeMode, blobsFolderId)
+            .mapNotNull { parseBlobShaFromName(it.name) }
+            .toSet()
+    }
 
-        override fun contentLength(): Long = if (contentLengthBytes >= 0L) contentLengthBytes else -1L
+    override suspend fun blobExists(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        sha256Hex: String,
+    ): Boolean = withContext(Dispatchers.IO) {
+        validateAllowedScope(scopeMode)
+        val fileName = SidecarBlobCipher.blobFileName(sha256Hex)
+        val rootFolderId = when (val root = resolveBackupRootFolder(accessToken, scopeMode, createIfMissing = false)) {
+            is FolderResolution.Ok -> root.folderId
+            else -> return@withContext false
+        }
+        val blobsFolderId = when (val blobs = resolveSubfolder(accessToken, scopeMode, rootFolderId, DriveSyncClient.BLOBS_SUBFOLDER_NAME, createIfMissing = false)) {
+            is FolderResolution.Ok -> blobs.folderId
+            else -> return@withContext false
+        }
+        findFileInFolder(accessToken, scopeMode, blobsFolderId, fileName) != null
+    }
 
-        override fun writeTo(sink: BufferedSink) {
-            val buffer = ByteArray(UPLOAD_CHUNK_BYTES)
-            openArchiveStream().use { input ->
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read < 0) break
-                    if (read == 0) continue
-                    sink.write(buffer, 0, read)
+    override suspend fun uploadEncryptedBlobStream(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        sha256Hex: String,
+        encryptedSizeBytes: Long,
+        openBlobStream: () -> InputStream,
+    ): DriveUploadOutcome = withContext(Dispatchers.IO) {
+        validateAllowedScope(scopeMode)
+        val fileName = SidecarBlobCipher.blobFileName(sha256Hex)
+
+        try {
+            val rootFolderId = when (val root = resolveBackupRootFolder(accessToken, scopeMode, createIfMissing = true)) {
+                is FolderResolution.Ok -> root.folderId
+                is FolderResolution.Error -> return@withContext root.failure
+                is FolderResolution.NotFound -> return@withContext DriveUploadOutcome.Failure(
+                    DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+                    "root_folder_not_found",
+                )
+            }
+            val blobsFolderId = when (
+                val blobs = resolveSubfolder(
+                    accessToken = accessToken,
+                    scopeMode = scopeMode,
+                    parentFolderId = rootFolderId,
+                    folderName = DriveSyncClient.BLOBS_SUBFOLDER_NAME,
+                    createIfMissing = true,
+                )
+            ) {
+                is FolderResolution.Ok -> blobs.folderId
+                is FolderResolution.Error -> return@withContext blobs.failure
+                is FolderResolution.NotFound -> return@withContext DriveUploadOutcome.Failure(
+                    DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+                    "blobs_folder_not_found",
+                )
+            }
+
+            val metadata = DriveCreateFileMetadata(
+                name = fileName,
+                mimeType = OCTET_STREAM_MIME,
+                parents = listOf(blobsFolderId),
+            )
+            val metadataBody = json.encodeToString(metadata).toRequestBody(JSON_MEDIA_TYPE)
+            val blobBody = streamingRequestBody(
+                contentLength = encryptedSizeBytes,
+                contentType = OCTET_STREAM_MEDIA_TYPE,
+                openStream = openBlobStream,
+            )
+
+            val multipart = MultipartBody.Builder()
+                .setType("multipart/related".toMediaType())
+                .addPart(metadataBody)
+                .addPart(blobBody)
+                .build()
+
+            val uploadUrl = "$baseApiUrl/upload/drive/v3/files?uploadType=multipart&fields=id,name"
+            val uploadRequest = Request.Builder()
+                .url(uploadUrl)
+                .header("Authorization", "Bearer $accessToken")
+                .post(multipart)
+                .build()
+
+            val uploaded: DriveFileItem = httpClient.newCall(uploadRequest).execute().use { resp ->
+                val respBody = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val errType = DriveOAuthTokenTracker.classifyOAuthErrorPayload(resp.code, respBody)
+                    logger.warn(
+                        event = "drive_blob_upload_failed",
+                        attributes = mapOf("statusCode" to resp.code.toString()),
+                    )
+                    return@withContext DriveUploadOutcome.Failure(errType, "blob_http_${resp.code}")
+                }
+                json.decodeFromString<DriveFileItem>(respBody)
+            }
+
+            DriveUploadOutcome.Success(
+                fileId = uploaded.id,
+                folderId = blobsFolderId,
+                rotatedOutCount = 0,
+            )
+        } catch (_: IOException) {
+            logger.warn("drive_blob_network_unavailable")
+            DriveUploadOutcome.Failure(
+                errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+                diagnosticCode = "blob_io_exception",
+            )
+        }
+    }
+
+    override suspend fun openRemoteBlobInputStream(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        sha256Hex: String,
+    ): InputStream = withContext(Dispatchers.IO) {
+        validateAllowedScope(scopeMode)
+        val fileName = SidecarBlobCipher.blobFileName(sha256Hex)
+        val rootFolderId = when (val root = resolveBackupRootFolder(accessToken, scopeMode, createIfMissing = false)) {
+            is FolderResolution.Ok -> root.folderId
+            else -> throw IOException("Remote backup root folder not found")
+        }
+        val blobsFolderId = when (
+            val blobs = resolveSubfolder(accessToken, scopeMode, rootFolderId, DriveSyncClient.BLOBS_SUBFOLDER_NAME, createIfMissing = false)
+        ) {
+            is FolderResolution.Ok -> blobs.folderId
+            else -> throw IOException("Remote blobs/ folder not found")
+        }
+        val fileItem = findFileInFolder(accessToken, scopeMode, blobsFolderId, fileName)
+            ?: throw IOException("Remote sidecar blob not found: $fileName")
+
+        val downloadReq = Request.Builder()
+            .url("$baseApiUrl/drive/v3/files/${fileItem.id}?alt=media")
+            .header("Authorization", "Bearer $accessToken")
+            .get()
+            .build()
+
+        val response = httpClient.newCall(downloadReq).execute()
+        if (!response.isSuccessful) {
+            val code = response.code
+            response.close()
+            throw IOException("Failed to download remote blob $fileName (HTTP $code)")
+        }
+        val bodyStream = response.body?.byteStream()
+            ?: run {
+                response.close()
+                throw IOException("Empty response body for remote blob $fileName")
+            }
+
+        object : FilterInputStream(bodyStream) {
+            override fun close() {
+                try {
+                    super.close()
+                } finally {
+                    response.close()
                 }
             }
         }
     }
 
+    override suspend fun pruneUnreferencedBlobs(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        referencedBlobShas: Set<String>,
+    ): Int = withContext(Dispatchers.IO) {
+        validateAllowedScope(scopeMode)
+        val normalizedReferenced = referencedBlobShas.map { it.lowercase() }.toSet()
+        val rootFolderId = when (val root = resolveBackupRootFolder(accessToken, scopeMode, createIfMissing = false)) {
+            is FolderResolution.Ok -> root.folderId
+            else -> return@withContext 0
+        }
+        val blobsFolderId = when (
+            val blobs = resolveSubfolder(accessToken, scopeMode, rootFolderId, DriveSyncClient.BLOBS_SUBFOLDER_NAME, createIfMissing = false)
+        ) {
+            is FolderResolution.Ok -> blobs.folderId
+            else -> return@withContext 0
+        }
+
+        val remoteBlobs = listBlobFilesInFolder(accessToken, scopeMode, blobsFolderId)
+        var deleted = 0
+        for (item in remoteBlobs) {
+            val sha = parseBlobShaFromName(item.name) ?: continue
+            if (sha !in normalizedReferenced) {
+                val delReq = Request.Builder()
+                    .url("$baseApiUrl/drive/v3/files/${item.id}")
+                    .header("Authorization", "Bearer $accessToken")
+                    .delete()
+                    .build()
+                httpClient.newCall(delReq).execute().use { delResp ->
+                    if (delResp.isSuccessful) deleted++
+                }
+            }
+        }
+        deleted
+    }
+
+    private fun verifyEncryptedMagicPrefix(openArchiveStream: () -> InputStream) {
+        val prefix = ByteArray(8)
+        var totalRead = 0
+        openArchiveStream().use { input ->
+            while (totalRead < prefix.size) {
+                val r = input.read(prefix, totalRead, prefix.size - totalRead)
+                if (r < 0) break
+                totalRead += r
+            }
+        }
+        if (totalRead < 8 ||
+            (!PsmsbakArchiveCodec.hasStreamingMagic(prefix) && !PsmsbakArchiveCodec.hasLegacyMagic(prefix))
+        ) {
+            throw GeneralSecurityException("Refusing to upload unencrypted or invalid .psmsbak archive")
+        }
+    }
+
     private sealed interface FolderResolution {
         data class Ok(val folderId: String) : FolderResolution
+        data object NotFound : FolderResolution
         data class Error(val failure: DriveUploadOutcome.Failure) : FolderResolution
     }
 
-    private fun getOrCreateVisibleBackupFolder(accessToken: String): FolderResolution {
+    private fun resolveBackupRootFolder(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        createIfMissing: Boolean = true,
+    ): FolderResolution = when (scopeMode) {
+        DriveSyncScopeMode.DRIVE_FILE_VISIBLE ->
+            getOrCreateVisibleBackupFolder(accessToken, createIfMissing)
+        DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN ->
+            FolderResolution.Ok("appDataFolder")
+    }
+
+    private fun getOrCreateVisibleBackupFolder(
+        accessToken: String,
+        createIfMissing: Boolean = true,
+    ): FolderResolution {
         val query = "name = '${DriveSyncClient.VISIBLE_BACKUP_FOLDER_NAME}' and " +
-            "mimeType = 'application/vnd.google-apps.folder' and trashed = false"
+            "mimeType = '$FOLDER_MIME_TYPE' and trashed = false"
         val listUrl = "$baseApiUrl/drive/v3/files".toHttpUrl().newBuilder()
             .addQueryParameter("spaces", "drive")
             .addQueryParameter("q", query)
@@ -195,14 +420,16 @@ class OkHttpGoogleDriveSyncClient(
             }
         }
 
+        if (!createIfMissing) return FolderResolution.NotFound
+
         val createMeta = DriveCreateFileMetadata(
             name = DriveSyncClient.VISIBLE_BACKUP_FOLDER_NAME,
-            mimeType = "application/vnd.google-apps.folder",
+            mimeType = FOLDER_MIME_TYPE,
         )
         val createReq = Request.Builder()
             .url("$baseApiUrl/drive/v3/files?fields=id,name")
             .header("Authorization", "Bearer $accessToken")
-            .post(json.encodeToString(createMeta).toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .post(json.encodeToString(createMeta).toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
         httpClient.newCall(createReq).execute().use { resp ->
@@ -216,6 +443,118 @@ class OkHttpGoogleDriveSyncClient(
         }
     }
 
+    private fun resolveSubfolder(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        parentFolderId: String,
+        folderName: String,
+        createIfMissing: Boolean,
+    ): FolderResolution {
+        val space = driveSpaceFor(scopeMode)
+        val query = "name = '$folderName' and '$parentFolderId' in parents and " +
+            "mimeType = '$FOLDER_MIME_TYPE' and trashed = false"
+        val listUrl = "$baseApiUrl/drive/v3/files".toHttpUrl().newBuilder()
+            .addQueryParameter("spaces", space)
+            .addQueryParameter("q", query)
+            .addQueryParameter("fields", "files(id,name)")
+            .build()
+
+        val listReq = Request.Builder()
+            .url(listUrl)
+            .header("Authorization", "Bearer $accessToken")
+            .get()
+            .build()
+
+        httpClient.newCall(listReq).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                val errType = DriveOAuthTokenTracker.classifyOAuthErrorPayload(resp.code, body)
+                return FolderResolution.Error(DriveUploadOutcome.Failure(errType, "subfolder_query_${resp.code}"))
+            }
+            val parsed = json.decodeFromString<DriveFileListResponse>(body)
+            parsed.files.firstOrNull()?.let { existing ->
+                return FolderResolution.Ok(existing.id)
+            }
+        }
+
+        if (!createIfMissing) return FolderResolution.NotFound
+
+        val createMeta = DriveCreateFileMetadata(
+            name = folderName,
+            mimeType = FOLDER_MIME_TYPE,
+            parents = listOf(parentFolderId),
+        )
+        val createReq = Request.Builder()
+            .url("$baseApiUrl/drive/v3/files?fields=id,name")
+            .header("Authorization", "Bearer $accessToken")
+            .post(json.encodeToString(createMeta).toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        httpClient.newCall(createReq).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                val errType = DriveOAuthTokenTracker.classifyOAuthErrorPayload(resp.code, body)
+                return FolderResolution.Error(DriveUploadOutcome.Failure(errType, "subfolder_create_${resp.code}"))
+            }
+            val created = json.decodeFromString<DriveFileItem>(body)
+            return FolderResolution.Ok(created.id)
+        }
+    }
+
+    private fun findFileInFolder(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        parentFolderId: String,
+        fileName: String,
+    ): DriveFileItem? {
+        val space = driveSpaceFor(scopeMode)
+        val query = "name = '$fileName' and '$parentFolderId' in parents and trashed = false"
+        val listUrl = "$baseApiUrl/drive/v3/files".toHttpUrl().newBuilder()
+            .addQueryParameter("spaces", space)
+            .addQueryParameter("q", query)
+            .addQueryParameter("fields", "files(id,name)")
+            .build()
+
+        val listReq = Request.Builder()
+            .url(listUrl)
+            .header("Authorization", "Bearer $accessToken")
+            .get()
+            .build()
+
+        return httpClient.newCall(listReq).execute().use { resp ->
+            if (!resp.isSuccessful) return null
+            val body = resp.body?.string().orEmpty()
+            json.decodeFromString<DriveFileListResponse>(body).files.firstOrNull()
+        }
+    }
+
+    private fun listBlobFilesInFolder(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        blobsFolderId: String,
+    ): List<DriveFileItem> {
+        val space = driveSpaceFor(scopeMode)
+        val query = "'$blobsFolderId' in parents and trashed = false"
+        val listUrl = "$baseApiUrl/drive/v3/files".toHttpUrl().newBuilder()
+            .addQueryParameter("spaces", space)
+            .addQueryParameter("q", query)
+            .addQueryParameter("fields", "files(id,name)")
+            .build()
+
+        val listReq = Request.Builder()
+            .url(listUrl)
+            .header("Authorization", "Bearer $accessToken")
+            .get()
+            .build()
+
+        return httpClient.newCall(listReq).execute().use { resp ->
+            if (!resp.isSuccessful) return emptyList()
+            val body = resp.body?.string().orEmpty()
+            json.decodeFromString<DriveFileListResponse>(body).files
+                .filter { it.name.endsWith(SidecarBlobCipher.BLOB_EXTENSION) }
+        }
+    }
+
     private fun rotateRemoteArchives(
         accessToken: String,
         scopeMode: DriveSyncScopeMode,
@@ -223,7 +562,7 @@ class OkHttpGoogleDriveSyncClient(
         keepLastN: Int,
     ): Int {
         if (keepLastN < 1) return 0
-        val space = if (scopeMode == DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN) "appDataFolder" else "drive"
+        val space = driveSpaceFor(scopeMode)
         val query = "'$parentFolderId' in parents and trashed = false"
         val listUrl = "$baseApiUrl/drive/v3/files".toHttpUrl().newBuilder()
             .addQueryParameter("spaces", space)
@@ -260,9 +599,35 @@ class OkHttpGoogleDriveSyncClient(
         return deleted
     }
 
+    private fun driveSpaceFor(scopeMode: DriveSyncScopeMode): String =
+        if (scopeMode == DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN) "appDataFolder" else "drive"
+
+    private fun streamingRequestBody(
+        contentLength: Long,
+        contentType: MediaType,
+        openStream: () -> InputStream,
+    ): RequestBody = object : RequestBody() {
+        override fun contentType(): MediaType = contentType
+        override fun contentLength(): Long = contentLength
+        override fun writeTo(sink: BufferedSink) {
+            openStream().use { input ->
+                val buffer = ByteArray(STREAM_COPY_BUFFER_BYTES)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    if (read > 0) sink.write(buffer, 0, read)
+                }
+            }
+        }
+    }
+
     companion object {
         const val DEFAULT_DRIVE_API_BASE_URL = "https://www.googleapis.com"
-        private const val UPLOAD_CHUNK_BYTES = 65_536
+        private const val FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
+        private const val OCTET_STREAM_MIME = "application/octet-stream"
+        private const val STREAM_COPY_BUFFER_BYTES = 64 * 1024
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        private val OCTET_STREAM_MEDIA_TYPE = OCTET_STREAM_MIME.toMediaType()
     }
 }
 

@@ -74,7 +74,10 @@ class MmsConversationViewModelAndUiTest {
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         db = PrivateSmsDatabase.buildInMemoryForTest(context)
-        scopedInboxRepository = ScopedInboxRepository(db)
+        scopedInboxRepository = ScopedInboxRepository(
+            database = db,
+            ioDispatcher = Dispatchers.Unconfined,
+        )
         offlinePassbookRepository = OfflinePassbookRepository(db.passbookDao())
     }
 
