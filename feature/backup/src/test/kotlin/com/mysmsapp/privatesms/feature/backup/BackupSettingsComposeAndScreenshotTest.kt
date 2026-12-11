@@ -22,11 +22,8 @@ import com.mysmsapp.privatesms.core.model.OAuthPublishingMode
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SafProviderType
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
-import com.mysmsapp.privatesms.core.security.BackupStreamSource
-import com.mysmsapp.privatesms.core.security.KdfAlgorithm
-import com.mysmsapp.privatesms.core.security.KdfSpec
-import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
-import com.mysmsapp.privatesms.core.security.RecoveryKeyGenerator
+import com.mysmsapp.privatesms.core.security.Argon2idConfig
+import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthTokenTracker
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClientFactory
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
@@ -39,7 +36,6 @@ import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsUiState
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
 import com.mysmsapp.privatesms.feature.backup.ui.PendingRestoreUnlock
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.atomic.AtomicInteger
@@ -126,11 +122,10 @@ class BackupSettingsComposeAndScreenshotTest {
                 safStorage = SafBackupStorage(safGateway, logger),
                 driveSyncClient = DriveSyncClientFactory.create(logger),
                 logger = logger,
-                kdfSpec = KdfSpec(
-                    algorithm = KdfAlgorithm.ARGON2ID,
-                    argon2MemoryKiB = KdfSpec.MIN_ARGON2_MEMORY_KIB,
-                    argon2Iterations = KdfSpec.MIN_ARGON2_ITERATIONS,
-                    argon2Parallelism = 1,
+                argon2Config = Argon2idConfig(
+                    memoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
+                    iterations = Argon2idConfig.MIN_ITERATIONS,
+                    parallelism = 1,
                 ),
             ),
             restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),
@@ -199,35 +194,51 @@ class BackupSettingsComposeAndScreenshotTest {
     @Test
     fun restoreFromPsmsbak_opensUnlockDialog_acceptsPassphraseAndRecoveryKeyFromAnotherDevice_withoutCallingLocalPassphrase() {
         val otherDevicePassphrase = "other-device-passphrase-99"
-        val otherDeviceRecoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
-        val kdfSpec = KdfSpec(
-            algorithm = KdfAlgorithm.ARGON2ID,
-            argon2MemoryKiB = KdfSpec.MIN_ARGON2_MEMORY_KIB,
-            argon2Iterations = KdfSpec.MIN_ARGON2_ITERATIONS,
-            argon2Parallelism = 1,
+        val otherDeviceRecoveryKey = RecoveryKey.generate()
+        val argon2Config = Argon2idConfig(
+            memoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
+            iterations = Argon2idConfig.MIN_ITERATIONS,
+            parallelism = 1,
         )
-        val archiveBytes = ByteArrayOutputStream().use { baos ->
-            PsmsbakArchiveCodec.encryptArchiveStream(
-                source = BackupStreamSource.fromPayload(
-                    BackupPayload(
-                        createdAtEpochMs = 1_764_928_800_000L,
-                        messages = listOf(
-                            SmsMessageRecord(
-                                address = "+919800001122",
-                                timestampEpochMs = 1_764_920_000_000L,
-                                body = "Restored from old phone",
-                                isIncoming = true,
-                            ),
-                        ),
-                    ),
+        val archiveFile = File(tempFolder.root, "other-device-ui.psmsbak")
+        val backupId = java.util.UUID.randomUUID()
+        val payload = BackupPayload(
+            createdAtEpochMs = 1_764_928_800_000L,
+            messages = listOf(
+                SmsMessageRecord(
+                    address = "+919800001122",
+                    timestampEpochMs = 1_764_920_000_000L,
+                    body = "Restored from old phone",
+                    isIncoming = true,
                 ),
-                outputStream = baos,
-                passphrase = otherDevicePassphrase.toCharArray(),
-                printableRecoveryKey = otherDeviceRecoveryKey,
-                kdfSpec = kdfSpec,
+            ),
+        )
+        StreamingBackupEngine().createAndVerifyBackup(
+            destinationStore = object : BackupArtifactStore {
+                override val storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF
+                override fun openOutputStream() = archiveFile.outputStream()
+                override fun openInputStream() = archiveFile.inputStream()
+            },
+            passphrase = otherDevicePassphrase.toCharArray(),
+            recoveryKey = otherDeviceRecoveryKey,
+            argon2Config = argon2Config,
+            backupId = backupId,
+            createdAtEpochMillis = payload.createdAtEpochMs,
+        ) { plaintextSink ->
+            val writer = BackupArchiveNdjsonCodec.openWriter(plaintextSink)
+            writer.writeRecord(
+                NdjsonArchiveRecord.Header(
+                    schemaVersion = payload.schemaVersion,
+                    backupId = backupId.toString(),
+                    createdAtEpochMs = payload.createdAtEpochMs,
+                    appVersion = payload.appVersion,
+                    settings = payload.settings,
+                ),
             )
-            baos.toByteArray()
+            payload.messages.forEach { writer.writeRecord(NdjsonArchiveRecord.Sms(it)) }
+            writer.flush()
         }
+        val archiveBytes = archiveFile.readBytes()
 
         val safDir = tempFolder.newFolder("restore_ui_saf")
         val logger = PrivacySafeLogger()
@@ -249,7 +260,7 @@ class BackupSettingsComposeAndScreenshotTest {
                 safStorage = SafBackupStorage(DirectoryBackedSafTreeGateway(safDir), logger),
                 driveSyncClient = DriveSyncClientFactory.create(logger),
                 logger = logger,
-                kdfSpec = kdfSpec,
+                argon2Config = argon2Config,
             ),
             restoreManager = BackupRestoreManager(restoreStore, logger),
             archiveReader = BackupArchiveReader { archiveBytes },
@@ -291,7 +302,7 @@ class BackupSettingsComposeAndScreenshotTest {
         assertTrue("Unlock modal screenshot must be non-empty", unlockModalScreenshot.length() > 1024)
 
         // 2. Unlock using the printable recovery key from the other device
-        composeRule.onNodeWithTag("unlock_credential_input").performTextInput(otherDeviceRecoveryKey)
+        composeRule.onNodeWithTag("unlock_credential_input").performTextInput(otherDeviceRecoveryKey.printableCode)
         composeRule.onNodeWithTag("unlock_confirm_btn").performClick()
         composeRule.waitForIdle()
 

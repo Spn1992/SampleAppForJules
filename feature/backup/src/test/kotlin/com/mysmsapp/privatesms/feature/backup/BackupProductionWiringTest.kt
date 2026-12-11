@@ -33,12 +33,11 @@ import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SafProviderType
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.TransactionDirection
+import com.mysmsapp.privatesms.core.model.BackupPayload
+import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
-import com.mysmsapp.privatesms.core.security.KdfAlgorithm
-import com.mysmsapp.privatesms.core.security.KdfSpec
 import com.mysmsapp.privatesms.core.security.KeystoreBackupCredentialStore
-import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
-import com.mysmsapp.privatesms.core.security.RecoveryKeyGenerator
+import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClientFactory
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
@@ -89,12 +88,51 @@ class BackupProductionWiringTest {
     private lateinit var smsProvider: InMemoryTelephonySmsProvider
     private lateinit var database: PrivateSmsDatabase
 
-    private val testArgon2Spec = KdfSpec(
-        algorithm = KdfAlgorithm.ARGON2ID,
-        argon2MemoryKiB = KdfSpec.MIN_ARGON2_MEMORY_KIB,
-        argon2Iterations = KdfSpec.MIN_ARGON2_ITERATIONS,
-        argon2Parallelism = 1,
+    private val testArgon2Config = Argon2idConfig(
+        memoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
+        iterations = Argon2idConfig.MIN_ITERATIONS,
+        parallelism = 1,
     )
+
+    private fun encryptPayloadToPsmsbk01Bytes(
+        payload: BackupPayload,
+        passphrase: CharArray,
+        recoveryKey: RecoveryKey,
+    ): ByteArray {
+        val backupId = java.util.UUID.randomUUID()
+        val archiveFile = java.io.File(tempFolder.root, "test-${backupId}.psmsbak")
+        val store = object : BackupArtifactStore {
+            override val storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF
+            override fun openOutputStream(): java.io.OutputStream = archiveFile.outputStream()
+            override fun openInputStream(): java.io.InputStream = archiveFile.inputStream()
+        }
+        StreamingBackupEngine().createAndVerifyBackup(
+            destinationStore = store,
+            passphrase = passphrase.copyOf(),
+            recoveryKey = recoveryKey,
+            argon2Config = testArgon2Config,
+            backupId = backupId,
+            createdAtEpochMillis = payload.createdAtEpochMs,
+        ) { plaintextSink ->
+            val writer = BackupArchiveNdjsonCodec.openWriter(plaintextSink)
+            writer.writeRecord(
+                NdjsonArchiveRecord.Header(
+                    schemaVersion = payload.schemaVersion,
+                    backupId = backupId.toString(),
+                    createdAtEpochMs = payload.createdAtEpochMs,
+                    appVersion = payload.appVersion,
+                    settings = payload.settings,
+                ),
+            )
+            payload.messages.forEach { writer.writeRecord(NdjsonArchiveRecord.Sms(it)) }
+            payload.mmsMessages.forEach { writer.writeRecord(NdjsonArchiveRecord.Mms(it)) }
+            payload.senderRules.forEach { writer.writeRecord(NdjsonArchiveRecord.Rule(it)) }
+            payload.reminders.forEach { writer.writeRecord(NdjsonArchiveRecord.Reminder(it)) }
+            payload.financeTransactions.forEach { writer.writeRecord(NdjsonArchiveRecord.Finance(it)) }
+            writer.flush()
+        }
+        return archiveFile.readBytes()
+    }
 
     @Before
     fun setUp() {
@@ -281,7 +319,7 @@ class BackupProductionWiringTest {
                 safStorage = safStorage,
                 driveSyncClient = DriveSyncClientFactory.create(logger),
                 logger = logger,
-                kdfSpec = testArgon2Spec,
+                argon2Config = testArgon2Config,
             )
             val viewModel = BackupSettingsViewModel(
                 configRepository = configRepo,
@@ -307,15 +345,28 @@ class BackupProductionWiringTest {
 
             val archives = safStorage.listBackups(safUri)
             assertEquals(1, archives.size)
-            val archiveBytes = safStorage.openBackupStream(safUri, archives.first().uriString).use { it.readBytes() }
-            val decrypted = PsmsbakArchiveCodec.decryptPayloadFromStream(
-                inputStream = archiveBytes.inputStream(),
-                credential = BackupUnlockCredential.Passphrase(configRepo.getPassphraseChars()),
-                stagingDirectory = tempFolder.newFolder("decrypt_staging"),
-            )
-            assertEquals(2, decrypted.payload.messages.size)
-            assertEquals(1, decrypted.payload.senderRules.size)
-            assertEquals(1, decrypted.payload.financeTransactions.size)
+            val archiveBytes = safStorage.readBackup(safUri, archives.first().uriString)
+            var smsCount = 0
+            var ruleCount = 0
+            var financeCount = 0
+            StreamingBackupEngine().readAuthenticatedStream(
+                encryptedInputStream = archiveBytes.inputStream(),
+                credential = com.mysmsapp.privatesms.feature.backup.BackupUnlockCredential.Passphrase(
+                    configRepo.getPassphraseChars(),
+                ),
+            ) { plaintext, _ ->
+                BackupArchiveNdjsonCodec.forEachRecord(plaintext) { record ->
+                    when (record) {
+                        is NdjsonArchiveRecord.Sms -> smsCount++
+                        is NdjsonArchiveRecord.Rule -> ruleCount++
+                        is NdjsonArchiveRecord.Finance -> financeCount++
+                        else -> Unit
+                    }
+                }
+            }
+            assertEquals(2, smsCount)
+            assertEquals(1, ruleCount)
+            assertEquals(1, financeCount)
 
             // Simulate a clean device restore into an empty SMS provider & empty Room database.
             smsProvider.clearAll()
@@ -409,7 +460,7 @@ class BackupProductionWiringTest {
                 safStorage = safStorage,
                 driveSyncClient = DriveSyncClientFactory.create(logger),
                 logger = logger,
-                kdfSpec = testArgon2Spec,
+                argon2Config = testArgon2Config,
             )
 
             assertThrows(SecurityException::class.java) {
@@ -446,7 +497,7 @@ class BackupProductionWiringTest {
         Shadows.shadowOf(application).grantPermissions(Manifest.permission.READ_SMS)
         val logger = PrivacySafeLogger()
         val passphrase = "cross-device-50-passphrase".toCharArray()
-        val recoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
+        val recoveryKey = RecoveryKey.generate()
 
         // Device A: 50 SMS messages with local _id 1..50.
         smsProvider.clearAll()
@@ -468,15 +519,11 @@ class BackupProductionWiringTest {
         val deviceAPayload = payloadProvider.collectPayload(1_764_850_000_000L)
         assertEquals(50, deviceAPayload.messages.size)
 
-        val archiveOut = java.io.ByteArrayOutputStream()
-        PsmsbakArchiveCodec.encryptArchiveStream(
-            source = com.mysmsapp.privatesms.core.security.BackupStreamSource.fromPayload(deviceAPayload),
-            outputStream = archiveOut,
+        val archiveBytes = encryptPayloadToPsmsbk01Bytes(
+            payload = deviceAPayload,
             passphrase = passphrase,
-            printableRecoveryKey = recoveryKey,
-            kdfSpec = testArgon2Spec,
+            recoveryKey = recoveryKey,
         )
-        val archiveBytes = archiveOut.toByteArray()
 
         // Device B: 50 DIFFERENT messages that ALSO have local _id 1..50.
         smsProvider.clearAll()
@@ -551,7 +598,7 @@ class BackupProductionWiringTest {
             Shadows.shadowOf(application).grantPermissions(Manifest.permission.READ_SMS)
             val logger = PrivacySafeLogger()
             val passphrase = "role-gate-passphrase".toCharArray()
-            val recoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
+            val recoveryKey = RecoveryKey.generate()
 
             smsProvider.clearAll()
             smsProvider.seedRow(
@@ -564,15 +611,11 @@ class BackupProductionWiringTest {
                 context = application,
                 databaseProvider = Provider { database },
             ).collectPayload(1_764_900_005_000L)
-            val archiveOut = java.io.ByteArrayOutputStream()
-            PsmsbakArchiveCodec.encryptArchiveStream(
-                source = com.mysmsapp.privatesms.core.security.BackupStreamSource.fromPayload(payload),
-                outputStream = archiveOut,
+            val archiveBytes = encryptPayloadToPsmsbk01Bytes(
+                payload = payload,
                 passphrase = passphrase,
-                printableRecoveryKey = recoveryKey,
-                kdfSpec = testArgon2Spec,
+                recoveryKey = recoveryKey,
             )
-            val archiveBytes = archiveOut.toByteArray()
 
             smsProvider.clearAll()
             val targetDb = PrivateSmsDatabase.buildInMemoryForTest(application)
@@ -613,7 +656,7 @@ class BackupProductionWiringTest {
                         safStorage = SafBackupStorage(safGateway, logger),
                         driveSyncClient = DriveSyncClientFactory.create(logger),
                         logger = logger,
-                        kdfSpec = testArgon2Spec,
+                        argon2Config = testArgon2Config,
                     ),
                     restoreManager = restoreManager,
                     ioDispatcher = mainDispatcher,
@@ -640,7 +683,7 @@ class BackupProductionWiringTest {
         Shadows.shadowOf(application).grantPermissions(Manifest.permission.READ_SMS)
         val logger = PrivacySafeLogger()
         val passphrase = "full-metadata-passphrase".toCharArray()
-        val recoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
+        val recoveryKey = RecoveryKey.generate()
 
         smsProvider.clearAll()
         smsProvider.resetSequence(1L)
@@ -799,15 +842,11 @@ class BackupProductionWiringTest {
         assertEquals(1, payload.reminders.size)
         assertEquals(1, payload.financeTransactions.size)
 
-        val archiveOut = java.io.ByteArrayOutputStream()
-        PsmsbakArchiveCodec.encryptArchiveStream(
-            source = com.mysmsapp.privatesms.core.security.BackupStreamSource.fromPayload(payload),
-            outputStream = archiveOut,
+        val archiveBytes = encryptPayloadToPsmsbk01Bytes(
+            payload = payload,
             passphrase = passphrase,
-            printableRecoveryKey = recoveryKey,
-            kdfSpec = testArgon2Spec,
+            recoveryKey = recoveryKey,
         )
-        val archiveBytes = archiveOut.toByteArray()
 
         // Restore onto a clean Device B with a file-backed Room database and offset local _id sequence (starting at 500).
         smsProvider.clearAll()

@@ -1,0 +1,170 @@
+package com.mysmsapp.privatesms.core.telephony.custody
+
+import android.content.ContentValues
+import android.content.Context
+import android.net.Uri
+import android.provider.Telephony
+import android.telephony.SubscriptionManager
+import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.EpochMillis
+import com.mysmsapp.privatesms.core.telephony.NormalizedMessageTimestamps
+import com.mysmsapp.privatesms.core.telephony.putSmsTimestamps
+import dagger.hilt.android.qualifiers.ApplicationContext
+import javax.inject.Inject
+import javax.inject.Singleton
+
+data class SmsProviderRow(
+    val recipient: String,
+    val body: String,
+    val subId: Int,
+)
+
+/**
+ * Shared `Telephony.Sms` custody store used by both [OutboundSmsCustodyHandler] (immediate SMS)
+ * and `ScheduledSmsRadioDispatcher` (scheduled SMS) so every outbound message persists an Outbox
+ * row before radio dispatch, transitions to `MESSAGE_TYPE_SENT` or `MESSAGE_TYPE_FAILED` on
+ * carrier outcome, and refreshes [BackgroundInboxSorter] to appear in All Messages.
+ */
+@Singleton
+class TelephonySmsProviderStore @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val backgroundInboxSorter: BackgroundInboxSorter,
+) {
+    fun insertOutboxRow(
+        recipient: String,
+        body: String,
+        subId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+        timestampEpochMs: Long = System.currentTimeMillis(),
+    ): Uri? = insertProviderSmsRow(
+        targetUri = Telephony.Sms.Outbox.CONTENT_URI,
+        messageType = Telephony.Sms.MESSAGE_TYPE_OUTBOX,
+        recipient = recipient,
+        body = body,
+        subId = subId,
+        timestampEpochMs = timestampEpochMs,
+    )
+
+    fun insertFailedRow(
+        recipient: String,
+        body: String,
+        subId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+        timestampEpochMs: Long = System.currentTimeMillis(),
+    ): Uri? = insertProviderSmsRow(
+        targetUri = TelephonyCustodyContract.SMS_FAILED_CONTENT_URI,
+        messageType = Telephony.Sms.MESSAGE_TYPE_FAILED,
+        recipient = recipient,
+        body = body,
+        subId = subId,
+        timestampEpochMs = timestampEpochMs,
+    )
+
+    fun resetRowToOutbox(
+        smsUri: Uri,
+        subId: Int,
+        timestampEpochMs: Long = System.currentTimeMillis(),
+    ): Int {
+        val resetValues = ContentValues().apply {
+            put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_OUTBOX)
+            put(Telephony.Sms.DATE, timestampEpochMs)
+            put(Telephony.Sms.DATE_SENT, 0L)
+            put(Telephony.Sms.SUBSCRIPTION_ID, subId)
+        }
+        return runCatching {
+            context.contentResolver.update(smsUri, resetValues, null, null)
+        }.getOrDefault(0)
+    }
+
+    fun markRowSent(
+        smsUri: Uri,
+        dateSentEpochMs: Long = System.currentTimeMillis(),
+    ): Int = updateSmsRowType(
+        smsUri = smsUri,
+        messageType = Telephony.Sms.MESSAGE_TYPE_SENT,
+        dateSentEpochMs = dateSentEpochMs,
+    )
+
+    fun markRowFailed(smsUri: Uri): Int = updateSmsRowType(
+        smsUri = smsUri,
+        messageType = Telephony.Sms.MESSAGE_TYPE_FAILED,
+        dateSentEpochMs = null,
+    )
+
+    fun readSmsRowForRetry(smsUri: Uri): SmsProviderRow? {
+        return runCatching {
+            context.contentResolver.query(
+                smsUri,
+                arrayOf(
+                    Telephony.Sms.ADDRESS,
+                    Telephony.Sms.BODY,
+                    Telephony.Sms.SUBSCRIPTION_ID,
+                ),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (!cursor.moveToFirst()) return@use null
+                val addrIdx = cursor.getColumnIndex(Telephony.Sms.ADDRESS)
+                val bodyIdx = cursor.getColumnIndex(Telephony.Sms.BODY)
+                val subIdx = cursor.getColumnIndex(Telephony.Sms.SUBSCRIPTION_ID)
+                SmsProviderRow(
+                    recipient = if (addrIdx >= 0 && !cursor.isNull(addrIdx)) cursor.getString(addrIdx).orEmpty() else "",
+                    body = if (bodyIdx >= 0 && !cursor.isNull(bodyIdx)) cursor.getString(bodyIdx).orEmpty() else "",
+                    subId = if (subIdx >= 0 && !cursor.isNull(subIdx)) cursor.getInt(subIdx) else SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+                )
+            }
+        }.getOrNull()
+    }
+
+    fun refreshInboxIfAuthorized() {
+        backgroundInboxSorter.refreshInboxIfAuthorized()
+    }
+
+    private fun updateSmsRowType(
+        smsUri: Uri,
+        messageType: Int,
+        dateSentEpochMs: Long?,
+    ): Int {
+        val values = ContentValues().apply {
+            put(Telephony.Sms.TYPE, messageType)
+            if (dateSentEpochMs != null) {
+                put(Telephony.Sms.DATE_SENT, dateSentEpochMs)
+            }
+        }
+        return runCatching {
+            context.contentResolver.update(smsUri, values, null, null)
+        }.getOrDefault(0)
+    }
+
+    private fun insertProviderSmsRow(
+        targetUri: Uri,
+        messageType: Int,
+        recipient: String,
+        body: String,
+        subId: Int,
+        timestampEpochMs: Long,
+    ): Uri? {
+        val values = ContentValues().apply {
+            put(Telephony.Sms.ADDRESS, recipient)
+            put(Telephony.Sms.BODY, body)
+            putSmsTimestamps(
+                NormalizedMessageTimestamps(
+                    date = EpochMillis(timestampEpochMs),
+                    dateSent = if (messageType == Telephony.Sms.MESSAGE_TYPE_SENT) {
+                        EpochMillis(timestampEpochMs)
+                    } else {
+                        EpochMillis.ZERO
+                    },
+                ),
+            )
+            put(Telephony.Sms.READ, 1)
+            put(Telephony.Sms.SEEN, 1)
+            put(Telephony.Sms.TYPE, messageType)
+            put(Telephony.Sms.SUBSCRIPTION_ID, subId)
+            runCatching { Telephony.Threads.getOrCreateThreadId(context, recipient) }
+                .getOrNull()
+                ?.takeIf { it > 0L }
+                ?.let { put(Telephony.Sms.THREAD_ID, it) }
+        }
+        return runCatching { context.contentResolver.insert(targetUri, values) }.getOrNull()
+    }
+}

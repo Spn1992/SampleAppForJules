@@ -12,13 +12,10 @@ import com.mysmsapp.privatesms.core.model.DriveSyncStatus
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SafProviderType
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
-import com.mysmsapp.privatesms.core.security.BackupStreamSource
+import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
-import com.mysmsapp.privatesms.core.security.KdfAlgorithm
-import com.mysmsapp.privatesms.core.security.KdfSpec
 import com.mysmsapp.privatesms.core.security.KeystoreBackupCredentialStore
-import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
-import com.mysmsapp.privatesms.core.security.RecoveryKeyGenerator
+import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthAuthenticator
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthResult
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
@@ -31,7 +28,6 @@ import com.mysmsapp.privatesms.feature.backup.ui.BackupArchiveReader
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import com.mysmsapp.privatesms.feature.backup.worker.SharedPrefsBackupConfigRepository
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
@@ -64,11 +60,10 @@ class BackupRestoreUnlockAndOAuthTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
 
-    private val fastKdfSpec = KdfSpec(
-        algorithm = KdfAlgorithm.ARGON2ID,
-        argon2MemoryKiB = KdfSpec.MIN_ARGON2_MEMORY_KIB,
-        argon2Iterations = KdfSpec.MIN_ARGON2_ITERATIONS,
-        argon2Parallelism = 1,
+    private val fastArgon2Config = Argon2idConfig(
+        memoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
+        iterations = Argon2idConfig.MIN_ITERATIONS,
+        parallelism = 1,
     )
 
     @Test
@@ -89,7 +84,7 @@ class BackupRestoreUnlockAndOAuthTest {
             val archiveBytes = createEncryptedArchive(
                 messages = listOf(conflictingMessage),
                 passphrase = oldDevicePassphrase.toCharArray(),
-                recoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey(),
+                recoveryKey = RecoveryKey.generate(),
             )
 
             // Local device already has a conflicting message in the same slot.
@@ -121,7 +116,7 @@ class BackupRestoreUnlockAndOAuthTest {
                     safStorage = SafBackupStorage(DirectoryBackedSafTreeGateway(safDir), logger),
                     driveSyncClient = FakeRecordingDriveSyncClient(),
                     logger = logger,
-                    kdfSpec = fastKdfSpec,
+                    argon2Config = fastArgon2Config,
                 ),
                 restoreManager = BackupRestoreManager(restoreStore, logger),
                 archiveReader = BackupArchiveReader { uri ->
@@ -206,7 +201,7 @@ class BackupRestoreUnlockAndOAuthTest {
                 safStorage = SafBackupStorage(gateway, logger),
                 driveSyncClient = fakeDriveClient,
                 logger = logger,
-                kdfSpec = fastKdfSpec,
+                argon2Config = fastArgon2Config,
             )
 
             var nextAuthResult: DriveOAuthResult = DriveOAuthResult.Failed(
@@ -326,7 +321,7 @@ class BackupRestoreUnlockAndOAuthTest {
                     safStorage = SafBackupStorage(DirectoryBackedSafTreeGateway(safDir), logger),
                     driveSyncClient = FakeRecordingDriveSyncClient(),
                     logger = logger,
-                    kdfSpec = fastKdfSpec,
+                    argon2Config = fastArgon2Config,
                 ),
                 restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),
                 ioDispatcher = ioDispatcher,
@@ -352,29 +347,47 @@ class BackupRestoreUnlockAndOAuthTest {
     private fun createEncryptedArchive(
         messages: List<SmsMessageRecord>,
         passphrase: CharArray,
-        recoveryKey: String,
+        recoveryKey: RecoveryKey,
     ): ByteArray {
-        val baos = ByteArrayOutputStream()
-        PsmsbakArchiveCodec.encryptArchiveStream(
-            source = BackupStreamSource.fromPayload(
-                BackupPayload(
-                    createdAtEpochMs = 1_764_928_800_000L,
-                    messages = messages,
-                ),
-            ),
-            outputStream = baos,
-            passphrase = passphrase,
-            printableRecoveryKey = recoveryKey,
-            kdfSpec = fastKdfSpec,
+        val backupId = java.util.UUID.randomUUID()
+        val archiveFile = File(tempFolder.root, "unlock-oauth-$backupId.psmsbak")
+        val payload = BackupPayload(
+            createdAtEpochMs = 1_764_928_800_000L,
+            messages = messages,
         )
-        return baos.toByteArray()
+        StreamingBackupEngine().createAndVerifyBackup(
+            destinationStore = object : BackupArtifactStore {
+                override val storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF
+                override fun openOutputStream() = archiveFile.outputStream()
+                override fun openInputStream() = archiveFile.inputStream()
+            },
+            passphrase = passphrase.copyOf(),
+            recoveryKey = recoveryKey,
+            argon2Config = fastArgon2Config,
+            backupId = backupId,
+            createdAtEpochMillis = payload.createdAtEpochMs,
+        ) { plaintextSink ->
+            val writer = BackupArchiveNdjsonCodec.openWriter(plaintextSink)
+            writer.writeRecord(
+                NdjsonArchiveRecord.Header(
+                    schemaVersion = payload.schemaVersion,
+                    backupId = backupId.toString(),
+                    createdAtEpochMs = payload.createdAtEpochMs,
+                    appVersion = payload.appVersion,
+                    settings = payload.settings,
+                ),
+            )
+            payload.messages.forEach { writer.writeRecord(NdjsonArchiveRecord.Sms(it)) }
+            writer.flush()
+        }
+        return archiveFile.readBytes()
     }
 
     private class FakeRecordingDriveSyncClient : DriveSyncClient {
         override val isSupportedInFlavor: Boolean = true
         var lastAccessToken: String? = null
 
-        override suspend fun uploadEncryptedArchive(
+        override suspend fun uploadEncryptedArchiveStream(
             accessToken: String,
             scopeMode: DriveSyncScopeMode,
             fileName: String,
