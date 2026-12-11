@@ -1,11 +1,13 @@
 package com.mysmsapp.privatesms.feature.inbox
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -16,6 +18,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.model.AccountMaskValidator
@@ -29,7 +33,8 @@ import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 fun AllMessagesScreen(
     messages: List<PassbookSmsRecord>,
     highlightedSmsId: String?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onMessageClick: (PassbookSmsRecord) -> Unit = {},
 ) {
     val ordered = messages.sortedWith(
         compareByDescending<PassbookSmsRecord> { it.smsId == highlightedSmsId }
@@ -93,7 +98,15 @@ fun AllMessagesScreen(
                             width = if (isHighlighted) 1.5.dp else 1.dp,
                             color = if (isHighlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
                         ),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = "Open ${sms.senderAddress} conversation",
+                                onClick = { onMessageClick(sms) },
+                            )
+                            .testTag("all_messages_card_${sms.smsId}")
                     ) {
                         Column(
                             modifier = Modifier.padding(12.dp),
