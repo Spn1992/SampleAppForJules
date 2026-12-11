@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -204,29 +206,34 @@ fun ConversationMoveRuleScreen(
                 onMoveConversationToTrash = onMoveConversationToTrash,
             )
 
-            Column(
+            val activePhishingBanner = remember(state.messages) {
+                state.messages.firstNotNullOfOrNull { it.decision.phishingBanner }
+            }
+
+            LazyColumn(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 // Date pill separator
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Surface(
-                        color = colors.surfaceContainerLow,
-                        shape = CircleShape
+                item(key = "conversation_date_pill") {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            text = state.dateLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                        )
+                        Surface(
+                            color = colors.surfaceContainerLow,
+                            shape = CircleShape,
+                        ) {
+                            Text(
+                                text = state.dateLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                            )
+                        }
                     }
                 }
 
@@ -238,7 +245,10 @@ fun ConversationMoveRuleScreen(
                     )
                 }
 
-                for (item in state.messages) {
+                items(
+                    items = state.messages,
+                    key = { it.sms.messageId },
+                ) { item ->
                     val outboundMeta = state.outboundMetaByMessageId[item.sms.messageId]
                     if (outboundMeta != null) {
                         OutboundSmsBubble(
