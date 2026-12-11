@@ -238,7 +238,7 @@ enum class PrimarySectionTab(val label: String) {
     SEARCH("Search"),
 }
 
-private const val CONTENT_OBSERVER_DEBOUNCE_MS = 250L
+private const val CONTENT_OBSERVER_DEBOUNCE_MS = 200L
 
 @AndroidEntryPoint
 class MainActivity : FragmentActivity() {
@@ -520,7 +520,7 @@ class MainActivity : FragmentActivity() {
                             DisposableEffect(onboardingState, isRoleHeld) {
                                 val observerHandler = Handler(Looper.getMainLooper())
                                 val debouncedRefresh = Runnable {
-                                    backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
+                                    backgroundInboxSorter.refreshInboxIfAuthorized()
                                 }
                                 val sorterObserver = if (
                                     onboardingState == OnboardingCompletionState.Completed &&
@@ -564,6 +564,7 @@ class MainActivity : FragmentActivity() {
                                             reconciler = reconciler,
                                             scope = resumeScope,
                                             ioDispatcher = Dispatchers.IO,
+                                            debounceMillis = CONTENT_OBSERVER_DEBOUNCE_MS,
                                         )
                                         syncObserver = obs
                                         runCatching { obs.registerOn(context.contentResolver) }
