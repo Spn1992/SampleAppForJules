@@ -50,40 +50,29 @@ data class FinanceTransactionRecord(
 )
 
 @Serializable
-data class MmsAddressRoleRecord(
+data class MmsAddressRecord(
     val type: Int,
     val address: String,
-    val charset: Int = 106,
 )
 
 @Serializable
-data class MmsPartMetadataRecord(
-    val partId: String,
+data class MmsPartRecord(
+    val seq: Int = 0,
     val contentType: String,
-    val fileName: String? = null,
-    val contentLocation: String? = null,
-    val textContent: String? = null,
+    val fileName: String = "",
+    val inlineText: String? = null,
+    val blobSha256: String? = null,
     val byteSize: Long = 0L,
-    val sha256Hex: String? = null,
-    val hasBinaryPayload: Boolean = false,
-)
-
-@Serializable
-data class MmsPartBinaryHeader(
-    val partId: String,
-    val contentType: String,
-    val byteSize: Long,
 )
 
 @Serializable
 data class MmsMessageRecord(
-    val messageId: String? = null,
     val timestampEpochMs: Long,
-    val messageBox: Int = 1,
+    val messageBox: Int,
+    val messageId: String? = null,
     val subject: String? = null,
-    val subjectCharset: Int = 106,
-    val addresses: List<MmsAddressRoleRecord> = emptyList(),
-    val parts: List<MmsPartMetadataRecord> = emptyList(),
+    val addresses: List<MmsAddressRecord> = emptyList(),
+    val parts: List<MmsPartRecord> = emptyList(),
     val simSlot: Int = 1,
     val isStarred: Boolean = false,
     val category: String = "Personal",
@@ -92,21 +81,13 @@ data class MmsMessageRecord(
 )
 
 @Serializable
-data class BackupArchiveMetadata(
-    val schemaVersion: Int = BackupPayload.CURRENT_SCHEMA_VERSION,
-    val createdAtEpochMs: Long,
-    val appVersion: String = "1.0.0",
-    val settings: Map<String, String> = emptyMap(),
-)
-
-@Serializable
-data class BackupArchiveSummaryFooter(
-    val smsCount: Int,
-    val mmsCount: Int,
-    val attachmentPartCount: Int,
-    val senderRuleCount: Int,
-    val reminderCount: Int,
-    val financeTransactionCount: Int,
+data class SidecarBlobReference(
+    val sha256Hex: String,
+    val keyBase64: String,
+    val originBackupId: String,
+    val plaintextSizeBytes: Long,
+    val encryptedSizeBytes: Long = 0L,
+    val contentType: String = "application/octet-stream",
 )
 
 @Serializable
@@ -249,7 +230,10 @@ data class RestoreSummary(
     val remindersMerged: Int,
     val financeRecordsMerged: Int,
     val verifiedPayloadSha256: String,
+    val mmsMessagesInArchive: Int = 0,
     val mmsMessagesInserted: Int = 0,
     val mmsDuplicatesSkipped: Int = 0,
-    val mmsAttachmentsRestored: Int = 0,
+    val attachmentsRestored: Int = 0,
+    val missingAttachments: Int = 0,
+    val warnings: List<String> = emptyList(),
 )

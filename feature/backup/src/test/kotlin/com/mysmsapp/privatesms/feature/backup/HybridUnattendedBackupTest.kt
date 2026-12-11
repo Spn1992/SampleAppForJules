@@ -33,7 +33,7 @@ import com.mysmsapp.privatesms.core.security.KdfAlgorithm
 import com.mysmsapp.privatesms.core.security.KdfSpec
 import com.mysmsapp.privatesms.core.security.NoBackupDirHybridKeyStore
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
-import com.mysmsapp.privatesms.core.security.RecoveryKeyGenerator
+import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.core.telephony.OnboardingCompletionState
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
@@ -136,7 +136,7 @@ class HybridUnattendedBackupTest {
 
         // Configure hybrid backup keys (only public keyset + wrapped bundle saved in noBackupFilesDir)
         val passphrase = "my-strong-hybrid-passphrase".toCharArray()
-        val recoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
+        val recoveryKey = RecoveryKey.generate().printableCode
         val setup = HybridBackupKeyCodec.generateAndWrapKeyPair(
             passphrase = passphrase.copyOf(),
             printableRecoveryKey = recoveryKey,

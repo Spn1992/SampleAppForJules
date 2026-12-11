@@ -3,9 +3,12 @@ package com.mysmsapp.privatesms.core.telephony.di
 import android.content.Context
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.AndroidActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.AndroidInstallSourceDetector
 import com.mysmsapp.privatesms.core.telephony.AndroidSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.AndroidTelephonyProviderGateway
+import com.mysmsapp.privatesms.core.telephony.AndroidTelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ContentResolverTelephonyInboxCounter
 import com.mysmsapp.privatesms.core.telephony.ContentResolverTelephonyInboxThreadLoader
@@ -14,11 +17,14 @@ import com.mysmsapp.privatesms.core.telephony.DefaultBackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.InstallSourceDetector
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
+import com.mysmsapp.privatesms.core.telephony.SharedPreferencesTelephonySyncWatermarkStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyInboxCounter
 import com.mysmsapp.privatesms.core.telephony.TelephonyInboxThreadLoader
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
+import com.mysmsapp.privatesms.core.telephony.TelephonySyncWatermarkStore
+import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import com.mysmsapp.privatesms.core.telephony.custody.AndroidSmsTransportGateway
 import com.mysmsapp.privatesms.core.telephony.custody.MobileDataAvailabilityChecker
@@ -40,6 +46,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.Dispatchers
 import javax.inject.Singleton
 
 @Module
@@ -69,6 +76,12 @@ abstract class TelephonyModule {
     abstract fun bindTelephonyInboxCounter(
         impl: ContentResolverTelephonyInboxCounter,
     ): TelephonyInboxCounter
+
+    @Binds
+    @Singleton
+    abstract fun bindTelephonySyncWatermarkStore(
+        impl: SharedPreferencesTelephonySyncWatermarkStore,
+    ): TelephonySyncWatermarkStore
 
     @Binds
     @Singleton
@@ -124,6 +137,18 @@ abstract class TelephonyModule {
         impl: SystemMobileDataAvailabilityChecker,
     ): MobileDataAvailabilityChecker
 
+    @Binds
+    @Singleton
+    abstract fun bindActiveSimProvider(
+        impl: AndroidActiveSimProvider,
+    ): ActiveSimProvider
+
+    @Binds
+    @Singleton
+    abstract fun bindTelephonyThreadRepository(
+        impl: AndroidTelephonyThreadRepository,
+    ): TelephonyThreadRepository
+
     companion object {
         @Provides
         @Singleton
@@ -153,6 +178,7 @@ abstract class TelephonyModule {
             dao = dao,
             providerGateway = providerGateway,
             stateMachine = stateMachine,
+            ioDispatcher = Dispatchers.IO,
         )
 
         @Provides

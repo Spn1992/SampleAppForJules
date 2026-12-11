@@ -58,6 +58,7 @@ data class HiddenThreadSummary(
     val messageCount: Int,
     val mmsAttachmentCount: Int,
     val latestTimestampMillis: Long,
+    val hasVaultOrigin: Boolean = storageState == MessageStorageState.VAULT_OWNED,
 )
 
 data class OffboardingRestoreOutcome(
