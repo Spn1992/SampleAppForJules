@@ -6,7 +6,7 @@ targetSdk = "35"
 minSdk = "26"
 agp = "8.8.2"
 kotlin = "2.1.20"
-ksp = "2.1.20-1.0.32"
+ksp = "2.3.15"
 coroutines = "1.10.2"
 serializationJson = "1.7.3"
 
