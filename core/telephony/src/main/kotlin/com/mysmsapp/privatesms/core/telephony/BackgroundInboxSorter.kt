@@ -349,7 +349,7 @@ class ContentResolverTelephonyInboxThreadLoader(
                 }
                 val senderTitle = latest.sender.ifBlank { "Unknown sender" }
                 val resolvedCategory = latestDecision?.category
-                    ?: inferLightweightCategory(senderTitle, latest.body, otpDetected)
+                    ?: inferLightweightCategory(senderTitle, otpDetected)
                 InboxThreadSummary(
                     threadKey = groupKey,
                     threadId = latest.threadId,
@@ -669,7 +669,6 @@ class ContentResolverTelephonyInboxThreadLoader(
 
         internal fun inferLightweightCategory(
             sender: String,
-            snippet: String,
             isOtp: Boolean,
         ): SmsCategory {
             if (isOtp) return SmsCategory.TRANSACTIONS
