@@ -93,11 +93,13 @@ import androidx.core.util.Consumer
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.mysmsapp.privatesms.core.database.LegacyDatabaseImporter
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
@@ -239,6 +241,9 @@ class MainActivity : FragmentActivity() {
     lateinit var privacySafeLogger: PrivacySafeLogger
 
     @Inject
+    lateinit var legacyDatabaseImporter: Lazy<LegacyDatabaseImporter>
+
+    @Inject
     lateinit var directBootScheduleCoordinator: DirectBootScheduleCoordinator
 
     @Inject
@@ -277,6 +282,12 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val bootstrapMetadata = getBootstrapMetadataUseCase()
+
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching {
+                legacyDatabaseImporter.get().importIfNeeded()
+            }
+        }
 
         extractComposeDraftFromActivityIntent(intent)?.let { draft ->
             pendingComposeDraft.value = draft

@@ -19,9 +19,10 @@
 4. **Plaintext Message Body Minimisation Audit (`SPEC.md` Section 6)**:
    - Standard `message_meta`, `scoped_move_rules`, and `classification_audit_records` rows reference Telephony provider/message IDs + canonical `SHA-256` `restore_fingerprint` / `normalizedTemplateHash` **without** duplicating raw message bodies across audit or analytics tables.
    - Plaintext message text exists inside the **SQLCipher-encrypted** database only where explicitly justified (`message_fts` `@Fts4` index for sub-50ms offline search, source-SMS preview reference in `sms_message_meta`, unsent `scheduled_messages.body_text` drafts, and Phase 6 `private_messages` vault).
-5. **Migration Safety Invariant**:
-   - `exportSchema = true` exports versioned JSON schemas into `core/database/schemas/com.mysmsapp.privatesms.core.database.PrivateSmsDatabase/` (`1.json`, `2.json`).
-   - `fallbackToDestructiveMigration` is **strictly forbidden** (`DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION = false`). Explicit Room migrations (`DatabaseMigrations.MIGRATION_1_2` / `PrivateSmsDatabase.MIGRATION_1_2`) upgrade v1 databases non-destructively (verified by `PrivateSmsDatabaseMigrationTest`, `DatabaseMigrationTest`, `DatabaseBootstrapTest`, and `OfflinePassbookRepositoryTest`).
+5. **Migration Safety Invariant & Idempotent Legacy Database Importer**:
+   - `exportSchema = true` exports versioned JSON schemas into `core/database/schemas/com.mysmsapp.privatesms.core.database.PrivateSmsDatabase/` (`1.json`, `2.json`, `3.json`).
+   - `fallbackToDestructiveMigration` is **strictly forbidden** (`DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION = false`). Explicit Room migrations (`DatabaseMigrations.MIGRATION_1_2`, `DatabaseMigrations.MIGRATION_2_3`) upgrade databases non-destructively (verified by `PrivateSmsDatabaseMigrationTest`, `LegacyDatabaseImporterTest`, `DatabaseMigrationTest`, `DatabaseBootstrapTest`, and `OfflinePassbookRepositoryTest`).
+   - `LegacyDatabaseImporter` (`:core:database`) atomically copies existing dogfooding rows from retired `rupeevault_passbook_encrypted.db` and `private_sms_intelligence.db` into `privatesms_encrypted.db` inside a single Room transaction, verifies post-commit row counts and primary keys, records `legacy_db_import_v1_completed = "true"` in `app_metadata`, and deletes legacy DB files, WAL/SHM/journal sidecars, and Keystore alias only after verification passes.
 
 ---
 
