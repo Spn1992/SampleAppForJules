@@ -5,6 +5,8 @@ import android.telephony.SubscriptionManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.database.CustomFolderDao
+import com.mysmsapp.privatesms.core.database.CustomFolderEntity
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.model.IncomingSms
@@ -32,6 +34,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -63,6 +66,7 @@ class LiveConversationViewModel(
     private val backgroundInboxSorter: BackgroundInboxSorter? = null,
     private val mmsTransportCoordinator: MmsTransportCoordinator? = null,
     private val mmsAttachmentUriLoader: MmsAttachmentUriLoader? = null,
+    private val customFolderDao: CustomFolderDao? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
@@ -77,6 +81,7 @@ class LiveConversationViewModel(
         backgroundInboxSorter: BackgroundInboxSorter,
         mmsTransportCoordinator: MmsTransportCoordinator,
         mmsAttachmentUriLoader: MmsAttachmentUriLoader,
+        customFolderDao: CustomFolderDao,
     ) : this(
         scopedInboxRepository = scopedInboxRepository,
         offlinePassbookRepository = offlinePassbookRepository,
@@ -87,6 +92,7 @@ class LiveConversationViewModel(
         backgroundInboxSorter = backgroundInboxSorter,
         mmsTransportCoordinator = mmsTransportCoordinator,
         mmsAttachmentUriLoader = mmsAttachmentUriLoader,
+        customFolderDao = customFolderDao,
         ioDispatcher = Dispatchers.IO,
     )
 
@@ -99,6 +105,18 @@ class LiveConversationViewModel(
 
     private val _uiState = MutableStateFlow(buildInitialUiState())
     val uiState: StateFlow<ConversationMoveUiState> = _uiState.asStateFlow()
+
+    init {
+        customFolderDao?.let { dao ->
+            viewModelScope.launch {
+                dao.observeAllFolders().collect { folders ->
+                    _uiState.update { current ->
+                        current.copy(customFolders = folders.map { it.displayName })
+                    }
+                }
+            }
+        }
+    }
 
     private fun buildInitialUiState(): ConversationMoveUiState {
         return ConversationMoveUiState(
@@ -115,9 +133,17 @@ class LiveConversationViewModel(
         )
     }
 
-    fun bindConversation(senderAddress: String, threadId: Long = -1L) {
+    fun bindConversation(
+        senderAddress: String,
+        threadId: Long = -1L,
+        highlightedMessageId: String? = null,
+    ) {
         val normalized = senderAddress.trim()
+        val normalizedHighlight = highlightedMessageId?.takeIf { it.isNotBlank() }
         if (boundSenderAddress == normalized && boundThreadId == threadId && observeJob?.isActive == true) {
+            if (normalizedHighlight != null) {
+                _uiState.update { it.copy(highlightedMessageId = normalizedHighlight) }
+            }
             return
         }
         boundSenderAddress = normalized
@@ -131,6 +157,7 @@ class LiveConversationViewModel(
             current.copy(
                 threadHeader = TraiHeaderParser.parse(initialHeaderDisplay),
                 activeSheetMode = ActiveSheetMode.NONE,
+                highlightedMessageId = normalizedHighlight,
             )
         }
 
@@ -622,6 +649,26 @@ class LiveConversationViewModel(
         }
     }
 
+    fun openMessageActions(messageId: String) {
+        _uiState.update { current ->
+            val targetItem = current.messages.firstOrNull { it.sms.messageId == messageId }
+            val existingScope = targetItem?.decision?.whyIsThisHere?.appliedScopedRule?.scope
+                ?: RuleScope.SIMILAR_MESSAGES
+            current.copy(
+                selectedMessageId = messageId,
+                selectedDestination = targetItem?.decision?.category ?: SmsCategory.PROMOTIONS,
+                selectedScope = existingScope,
+                selectedCustomFolderName = targetItem?.decision?.customFolderName
+                    ?: current.selectedCustomFolderName,
+                activeSheetMode = ActiveSheetMode.MESSAGE_ACTIONS,
+            )
+        }
+    }
+
+    fun openMoveAndSetRuleFromActions() {
+        _uiState.update { it.copy(activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE) }
+    }
+
     fun selectMessageForMove(messageId: String) {
         _uiState.update { current ->
             val targetItem = current.messages.firstOrNull { it.sms.messageId == messageId }
@@ -631,13 +678,62 @@ class LiveConversationViewModel(
                 selectedMessageId = messageId,
                 selectedDestination = targetItem?.decision?.category ?: SmsCategory.PROMOTIONS,
                 selectedScope = existingScope,
+                selectedCustomFolderName = targetItem?.decision?.customFolderName
+                    ?: current.selectedCustomFolderName,
                 activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
             )
         }
     }
 
     fun selectDestination(category: SmsCategory) {
-        _uiState.update { it.copy(selectedDestination = category) }
+        _uiState.update { current ->
+            current.copy(
+                selectedDestination = category,
+                showCustomFolderDialog = category == SmsCategory.CUSTOM_FOLDER,
+            )
+        }
+    }
+
+    fun selectCustomFolder(folderName: String) {
+        val trimmed = folderName.trim()
+        if (trimmed.isEmpty()) return
+        val now = System.currentTimeMillis()
+        _uiState.update { current ->
+            val updatedList = (current.customFolders + trimmed).distinctBy { it.lowercase(Locale.ROOT) }
+            current.copy(
+                selectedDestination = SmsCategory.CUSTOM_FOLDER,
+                selectedCustomFolderName = trimmed,
+                customFolders = updatedList,
+                showCustomFolderDialog = false,
+            )
+        }
+        customFolderDao?.let { dao ->
+            viewModelScope.launch(ioDispatcher) {
+                val normalized = trimmed.lowercase(Locale.ROOT)
+                val existing = dao.getByNormalizedName(normalized)
+                dao.upsertFolder(
+                    CustomFolderEntity(
+                        folderId = existing?.folderId ?: "folder_${UUID.randomUUID().toString().take(8)}",
+                        displayName = trimmed,
+                        normalizedName = normalized,
+                        createdAtEpochMillis = existing?.createdAtEpochMillis ?: now,
+                        updatedAtEpochMillis = now,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun dismissCustomFolderDialog() {
+        _uiState.update { it.copy(showCustomFolderDialog = false) }
+    }
+
+    fun showActionFeedback(message: String) {
+        _uiState.update { it.copy(actionFeedbackMessage = message) }
+    }
+
+    fun dismissActionFeedback() {
+        _uiState.update { it.copy(actionFeedbackMessage = null) }
     }
 
     fun selectScope(scope: RuleScope) {
@@ -657,18 +753,35 @@ class LiveConversationViewModel(
                     ?: current.selectedItem?.decision?.category
                     ?: SmsCategory.PROMOTIONS,
                 selectedScope = existingRule?.scope ?: RuleScope.SIMILAR_MESSAGES,
+                selectedCustomFolderName = existingRule?.customFolderName
+                    ?: current.selectedCustomFolderName,
                 activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
             )
         }
     }
 
     fun dismissSheet() {
-        _uiState.update { it.copy(activeSheetMode = ActiveSheetMode.NONE) }
+        _uiState.update {
+            it.copy(
+                activeSheetMode = ActiveSheetMode.NONE,
+                showCustomFolderDialog = false,
+            )
+        }
     }
 
     fun applyScopedMove(onRulesUpdated: () -> Unit = {}) {
         val current = _uiState.value
         val anchor = current.selectedItem ?: return
+        val resolvedCustomFolder = if (current.selectedDestination == SmsCategory.CUSTOM_FOLDER) {
+            val chosen = current.selectedCustomFolderName?.trim().orEmpty()
+            if (chosen.isEmpty()) {
+                _uiState.update { it.copy(showCustomFolderDialog = true) }
+                return
+            }
+            chosen
+        } else {
+            null
+        }
         val existingRuleId = anchor.decision.whyIsThisHere.appliedScopedRule?.ruleId
         viewModelScope.launch {
             val evaluated = withContext(ioDispatcher) {
@@ -676,7 +789,7 @@ class LiveConversationViewModel(
                     anchorSms = anchor.sms,
                     targetCategory = current.selectedDestination,
                     scope = current.selectedScope,
-                    customFolderName = if (current.selectedDestination == SmsCategory.CUSTOM_FOLDER) "Saved" else null,
+                    customFolderName = resolvedCustomFolder,
                     existingRuleIdToUpdate = existingRuleId,
                 )
                 scopedInboxRepository.evaluateAndPersistBatch(currentIncomingMessages)
@@ -685,6 +798,7 @@ class LiveConversationViewModel(
                 it.copy(
                     messages = evaluated,
                     activeSheetMode = ActiveSheetMode.NONE,
+                    showCustomFolderDialog = false,
                 )
             }
             onRulesUpdated()
@@ -694,13 +808,23 @@ class LiveConversationViewModel(
     fun applyJustThisMessageMove(onRulesUpdated: () -> Unit = {}) {
         val current = _uiState.value
         val anchor = current.selectedItem ?: return
+        val resolvedCustomFolder = if (current.selectedDestination == SmsCategory.CUSTOM_FOLDER) {
+            val chosen = current.selectedCustomFolderName?.trim().orEmpty()
+            if (chosen.isEmpty()) {
+                _uiState.update { it.copy(showCustomFolderDialog = true) }
+                return
+            }
+            chosen
+        } else {
+            null
+        }
         viewModelScope.launch {
             val evaluated = withContext(ioDispatcher) {
                 scopedInboxRepository.applyMoveDecision(
                     anchorSms = anchor.sms,
                     targetCategory = current.selectedDestination,
                     scope = RuleScope.JUST_THIS_MESSAGE,
-                    customFolderName = if (current.selectedDestination == SmsCategory.CUSTOM_FOLDER) "Saved" else null,
+                    customFolderName = resolvedCustomFolder,
                 )
                 scopedInboxRepository.evaluateAndPersistBatch(currentIncomingMessages)
             }
@@ -708,6 +832,7 @@ class LiveConversationViewModel(
                 it.copy(
                     messages = evaluated,
                     activeSheetMode = ActiveSheetMode.NONE,
+                    showCustomFolderDialog = false,
                 )
             }
             onRulesUpdated()

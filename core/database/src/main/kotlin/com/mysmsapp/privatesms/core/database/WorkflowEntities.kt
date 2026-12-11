@@ -1,0 +1,135 @@
+package com.mysmsapp.privatesms.core.database
+
+import androidx.room.ColumnInfo
+import androidx.room.Dao
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+enum class BlockRuleType(val displayLabel: String) {
+    SENDER("Sender"),
+    HEADER("Header"),
+    PREFIX("Prefix"),
+    KEYWORD("Keyword"),
+}
+
+@Entity(
+    tableName = "block_rules",
+    indices = [
+        Index(value = ["rule_type", "normalized_pattern"], unique = true),
+        Index(value = ["created_at_epoch_millis"]),
+    ],
+)
+data class BlockRuleEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "rule_id")
+    val ruleId: String,
+    @ColumnInfo(name = "rule_type")
+    val ruleType: String,
+    @ColumnInfo(name = "pattern")
+    val pattern: String,
+    @ColumnInfo(name = "normalized_pattern")
+    val normalizedPattern: String,
+    @ColumnInfo(name = "created_at_epoch_millis")
+    val createdAtEpochMillis: Long,
+    @ColumnInfo(name = "updated_at_epoch_millis")
+    val updatedAtEpochMillis: Long,
+)
+
+@Entity(
+    tableName = "custom_folders",
+    indices = [
+        Index(value = ["normalized_name"], unique = true),
+        Index(value = ["updated_at_epoch_millis"]),
+    ],
+)
+data class CustomFolderEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "folder_id")
+    val folderId: String,
+    @ColumnInfo(name = "display_name")
+    val displayName: String,
+    @ColumnInfo(name = "normalized_name")
+    val normalizedName: String,
+    @ColumnInfo(name = "created_at_epoch_millis")
+    val createdAtEpochMillis: Long,
+    @ColumnInfo(name = "updated_at_epoch_millis")
+    val updatedAtEpochMillis: Long,
+)
+
+@Entity(
+    tableName = "recent_search_queries",
+    indices = [
+        Index(value = ["last_used_epoch_millis"]),
+    ],
+)
+data class RecentSearchQueryEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "normalized_query")
+    val normalizedQuery: String,
+    @ColumnInfo(name = "query_text")
+    val queryText: String,
+    @ColumnInfo(name = "last_used_epoch_millis")
+    val lastUsedEpochMillis: Long,
+)
+
+@Dao
+interface BlockRuleDao {
+    @Query("SELECT * FROM block_rules ORDER BY created_at_epoch_millis DESC")
+    fun observeAllRules(): Flow<List<BlockRuleEntity>>
+
+    @Query("SELECT * FROM block_rules ORDER BY created_at_epoch_millis DESC")
+    suspend fun getAllRules(): List<BlockRuleEntity>
+
+    @Query("SELECT * FROM block_rules WHERE rule_type = :ruleType ORDER BY created_at_epoch_millis DESC")
+    suspend fun getRulesByType(ruleType: String): List<BlockRuleEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertRule(entity: BlockRuleEntity)
+
+    @Query("DELETE FROM block_rules WHERE rule_id = :ruleId")
+    suspend fun deleteRuleById(ruleId: String)
+
+    @Query("DELETE FROM block_rules WHERE rule_type = :ruleType AND normalized_pattern = :normalizedPattern")
+    suspend fun deleteByTypeAndPattern(ruleType: String, normalizedPattern: String)
+}
+
+@Dao
+interface CustomFolderDao {
+    @Query("SELECT * FROM custom_folders ORDER BY display_name COLLATE NOCASE ASC")
+    fun observeAllFolders(): Flow<List<CustomFolderEntity>>
+
+    @Query("SELECT * FROM custom_folders ORDER BY display_name COLLATE NOCASE ASC")
+    suspend fun getAllFolders(): List<CustomFolderEntity>
+
+    @Query("SELECT * FROM custom_folders WHERE normalized_name = :normalizedName LIMIT 1")
+    suspend fun getByNormalizedName(normalizedName: String): CustomFolderEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertFolder(entity: CustomFolderEntity)
+
+    @Query("DELETE FROM custom_folders WHERE folder_id = :folderId")
+    suspend fun deleteFolderById(folderId: String)
+}
+
+@Dao
+interface RecentSearchQueryDao {
+    @Query("SELECT * FROM recent_search_queries ORDER BY last_used_epoch_millis DESC LIMIT :limit")
+    fun observeRecentQueries(limit: Int = 10): Flow<List<RecentSearchQueryEntity>>
+
+    @Query("SELECT * FROM recent_search_queries ORDER BY last_used_epoch_millis DESC LIMIT :limit")
+    suspend fun getRecentQueries(limit: Int = 10): List<RecentSearchQueryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertQuery(entity: RecentSearchQueryEntity)
+
+    @Query("DELETE FROM recent_search_queries WHERE normalized_query = :normalizedQuery")
+    suspend fun deleteByNormalizedQuery(normalizedQuery: String)
+
+    @Query("DELETE FROM recent_search_queries")
+    suspend fun clearAll()
+}

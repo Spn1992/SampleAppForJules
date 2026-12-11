@@ -49,6 +49,26 @@ class InboxMoveRuleController(
         }
     }
 
+    fun openMessageActions(messageId: String) {
+        _uiState.update { current ->
+            val targetItem = current.messages.firstOrNull { it.sms.messageId == messageId }
+            val existingScope = targetItem?.decision?.whyIsThisHere?.appliedScopedRule?.scope
+                ?: RuleScope.SIMILAR_MESSAGES
+            current.copy(
+                selectedMessageId = messageId,
+                selectedDestination = targetItem?.decision?.category ?: SmsCategory.PROMOTIONS,
+                selectedScope = existingScope,
+                selectedCustomFolderName = targetItem?.decision?.customFolderName
+                    ?: current.selectedCustomFolderName,
+                activeSheetMode = ActiveSheetMode.MESSAGE_ACTIONS,
+            )
+        }
+    }
+
+    fun openMoveAndSetRuleFromActions() {
+        _uiState.update { it.copy(activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE) }
+    }
+
     fun selectMessageForMove(messageId: String) {
         _uiState.update { current ->
             val targetItem = current.messages.firstOrNull { it.sms.messageId == messageId }
@@ -58,13 +78,38 @@ class InboxMoveRuleController(
                 selectedMessageId = messageId,
                 selectedDestination = targetItem?.decision?.category ?: SmsCategory.PROMOTIONS,
                 selectedScope = existingScope,
+                selectedCustomFolderName = targetItem?.decision?.customFolderName
+                    ?: current.selectedCustomFolderName,
                 activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE
             )
         }
     }
 
     fun selectDestination(category: SmsCategory) {
-        _uiState.update { it.copy(selectedDestination = category) }
+        _uiState.update { current ->
+            current.copy(
+                selectedDestination = category,
+                showCustomFolderDialog = category == SmsCategory.CUSTOM_FOLDER,
+            )
+        }
+    }
+
+    fun selectCustomFolder(folderName: String) {
+        val trimmed = folderName.trim()
+        if (trimmed.isEmpty()) return
+        _uiState.update { current ->
+            val updatedList = (current.customFolders + trimmed).distinctBy { it.lowercase() }
+            current.copy(
+                selectedDestination = SmsCategory.CUSTOM_FOLDER,
+                selectedCustomFolderName = trimmed,
+                customFolders = updatedList,
+                showCustomFolderDialog = false,
+            )
+        }
+    }
+
+    fun dismissCustomFolderDialog() {
+        _uiState.update { it.copy(showCustomFolderDialog = false) }
     }
 
     fun selectScope(scope: RuleScope) {
@@ -86,31 +131,49 @@ class InboxMoveRuleController(
                     ?: current.selectedItem?.decision?.category
                     ?: SmsCategory.PROMOTIONS,
                 selectedScope = existingRule?.scope ?: RuleScope.SIMILAR_MESSAGES,
+                selectedCustomFolderName = existingRule?.customFolderName
+                    ?: current.selectedCustomFolderName,
                 activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE
             )
         }
     }
 
     fun dismissSheet() {
-        _uiState.update { it.copy(activeSheetMode = ActiveSheetMode.NONE) }
+        _uiState.update {
+            it.copy(
+                activeSheetMode = ActiveSheetMode.NONE,
+                showCustomFolderDialog = false,
+            )
+        }
     }
 
     suspend fun applyScopedMove() {
         val current = _uiState.value
         val anchor = current.selectedItem ?: return
+        val resolvedCustomFolder = if (current.selectedDestination == SmsCategory.CUSTOM_FOLDER) {
+            val chosen = current.selectedCustomFolderName?.trim().orEmpty()
+            if (chosen.isEmpty()) {
+                _uiState.update { it.copy(showCustomFolderDialog = true) }
+                return
+            }
+            chosen
+        } else {
+            null
+        }
         val existingRuleId = anchor.decision.whyIsThisHere.appliedScopedRule?.ruleId
         repository.applyMoveDecision(
             anchorSms = anchor.sms,
             targetCategory = current.selectedDestination,
             scope = current.selectedScope,
-            customFolderName = if (current.selectedDestination == SmsCategory.CUSTOM_FOLDER) "Saved" else null,
+            customFolderName = resolvedCustomFolder,
             existingRuleIdToUpdate = existingRuleId
         )
         val evaluated = repository.evaluateAndPersistBatch(rawMessages)
         _uiState.update {
             it.copy(
                 messages = evaluated,
-                activeSheetMode = ActiveSheetMode.NONE
+                activeSheetMode = ActiveSheetMode.NONE,
+                showCustomFolderDialog = false,
             )
         }
     }
@@ -118,17 +181,28 @@ class InboxMoveRuleController(
     suspend fun applyJustThisMessageMove() {
         val current = _uiState.value
         val anchor = current.selectedItem ?: return
+        val resolvedCustomFolder = if (current.selectedDestination == SmsCategory.CUSTOM_FOLDER) {
+            val chosen = current.selectedCustomFolderName?.trim().orEmpty()
+            if (chosen.isEmpty()) {
+                _uiState.update { it.copy(showCustomFolderDialog = true) }
+                return
+            }
+            chosen
+        } else {
+            null
+        }
         repository.applyMoveDecision(
             anchorSms = anchor.sms,
             targetCategory = current.selectedDestination,
             scope = RuleScope.JUST_THIS_MESSAGE,
-            customFolderName = if (current.selectedDestination == SmsCategory.CUSTOM_FOLDER) "Saved" else null
+            customFolderName = resolvedCustomFolder
         )
         val evaluated = repository.evaluateAndPersistBatch(rawMessages)
         _uiState.update {
             it.copy(
                 messages = evaluated,
-                activeSheetMode = ActiveSheetMode.NONE
+                activeSheetMode = ActiveSheetMode.NONE,
+                showCustomFolderDialog = false,
             )
         }
     }

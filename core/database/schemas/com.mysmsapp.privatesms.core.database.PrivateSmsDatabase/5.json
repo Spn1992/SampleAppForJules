@@ -1,0 +1,2394 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 5,
+    "identityHash": "d1d19de40601ff7db6ee583791d30bba",
+    "entities": [
+      {
+        "tableName": "app_metadata",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`metadata_key` TEXT NOT NULL, `metadata_value` TEXT NOT NULL, `created_at_epoch_millis` INTEGER NOT NULL, `updated_at_epoch_millis` INTEGER NOT NULL, PRIMARY KEY(`metadata_key`))",
+        "fields": [
+          {
+            "fieldPath": "metadataKey",
+            "columnName": "metadata_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "metadataValue",
+            "columnName": "metadata_value",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtEpochMillis",
+            "columnName": "created_at_epoch_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtEpochMillis",
+            "columnName": "updated_at_epoch_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "metadata_key"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_app_metadata_updated_at_epoch_millis",
+            "unique": false,
+            "columnNames": [
+              "updated_at_epoch_millis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_app_metadata_updated_at_epoch_millis` ON `${TABLE_NAME}` (`updated_at_epoch_millis`)"
+          }
+        ]
+      },
+      {
+        "tableName": "scoped_move_rules",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`ruleId` TEXT NOT NULL, `normalizedSender` TEXT NOT NULL, `displaySender` TEXT NOT NULL, `scope` TEXT NOT NULL, `targetCategory` TEXT NOT NULL, `customFolderName` TEXT, `normalizedTemplateHash` TEXT NOT NULL, `scopedCompositeKey` TEXT NOT NULL, `intentLabelsCsv` TEXT NOT NULL, `createdAtEpochMs` INTEGER NOT NULL, `updatedAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`ruleId`))",
+        "fields": [
+          {
+            "fieldPath": "ruleId",
+            "columnName": "ruleId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "normalizedSender",
+            "columnName": "normalizedSender",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "displaySender",
+            "columnName": "displaySender",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "scope",
+            "columnName": "scope",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "targetCategory",
+            "columnName": "targetCategory",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "customFolderName",
+            "columnName": "customFolderName",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "normalizedTemplateHash",
+            "columnName": "normalizedTemplateHash",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "scopedCompositeKey",
+            "columnName": "scopedCompositeKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "intentLabelsCsv",
+            "columnName": "intentLabelsCsv",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtEpochMs",
+            "columnName": "createdAtEpochMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtEpochMs",
+            "columnName": "updatedAtEpochMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "ruleId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_scoped_move_rules_normalizedSender",
+            "unique": false,
+            "columnNames": [
+              "normalizedSender"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_scoped_move_rules_normalizedSender` ON `${TABLE_NAME}` (`normalizedSender`)"
+          },
+          {
+            "name": "index_scoped_move_rules_normalizedSender_scope_scopedCompositeKey",
+            "unique": true,
+            "columnNames": [
+              "normalizedSender",
+              "scope",
+              "scopedCompositeKey"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_scoped_move_rules_normalizedSender_scope_scopedCompositeKey` ON `${TABLE_NAME}` (`normalizedSender`, `scope`, `scopedCompositeKey`)"
+          }
+        ]
+      },
+      {
+        "tableName": "single_message_overrides",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`messageId` TEXT NOT NULL, `targetCategory` TEXT NOT NULL, `customFolderName` TEXT, `updatedAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`messageId`))",
+        "fields": [
+          {
+            "fieldPath": "messageId",
+            "columnName": "messageId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "targetCategory",
+            "columnName": "targetCategory",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "customFolderName",
+            "columnName": "customFolderName",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "updatedAtEpochMs",
+            "columnName": "updatedAtEpochMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "messageId"
+          ]
+        }
+      },
+      {
+        "tableName": "classification_audit_records",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`messageId` TEXT NOT NULL, `category` TEXT NOT NULL, `customFolderName` TEXT, `labelsCsv` TEXT NOT NULL, `transactionScore` REAL NOT NULL, `promotionScore` REAL NOT NULL, `confidence` REAL NOT NULL, `traiSuffix` TEXT NOT NULL, `traiPriorWeight` REAL NOT NULL, `winningRuleId` TEXT NOT NULL, `rulePackVersion` TEXT NOT NULL, `normalizedTemplateHash` TEXT NOT NULL, `phishingFlagged` INTEGER NOT NULL, `passbookEligible` INTEGER NOT NULL, `visibleInAllMessages` INTEGER NOT NULL, `evaluatedAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`messageId`))",
+        "fields": [
+          {
+            "fieldPath": "messageId",
+            "columnName": "messageId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "category",
+            "columnName": "category",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "customFolderName",
+            "columnName": "customFolderName",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "labelsCsv",
+            "columnName": "labelsCsv",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "transactionScore",
+            "columnName": "transactionScore",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "promotionScore",
+            "columnName": "promotionScore",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "confidence",
+            "columnName": "confidence",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "traiSuffix",
+            "columnName": "traiSuffix",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "traiPriorWeight",
+            "columnName": "traiPriorWeight",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "winningRuleId",
+            "columnName": "winningRuleId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "rulePackVersion",
+            "columnName": "rulePackVersion",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "normalizedTemplateHash",
+            "columnName": "normalizedTemplateHash",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "phishingFlagged",
+            "columnName": "phishingFlagged",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "passbookEligible",
+            "columnName": "passbookEligible",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "visibleInAllMessages",
+            "columnName": "visibleInAllMessages",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "evaluatedAtEpochMs",
+            "columnName": "evaluatedAtEpochMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "messageId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_classification_audit_records_category",
+            "unique": false,
+            "columnNames": [
+              "category"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_classification_audit_records_category` ON `${TABLE_NAME}` (`category`)"
+          },
+          {
+            "name": "index_classification_audit_records_normalizedTemplateHash",
+            "unique": false,
+            "columnNames": [
+              "normalizedTemplateHash"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_classification_audit_records_normalizedTemplateHash` ON `${TABLE_NAME}` (`normalizedTemplateHash`)"
+          }
+        ]
+      },
+      {
+        "tableName": "sms_message_meta",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`smsId` TEXT NOT NULL, `senderAddress` TEXT NOT NULL, `previewBody` TEXT NOT NULL, `timestampEpochMillis` INTEGER NOT NULL, `simSlot` INTEGER NOT NULL, `category` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`smsId`))",
+        "fields": [
+          {
+            "fieldPath": "smsId",
+            "columnName": "smsId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "senderAddress",
+            "columnName": "senderAddress",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "previewBody",
+            "columnName": "previewBody",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "timestampEpochMillis",
+            "columnName": "timestampEpochMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "simSlot",
+            "columnName": "simSlot",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "category",
+            "columnName": "category",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "createdAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updatedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "smsId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_sms_message_meta_timestampEpochMillis",
+            "unique": false,
+            "columnNames": [
+              "timestampEpochMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_sms_message_meta_timestampEpochMillis` ON `${TABLE_NAME}` (`timestampEpochMillis`)"
+          }
+        ]
+      },
+      {
+        "tableName": "financial_accounts",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`accountId` TEXT NOT NULL, `institution` TEXT NOT NULL, `displayName` TEXT NOT NULL, `accountKind` TEXT NOT NULL, `last4` TEXT NOT NULL, `reportedBalancePaise` INTEGER, `availableCreditLimitPaise` INTEGER, `cycleUpiSpendPaise` INTEGER NOT NULL, `lastSmsTimestampMillis` INTEGER NOT NULL, `lastSmsId` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`accountId`))",
+        "fields": [
+          {
+            "fieldPath": "accountId",
+            "columnName": "accountId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "institution",
+            "columnName": "institution",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "displayName",
+            "columnName": "displayName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "accountKind",
+            "columnName": "accountKind",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "last4",
+            "columnName": "last4",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "reportedBalancePaise",
+            "columnName": "reportedBalancePaise",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "availableCreditLimitPaise",
+            "columnName": "availableCreditLimitPaise",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "cycleUpiSpendPaise",
+            "columnName": "cycleUpiSpendPaise",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastSmsTimestampMillis",
+            "columnName": "lastSmsTimestampMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastSmsId",
+            "columnName": "lastSmsId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "createdAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updatedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "accountId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_financial_accounts_institution_last4_accountKind",
+            "unique": true,
+            "columnNames": [
+              "institution",
+              "last4",
+              "accountKind"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_financial_accounts_institution_last4_accountKind` ON `${TABLE_NAME}` (`institution`, `last4`, `accountKind`)"
+          }
+        ]
+      },
+      {
+        "tableName": "financial_transactions",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `sourceSmsId` TEXT NOT NULL, `pairedSourceSmsId` TEXT, `accountId` TEXT NOT NULL, `counterpartyAccountId` TEXT, `institution` TEXT NOT NULL, `accountKind` TEXT NOT NULL, `last4` TEXT NOT NULL, `counterpartyLast4` TEXT, `state` TEXT NOT NULL, `mandateStatus` TEXT NOT NULL, `supersededByTransactionId` TEXT, `matchedMandateId` TEXT, `umnOrMandateRef` TEXT, `rrn` TEXT, `merchantRaw` TEXT NOT NULL, `merchantNormalized` TEXT NOT NULL, `merchantDisplayName` TEXT NOT NULL, `amountPaise` INTEGER NOT NULL, `maxMandateCapPaise` INTEGER, `scheduledDebitEpochMillis` INTEGER, `occurredAtEpochMillis` INTEGER NOT NULL, `paymentRail` TEXT NOT NULL, `direction` TEXT NOT NULL, `reportedBalanceAfterPaise` INTEGER, `availableLimitAfterPaise` INTEGER, `confidence` REAL NOT NULL, `userOverridden` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`sourceSmsId`) REFERENCES `sms_message_meta`(`smsId`) ON UPDATE NO ACTION ON DELETE RESTRICT )",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sourceSmsId",
+            "columnName": "sourceSmsId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pairedSourceSmsId",
+            "columnName": "pairedSourceSmsId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "accountId",
+            "columnName": "accountId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "counterpartyAccountId",
+            "columnName": "counterpartyAccountId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "institution",
+            "columnName": "institution",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "accountKind",
+            "columnName": "accountKind",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "last4",
+            "columnName": "last4",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "counterpartyLast4",
+            "columnName": "counterpartyLast4",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "state",
+            "columnName": "state",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mandateStatus",
+            "columnName": "mandateStatus",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "supersededByTransactionId",
+            "columnName": "supersededByTransactionId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "matchedMandateId",
+            "columnName": "matchedMandateId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "umnOrMandateRef",
+            "columnName": "umnOrMandateRef",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "rrn",
+            "columnName": "rrn",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "merchantRaw",
+            "columnName": "merchantRaw",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "merchantNormalized",
+            "columnName": "merchantNormalized",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "merchantDisplayName",
+            "columnName": "merchantDisplayName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "amountPaise",
+            "columnName": "amountPaise",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "maxMandateCapPaise",
+            "columnName": "maxMandateCapPaise",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "scheduledDebitEpochMillis",
+            "columnName": "scheduledDebitEpochMillis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "occurredAtEpochMillis",
+            "columnName": "occurredAtEpochMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "paymentRail",
+            "columnName": "paymentRail",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "direction",
+            "columnName": "direction",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "reportedBalanceAfterPaise",
+            "columnName": "reportedBalanceAfterPaise",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "availableLimitAfterPaise",
+            "columnName": "availableLimitAfterPaise",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "confidence",
+            "columnName": "confidence",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "userOverridden",
+            "columnName": "userOverridden",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "createdAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updatedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_financial_transactions_sourceSmsId",
+            "unique": false,
+            "columnNames": [
+              "sourceSmsId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_financial_transactions_sourceSmsId` ON `${TABLE_NAME}` (`sourceSmsId`)"
+          },
+          {
+            "name": "index_financial_transactions_state_mandateStatus",
+            "unique": false,
+            "columnNames": [
+              "state",
+              "mandateStatus"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_financial_transactions_state_mandateStatus` ON `${TABLE_NAME}` (`state`, `mandateStatus`)"
+          },
+          {
+            "name": "index_financial_transactions_last4_merchantNormalized_amountPaise",
+            "unique": false,
+            "columnNames": [
+              "last4",
+              "merchantNormalized",
+              "amountPaise"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_financial_transactions_last4_merchantNormalized_amountPaise` ON `${TABLE_NAME}` (`last4`, `merchantNormalized`, `amountPaise`)"
+          },
+          {
+            "name": "index_financial_transactions_rrn",
+            "unique": false,
+            "columnNames": [
+              "rrn"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_financial_transactions_rrn` ON `${TABLE_NAME}` (`rrn`)"
+          },
+          {
+            "name": "index_financial_transactions_occurredAtEpochMillis",
+            "unique": false,
+            "columnNames": [
+              "occurredAtEpochMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_financial_transactions_occurredAtEpochMillis` ON `${TABLE_NAME}` (`occurredAtEpochMillis`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "sms_message_meta",
+            "onDelete": "RESTRICT",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "sourceSmsId"
+            ],
+            "referencedColumns": [
+              "smsId"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "user_transaction_overrides",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`transactionId` TEXT NOT NULL, `overriddenState` TEXT, `overriddenMerchantName` TEXT, `updatedAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`transactionId`))",
+        "fields": [
+          {
+            "fieldPath": "transactionId",
+            "columnName": "transactionId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "overriddenState",
+            "columnName": "overriddenState",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "overriddenMerchantName",
+            "columnName": "overriddenMerchantName",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "updatedAtEpochMillis",
+            "columnName": "updatedAtEpochMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "transactionId"
+          ]
+        }
+      },
+      {
+        "tableName": "smart_reminders",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`reminderId` TEXT NOT NULL, `sourceSmsId` TEXT NOT NULL, `linkedTransactionId` TEXT NOT NULL, `title` TEXT NOT NULL, `provider` TEXT NOT NULL, `amountPaise` INTEGER NOT NULL, `dueAtEpochMillis` INTEGER NOT NULL, `umnOrMandateRef` TEXT, `accountLast4` TEXT NOT NULL, `state` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`reminderId`))",
+        "fields": [
+          {
+            "fieldPath": "reminderId",
+            "columnName": "reminderId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sourceSmsId",
+            "columnName": "sourceSmsId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "linkedTransactionId",
+            "columnName": "linkedTransactionId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "provider",
+            "columnName": "provider",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "amountPaise",
+            "columnName": "amountPaise",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dueAtEpochMillis",
+            "columnName": "dueAtEpochMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "umnOrMandateRef",
+            "columnName": "umnOrMandateRef",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "accountLast4",
+            "columnName": "accountLast4",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "state",
+            "columnName": "state",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "createdAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updatedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "reminderId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_smart_reminders_linkedTransactionId",
+            "unique": true,
+            "columnNames": [
+              "linkedTransactionId"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_smart_reminders_linkedTransactionId` ON `${TABLE_NAME}` (`linkedTransactionId`)"
+          }
+        ]
+      },
+      {
+        "tableName": "message_meta",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`message_meta_id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `thread_id` INTEGER NOT NULL, `address` TEXT NOT NULL, `protocol` TEXT NOT NULL, `provider_message_id` INTEGER, `storage_state` TEXT NOT NULL, `origin_before_trash` TEXT, `timestamp_millis` INTEGER NOT NULL, `is_read` INTEGER NOT NULL, `display_title` TEXT NOT NULL, `preview_summary` TEXT NOT NULL, `attachment_count` INTEGER NOT NULL, `mms_photo_count` INTEGER NOT NULL, `trashed_at_millis` INTEGER, `purge_eligible_at_millis` INTEGER, `created_at_millis` INTEGER NOT NULL, `updated_at_millis` INTEGER NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "messageMetaId",
+            "columnName": "message_meta_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "threadId",
+            "columnName": "thread_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "address",
+            "columnName": "address",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "protocol",
+            "columnName": "protocol",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "providerMessageId",
+            "columnName": "provider_message_id",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "storageState",
+            "columnName": "storage_state",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "originBeforeTrash",
+            "columnName": "origin_before_trash",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "timestampMillis",
+            "columnName": "timestamp_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isRead",
+            "columnName": "is_read",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "displayTitle",
+            "columnName": "display_title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "previewSummary",
+            "columnName": "preview_summary",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "attachmentCount",
+            "columnName": "attachment_count",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mmsPhotoCount",
+            "columnName": "mms_photo_count",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "trashedAtMillis",
+            "columnName": "trashed_at_millis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "purgeEligibleAtMillis",
+            "columnName": "purge_eligible_at_millis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "createdAtMillis",
+            "columnName": "created_at_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtMillis",
+            "columnName": "updated_at_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "message_meta_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_message_meta_storage_state",
+            "unique": false,
+            "columnNames": [
+              "storage_state"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_message_meta_storage_state` ON `${TABLE_NAME}` (`storage_state`)"
+          },
+          {
+            "name": "index_message_meta_thread_id_storage_state",
+            "unique": false,
+            "columnNames": [
+              "thread_id",
+              "storage_state"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_message_meta_thread_id_storage_state` ON `${TABLE_NAME}` (`thread_id`, `storage_state`)"
+          },
+          {
+            "name": "index_message_meta_protocol_provider_message_id",
+            "unique": false,
+            "columnNames": [
+              "protocol",
+              "provider_message_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_message_meta_protocol_provider_message_id` ON `${TABLE_NAME}` (`protocol`, `provider_message_id`)"
+          },
+          {
+            "name": "index_message_meta_purge_eligible_at_millis",
+            "unique": false,
+            "columnNames": [
+              "purge_eligible_at_millis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_message_meta_purge_eligible_at_millis` ON `${TABLE_NAME}` (`purge_eligible_at_millis`)"
+          }
+        ]
+      },
+      {
+        "tableName": "archived_sms_envelope",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`message_meta_id` INTEGER NOT NULL, `original_provider_id` INTEGER NOT NULL, `original_thread_id` INTEGER NOT NULL, `address` TEXT NOT NULL, `body` TEXT NOT NULL, `date_millis` INTEGER NOT NULL, `date_sent_millis` INTEGER NOT NULL, `sms_type` INTEGER NOT NULL, `read` INTEGER NOT NULL, `seen` INTEGER NOT NULL, `status` INTEGER NOT NULL, `subject` TEXT, `service_center` TEXT, `protocol_id` INTEGER, `reply_path_present` INTEGER NOT NULL, `locked` INTEGER NOT NULL, `sub_id` INTEGER NOT NULL, `error_code` INTEGER NOT NULL, `creator` TEXT, `person` INTEGER, PRIMARY KEY(`message_meta_id`), FOREIGN KEY(`message_meta_id`) REFERENCES `message_meta`(`message_meta_id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "messageMetaId",
+            "columnName": "message_meta_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "originalProviderId",
+            "columnName": "original_provider_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "originalThreadId",
+            "columnName": "original_thread_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "address",
+            "columnName": "address",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "body",
+            "columnName": "body",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dateMillis",
+            "columnName": "date_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dateSentMillis",
+            "columnName": "date_sent_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "smsType",
+            "columnName": "sms_type",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "read",
+            "columnName": "read",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "seen",
+            "columnName": "seen",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "status",
+            "columnName": "status",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "subject",
+            "columnName": "subject",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "serviceCenter",
+            "columnName": "service_center",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "protocolId",
+            "columnName": "protocol_id",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "replyPathPresent",
+            "columnName": "reply_path_present",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "locked",
+            "columnName": "locked",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "subId",
+            "columnName": "sub_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "errorCode",
+            "columnName": "error_code",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "creator",
+            "columnName": "creator",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "person",
+            "columnName": "person",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "message_meta_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_archived_sms_envelope_message_meta_id",
+            "unique": true,
+            "columnNames": [
+              "message_meta_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_archived_sms_envelope_message_meta_id` ON `${TABLE_NAME}` (`message_meta_id`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "message_meta",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "message_meta_id"
+            ],
+            "referencedColumns": [
+              "message_meta_id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "archived_mms_pdu",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`message_meta_id` INTEGER NOT NULL, `original_pdu_id` INTEGER NOT NULL, `original_thread_id` INTEGER NOT NULL, `msg_box` INTEGER NOT NULL, `date_seconds` INTEGER NOT NULL, `date_sent_seconds` INTEGER NOT NULL, `read` INTEGER NOT NULL, `seen` INTEGER NOT NULL, `m_id` TEXT, `sub` TEXT, `sub_cs` INTEGER, `ct_t` TEXT NOT NULL, `ct_l` TEXT, `exp` INTEGER, `m_cls` TEXT, `m_type` INTEGER NOT NULL, `v` INTEGER NOT NULL, `m_size` INTEGER, `pri` INTEGER NOT NULL, `rr` INTEGER, `rpt_a` INTEGER, `resp_st` INTEGER, `st` INTEGER, `tr_id` TEXT, `retr_st` INTEGER, `retr_txt` TEXT, `retr_txt_cs` INTEGER, `read_status` INTEGER, `ct_cls` INTEGER, `resp_txt` TEXT, `d_tm` INTEGER, `d_rpt` INTEGER, `locked` INTEGER NOT NULL, `sub_id` INTEGER NOT NULL, `text_only` INTEGER NOT NULL, `creator` TEXT, PRIMARY KEY(`message_meta_id`), FOREIGN KEY(`message_meta_id`) REFERENCES `message_meta`(`message_meta_id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "messageMetaId",
+            "columnName": "message_meta_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "originalPduId",
+            "columnName": "original_pdu_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "originalThreadId",
+            "columnName": "original_thread_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "msgBox",
+            "columnName": "msg_box",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dateSeconds",
+            "columnName": "date_seconds",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dateSentSeconds",
+            "columnName": "date_sent_seconds",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "read",
+            "columnName": "read",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "seen",
+            "columnName": "seen",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "messageIdHeader",
+            "columnName": "m_id",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "subject",
+            "columnName": "sub",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "subjectCharset",
+            "columnName": "sub_cs",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "contentType",
+            "columnName": "ct_t",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "contentLocation",
+            "columnName": "ct_l",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "expiry",
+            "columnName": "exp",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "messageClass",
+            "columnName": "m_cls",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "pduMessageType",
+            "columnName": "m_type",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mmsVersion",
+            "columnName": "v",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "messageSize",
+            "columnName": "m_size",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "priority",
+            "columnName": "pri",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "readReport",
+            "columnName": "rr",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "reportAllowed",
+            "columnName": "rpt_a",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "responseStatus",
+            "columnName": "resp_st",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "status",
+            "columnName": "st",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "transactionId",
+            "columnName": "tr_id",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "retrieveStatus",
+            "columnName": "retr_st",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "retrieveText",
+            "columnName": "retr_txt",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "retrieveTextCharset",
+            "columnName": "retr_txt_cs",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "readStatus",
+            "columnName": "read_status",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "contentClass",
+            "columnName": "ct_cls",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "responseText",
+            "columnName": "resp_txt",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "deliveryTime",
+            "columnName": "d_tm",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "deliveryReport",
+            "columnName": "d_rpt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "locked",
+            "columnName": "locked",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "subId",
+            "columnName": "sub_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "textOnly",
+            "columnName": "text_only",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "creator",
+            "columnName": "creator",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "message_meta_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_archived_mms_pdu_message_meta_id",
+            "unique": true,
+            "columnNames": [
+              "message_meta_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_archived_mms_pdu_message_meta_id` ON `${TABLE_NAME}` (`message_meta_id`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "message_meta",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "message_meta_id"
+            ],
+            "referencedColumns": [
+              "message_meta_id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "archived_mms_addr",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`archived_addr_id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `message_meta_id` INTEGER NOT NULL, `seq_order` INTEGER NOT NULL, `address` TEXT NOT NULL, `addr_type` INTEGER NOT NULL, `charset` INTEGER NOT NULL, FOREIGN KEY(`message_meta_id`) REFERENCES `archived_mms_pdu`(`message_meta_id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "archivedAddrId",
+            "columnName": "archived_addr_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "messageMetaId",
+            "columnName": "message_meta_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "seqOrder",
+            "columnName": "seq_order",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "address",
+            "columnName": "address",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "addrType",
+            "columnName": "addr_type",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "charset",
+            "columnName": "charset",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "archived_addr_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_archived_mms_addr_message_meta_id_seq_order",
+            "unique": false,
+            "columnNames": [
+              "message_meta_id",
+              "seq_order"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_archived_mms_addr_message_meta_id_seq_order` ON `${TABLE_NAME}` (`message_meta_id`, `seq_order`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "archived_mms_pdu",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "message_meta_id"
+            ],
+            "referencedColumns": [
+              "message_meta_id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "archived_mms_part",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`archived_part_id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `message_meta_id` INTEGER NOT NULL, `seq_order` INTEGER NOT NULL, `seq` INTEGER NOT NULL, `ct` TEXT NOT NULL, `name` TEXT, `chset` INTEGER, `cd` TEXT, `fn` TEXT, `cid` TEXT, `cl` TEXT, `ctt_t` TEXT, `text_content` TEXT, `original_part_id` INTEGER, `encrypted_file_relative_path` TEXT, `plaintext_sha256` TEXT, `ciphertext_sha256` TEXT, `plaintext_byte_size` INTEGER, `associated_data` TEXT, FOREIGN KEY(`message_meta_id`) REFERENCES `archived_mms_pdu`(`message_meta_id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "archivedPartId",
+            "columnName": "archived_part_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "messageMetaId",
+            "columnName": "message_meta_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "seqOrder",
+            "columnName": "seq_order",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "seq",
+            "columnName": "seq",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "contentType",
+            "columnName": "ct",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "charset",
+            "columnName": "chset",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "contentDisposition",
+            "columnName": "cd",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "fileName",
+            "columnName": "fn",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "contentId",
+            "columnName": "cid",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "contentLocation",
+            "columnName": "cl",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "contentTransferEncoding",
+            "columnName": "ctt_t",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "textContent",
+            "columnName": "text_content",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "originalPartId",
+            "columnName": "original_part_id",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "encryptedFileRelativePath",
+            "columnName": "encrypted_file_relative_path",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "plaintextSha256",
+            "columnName": "plaintext_sha256",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "ciphertextSha256",
+            "columnName": "ciphertext_sha256",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "plaintextByteSize",
+            "columnName": "plaintext_byte_size",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "associatedData",
+            "columnName": "associated_data",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "archived_part_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_archived_mms_part_message_meta_id_seq_order",
+            "unique": false,
+            "columnNames": [
+              "message_meta_id",
+              "seq_order"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_archived_mms_part_message_meta_id_seq_order` ON `${TABLE_NAME}` (`message_meta_id`, `seq_order`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "archived_mms_pdu",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "message_meta_id"
+            ],
+            "referencedColumns": [
+              "message_meta_id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "suppression_tombstone",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`tombstone_id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `message_meta_id` INTEGER NOT NULL, `protocol` TEXT NOT NULL, `suppressed_provider_id` INTEGER NOT NULL, `suppressed_provider_uri` TEXT NOT NULL, `envelope_fingerprint` TEXT NOT NULL, `ownership_state` TEXT NOT NULL, `created_at_millis` INTEGER NOT NULL, FOREIGN KEY(`message_meta_id`) REFERENCES `message_meta`(`message_meta_id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "tombstoneId",
+            "columnName": "tombstone_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "messageMetaId",
+            "columnName": "message_meta_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "protocol",
+            "columnName": "protocol",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "suppressedProviderId",
+            "columnName": "suppressed_provider_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "suppressedProviderUri",
+            "columnName": "suppressed_provider_uri",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "envelopeFingerprint",
+            "columnName": "envelope_fingerprint",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ownershipState",
+            "columnName": "ownership_state",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtMillis",
+            "columnName": "created_at_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "tombstone_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_suppression_tombstone_message_meta_id",
+            "unique": true,
+            "columnNames": [
+              "message_meta_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_suppression_tombstone_message_meta_id` ON `${TABLE_NAME}` (`message_meta_id`)"
+          },
+          {
+            "name": "index_suppression_tombstone_protocol_suppressed_provider_id",
+            "unique": false,
+            "columnNames": [
+              "protocol",
+              "suppressed_provider_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_suppression_tombstone_protocol_suppressed_provider_id` ON `${TABLE_NAME}` (`protocol`, `suppressed_provider_id`)"
+          },
+          {
+            "name": "index_suppression_tombstone_suppressed_provider_uri",
+            "unique": false,
+            "columnNames": [
+              "suppressed_provider_uri"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_suppression_tombstone_suppressed_provider_uri` ON `${TABLE_NAME}` (`suppressed_provider_uri`)"
+          },
+          {
+            "name": "index_suppression_tombstone_envelope_fingerprint",
+            "unique": false,
+            "columnNames": [
+              "envelope_fingerprint"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_suppression_tombstone_envelope_fingerprint` ON `${TABLE_NAME}` (`envelope_fingerprint`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "message_meta",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "message_meta_id"
+            ],
+            "referencedColumns": [
+              "message_meta_id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "vaulted_thread_rule",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`thread_id` INTEGER NOT NULL, `normalized_address_key` TEXT NOT NULL, `locked_at_millis` INTEGER NOT NULL, PRIMARY KEY(`thread_id`))",
+        "fields": [
+          {
+            "fieldPath": "threadId",
+            "columnName": "thread_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "normalizedAddressKey",
+            "columnName": "normalized_address_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lockedAtMillis",
+            "columnName": "locked_at_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "thread_id"
+          ]
+        }
+      },
+      {
+        "tableName": "message_search_fts",
+        "createSql": "CREATE VIRTUAL TABLE IF NOT EXISTS `${TABLE_NAME}` USING FTS4(`sender_address` TEXT NOT NULL, `display_title` TEXT NOT NULL, `searchable_body` TEXT NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "senderAddress",
+            "columnName": "sender_address",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "displayTitle",
+            "columnName": "display_title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "searchableBody",
+            "columnName": "searchable_body",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "rowid"
+          ]
+        },
+        "ftsVersion": "FTS4",
+        "ftsOptions": {
+          "tokenizer": "simple",
+          "tokenizerArgs": [],
+          "contentTable": "",
+          "languageIdColumnName": "",
+          "matchInfo": "FTS4",
+          "notIndexedColumns": [],
+          "prefixSizes": [],
+          "preferredOrder": "ASC"
+        },
+        "contentSyncTriggers": []
+      },
+      {
+        "tableName": "reminders",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`reminder_id` TEXT NOT NULL, `source_message_id` INTEGER, `reminder_type` TEXT NOT NULL, `title` TEXT NOT NULL, `provider_name` TEXT, `event_epoch_millis` INTEGER NOT NULL, `amount_paise` INTEGER, `reference_code` TEXT, `status` TEXT NOT NULL, `recurrence_rule` TEXT, `created_at_epoch_millis` INTEGER NOT NULL, `updated_at_epoch_millis` INTEGER NOT NULL, PRIMARY KEY(`reminder_id`))",
+        "fields": [
+          {
+            "fieldPath": "reminderId",
+            "columnName": "reminder_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sourceMessageId",
+            "columnName": "source_message_id",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "reminderType",
+            "columnName": "reminder_type",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "providerName",
+            "columnName": "provider_name",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "eventEpochMillis",
+            "columnName": "event_epoch_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "amountPaise",
+            "columnName": "amount_paise",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "referenceCode",
+            "columnName": "reference_code",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "status",
+            "columnName": "status",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "recurrenceRule",
+            "columnName": "recurrence_rule",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "createdAtEpochMillis",
+            "columnName": "created_at_epoch_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtEpochMillis",
+            "columnName": "updated_at_epoch_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "reminder_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "idx_rem_status_time",
+            "unique": false,
+            "columnNames": [
+              "status",
+              "event_epoch_millis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `idx_rem_status_time` ON `${TABLE_NAME}` (`status`, `event_epoch_millis`)"
+          },
+          {
+            "name": "idx_rem_source_msg",
+            "unique": false,
+            "columnNames": [
+              "source_message_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `idx_rem_source_msg` ON `${TABLE_NAME}` (`source_message_id`)"
+          }
+        ]
+      },
+      {
+        "tableName": "reminder_schedules",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`schedule_id` TEXT NOT NULL, `reminder_id` TEXT NOT NULL, `trigger_epoch_millis` INTEGER NOT NULL, `exact_alarm_granted` INTEGER NOT NULL, `fired_at_epoch_millis` INTEGER, `fired_in_direct_boot` INTEGER NOT NULL, `snoozed_until_millis` INTEGER, `created_at_epoch_millis` INTEGER NOT NULL, `updated_at_epoch_millis` INTEGER NOT NULL, PRIMARY KEY(`schedule_id`), FOREIGN KEY(`reminder_id`) REFERENCES `reminders`(`reminder_id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "scheduleId",
+            "columnName": "schedule_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "reminderId",
+            "columnName": "reminder_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "triggerEpochMillis",
+            "columnName": "trigger_epoch_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "exactAlarmGranted",
+            "columnName": "exact_alarm_granted",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "firedAtEpochMillis",
+            "columnName": "fired_at_epoch_millis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "firedInDirectBoot",
+            "columnName": "fired_in_direct_boot",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "snoozedUntilMillis",
+            "columnName": "snoozed_until_millis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "createdAtEpochMillis",
+            "columnName": "created_at_epoch_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtEpochMillis",
+            "columnName": "updated_at_epoch_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "schedule_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "idx_rem_sched_reminder",
+            "unique": false,
+            "columnNames": [
+              "reminder_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `idx_rem_sched_reminder` ON `${TABLE_NAME}` (`reminder_id`)"
+          },
+          {
+            "name": "idx_rem_sched_trigger",
+            "unique": false,
+            "columnNames": [
+              "trigger_epoch_millis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `idx_rem_sched_trigger` ON `${TABLE_NAME}` (`trigger_epoch_millis`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "reminders",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "reminder_id"
+            ],
+            "referencedColumns": [
+              "reminder_id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "scheduled_messages",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`schedule_uuid` TEXT NOT NULL, `conversation_id` INTEGER NOT NULL, `recipient_address` TEXT NOT NULL, `recipient_display_name` TEXT NOT NULL, `body_text` TEXT NOT NULL, `sub_id` INTEGER, `sim_label` TEXT, `scheduled_for_epoch_millis` INTEGER NOT NULL, `exact_alarm_granted` INTEGER NOT NULL, `state` TEXT NOT NULL, `attempt_count` INTEGER NOT NULL, `provider_message_uri` TEXT, `created_at_epoch_millis` INTEGER NOT NULL, `updated_at_epoch_millis` INTEGER NOT NULL, PRIMARY KEY(`schedule_uuid`))",
+        "fields": [
+          {
+            "fieldPath": "scheduleUuid",
+            "columnName": "schedule_uuid",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "conversationId",
+            "columnName": "conversation_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "recipientAddress",
+            "columnName": "recipient_address",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "recipientDisplayName",
+            "columnName": "recipient_display_name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "bodyText",
+            "columnName": "body_text",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "subId",
+            "columnName": "sub_id",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "simLabel",
+            "columnName": "sim_label",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "scheduledForEpochMillis",
+            "columnName": "scheduled_for_epoch_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "exactAlarmGranted",
+            "columnName": "exact_alarm_granted",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "state",
+            "columnName": "state",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "attemptCount",
+            "columnName": "attempt_count",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "providerMessageUri",
+            "columnName": "provider_message_uri",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "createdAtEpochMillis",
+            "columnName": "created_at_epoch_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtEpochMillis",
+            "columnName": "updated_at_epoch_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "schedule_uuid"
+          ]
+        },
+        "indices": [
+          {
+            "name": "idx_sched_state_time",
+            "unique": false,
+            "columnNames": [
+              "state",
+              "scheduled_for_epoch_millis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `idx_sched_state_time` ON `${TABLE_NAME}` (`state`, `scheduled_for_epoch_millis`)"
+          }
+        ]
+      },
+      {
+        "tableName": "scheduled_message_parts",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`schedule_uuid` TEXT NOT NULL, `part_index` INTEGER NOT NULL, `total_parts` INTEGER NOT NULL, `char_start_offset` INTEGER NOT NULL, `char_end_offset` INTEGER NOT NULL, `state` TEXT NOT NULL, `request_code` INTEGER NOT NULL, `attempt_count` INTEGER NOT NULL, `dispatched_at_epoch_millis` INTEGER, `completed_at_epoch_millis` INTEGER, `radio_result_code` INTEGER, `failure_reason` TEXT, `created_at_epoch_millis` INTEGER NOT NULL, `updated_at_epoch_millis` INTEGER NOT NULL, PRIMARY KEY(`schedule_uuid`, `part_index`), FOREIGN KEY(`schedule_uuid`) REFERENCES `scheduled_messages`(`schedule_uuid`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "scheduleUuid",
+            "columnName": "schedule_uuid",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "partIndex",
+            "columnName": "part_index",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "totalParts",
+            "columnName": "total_parts",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "charStartOffset",
+            "columnName": "char_start_offset",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "charEndOffset",
+            "columnName": "char_end_offset",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "state",
+            "columnName": "state",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "requestCode",
+            "columnName": "request_code",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "attemptCount",
+            "columnName": "attempt_count",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dispatchedAtEpochMillis",
+            "columnName": "dispatched_at_epoch_millis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "completedAtEpochMillis",
+            "columnName": "completed_at_epoch_millis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "radioResultCode",
+            "columnName": "radio_result_code",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "failureReason",
+            "columnName": "failure_reason",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "createdAtEpochMillis",
+            "columnName": "created_at_epoch_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtEpochMillis",
+            "columnName": "updated_at_epoch_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "schedule_uuid",
+            "part_index"
+          ]
+        },
+        "indices": [
+          {
+            "name": "idx_sched_parts_uuid",
+            "unique": false,
+            "columnNames": [
+              "schedule_uuid"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `idx_sched_parts_uuid` ON `${TABLE_NAME}` (`schedule_uuid`)"
+          },
+          {
+            "name": "idx_sched_parts_state",
+            "unique": false,
+            "columnNames": [
+              "state"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `idx_sched_parts_state` ON `${TABLE_NAME}` (`state`)"
+          },
+          {
+            "name": "idx_sched_parts_req_code",
+            "unique": false,
+            "columnNames": [
+              "request_code"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `idx_sched_parts_req_code` ON `${TABLE_NAME}` (`request_code`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "scheduled_messages",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "schedule_uuid"
+            ],
+            "referencedColumns": [
+              "schedule_uuid"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "block_rules",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`rule_id` TEXT NOT NULL, `rule_type` TEXT NOT NULL, `pattern` TEXT NOT NULL, `normalized_pattern` TEXT NOT NULL, `created_at_epoch_millis` INTEGER NOT NULL, `updated_at_epoch_millis` INTEGER NOT NULL, PRIMARY KEY(`rule_id`))",
+        "fields": [
+          {
+            "fieldPath": "ruleId",
+            "columnName": "rule_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ruleType",
+            "columnName": "rule_type",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pattern",
+            "columnName": "pattern",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "normalizedPattern",
+            "columnName": "normalized_pattern",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtEpochMillis",
+            "columnName": "created_at_epoch_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtEpochMillis",
+            "columnName": "updated_at_epoch_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "rule_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_block_rules_rule_type_normalized_pattern",
+            "unique": true,
+            "columnNames": [
+              "rule_type",
+              "normalized_pattern"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_block_rules_rule_type_normalized_pattern` ON `${TABLE_NAME}` (`rule_type`, `normalized_pattern`)"
+          },
+          {
+            "name": "index_block_rules_created_at_epoch_millis",
+            "unique": false,
+            "columnNames": [
+              "created_at_epoch_millis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_block_rules_created_at_epoch_millis` ON `${TABLE_NAME}` (`created_at_epoch_millis`)"
+          }
+        ]
+      },
+      {
+        "tableName": "custom_folders",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`folder_id` TEXT NOT NULL, `display_name` TEXT NOT NULL, `normalized_name` TEXT NOT NULL, `created_at_epoch_millis` INTEGER NOT NULL, `updated_at_epoch_millis` INTEGER NOT NULL, PRIMARY KEY(`folder_id`))",
+        "fields": [
+          {
+            "fieldPath": "folderId",
+            "columnName": "folder_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "displayName",
+            "columnName": "display_name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "normalizedName",
+            "columnName": "normalized_name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtEpochMillis",
+            "columnName": "created_at_epoch_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtEpochMillis",
+            "columnName": "updated_at_epoch_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "folder_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_custom_folders_normalized_name",
+            "unique": true,
+            "columnNames": [
+              "normalized_name"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_custom_folders_normalized_name` ON `${TABLE_NAME}` (`normalized_name`)"
+          },
+          {
+            "name": "index_custom_folders_updated_at_epoch_millis",
+            "unique": false,
+            "columnNames": [
+              "updated_at_epoch_millis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_custom_folders_updated_at_epoch_millis` ON `${TABLE_NAME}` (`updated_at_epoch_millis`)"
+          }
+        ]
+      },
+      {
+        "tableName": "recent_search_queries",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`normalized_query` TEXT NOT NULL, `query_text` TEXT NOT NULL, `last_used_epoch_millis` INTEGER NOT NULL, PRIMARY KEY(`normalized_query`))",
+        "fields": [
+          {
+            "fieldPath": "normalizedQuery",
+            "columnName": "normalized_query",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "queryText",
+            "columnName": "query_text",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastUsedEpochMillis",
+            "columnName": "last_used_epoch_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "normalized_query"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_recent_search_queries_last_used_epoch_millis",
+            "unique": false,
+            "columnNames": [
+              "last_used_epoch_millis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_recent_search_queries_last_used_epoch_millis` ON `${TABLE_NAME}` (`last_used_epoch_millis`)"
+          }
+        ]
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'd1d19de40601ff7db6ee583791d30bba')"
+    ]
+  }
+}
