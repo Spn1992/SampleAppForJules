@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -31,6 +30,7 @@ import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -54,6 +54,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.core.security.BackupKeyDerivation
 import com.mysmsapp.privatesms.core.security.Slot1KdfAlgorithm
@@ -266,18 +267,11 @@ fun BackupAndRestoreScreen(
 
         val prompt = state.lowMemoryKdfPrompt
         if (prompt != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(BackupRestorePalette.InverseSurface.copy(alpha = 0.35f))
-                    .testTag("low_memory_kdf_scrim"),
-            )
             LowMemoryKdfConsentSheet(
                 prompt = prompt,
                 onRetryLowMemoryArgon2id = onRetryLowMemoryArgon2id,
                 onConsentPbkdf2Once = onConsentPbkdf2Once,
                 onCancelBackup = onCancelLowMemoryBackup,
-                modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
     }
@@ -590,6 +584,7 @@ private fun GoogleDriveBackupCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LowMemoryKdfConsentSheet(
     prompt: LowMemoryKdfPromptState,
@@ -598,33 +593,20 @@ fun LowMemoryKdfConsentSheet(
     onCancelBackup: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        color = BackupRestorePalette.SurfaceContainerLowest,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        shadowElevation = 12.dp,
-        modifier = modifier
-            .fillMaxWidth()
-            .semantics { liveRegion = LiveRegionMode.Polite }
-            .testTag("low_memory_kdf_sheet"),
+    MySmsModalBottomSheet(
+        onDismissRequest = onCancelBackup,
+        modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        allowScrimDismiss = false,
+        testTag = "low_memory_kdf_sheet",
+        containerColor = BackupRestorePalette.SurfaceContainerLowest,
+        contentColor = BackupRestorePalette.OnSurface,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
                 .padding(horizontal = 24.dp)
-                .padding(top = 12.dp, bottom = 24.dp),
+                .padding(bottom = 24.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .width(32.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(BackupRestorePalette.OutlineVariant)
-                    .align(Alignment.CenterHorizontally),
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
             Box(
                 modifier = Modifier
                     .size(44.dp)

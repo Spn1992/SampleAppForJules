@@ -60,6 +60,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -101,6 +102,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
@@ -388,43 +390,45 @@ fun ConversationMoveRuleScreen(
         }
 
         if (state.activeSheetMode != ActiveSheetMode.NONE && selectedItem != null) {
-            // Dimmed Scrim Overlay
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(colors.onSurface.copy(alpha = 0.40f))
-                    .clickable(onClick = onDismissSheet)
-                    .testTag("sheet_scrim")
-            )
+            val activeSheetTag = when (state.activeSheetMode) {
+                ActiveSheetMode.MOVE_AND_SET_RULE -> "move_message_bottom_sheet"
+                ActiveSheetMode.WHY_IS_THIS_HERE -> "why_is_this_here_sheet"
+                ActiveSheetMode.NONE -> null
+            }
+            @OptIn(ExperimentalMaterial3Api::class)
+            MySmsModalBottomSheet(
+                onDismissRequest = onDismissSheet,
+                allowScrimDismiss = true,
+                testTag = activeSheetTag,
+                containerColor = colors.surfaceContainerLowest,
+            ) {
+                when (state.activeSheetMode) {
+                    ActiveSheetMode.MOVE_AND_SET_RULE -> {
+                        MoveMessageBottomSheetContent(
+                            senderDisplay = state.threadHeader.rawSender,
+                            decision = selectedItem.decision,
+                            selectedDestination = state.selectedDestination,
+                            selectedScope = state.selectedScope,
+                            onWhyCardClick = onOpenWhyIsThisHere,
+                            onSelectDestination = onSelectDestination,
+                            onSelectScope = onSelectScope,
+                            onPrimaryMoveClick = onApplyScopedMove,
+                            onJustThisMessageClick = onJustThisMessageClick,
+                        )
+                    }
 
-            when (state.activeSheetMode) {
-                ActiveSheetMode.MOVE_AND_SET_RULE -> {
-                    MoveMessageBottomSheetContent(
-                        senderDisplay = state.threadHeader.rawSender,
-                        decision = selectedItem.decision,
-                        selectedDestination = state.selectedDestination,
-                        selectedScope = state.selectedScope,
-                        onWhyCardClick = onOpenWhyIsThisHere,
-                        onSelectDestination = onSelectDestination,
-                        onSelectScope = onSelectScope,
-                        onPrimaryMoveClick = onApplyScopedMove,
-                        onJustThisMessageClick = onJustThisMessageClick,
-                        modifier = Modifier.align(Alignment.BottomCenter)
-                    )
+                    ActiveSheetMode.WHY_IS_THIS_HERE -> {
+                        WhyIsThisHereSheetContent(
+                            senderDisplay = state.threadHeader.rawSender,
+                            decision = selectedItem.decision,
+                            onEditRuleClick = onEditRuleFromWhySheet,
+                            onRemoveRuleClick = { ruleId -> onDeleteActiveRule(ruleId) },
+                            onCloseClick = onDismissSheet,
+                        )
+                    }
+
+                    ActiveSheetMode.NONE -> Unit
                 }
-
-                ActiveSheetMode.WHY_IS_THIS_HERE -> {
-                    WhyIsThisHereSheetContent(
-                        senderDisplay = state.threadHeader.rawSender,
-                        decision = selectedItem.decision,
-                        onEditRuleClick = onEditRuleFromWhySheet,
-                        onRemoveRuleClick = { ruleId -> onDeleteActiveRule(ruleId) },
-                        onCloseClick = onDismissSheet,
-                        modifier = Modifier.align(Alignment.BottomCenter)
-                    )
-                }
-
-                ActiveSheetMode.NONE -> Unit
             }
         }
     }
@@ -1478,38 +1482,17 @@ fun MoveMessageBottomSheetContent(
         SmsCategory.CUSTOM_FOLDER
     )
 
-    Surface(
-        color = colors.surfaceContainerLowest,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        shadowElevation = 12.dp,
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .testTag("move_message_bottom_sheet")
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 18.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp)
-                .padding(top = 12.dp, bottom = 18.dp)
-        ) {
-            // Drag Handle
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .width(32.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(colors.outlineVariant)
-            )
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Text(
-                text = "Move message & set rule",
-                style = MaterialTheme.typography.titleLarge,
-                color = colors.onSurface
-            )
+        Text(
+            text = "Move message & set rule",
+            style = MaterialTheme.typography.titleLarge,
+            color = colors.onSurface
+        )
 
             Spacer(modifier = Modifier.height(12.dp))
 
@@ -1644,7 +1627,6 @@ fun MoveMessageBottomSheetContent(
                 )
             }
         }
-    }
 }
 
 @Composable
@@ -1778,36 +1760,18 @@ fun WhyIsThisHereSheetContent(
     val colors = MaterialTheme.colorScheme
     val why = decision.whyIsThisHere
 
-    Surface(
-        color = colors.surfaceContainerLowest,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        shadowElevation = 12.dp,
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .testTag("why_is_this_here_sheet")
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp)
-                .padding(top = 12.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .width(32.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(colors.outlineVariant)
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
                 Text(
                     text = "Why is this here?",
                     style = MaterialTheme.typography.titleLarge,
@@ -1921,7 +1885,6 @@ fun WhyIsThisHereSheetContent(
                 }
             }
         }
-    }
 }
 
 @Composable
