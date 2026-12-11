@@ -929,8 +929,7 @@ class OutboundSmsCustodyHandler @Inject constructor(
                 put(Telephony.Sms.DATE_SENT, dateSentEpochMs)
             }
         }
-        notificationDispatcher.notifyFailedMessage(messageUri = smsUri, recipient = "")
-        backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
+        runCatching { context.contentResolver.update(smsUri, values, null, null) }
     }
 
     private fun insertProviderSmsRow(
