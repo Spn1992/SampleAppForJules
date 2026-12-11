@@ -12,10 +12,12 @@ import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MmsAddressEntry
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicInteger
 
 data class SyncReconciliationReport(
@@ -44,10 +46,20 @@ class TelephonySyncReconciler(
     private val providerGateway: TelephonyProviderGateway,
     private val stateMachine: VaultTrashStateMachine,
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
+    private val ioDispatcher: CoroutineDispatcher? = null,
 ) {
     private val syncMutex = Mutex()
 
-    suspend fun reconcileWithProvider(triggeredUri: String? = null): SyncReconciliationReport =
+    suspend fun reconcileWithProvider(triggeredUri: String? = null): SyncReconciliationReport {
+        val dispatcher = ioDispatcher
+        return if (dispatcher != null) {
+            withContext(dispatcher) { reconcileLocked(triggeredUri) }
+        } else {
+            reconcileLocked(triggeredUri)
+        }
+    }
+
+    private suspend fun reconcileLocked(triggeredUri: String?): SyncReconciliationReport =
         syncMutex.withLock {
             var suppressedMatches = 0
             if (triggeredUri != null && dao.findTombstoneByUri(triggeredUri) != null) {
@@ -249,13 +261,21 @@ class TelephonyContentObserver(
     private val reconciler: TelephonySyncReconciler,
     private val scope: CoroutineScope,
     handler: Handler = Handler(Looper.getMainLooper()),
+    private val ioDispatcher: CoroutineDispatcher? = null,
 ) : ContentObserver(handler) {
     val observedEventsCount = AtomicInteger(0)
 
     override fun onChange(selfChange: Boolean, uri: Uri?) {
         observedEventsCount.incrementAndGet()
-        scope.launch {
-            reconciler.reconcileWithProvider(triggeredUri = uri?.toString())
+        val dispatcher = ioDispatcher
+        if (dispatcher != null) {
+            scope.launch(dispatcher) {
+                reconciler.reconcileWithProvider(triggeredUri = uri?.toString())
+            }
+        } else {
+            scope.launch {
+                reconciler.reconcileWithProvider(triggeredUri = uri?.toString())
+            }
         }
     }
 

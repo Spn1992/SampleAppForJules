@@ -309,7 +309,13 @@ class PassbookMultiStateLedgerTest {
         )
         val testSourceSetRegex = Regex("""/src/(test|androidTest)[A-Za-z0-9_]*/""")
         repoRoot.walkTopDown()
-            .onEnter { it.name != "build" && it.name != ".gradle" && it.name != ".git" }
+            .onEnter {
+                it.name != "build" &&
+                    it.name != ".gradle" &&
+                    it.name != ".git" &&
+                    it.name != "build-logic" &&
+                    it.name != "lint-checks"
+            }
             .filter {
                 it.isFile &&
                     it.extension == "kt" &&
