@@ -3,6 +3,8 @@ package com.mysmsapp.privatesms.feature.search
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageStorageState
+import javax.inject.Inject
+import javax.inject.Singleton
 
 /**
  * Offline FTS4 search repository (`SPEC.md` Section 4.10 & 5.3).
@@ -10,7 +12,8 @@ import com.mysmsapp.privatesms.core.model.MessageStorageState
  * Strictly returns `PROVIDER_BACKED` inbox results and never surfaces `VAULT_OWNED` or
  * `TRASH_OWNED` items. Search terms are never logged.
  */
-class MessageSearchRepository(
+@Singleton
+class MessageSearchRepository @Inject constructor(
     private val dao: VaultTrashDao,
 ) {
     suspend fun searchInboxMessages(rawQuery: String): List<MessageMetaRecord> {

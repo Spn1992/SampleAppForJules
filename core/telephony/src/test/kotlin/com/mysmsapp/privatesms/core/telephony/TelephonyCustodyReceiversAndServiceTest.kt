@@ -21,10 +21,14 @@ import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.notifications.AndroidSmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
 import com.mysmsapp.privatesms.core.telephony.custody.AndroidSmsTransportGateway
 import com.mysmsapp.privatesms.core.telephony.custody.InboundMmsPersistenceHandler
 import com.mysmsapp.privatesms.core.telephony.custody.InboundSmsPersistenceHandler
@@ -468,6 +472,77 @@ class TelephonyCustodyReceiversAndServiceTest {
         val notifManager = context.getSystemService(NotificationManager::class.java)!!
         val postedChannels = shadowOf(notifManager).allNotifications.map { it.channelId }
         assertTrue("Expected failed_messages alert on send failure", "failed_messages" in postedChannels)
+    }
+
+    @Test
+    fun `inbound SMS for a thread in vaulted_thread_rule suppresses system notifications via MessageNotificationPrivacyFilter`() = runTest {
+        val db = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dao = db.vaultTrashDao()
+            dao.upsertVaultedThread(
+                VaultedThreadEntity(
+                    threadId = 42L,
+                    normalizedAddressKey = "+919876543210",
+                    lockedAtMillis = 1_730_000_000_000L,
+                ),
+            )
+            val privacyFilter = MessageNotificationPrivacyFilter(dao)
+            val store = CompletedTestOnboardingStore()
+            val roleController = FakeSmsRoleController(roleHeld = true)
+            val guard = TelephonyAccessGuard(store, roleController)
+            val notifications = AndroidSmsNotificationDispatcher(context, privacyFilter)
+            val sorter = DefaultBackgroundInboxSorter(
+                onboardingStateStore = store,
+                smsRoleController = roleController,
+                accessGuard = guard,
+                inboxCounter = ContentResolverTelephonyInboxCounter(context, guard),
+                ioDispatcher = UnconfinedTestDispatcher(testScheduler),
+            )
+            val handler = InboundSmsPersistenceHandler(
+                context = context,
+                notificationDispatcher = notifications,
+                backgroundInboxSorter = sorter,
+                notificationPrivacyFilter = privacyFilter,
+            )
+
+            val pdus = buildMultipart3gppSmsDeliverPdus(
+                e164Digits = "919876543210",
+                parts = listOf("Confidential vaulted message"),
+                refNumber = 0x55,
+            )
+            val deliverIntent = Intent(Telephony.Sms.Intents.SMS_DELIVER_ACTION).apply {
+                putExtra("pdus", pdus)
+                putExtra("format", "3gpp")
+            }
+            val smsMessages = Telephony.Sms.Intents.getMessagesFromIntent(deliverIntent)
+            assertNotNull(smsMessages)
+
+            handler.persistInboundSms(
+                messages = smsMessages,
+                subId = 1,
+                receivedAtEpochMs = 1_730_000_005_000L,
+            )
+
+            // Also verify direct dispatcher call is suppressed for the vaulted sender/thread
+            notifications.notifyIncomingSms(
+                messageUri = Uri.parse("content://sms/999"),
+                sender = "+919876543210",
+                body = "Direct dispatcher attempt for vaulted thread",
+                subId = 1,
+                threadId = 42L,
+            )
+
+            val notifManager = context.getSystemService(NotificationManager::class.java)!!
+            assertEquals(
+                "Zero notifications may be posted for a vaulted thread",
+                0,
+                shadowOf(notifManager).allNotifications.size,
+            )
+        } finally {
+            db.close()
+        }
     }
 
     /**
