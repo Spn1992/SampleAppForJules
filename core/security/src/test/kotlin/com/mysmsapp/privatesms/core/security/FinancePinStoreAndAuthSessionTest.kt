@@ -1,0 +1,188 @@
+package com.mysmsapp.privatesms.core.security
+
+import java.io.File
+import java.nio.charset.StandardCharsets
+import java.security.GeneralSecurityException
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+
+class FinancePinStoreAndAuthSessionTest {
+
+    @TempDir
+    lateinit var tempDir: File
+
+    private fun testWrappingKey(): SecretKey =
+        KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+
+    @Test
+    fun `finance pin wrapping key policy enforces non-biometric AES-256-GCM invariant`() {
+        val policy = FinancePinKeyPolicy()
+        assertFalse(policy.userAuthenticationRequired)
+        assertEquals(256, policy.keySizeBits)
+        assertEquals(128, policy.gcmTagLengthBits)
+        assertTrue(policy.preferStrongBoxWhenAvailable)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            FinancePinKeyPolicy(userAuthenticationRequired = true)
+        }
+    }
+
+    @Test
+    fun `persisted finance lock and PIN survive restarts with progressive throttling and tamper rejection`() {
+        val wrappingKey = testWrappingKey()
+        var now = 30_000_000L
+
+        val store1 = KeystoreFinancePinStore(
+            noBackupDir = tempDir,
+            wrappingKeyProvider = { wrappingKey },
+        )
+        val session1 = FinanceAuthSessionManager(
+            pinStore = store1,
+            clockMillis = { now },
+            inactivityTimeoutMillis = 5L * 60L * 1000L,
+            pbkdf2Iterations = 20_000,
+        )
+        assertFalse(session1.isFinanceLockEnabled.value)
+        assertFalse(session1.isPinConfigured.value)
+
+        val pinBuffer = "619402".toCharArray()
+        session1.configureFinancePin(pinBuffer)
+        assertTrue(session1.isPinConfigured.value)
+        assertTrue(pinBuffer.all { it == '\u0000' })
+
+        session1.setFinanceLockEnabled(enabled = true, unlockCurrentSession = true)
+        assertTrue(session1.isFinanceLockEnabled.value)
+        assertTrue(session1.isFinanceUnlocked.value)
+
+        val keysetFile = File(tempDir, KeystoreFinancePinStore.WRAPPED_KEYSET_FILE_NAME)
+        val stateFile = File(tempDir, KeystoreFinancePinStore.ENCRYPTED_STATE_FILE_NAME)
+        assertTrue(keysetFile.exists())
+        assertTrue(stateFile.exists())
+        val rawDiskText = String(stateFile.readBytes(), StandardCharsets.UTF_8)
+        assertFalse(rawDiskText.contains("619402"))
+
+        // Cold app restart starts Finance locked when financeLockEnabled=true
+        val session2 = FinanceAuthSessionManager(
+            pinStore = KeystoreFinancePinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }),
+            clockMillis = { now },
+            inactivityTimeoutMillis = 5L * 60L * 1000L,
+            pbkdf2Iterations = 20_000,
+        )
+        assertTrue(session2.isFinanceLockEnabled.value)
+        assertTrue(session2.isPinConfigured.value)
+        assertFalse(session2.isFinanceUnlocked.value)
+
+        // Wrong PIN fails, zeroizes buffer, and persists progressive backoff throttle across restarts
+        val wrongBuffer = "000000".toCharArray()
+        assertFalse(session2.unlockWithPin(wrongBuffer))
+        assertTrue(wrongBuffer.all { it == '\u0000' })
+        assertEquals(1, session2.failedAttempts.value)
+        assertTrue(session2.isThrottled(now))
+
+        val session3 = FinanceAuthSessionManager(
+            pinStore = KeystoreFinancePinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }),
+            clockMillis = { now },
+            inactivityTimeoutMillis = 5L * 60L * 1000L,
+            pbkdf2Iterations = 20_000,
+        )
+        assertEquals(1, session3.failedAttempts.value)
+        assertTrue(session3.isThrottled(now))
+        assertFalse(session3.unlockWithPin("619402".toCharArray()))
+
+        // Advance past 2s backoff -> correct PIN unlocks and resets throttle
+        now += 3_000L
+        assertTrue(session3.unlockWithPin("619402".toCharArray()))
+        assertTrue(session3.isFinanceUnlocked.value)
+        assertEquals(0, session3.failedAttempts.value)
+        assertFalse(session3.isThrottled(now))
+
+        // Lock on background / tab leave keeps preference enabled
+        session3.lockSession()
+        assertFalse(session3.isFinanceUnlocked.value)
+        assertTrue(session3.isFinanceLockEnabled.value)
+
+        // Re-unlock via biometrics and verify 5-minute inactivity timeout
+        session3.unlockWithBiometricSuccess()
+        assertTrue(session3.isFinanceUnlocked.value)
+        now += 5L * 60L * 1000L + 1L
+        session3.checkAutoLockOnTimeout()
+        assertFalse(session3.isFinanceUnlocked.value)
+
+        // Tampering with encrypted state file fails AEAD verification
+        val tampered = stateFile.readBytes().also { bytes ->
+            bytes[bytes.lastIndex] = (bytes.last().toInt() xor 0xFF).toByte()
+        }
+        stateFile.writeBytes(tampered)
+        assertThrows(GeneralSecurityException::class.java) {
+            KeystoreFinancePinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }).read()
+        }
+    }
+
+    @Test
+    fun `finance auth session is strictly independent from private vault auth session`() {
+        val vaultKey = testWrappingKey()
+        val financeKey = testWrappingKey()
+        val vaultSession = VaultAuthSessionManager(
+            pinStore = KeystoreVaultPinStore(noBackupDir = tempDir, wrappingKeyProvider = { vaultKey }),
+            pbkdf2Iterations = 10_000,
+        )
+        val financeSession = FinanceAuthSessionManager(
+            pinStore = KeystoreFinancePinStore(noBackupDir = tempDir, wrappingKeyProvider = { financeKey }),
+            pbkdf2Iterations = 10_000,
+        )
+
+        vaultSession.configureVaultPin("1111".toCharArray())
+        financeSession.configureFinancePin("2222".toCharArray())
+        financeSession.setFinanceLockEnabled(enabled = true, unlockCurrentSession = false)
+
+        // Unlocking Private Vault must NEVER unlock Finance Passbook
+        assertTrue(vaultSession.unlockWithPin("1111".toCharArray()))
+        assertTrue(vaultSession.isUnlocked.value)
+        assertFalse(financeSession.isFinanceUnlocked.value)
+
+        vaultSession.unlockWithBiometricSuccess()
+        assertTrue(vaultSession.isUnlocked.value)
+        assertFalse(financeSession.isFinanceUnlocked.value)
+
+        // Vault PIN must not unlock Finance, and locking Vault leaves Finance independent
+        vaultSession.lockSession()
+        assertFalse(vaultSession.isUnlocked.value)
+        assertFalse(financeSession.unlockWithPin("1111".toCharArray()))
+
+        // Unlocking Finance via biometrics must NEVER unlock Private Vault
+        financeSession.unlockWithBiometricSuccess()
+        assertTrue(financeSession.isFinanceUnlocked.value)
+        assertFalse(vaultSession.isUnlocked.value)
+
+        // Unlocking Finance via Finance PIN must NEVER unlock Private Vault
+        financeSession.lockSession()
+        assertTrue(financeSession.unlockWithPin("2222".toCharArray()))
+        assertTrue(financeSession.isFinanceUnlocked.value)
+        assertFalse(vaultSession.isUnlocked.value)
+    }
+
+    @Test
+    fun `configureFinancePin blocks unauthenticated overwrite when finance lock is enabled and locked`() {
+        val financeSession = FinanceAuthSessionManager(pbkdf2Iterations = 10_000)
+        financeSession.configureFinancePin("2468".toCharArray())
+        financeSession.setFinanceLockEnabled(enabled = true, unlockCurrentSession = false)
+
+        val overwriteAttempt = "9999".toCharArray()
+        assertThrows(IllegalStateException::class.java) {
+            financeSession.configureFinancePin(overwriteAttempt)
+        }
+        assertTrue(overwriteAttempt.all { it == '\u0000' })
+
+        // Device-lock recovery unlocks session and allows setting a new Finance PIN
+        financeSession.unlockWithBiometricSuccess()
+        financeSession.configureFinancePin("9999".toCharArray())
+        financeSession.lockSession()
+        assertTrue(financeSession.unlockWithPin("9999".toCharArray()))
+    }
+}
