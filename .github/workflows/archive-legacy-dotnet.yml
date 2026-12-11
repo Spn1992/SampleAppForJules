@@ -2,17 +2,15 @@ name: Archive Legacy .NET Baseline
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-      - feat/calculator-spa-10429529913694183197
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   publish-legacy-branch:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout full history
         uses: actions/checkout@v7
