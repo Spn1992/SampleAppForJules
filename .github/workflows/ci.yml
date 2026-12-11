@@ -36,18 +36,11 @@ jobs:
           log-accepted-android-sdk-licenses: false
 
       - name: Make scripts executable
-        run: chmod +x gradlew scripts/ci/verify_restricted_onboarding.sh
+        run: chmod +x gradlew scripts/ci/verify_restricted_onboarding.sh scripts/ci/install_security_scanners.sh
 
       - name: Install security scanners and run secrets scan (gitleaks)
         run: |
-          mkdir -p "$RUNNER_TEMP/security-bin"
-          curl -fsSL -o "$RUNNER_TEMP/gitleaks.tar.gz" \
-            https://github.com/gitleaks/gitleaks/releases/download/v8.24.2/gitleaks_8.24.2_linux_x64.tar.gz
-          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP/security-bin" gitleaks
-          rm -f "$RUNNER_TEMP/gitleaks.tar.gz"
-          curl -fsSL -o "$RUNNER_TEMP/security-bin/osv-scanner" \
-            https://github.com/google/osv-scanner/releases/download/v2.0.2/osv-scanner_linux_amd64
-          chmod +x "$RUNNER_TEMP/security-bin/gitleaks" "$RUNNER_TEMP/security-bin/osv-scanner"
+          ./scripts/ci/install_security_scanners.sh "$RUNNER_TEMP/security-bin"
           "$RUNNER_TEMP/security-bin/gitleaks" git --log-opts="HEAD" --verbose --redact .
 
       - name: Provision release signing keystore
@@ -168,6 +161,9 @@ jobs:
             --sbom app/build/reports/sbom/standardRelease.cdx.json \
             --sbom app/build/reports/sbom/offlineRelease.cdx.json
           ./gradlew --stop
+
+      - name: Self-test CI security scanner installer script
+        run: ./scripts/ci/install_security_scanners.sh --self-test
 
       - name: Self-test CI restricted-settings adb orchestration script
         run: ./scripts/ci/verify_restricted_onboarding.sh --self-test
