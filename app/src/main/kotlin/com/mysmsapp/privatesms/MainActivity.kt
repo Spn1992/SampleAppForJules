@@ -224,6 +224,8 @@ enum class PrimarySectionTab(val label: String) {
     SEARCH("Search"),
 }
 
+private const val CONTENT_OBSERVER_DEBOUNCE_MS = 250L
+
 @AndroidEntryPoint
 class MainActivity : FragmentActivity() {
 
@@ -412,13 +414,21 @@ class MainActivity : FragmentActivity() {
                             }
 
                             DisposableEffect(onboardingState, isRoleHeld) {
+                                val observerHandler = Handler(Looper.getMainLooper())
+                                val debouncedRefresh = Runnable {
+                                    backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
+                                }
                                 val sorterObserver = if (
                                     onboardingState == OnboardingCompletionState.Completed &&
                                     isRoleHeld
                                 ) {
-                                    object : ContentObserver(Handler(Looper.getMainLooper())) {
+                                    object : ContentObserver(observerHandler) {
                                         override fun onChange(selfChange: Boolean) {
-                                            backgroundInboxSorter.refreshInboxIfAuthorized()
+                                            observerHandler.removeCallbacks(debouncedRefresh)
+                                            observerHandler.postDelayed(
+                                                debouncedRefresh,
+                                                CONTENT_OBSERVER_DEBOUNCE_MS,
+                                            )
                                         }
                                     }.also { obs ->
                                         runCatching {
@@ -463,6 +473,7 @@ class MainActivity : FragmentActivity() {
                                 onDispose {
                                     disposed = true
                                     syncRegistrationJob?.cancel()
+                                    observerHandler.removeCallbacks(debouncedRefresh)
                                     if (sorterObserver != null) {
                                         runCatching {
                                             context.contentResolver.unregisterContentObserver(sorterObserver)
