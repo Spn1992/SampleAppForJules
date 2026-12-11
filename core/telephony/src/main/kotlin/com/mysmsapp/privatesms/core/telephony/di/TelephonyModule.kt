@@ -3,9 +3,12 @@ package com.mysmsapp.privatesms.core.telephony.di
 import android.content.Context
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.AndroidActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.AndroidInstallSourceDetector
 import com.mysmsapp.privatesms.core.telephony.AndroidSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.AndroidTelephonyProviderGateway
+import com.mysmsapp.privatesms.core.telephony.AndroidTelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ContentResolverTelephonyInboxCounter
 import com.mysmsapp.privatesms.core.telephony.ContentResolverTelephonyInboxThreadLoader
@@ -131,6 +134,18 @@ abstract class TelephonyModule {
     abstract fun bindMobileDataAvailabilityChecker(
         impl: SystemMobileDataAvailabilityChecker,
     ): MobileDataAvailabilityChecker
+
+    @Binds
+    @Singleton
+    abstract fun bindActiveSimProvider(
+        impl: AndroidActiveSimProvider,
+    ): ActiveSimProvider
+
+    @Binds
+    @Singleton
+    abstract fun bindTelephonyThreadRepository(
+        impl: AndroidTelephonyThreadRepository,
+    ): TelephonyThreadRepository
 
     companion object {
         @Provides
