@@ -10,9 +10,12 @@ import android.os.Build
 import android.os.Bundle
 import android.os.UserManager
 import androidx.work.Configuration
+import androidx.work.DelegatingWorkerFactory
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.security.BackupPassphraseSession
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
+import com.mysmsapp.privatesms.core.telephony.TrashPurgeWorker
+import com.mysmsapp.privatesms.core.telephony.TrashPurgeWorkerFactory
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ReconcileReason
 import com.mysmsapp.privatesms.feature.backup.worker.BackupWorkerFactory
@@ -47,12 +50,21 @@ class PrivateSmsApplication : Application(), Configuration.Provider {
     @Inject
     lateinit var backupPassphraseSession: Lazy<BackupPassphraseSession>
 
+    @Inject
+    lateinit var trashPurgeWorkerFactory: Lazy<TrashPurgeWorkerFactory>
+
     private val startedActivityCount = AtomicInteger(0)
 
     override val workManagerConfiguration: Configuration
-        get() = Configuration.Builder()
-            .setWorkerFactory(backupWorkerFactory.get())
-            .build()
+        get() {
+            val compositeFactory = DelegatingWorkerFactory().apply {
+                addFactory(backupWorkerFactory.get())
+                addFactory(trashPurgeWorkerFactory.get())
+            }
+            return Configuration.Builder()
+                .setWorkerFactory(compositeFactory)
+                .build()
+        }
 
     internal var startupCleanupExecutor: Executor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "privatesms-legacy-temp-sweeper").apply { isDaemon = true }
@@ -119,6 +131,7 @@ class PrivateSmsApplication : Application(), Configuration.Provider {
                     sweepLegacyBackupTempFiles(dirsToSweep)
                 }
             }
+            runCatching { TrashPurgeWorker.scheduleDailyPurge(this) }
         }
         registerUserUnlockedHydrationReceiver()
         if (::scheduleCoordinator.isInitialized) {

@@ -6,7 +6,7 @@ import android.content.pm.PackageManager
 import androidx.startup.InitializationProvider
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
-import androidx.work.WorkerParameters
+import androidx.work.DelegatingWorkerFactory
 import com.mysmsapp.privatesms.feature.backup.worker.BackupWorkerFactory
 import com.mysmsapp.privatesms.feature.backup.worker.ScheduledBackupWorker
 import org.junit.Assert.assertFalse
@@ -31,9 +31,10 @@ class WorkManagerConfigurationAndManifestTest {
 
         val provider = app as Configuration.Provider
         val config = provider.workManagerConfiguration
+        val workerFactory = config.workerFactory
         assertTrue(
-            "WorkManager Configuration must wire BackupWorkerFactory",
-            config.workerFactory is BackupWorkerFactory,
+            "WorkManager Configuration must wire BackupWorkerFactory or a DelegatingWorkerFactory",
+            workerFactory is BackupWorkerFactory || workerFactory is DelegatingWorkerFactory,
         )
 
         // Verify AndroidManifest removed default androidx.work.WorkManagerInitializer from InitializationProvider.

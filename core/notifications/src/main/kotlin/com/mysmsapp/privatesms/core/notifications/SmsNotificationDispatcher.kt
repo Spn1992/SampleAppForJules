@@ -14,6 +14,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import dagger.Binds
+import dagger.Lazy
 import dagger.Module
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -21,6 +22,8 @@ import dagger.hilt.components.SingletonComponent
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 
 /**
  * Dispatches privacy-hardened system notifications on channels declared in
@@ -37,6 +40,7 @@ interface SmsNotificationDispatcher {
         sender: String,
         body: String,
         subId: Int = -1,
+        threadId: Long? = null,
     )
 
     fun notifyIncomingMms(
@@ -45,6 +49,7 @@ interface SmsNotificationDispatcher {
         subject: String?,
         retryableDownloadPending: Boolean,
         subId: Int = -1,
+        threadId: Long? = null,
     )
 
     fun notifyFailedMessage(
@@ -90,9 +95,26 @@ object NotificationChannelRouter {
 }
 
 @Singleton
-class AndroidSmsNotificationDispatcher @Inject constructor(
-    @ApplicationContext private val context: Context,
+class AndroidSmsNotificationDispatcher private constructor(
+    private val context: Context,
+    private val privacyFilterProvider: (() -> MessageNotificationPrivacyFilter?)?,
 ) : SmsNotificationDispatcher {
+
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        privacyFilter: Lazy<MessageNotificationPrivacyFilter>,
+    ) : this(context = context, privacyFilterProvider = { privacyFilter.get() })
+
+    constructor(context: Context) : this(context = context, privacyFilterProvider = null)
+
+    constructor(
+        context: Context,
+        privacyFilter: MessageNotificationPrivacyFilter,
+    ) : this(
+        context = context,
+        privacyFilterProvider = { privacyFilter },
+    )
 
     override fun ensureChannelsRegistered() {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -126,7 +148,9 @@ class AndroidSmsNotificationDispatcher @Inject constructor(
         sender: String,
         body: String,
         subId: Int,
+        threadId: Long?,
     ) {
+        if (!isIncomingNotificationPermitted(threadId, sender, messageUri)) return
         ensureChannelsRegistered()
         if (!canPostNotifications()) return
 
@@ -163,7 +187,9 @@ class AndroidSmsNotificationDispatcher @Inject constructor(
         subject: String?,
         retryableDownloadPending: Boolean,
         subId: Int,
+        threadId: Long?,
     ) {
+        if (!isIncomingNotificationPermitted(threadId, sender, mmsUri)) return
         ensureChannelsRegistered()
         if (!canPostNotifications()) return
 
@@ -297,6 +323,23 @@ class AndroidSmsNotificationDispatcher @Inject constructor(
             launchIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+    }
+
+    private fun isIncomingNotificationPermitted(
+        threadId: Long?,
+        sender: String?,
+        messageUri: Uri?,
+    ): Boolean {
+        val filter = privacyFilterProvider?.let { runCatching { it.invoke() }.getOrNull() } ?: return true
+        return runCatching {
+            runBlocking(Dispatchers.IO) {
+                filter.shouldPostIncomingNotification(
+                    threadId = threadId,
+                    senderAddress = sender,
+                    providerMessageUri = messageUri?.toString(),
+                )
+            }
+        }.getOrDefault(true)
     }
 
     private fun canPostNotifications(): Boolean {
