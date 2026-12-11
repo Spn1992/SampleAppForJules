@@ -49,6 +49,7 @@ import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.feature.reminders.RemindersScreen
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import com.mysmsapp.privatesms.intelligence.extractors.SamplePassbookCorpus
@@ -367,6 +368,185 @@ class PassbookComposeUiAndScreenshotTest {
         composeRule.waitForIdle()
         assertFalse(viewModel.uiState.value.isFinanceLockEnabled)
         assertFalse(viewModel.uiState.value.isFinanceLocked)
+    }
+
+    @Test
+    fun `unauthenticated disableFinanceLockAfterAuth cannot unlock locked Passbook and wrong PIN stays locked`() {
+        var now = 10_000_000L
+        val authSession = VaultAuthSessionManager(
+            clockMillis = { now },
+            pbkdf2Iterations = 10_000,
+        ).apply {
+            configureVaultPin("4829".toCharArray())
+        }
+        val viewModel = createSeededViewModel(authSessionManager = authSession)
+
+        // Enabling finance lock immediately locks the passbook
+        viewModel.enableFinanceLock()
+        composeRule.waitForIdle()
+        assertTrue(viewModel.uiState.value.isFinanceLockEnabled)
+        assertTrue(viewModel.uiState.value.isFinanceLocked)
+
+        // Unauthenticated zero-arg call must NOT unlock or disable finance lock
+        viewModel.disableFinanceLockAfterAuth()
+        composeRule.waitForIdle()
+        assertTrue(viewModel.uiState.value.isFinanceLockEnabled)
+        assertTrue(viewModel.uiState.value.isFinanceLocked)
+
+        // Wrong PIN keeps passbook locked
+        assertFalse(authSession.unlockWithPin("0000".toCharArray()))
+        composeRule.waitForIdle()
+        assertTrue(viewModel.uiState.value.isFinanceLocked)
+
+        // Advance past progressive throttle backoff; valid PIN unlocks passbook
+        now += 5_000L
+        assertTrue(authSession.unlockWithPin("4829".toCharArray()))
+        composeRule.waitForIdle()
+        assertFalse(viewModel.uiState.value.isFinanceLocked)
+
+        // Re-locking via lockFinanceIfEnabled() blocks unauthenticated disable again
+        viewModel.lockFinanceIfEnabled()
+        composeRule.waitForIdle()
+        assertTrue(viewModel.uiState.value.isFinanceLocked)
+        viewModel.disableFinanceLockAfterAuth()
+        composeRule.waitForIdle()
+        assertTrue(viewModel.uiState.value.isFinanceLockEnabled)
+        assertTrue(viewModel.uiState.value.isFinanceLocked)
+
+        // Authenticated biometric unlock allows disabling finance lock
+        authSession.unlockWithBiometricSuccess()
+        composeRule.waitForIdle()
+        assertFalse(viewModel.uiState.value.isFinanceLocked)
+        viewModel.disableFinanceLockAfterAuth()
+        composeRule.waitForIdle()
+        assertFalse(viewModel.uiState.value.isFinanceLockEnabled)
+        assertFalse(viewModel.uiState.value.isFinanceLocked)
+    }
+
+    @Test
+    fun `header lock icon and unlock button while locked enforce VaultBiometricAuthResult outcomes and PIN fallback`() {
+        var now = 20_000_000L
+        val authSession = VaultAuthSessionManager(
+            clockMillis = { now },
+            pbkdf2Iterations = 10_000,
+        ).apply {
+            configureVaultPin("4829".toCharArray())
+            setFinanceLockEnabled(true)
+            lockSession()
+        }
+        val viewModel = createSeededViewModel(authSessionManager = authSession)
+
+        var nextBiometricResult: VaultBiometricAuthResult = VaultBiometricAuthResult.Cancelled
+        var biometricTriggerCount = 0
+        var pinFallbackTriggered = false
+
+        composeRule.setContent {
+            MySmsTheme {
+                val uiState by viewModel.uiState.collectAsState()
+                var feedback by remember { mutableStateOf<String?>(null) }
+
+                fun handleBiometricAttempt() {
+                    biometricTriggerCount += 1
+                    when (val result = nextBiometricResult) {
+                        VaultBiometricAuthResult.Succeeded -> {
+                            authSession.unlockWithBiometricSuccess()
+                            feedback = null
+                        }
+
+                        VaultBiometricAuthResult.Cancelled -> {
+                            feedback = "Biometric verification cancelled. Try again or use your Vault PIN."
+                        }
+
+                        VaultBiometricAuthResult.Unavailable -> {
+                            pinFallbackTriggered = true
+                            feedback = "Biometrics unavailable. Enter your Vault PIN."
+                        }
+
+                        is VaultBiometricAuthResult.Failed -> {
+                            feedback = "Biometric verification failed: ${result.message}"
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .width(390.dp)
+                        .height(844.dp)
+                        .background(MaterialTheme.colorScheme.surface)
+                ) {
+                    PassbookScreen(
+                        state = uiState,
+                        onToggleHideBalances = viewModel::toggleHideBalances,
+                        onHeaderLockClick = {
+                            if (uiState.isFinanceLocked) {
+                                handleBiometricAttempt()
+                            } else {
+                                viewModel.enableFinanceLock()
+                            }
+                        },
+                        onUnlockWithBiometrics = { handleBiometricAttempt() },
+                        onUnlockWithPin = { pinFallbackTriggered = true },
+                        onSelectTransaction = viewModel::selectTransaction,
+                        onApplyOverride = viewModel::applyTransactionOverride,
+                        onOpenSourceSms = {},
+                        authFeedbackMessage = feedback,
+                        modifier = Modifier.weight(1f)
+                    )
+                    PreviewBottomBar(activeTab = "Finance")
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        assertTrue(viewModel.uiState.value.isFinanceLocked)
+        assertEquals(0, composeRule.onAllNodesWithText("₹12,499").fetchSemanticsNodes().size)
+
+        // 1. Header lock icon while locked -> Cancelled keeps Passbook locked
+        nextBiometricResult = VaultBiometricAuthResult.Cancelled
+        composeRule.onNodeWithTag("toggle_finance_lock").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, biometricTriggerCount)
+        assertTrue(viewModel.uiState.value.isFinanceLocked)
+        composeRule.onNodeWithTag("passbook_auth_feedback").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("₹12,499").fetchSemanticsNodes().size)
+
+        // 2. Unlock button while locked -> Failed keeps Passbook locked
+        nextBiometricResult = VaultBiometricAuthResult.Failed(errorCode = 7, message = "Too many attempts")
+        composeRule.onNodeWithTag("passbook_unlock_biometrics_btn").performClick()
+        composeRule.waitForIdle()
+        assertEquals(2, biometricTriggerCount)
+        assertTrue(viewModel.uiState.value.isFinanceLocked)
+        composeRule.onNodeWithTag("passbook_auth_feedback").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("₹12,499").fetchSemanticsNodes().size)
+
+        // 3. Header lock icon while locked -> Unavailable falls back to PIN instead of failing open
+        nextBiometricResult = VaultBiometricAuthResult.Unavailable
+        composeRule.onNodeWithTag("toggle_finance_lock").performClick()
+        composeRule.waitForIdle()
+        assertEquals(3, biometricTriggerCount)
+        assertTrue(pinFallbackTriggered)
+        assertTrue(viewModel.uiState.value.isFinanceLocked)
+        assertEquals(0, composeRule.onAllNodesWithText("₹12,499").fetchSemanticsNodes().size)
+
+        // Invalid PIN keeps locked; advance past throttle window, then valid PIN unlocks
+        assertFalse(authSession.unlockWithPin("9999".toCharArray()))
+        composeRule.waitForIdle()
+        assertTrue(viewModel.uiState.value.isFinanceLocked)
+        now += 5_000L
+        assertTrue(authSession.unlockWithPin("4829".toCharArray()))
+        composeRule.waitForIdle()
+        assertFalse(viewModel.uiState.value.isFinanceLocked)
+        composeRule.onNodeWithText("₹12,499").assertIsDisplayed()
+
+        // 4. Re-lock and unlock via header lock icon with Succeeded
+        viewModel.lockFinanceIfEnabled()
+        composeRule.waitForIdle()
+        assertTrue(viewModel.uiState.value.isFinanceLocked)
+        nextBiometricResult = VaultBiometricAuthResult.Succeeded
+        composeRule.onNodeWithTag("toggle_finance_lock").performClick()
+        composeRule.waitForIdle()
+        assertEquals(4, biometricTriggerCount)
+        assertFalse(viewModel.uiState.value.isFinanceLocked)
+        composeRule.onNodeWithText("₹12,499").assertIsDisplayed()
     }
 
     @Test
