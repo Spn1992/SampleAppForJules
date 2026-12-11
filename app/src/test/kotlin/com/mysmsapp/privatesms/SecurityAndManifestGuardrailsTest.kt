@@ -12,12 +12,16 @@ import android.os.Build
 import android.provider.Telephony
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
+import androidx.work.DelegatingWorkerFactory
+import androidx.work.testing.TestListenableWorkerBuilder
 import com.mysmsapp.privatesms.feature.backup.worker.BackupWorkerFactory
+import com.mysmsapp.privatesms.feature.backup.worker.ScheduledBackupWorker
 import java.io.File
 import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -191,8 +195,15 @@ class SecurityAndManifestGuardrailsTest {
         )
         val config = (app as Configuration.Provider).workManagerConfiguration
         assertTrue(
-            "WorkManager must be configured with BackupWorkerFactory",
-            config.workerFactory is BackupWorkerFactory,
+            "WorkManager must be configured with BackupWorkerFactory or DelegatingWorkerFactory",
+            config.workerFactory is BackupWorkerFactory || config.workerFactory is DelegatingWorkerFactory,
+        )
+        val worker = TestListenableWorkerBuilder<ScheduledBackupWorker>(app)
+            .setWorkerFactory(config.workerFactory)
+            .build()
+        assertNotNull(
+            "WorkManager workerFactory must construct ScheduledBackupWorker via BackupWorkerFactory",
+            worker,
         )
 
         val providerInfo = app.packageManager.getProviderInfo(
