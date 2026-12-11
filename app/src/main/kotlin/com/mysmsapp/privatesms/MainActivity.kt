@@ -315,7 +315,6 @@ class MainActivity : ComponentActivity() {
                     val passbookViewModel: PassbookViewModel = hiltViewModel()
                     val passbookState by passbookViewModel.uiState.collectAsStateWithLifecycle()
                     val capabilities = IntelligenceCapabilityFlags.ReleaseDefault
-                    val scope = rememberCoroutineScope()
                     var activeComposeDraftId by remember {
                         mutableStateOf(pendingComposeRequest?.draftId)
                     }
@@ -484,12 +483,6 @@ class MainActivity : ComponentActivity() {
                                             subscriptionIdOverride = thread.subscriptionId.takeIf { it >= 0 },
                                         )
                                     }
-                                },
-                                onOpenRemindersClick = {
-                                    navController.navigate(AppRoutes.REMINDERS)
-                                },
-                                onOpenSchedulerClick = {
-                                    navController.navigate(AppRoutes.SCHEDULER)
                                 },
                                 onOpenThreadClick = { thread ->
                                     navController.navigate(
@@ -806,8 +799,6 @@ private fun MainWorkspaceShell(
     searchMessages: (String) -> Flow<List<PassbookSmsRecord>> = { flowOf(passbookState.messages) },
     onOpenComposeClick: () -> Unit = {},
     onRetryMmsClick: (ThreadSummaryEntity) -> Unit = {},
-    onOpenRemindersClick: () -> Unit = {},
-    onOpenSchedulerClick: () -> Unit = {},
     onOpenThreadClick: (ThreadSummaryEntity) -> Unit = {},
     onOpenSampleConversationClick: () -> Unit = {},
 ) {
@@ -872,8 +863,6 @@ private fun MainWorkspaceShell(
                             onOpenVaultAndRecycleBinClick = onOpenVaultAndRecycleBinClick,
                             onOpenComposeClick = onOpenComposeClick,
                             onRetryMmsClick = onRetryMmsClick,
-                            onOpenRemindersClick = onOpenRemindersClick,
-                            onOpenSchedulerClick = onOpenSchedulerClick,
                             onOpenThreadClick = onOpenThreadClick,
                             onOpenSampleConversationClick = onOpenSampleConversationClick,
                         )
@@ -926,8 +915,6 @@ fun InboxHomeScreen(
     threads: List<ThreadSummaryEntity> = emptyList(),
     pendingJournalPduCount: Int = 0,
     initialFilterTab: SmartInboxFilterTab = SmartInboxFilterTab.ALL,
-    onOpenRemindersClick: () -> Unit = {},
-    onOpenSchedulerClick: () -> Unit = {},
     capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
     onOpenComposeClick: () -> Unit = {},
     onRetryMmsClick: (ThreadSummaryEntity) -> Unit = {},

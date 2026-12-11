@@ -59,6 +59,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
@@ -71,7 +72,21 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h844dp-xxhdpi")
 class SmartInboxAndComposeIntegrationTest {
 
-    @get:Rule
+    @get:Rule(order = 0)
+    val registerComponentActivityRule = object : ExternalResource() {
+        override fun before() {
+            // Application release manifests exclude compose-ui-test-manifest; register
+            // ComponentActivity with Robolectric so release unit tests can launch it.
+            val context = ApplicationProvider.getApplicationContext<PrivateSmsApplication>()
+            val componentActivityInfo = android.content.pm.ActivityInfo().apply {
+                name = ComponentActivity::class.java.name
+                packageName = context.packageName
+            }
+            Shadows.shadowOf(context.packageManager).addOrUpdateActivity(componentActivityInfo)
+        }
+    }
+
+    @get:Rule(order = 1)
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     private lateinit var appContext: PrivateSmsApplication
