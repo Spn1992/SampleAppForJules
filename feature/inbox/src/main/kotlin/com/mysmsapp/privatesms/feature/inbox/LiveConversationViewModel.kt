@@ -13,7 +13,9 @@ import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.OutboundDeliveryState
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.SubscriptionIdExtractor
@@ -72,6 +74,7 @@ class LiveConversationViewModel(
     private val mmsAttachmentUriLoader: MmsAttachmentUriLoader? = null,
     private val mmsCarrierConfigResolver: MmsCarrierConfigResolver? = null,
     private val mmsAttachmentPreparer: MmsAttachmentPreparer = MmsAttachmentPreparer(),
+    private val contactsResolver: ContactsResolver = EmptyContactsResolver,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
@@ -88,6 +91,7 @@ class LiveConversationViewModel(
         mmsAttachmentUriLoader: MmsAttachmentUriLoader,
         mmsCarrierConfigResolver: MmsCarrierConfigResolver,
         mmsAttachmentPreparer: MmsAttachmentPreparer,
+        contactsResolver: ContactsResolver,
     ) : this(
         scopedInboxRepository = scopedInboxRepository,
         offlinePassbookRepository = offlinePassbookRepository,
@@ -100,6 +104,7 @@ class LiveConversationViewModel(
         mmsAttachmentUriLoader = mmsAttachmentUriLoader,
         mmsCarrierConfigResolver = mmsCarrierConfigResolver,
         mmsAttachmentPreparer = mmsAttachmentPreparer,
+        contactsResolver = contactsResolver,
         ioDispatcher = Dispatchers.IO,
     )
 
@@ -143,6 +148,8 @@ class LiveConversationViewModel(
         _uiState.update { current ->
             current.copy(
                 threadHeader = TraiHeaderParser.parse(initialHeaderDisplay),
+                contactDisplayName = null,
+                contactPhotoUri = null,
                 activeSheetMode = ActiveSheetMode.NONE,
             )
         }
@@ -150,6 +157,11 @@ class LiveConversationViewModel(
         refreshSimAndRoleState()
 
         observeJob = viewModelScope.launch {
+            if (normalized.isNotEmpty()) {
+                launch {
+                    resolveAndApplyContactHeader(normalized)
+                }
+            }
             val resolvedThreadId = if (threadId > 0L) {
                 threadId
             } else {
@@ -322,6 +334,9 @@ class LiveConversationViewModel(
         if (boundSenderAddress.isNullOrBlank() && resolvedSender.isNotBlank()) {
             boundSenderAddress = resolvedSender
         }
+        val resolvedContact = withContext(ioDispatcher) {
+            contactsResolver.lookupByPhoneNumber(resolvedSender)
+        }
 
         val evaluated = withContext(ioDispatcher) {
             val incomingModels = threadRecords.map { rec ->
@@ -347,6 +362,8 @@ class LiveConversationViewModel(
                 ?: evaluated.lastOrNull()
             current.copy(
                 threadHeader = TraiHeaderParser.parse(resolvedSender),
+                contactDisplayName = resolvedContact?.displayName,
+                contactPhotoUri = resolvedContact?.photoThumbnailUri,
                 dateLabel = latestDateLabel,
                 messages = evaluated,
                 outboundMetaByMessageId = outboundMeta,
@@ -356,6 +373,22 @@ class LiveConversationViewModel(
             )
         }
         return true
+    }
+
+    private suspend fun resolveAndApplyContactHeader(senderAddress: String) {
+        val contact = withContext(ioDispatcher) {
+            contactsResolver.lookupByPhoneNumber(senderAddress)
+        } ?: return
+        _uiState.update { current ->
+            if (boundSenderAddress != senderAddress) {
+                current
+            } else {
+                current.copy(
+                    contactDisplayName = contact.displayName,
+                    contactPhotoUri = contact.photoThumbnailUri,
+                )
+            }
+        }
     }
 
     private fun buildOutboundMetaMap(records: List<ThreadSmsRecord>): Map<String, OutboundMessageMeta> {
