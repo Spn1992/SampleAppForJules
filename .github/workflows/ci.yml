@@ -10,11 +10,15 @@ on:
       - "stitch/**"
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/master' }}
+
 permissions:
   contents: read
 
 jobs:
-  build-and-verify:
+  quick-checks:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -22,33 +26,29 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: "21"
-          cache: gradle
-
-      - name: Set up Android SDK (API 35)
-        uses: android-actions/setup-android@v4
-        with:
-          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
-          log-accepted-android-sdk-licenses: false
-
-      - name: Make scripts executable
-        run: chmod +x gradlew scripts/ci/verify_restricted_onboarding.sh
-
-      - name: Install security scanners and run secrets scan (gitleaks)
+      - name: Install gitleaks and run secrets scan
         run: |
           mkdir -p "$RUNNER_TEMP/security-bin"
           curl -fsSL -o "$RUNNER_TEMP/gitleaks.tar.gz" \
             https://github.com/gitleaks/gitleaks/releases/download/v8.24.2/gitleaks_8.24.2_linux_x64.tar.gz
           tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP/security-bin" gitleaks
           rm -f "$RUNNER_TEMP/gitleaks.tar.gz"
-          curl -fsSL -o "$RUNNER_TEMP/security-bin/osv-scanner" \
-            https://github.com/google/osv-scanner/releases/download/v2.0.2/osv-scanner_linux_amd64
-          chmod +x "$RUNNER_TEMP/security-bin/gitleaks" "$RUNNER_TEMP/security-bin/osv-scanner"
+          chmod +x "$RUNNER_TEMP/security-bin/gitleaks"
           "$RUNNER_TEMP/security-bin/gitleaks" git --log-opts="HEAD" --verbose --redact .
+
+      - name: Self-test CI restricted-settings adb orchestration script
+        run: |
+          chmod +x scripts/ci/verify_restricted_onboarding.sh
+          ./scripts/ci/verify_restricted_onboarding.sh --self-test
+
+  build-and-sign-apks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Android SDK and Gradle
+        uses: ./.github/actions/setup-android-gradle
 
       - name: Provision release signing keystore
         env:
@@ -144,34 +144,6 @@ jobs:
             fi
           done
 
-      - name: Run debug and release unit, Robolectric, and Compose UI tests
-        run: |
-          ./gradlew \
-            --dependency-verification=strict \
-            test \
-            --max-workers=2
-
-      - name: Run release Android Lint, Detekt, license reports, and runtime CVE scan (osv-scanner)
-        run: |
-          ./gradlew \
-            --dependency-verification=strict \
-            lintRelease \
-            lintStandardRelease \
-            lintOfflineRelease \
-            detekt \
-            :app:licensee \
-            generateReleaseCycloneDxSbom \
-            --max-workers=2
-          test -s app/build/reports/licensee/androidStandardRelease/artifacts.json
-          test -s app/build/reports/licensee/androidOfflineRelease/artifacts.json
-          "$RUNNER_TEMP/security-bin/osv-scanner" scan source \
-            --sbom app/build/reports/sbom/standardRelease.cdx.json \
-            --sbom app/build/reports/sbom/offlineRelease.cdx.json
-          ./gradlew --stop
-
-      - name: Self-test CI restricted-settings adb orchestration script
-        run: ./scripts/ci/verify_restricted_onboarding.sh --self-test
-
       - name: Upload standard debug APK
         uses: actions/upload-artifact@v4
         with:
@@ -204,6 +176,83 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Android SDK and Gradle
+        uses: ./.github/actions/setup-android-gradle
+
+      - name: Run debug and release unit, Robolectric, and Compose UI tests
+        run: |
+          ./gradlew \
+            --dependency-verification=strict \
+            test \
+            --max-workers=2
+
+  static-analysis-and-sbom:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Android SDK and Gradle
+        uses: ./.github/actions/setup-android-gradle
+
+      - name: Install osv-scanner
+        run: |
+          mkdir -p "$RUNNER_TEMP/security-bin"
+          curl -fsSL -o "$RUNNER_TEMP/security-bin/osv-scanner" \
+            https://github.com/google/osv-scanner/releases/download/v2.0.2/osv-scanner_linux_amd64
+          chmod +x "$RUNNER_TEMP/security-bin/osv-scanner"
+
+      - name: Run release Android Lint, Detekt, license reports, and runtime CVE scan (osv-scanner)
+        run: |
+          ./gradlew \
+            --dependency-verification=strict \
+            lintRelease \
+            lintStandardRelease \
+            lintOfflineRelease \
+            detekt \
+            :app:licensee \
+            generateReleaseCycloneDxSbom \
+            --max-workers=2
+          test -s app/build/reports/licensee/androidStandardRelease/artifacts.json
+          test -s app/build/reports/licensee/androidOfflineRelease/artifacts.json
+          "$RUNNER_TEMP/security-bin/osv-scanner" scan source \
+            --sbom app/build/reports/sbom/standardRelease.cdx.json \
+            --sbom app/build/reports/sbom/offlineRelease.cdx.json
+
+  build-and-verify:
+    if: always()
+    needs:
+      - quick-checks
+      - build-and-sign-apks
+      - unit-tests
+      - static-analysis-and-sbom
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify all parallel CI jobs succeeded
+        env:
+          QUICK_CHECKS_RESULT: ${{ needs.quick-checks.result }}
+          BUILD_AND_SIGN_APKS_RESULT: ${{ needs.build-and-sign-apks.result }}
+          UNIT_TESTS_RESULT: ${{ needs.unit-tests.result }}
+          STATIC_ANALYSIS_AND_SBOM_RESULT: ${{ needs.static-analysis-and-sbom.result }}
+        run: |
+          echo "quick-checks: $QUICK_CHECKS_RESULT"
+          echo "build-and-sign-apks: $BUILD_AND_SIGN_APKS_RESULT"
+          echo "unit-tests: $UNIT_TESTS_RESULT"
+          echo "static-analysis-and-sbom: $STATIC_ANALYSIS_AND_SBOM_RESULT"
+          if [ "$QUICK_CHECKS_RESULT" != "success" ] || \
+             [ "$BUILD_AND_SIGN_APKS_RESULT" != "success" ] || \
+             [ "$UNIT_TESTS_RESULT" != "success" ] || \
+             [ "$STATIC_ANALYSIS_AND_SBOM_RESULT" != "success" ]; then
+            echo "One or more parallel CI jobs did not succeed." >&2
+            exit 1
+          fi
+
   instrumented-sideload-matrix:
     name: Instrumented Sideload Matrix (API ${{ matrix.api-level }})
     if: github.event_name == 'workflow_dispatch'
@@ -217,18 +266,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: "21"
-          cache: gradle
-
-      - name: Set up Android SDK (API 35)
-        uses: android-actions/setup-android@v4
-        with:
-          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
-          log-accepted-android-sdk-licenses: false
+      - name: Set up Android SDK and Gradle
+        uses: ./.github/actions/setup-android-gradle
 
       - name: Enable KVM group permissions
         run: |
@@ -238,7 +277,7 @@ jobs:
 
       - name: Assemble offline debug & androidTest APKs
         run: |
-          chmod +x gradlew scripts/ci/verify_restricted_onboarding.sh
+          chmod +x scripts/ci/verify_restricted_onboarding.sh
           ./gradlew :app:assembleOfflineDebug :app:assembleOfflineDebugAndroidTest --no-daemon
 
       - name: Run both plain adb install & adb install --package-source 4 on emulator
