@@ -3,15 +3,19 @@ package com.mysmsapp.privatesms.feature.backup
 import android.Manifest
 import android.app.Application
 import android.content.ContentProvider
+import android.content.ContentProviderOperation
+import android.content.ContentProviderResult
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.OperationApplicationException
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
 import android.provider.Telephony
 import androidx.room.Room
+import androidx.room.RoomDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
 import com.mysmsapp.privatesms.core.database.DatabaseMigrations
@@ -32,6 +36,7 @@ import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SafProviderType
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.security.Argon2idConfig
@@ -49,6 +54,7 @@ import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import com.mysmsapp.privatesms.feature.backup.worker.DeviceBackupPayloadProvider
 import com.mysmsapp.privatesms.feature.backup.worker.SharedPrefsBackupConfigRepository
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.KeyGenerator
 import javax.inject.Provider
@@ -932,6 +938,273 @@ class BackupProductionWiringTest {
             application.deleteDatabase(dbName)
         }
     }
+
+    @Test
+    fun populatedInboxRestore_2000LocalAnd2000Archived_usesSingleScanBatchedWritesAndBatchedAuditLookups() {
+        Shadows.shadowOf(application).grantPermissions(Manifest.permission.READ_SMS)
+        val logger = PrivacySafeLogger()
+        val passphrase = "single-scan-2000-passphrase".toCharArray()
+        val recoveryKey = RecoveryKey.generate()
+
+        // Seed M = 2,000 local SMS:
+        // - 1..500: exact duplicates of archived messages
+        // - 501..1000: slot conflicts (same address, date, type; different body)
+        // - 1001..2000: local-only messages untouched by archive
+        smsProvider.clearAll()
+        smsProvider.resetSequence(1L)
+        for (i in 1..500) {
+            smsProvider.seedRow(
+                address = "+91982000${"%04d".format(i)}",
+                body = "Archived exact duplicate message #$i",
+                date = 1_765_000_000_000L + i * 1_000L,
+                type = Telephony.Sms.MESSAGE_TYPE_INBOX,
+            )
+        }
+        for (i in 501..1_000) {
+            smsProvider.seedRow(
+                address = "+91982000${"%04d".format(i)}",
+                body = "Local edited conflicting body #$i",
+                date = 1_765_000_000_000L + i * 1_000L,
+                type = Telephony.Sms.MESSAGE_TYPE_INBOX,
+            )
+        }
+        for (i in 1_001..2_000) {
+            smsProvider.seedRow(
+                address = "+91983000${"%04d".format(i)}",
+                body = "Local-only message #$i",
+                date = 1_765_100_000_000L + i * 1_000L,
+                type = Telephony.Sms.MESSAGE_TYPE_INBOX,
+            )
+        }
+        assertEquals(2_000, smsProvider.rowCount())
+
+        // Build N = 2,000 archived SMS (500 duplicates, 500 conflicts, 1,000 new), all with classification metadata.
+        val archivedMessages = buildList(2_000) {
+            for (i in 1..500) {
+                add(
+                    SmsMessageRecord(
+                        address = "+91982000${"%04d".format(i)}",
+                        timestampEpochMs = 1_765_000_000_000L + i * 1_000L,
+                        body = "Archived exact duplicate message #$i",
+                        isIncoming = true,
+                        category = SmsCategory.TRANSACTIONS.name,
+                        labels = listOf("BANKING"),
+                        smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                    ),
+                )
+            }
+            for (i in 501..1_000) {
+                add(
+                    SmsMessageRecord(
+                        address = "+91982000${"%04d".format(i)}",
+                        timestampEpochMs = 1_765_000_000_000L + i * 1_000L,
+                        body = "Archived canonical body #$i",
+                        isIncoming = true,
+                        category = SmsCategory.TRANSACTIONS.name,
+                        labels = listOf("CONFLICT_RESOLVED"),
+                        smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                    ),
+                )
+            }
+            for (i in 1_001..2_000) {
+                add(
+                    SmsMessageRecord(
+                        address = "+91984000${"%04d".format(i)}",
+                        timestampEpochMs = 1_765_200_000_000L + i * 1_000L,
+                        body = "Brand new archived message #$i",
+                        isIncoming = true,
+                        category = SmsCategory.TRANSACTIONS.name,
+                        labels = listOf("RESTORED"),
+                        smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                    ),
+                )
+            }
+        }
+        val archiveBytes = encryptPayloadToPsmsbk01Bytes(
+            payload = BackupPayload(
+                createdAtEpochMs = 1_765_300_000_000L,
+                messages = archivedMessages,
+            ),
+            passphrase = passphrase,
+            recoveryKey = recoveryKey,
+        )
+
+        val auditSelectQueries = AtomicInteger(0)
+        val instrumentedDb = Room.inMemoryDatabaseBuilder(application, PrivateSmsDatabase::class.java)
+            .allowMainThreadQueries()
+            .setQueryCallback(
+                RoomDatabase.QueryCallback { sqlQuery, _ ->
+                    val normalized = sqlQuery.trim().uppercase()
+                    if (normalized.startsWith("SELECT") && normalized.contains("CLASSIFICATION_AUDIT_RECORDS")) {
+                        auditSelectQueries.incrementAndGet()
+                    }
+                },
+                Runnable::run,
+            )
+            .build()
+
+        try {
+            val store = PersistentSmsRestoreStore(
+                context = application,
+                databaseProvider = Provider { instrumentedDb },
+                smsRoleController = FakeSmsRoleController(held = true),
+                logger = logger,
+            )
+            val restoreManager = BackupRestoreManager(store, logger)
+
+            // 1. Pass 1 with REQUIRE_USER_CONFIRMATION: must detect all 500 conflicts in 1 provider query.
+            smsProvider.resetCounters()
+            val pass1 = restoreManager.restoreFromArchiveBytes(
+                archiveBytes = archiveBytes,
+                credential = BackupUnlockCredential.Passphrase(passphrase),
+                conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
+            )
+            assertTrue("Expected ConfirmationRequired, got $pass1", pass1 is RestoreOutcome.ConfirmationRequired)
+            val confirmation = pass1 as RestoreOutcome.ConfirmationRequired
+            assertEquals(500, confirmation.conflictingMessageCount)
+            assertEquals(2_000, confirmation.totalArchiveMessages)
+            assertEquals("Pass 1 must query Telephony.Sms once", 1, smsProvider.queryCallCount())
+            assertEquals(0, smsProvider.applyBatchCallCount())
+            assertEquals(0, smsProvider.directInsertCallCount())
+
+            // 2. Pass 2 with OVERWRITE_CONFIRMED: 1 provider query, chunked applyBatch IPCs, batched Room lookups.
+            smsProvider.resetCounters()
+            auditSelectQueries.set(0)
+            val pass2 = restoreManager.restoreFromArchiveBytes(
+                archiveBytes = archiveBytes,
+                credential = BackupUnlockCredential.Passphrase(passphrase),
+                conflictPolicy = ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
+            ) as RestoreOutcome.Completed
+
+            assertEquals(1_000, pass2.summary.messagesInserted)
+            assertEquals(500, pass2.summary.duplicatesSkipped)
+            assertEquals(500, pass2.summary.conflictsOverwritten)
+            assertEquals(0, pass2.summary.conflictsPreserved)
+            assertEquals(3_000, smsProvider.rowCount())
+            assertEquals("Full restore must query Telephony.Sms exactly once", 1, smsProvider.queryCallCount())
+            assertEquals("New inserts must use applyBatch, not per-row insert", 0, smsProvider.directInsertCallCount())
+            assertTrue(
+                "Expected chunked applyBatch IPCs in 10..16, got ${smsProvider.applyBatchCallCount()}",
+                smsProvider.applyBatchCallCount() in 10..16,
+            )
+            assertTrue(
+                "Expected batched ClassificationAuditDao SELECTs (<= 16, not 2000), got ${auditSelectQueries.get()}",
+                auditSelectQueries.get() in 1..16,
+            )
+
+            val persistedAuditCount = runBlocking { instrumentedDb.classificationAuditDao().countAll() }
+            assertEquals(2_000, persistedAuditCount)
+        } finally {
+            instrumentedDb.close()
+        }
+    }
+
+    @Test
+    fun applyBatchFallback_onUnsupportedAndOperationApplicationExceptions_insertsAndLinksMetadata() {
+        Shadows.shadowOf(application).grantPermissions(Manifest.permission.READ_SMS)
+        val logger = PrivacySafeLogger()
+        val passphrase = "fallback-batch-passphrase".toCharArray()
+        val recoveryKey = RecoveryKey.generate()
+
+        val messages = (1..5).map { i ->
+            SmsMessageRecord(
+                address = "+91985000${"%04d".format(i)}",
+                timestampEpochMs = 1_765_400_000_000L + i * 1_000L,
+                body = "Fallback insert message #$i",
+                isIncoming = true,
+                category = SmsCategory.TRANSACTIONS.name,
+                labels = listOf("FALLBACK_TAG"),
+                smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+            )
+        }
+        val archiveBytes = encryptPayloadToPsmsbk01Bytes(
+            payload = BackupPayload(createdAtEpochMs = 1_765_400_100_000L, messages = messages),
+            passphrase = passphrase,
+            recoveryKey = recoveryKey,
+        )
+
+        val exceptions = listOf(
+            UnsupportedOperationException("Simulated provider without applyBatch"),
+            OperationApplicationException("Simulated binder/transaction failure"),
+        )
+        for (failure in exceptions) {
+            smsProvider.clearAll()
+            smsProvider.resetSequence(100L)
+            smsProvider.resetCounters()
+            smsProvider.failApplyBatchWith = failure
+
+            val targetDb = PrivateSmsDatabase.buildInMemoryForTest(application)
+            try {
+                val store = PersistentSmsRestoreStore(
+                    context = application,
+                    databaseProvider = Provider { targetDb },
+                    smsRoleController = FakeSmsRoleController(held = true),
+                    logger = logger,
+                )
+                val outcome = BackupRestoreManager(store, logger).restoreFromArchiveBytes(
+                    archiveBytes = archiveBytes,
+                    credential = BackupUnlockCredential.Passphrase(passphrase),
+                    conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
+                ) as RestoreOutcome.Completed
+
+                assertEquals(5, outcome.summary.messagesInserted)
+                assertEquals(5, smsProvider.rowCount())
+                assertEquals(1, smsProvider.applyBatchCallCount())
+                assertEquals(5, smsProvider.directInsertCallCount())
+                assertEquals(5, runBlocking { targetDb.classificationAuditDao().countAll() })
+            } finally {
+                smsProvider.failApplyBatchWith = null
+                targetDb.close()
+            }
+        }
+    }
+
+    @Test
+    fun emptyStoreRestore_checksEmptinessOnceAndSkipsConflictScan() {
+        Shadows.shadowOf(application).grantPermissions(Manifest.permission.READ_SMS)
+        val logger = PrivacySafeLogger()
+        val passphrase = "empty-store-passphrase".toCharArray()
+        val recoveryKey = RecoveryKey.generate()
+
+        val messages = (1..120).map { i ->
+            SmsMessageRecord(
+                address = "+91986000${"%04d".format(i)}",
+                timestampEpochMs = 1_765_500_000_000L + i * 1_000L,
+                body = "Fresh device message #$i",
+                isIncoming = true,
+                smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+            )
+        }
+        val archiveBytes = encryptPayloadToPsmsbk01Bytes(
+            payload = BackupPayload(createdAtEpochMs = 1_765_500_500_000L, messages = messages),
+            passphrase = passphrase,
+            recoveryKey = recoveryKey,
+        )
+
+        smsProvider.clearAll()
+        smsProvider.resetCounters()
+        val store = PersistentSmsRestoreStore(
+            context = application,
+            databaseProvider = Provider { database },
+            smsRoleController = FakeSmsRoleController(held = true),
+            logger = logger,
+        )
+        assertTrue(store.isSmsStoreEmpty())
+        assertEquals(1, smsProvider.queryCallCount())
+
+        smsProvider.resetCounters()
+        val outcome = BackupRestoreManager(store, logger).restoreFromArchiveBytes(
+            archiveBytes = archiveBytes,
+            credential = BackupUnlockCredential.Passphrase(passphrase),
+            conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
+        ) as RestoreOutcome.Completed
+
+        assertEquals(120, outcome.summary.messagesInserted)
+        assertEquals(120, smsProvider.rowCount())
+        assertEquals(1, smsProvider.queryCallCount())
+        assertEquals(2, smsProvider.applyBatchCallCount())
+        assertEquals(0, smsProvider.directInsertCallCount())
+    }
 }
 
 private class FakeSmsRoleController(private val held: Boolean) : SmsRoleController {
@@ -961,6 +1234,12 @@ class InMemoryTelephonySmsProvider : ContentProvider() {
     private val nextId = AtomicLong(1L)
     private val rows = mutableListOf<Row>()
     private var updates = 0
+    private var queries = 0
+    private var inserts = 0
+    private var directInserts = 0
+    private var applyBatches = 0
+    private var inApplyBatch = false
+    var failApplyBatchWith: Exception? = null
 
     fun seedRow(
         address: String,
@@ -989,7 +1268,23 @@ class InMemoryTelephonySmsProvider : ContentProvider() {
         updates = 0
     }
 
+    fun resetCounters() {
+        updates = 0
+        queries = 0
+        inserts = 0
+        directInserts = 0
+        applyBatches = 0
+    }
+
     fun updateCallCount(): Int = updates
+
+    fun queryCallCount(): Int = queries
+
+    fun insertCallCount(): Int = inserts
+
+    fun directInsertCallCount(): Int = directInserts
+
+    fun applyBatchCallCount(): Int = applyBatches
 
     fun allRows(): List<Row> = rows.toList()
 
@@ -1004,6 +1299,7 @@ class InMemoryTelephonySmsProvider : ContentProvider() {
         selectionArgs: Array<out String>?,
         sortOrder: String?,
     ): Cursor {
+        queries++
         val cols = arrayOf(
             Telephony.Sms._ID,
             Telephony.Sms.ADDRESS,
@@ -1038,7 +1334,24 @@ class InMemoryTelephonySmsProvider : ContentProvider() {
 
     override fun getType(uri: Uri): String = "vnd.android.cursor.dir/sms"
 
+    override fun applyBatch(
+        operations: ArrayList<ContentProviderOperation>,
+    ): Array<ContentProviderResult> {
+        applyBatches++
+        failApplyBatchWith?.let { throw it }
+        inApplyBatch = true
+        return try {
+            super.applyBatch(operations)
+        } finally {
+            inApplyBatch = false
+        }
+    }
+
     override fun insert(uri: Uri, values: ContentValues?): Uri {
+        inserts++
+        if (!inApplyBatch) {
+            directInserts++
+        }
         val v = values ?: ContentValues()
         val id = seedRow(
             address = v.getAsString(Telephony.Sms.ADDRESS).orEmpty(),
