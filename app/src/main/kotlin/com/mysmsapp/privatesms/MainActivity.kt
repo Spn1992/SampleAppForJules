@@ -78,12 +78,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -93,7 +96,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.util.Consumer
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.NavType
@@ -294,6 +300,11 @@ class MainActivity : FragmentActivity() {
     @Inject
     lateinit var telephonyThreadRepository: Lazy<TelephonyThreadRepository>
 
+    private data class ConversationDeepLinkPayload(
+        val senderAddress: String,
+        val threadId: Long,
+    )
+
     private val pendingComposeDraft = MutableStateFlow<ComposeDraftPayload?>(null)
     private val pendingConversationDeepLink = MutableStateFlow<ConversationDeepLinkPayload?>(null)
 
@@ -331,6 +342,13 @@ class MainActivity : FragmentActivity() {
                 val onboardingState by onboardingStateStore.completionState.collectAsStateWithLifecycle()
                 val composeDraft by pendingComposeDraft.collectAsStateWithLifecycle()
                 val conversationDeepLink by pendingConversationDeepLink.collectAsStateWithLifecycle()
+                val authSessionManager = remember { vaultAuthSessionManager.get() }
+                val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsStateWithLifecycle()
+                val isAppUnlocked by authSessionManager.isAppUnlocked.collectAsStateWithLifecycle()
+
+                // Keep FLAG_SECURE active whenever whole-app lock is enabled so TaskSnapshotController
+                // cannot capture unredacted Recents thumbnails before onStop() runs.
+                FlagSecureScreenEffect(enabled = isAppLockEnabled)
 
                 // Hold NavHost creation until OnboardingCompletionState leaves Loading (Requirement 14)
                 if (onboardingState == OnboardingCompletionState.Loading) {
@@ -344,13 +362,11 @@ class MainActivity : FragmentActivity() {
                     val navController = rememberNavController()
                     val passbookViewModel: PassbookViewModel = hiltViewModel()
                     val capabilities = IntelligenceCapabilityFlags.ReleaseDefault
-                    val authSessionManager = remember { vaultAuthSessionManager.get() }
-                    val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsStateWithLifecycle()
-                    val isAppUnlocked by authSessionManager.isAppUnlocked.collectAsStateWithLifecycle()
                     val preLockScope = rememberCoroutineScope()
                     var pendingVaultLockAction by remember { mutableStateOf<PendingVaultLockAction?>(null) }
                     var preLockPinError by remember { mutableStateOf<String?>(null) }
                     var isConfiguringPreLockPin by remember { mutableStateOf(false) }
+                    val isAppLocked = isAppLockEnabled && !isAppUnlocked
                     val startDestination = remember {
                         if (onboardingState == OnboardingCompletionState.Completed) {
                             AppRoutes.INBOX
@@ -371,7 +387,32 @@ class MainActivity : FragmentActivity() {
                         )
                     }
 
+                    LaunchedEffect(conversationDeepLink) {
+                        val target = conversationDeepLink ?: return@LaunchedEffect
+                        pendingConversationDeepLink.value = null
+                        clearConversationDeepLinkExtras(intent)
+                        navController.navigate(
+                            AppRoutes.conversationRoute(
+                                senderAddress = target.senderAddress,
+                                threadId = target.threadId,
+                            ),
+                        ) {
+                            launchSingleTop = true
+                        }
+                    }
+
                     Box(modifier = Modifier.fillMaxSize()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(
+                                if (isAppLocked) {
+                                    Modifier.clearAndSetSemantics { hideFromAccessibility() }
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                    ) {
                     NavHost(
                         navController = navController,
                         startDestination = startDestination,
@@ -433,6 +474,20 @@ class MainActivity : FragmentActivity() {
                             var passbookPinError by remember { mutableStateOf<String?>(null) }
                             var isVerifyingPassbookPin by remember { mutableStateOf(false) }
                             var passbookThrottleSeconds by remember { mutableLongStateOf(0L) }
+                            val inboxLifecycleOwner = LocalLifecycleOwner.current
+
+                            DisposableEffect(inboxLifecycleOwner) {
+                                val observer = LifecycleEventObserver { _, event ->
+                                    if (event == Lifecycle.Event.ON_STOP) {
+                                        passbookAuthMode = null
+                                        passbookPinError = null
+                                    }
+                                }
+                                inboxLifecycleOwner.lifecycle.addObserver(observer)
+                                onDispose {
+                                    inboxLifecycleOwner.lifecycle.removeObserver(observer)
+                                }
+                            }
 
                             LaunchedEffect(throttledUntilMillis, authSessionManager) {
                                 while (true) {
@@ -465,34 +520,28 @@ class MainActivity : FragmentActivity() {
                                         allowDeviceCredentialFallback = true,
                                     ),
                                     onResult = { result ->
-                                        when (result) {
-                                            VaultBiometricAuthResult.Succeeded -> {
-                                                authSessionManager.unlockWithBiometricSuccess()
-                                                if (mode == PassbookAuthMode.DISABLE_LOCK) {
-                                                    passbookViewModel.disableFinanceLockAfterAuth()
-                                                }
-                                                passbookAuthMode = null
-                                                passbookAuthFeedback = null
-                                                passbookPinError = null
+                                        val outcome = resolvePassbookBiometricOutcome(
+                                            mode = mode,
+                                            result = result,
+                                            isPinConfigured = isPinConfigured,
+                                        )
+                                        if (outcome.biometricSucceeded) {
+                                            authSessionManager.unlockWithBiometricSuccess()
+                                            if (mode == PassbookAuthMode.DISABLE_LOCK) {
+                                                passbookViewModel.disableFinanceLockAfterAuth()
                                             }
-
-                                            VaultBiometricAuthResult.Cancelled -> {
-                                                passbookAuthFeedback =
-                                                    "Biometric verification cancelled. Try again or use your Vault PIN."
+                                            passbookAuthMode = null
+                                            passbookAuthFeedback = null
+                                            passbookPinError = null
+                                        } else {
+                                            if (outcome.openPinSheetMode != null) {
+                                                passbookAuthMode = outcome.openPinSheetMode
                                             }
-
-                                            VaultBiometricAuthResult.Unavailable -> {
-                                                if (isPinConfigured) {
-                                                    passbookPinError = "Biometrics unavailable. Enter your Vault PIN."
-                                                    passbookAuthMode = mode
-                                                } else {
-                                                    passbookAuthFeedback = "Biometrics unavailable on this device."
-                                                }
+                                            if (outcome.pinError != null) {
+                                                passbookPinError = outcome.pinError
                                             }
-
-                                            is VaultBiometricAuthResult.Failed -> {
-                                                passbookAuthFeedback =
-                                                    "Biometric verification failed. Try again or use your Vault PIN."
+                                            if (outcome.authFeedback != null) {
+                                                passbookAuthFeedback = outcome.authFeedback
                                             }
                                         }
                                     },
@@ -732,6 +781,14 @@ class MainActivity : FragmentActivity() {
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .background(Color.Black.copy(alpha = 0.45f))
+                                            .pointerInput(Unit) {
+                                                awaitPointerEventScope {
+                                                    while (true) {
+                                                        val event = awaitPointerEvent()
+                                                        event.changes.forEach { it.consume() }
+                                                    }
+                                                }
+                                            }
                                             .testTag("passbook_vault_pin_gate_overlay"),
                                         contentAlignment = Alignment.BottomCenter,
                                     ) {
@@ -962,9 +1019,21 @@ class MainActivity : FragmentActivity() {
                         }
 
                         composable(AppRoutes.APP_LOCK) {
+                            val hasExistingVaultItems by produceState(initialValue = true) {
+                                value = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        val dao = privateSmsDatabase.get().vaultTrashDao()
+                                        dao.getMessagesByState(MessageStorageState.VAULT_OWNED).isNotEmpty() ||
+                                            dao.getMessagesByState(MessageStorageState.TRASH_OWNED).any {
+                                                it.originBeforeTrash == MessageStorageState.VAULT_OWNED
+                                            }
+                                    }.getOrDefault(true)
+                                }
+                            }
                             AppLockRoute(
                                 authSessionManager = authSessionManager,
                                 biometricAuthenticator = vaultBiometricAuthenticator,
+                                hasExistingVaultItems = hasExistingVaultItems,
                                 onBackClick = { navController.popBackStack() },
                             )
                         }
@@ -1031,7 +1100,7 @@ class MainActivity : FragmentActivity() {
                             val authSessionManager = remember { vaultAuthSessionManager.get() }
                             DisposableEffect(authSessionManager) {
                                 onDispose {
-                                    authSessionManager.lockSession()
+                                    authSessionManager.lockVaultSession()
                                 }
                             }
                             VaultAndRecycleBinStatefulRoute(
@@ -1150,8 +1219,9 @@ class MainActivity : FragmentActivity() {
                             },
                         )
                     }
+                    }
 
-                    if (isAppLockEnabled && !isAppUnlocked) {
+                    if (isAppLocked) {
                         AppLockGateOverlay(
                             authSessionManager = authSessionManager,
                             biometricAuthenticator = vaultBiometricAuthenticator,
@@ -1268,9 +1338,63 @@ class MainActivity : FragmentActivity() {
     }
 }
 
-private enum class PassbookAuthMode {
+internal enum class PassbookAuthMode {
     UNLOCK,
     DISABLE_LOCK,
+}
+
+internal data class PassbookBiometricOutcome(
+    val biometricSucceeded: Boolean = false,
+    val openPinSheetMode: PassbookAuthMode? = null,
+    val pinError: String? = null,
+    val authFeedback: String? = null,
+)
+
+internal fun resolvePassbookBiometricOutcome(
+    mode: PassbookAuthMode,
+    result: VaultBiometricAuthResult,
+    isPinConfigured: Boolean,
+): PassbookBiometricOutcome = when (result) {
+    VaultBiometricAuthResult.Succeeded -> PassbookBiometricOutcome(biometricSucceeded = true)
+
+    VaultBiometricAuthResult.Cancelled -> {
+        if (mode == PassbookAuthMode.DISABLE_LOCK && isPinConfigured) {
+            PassbookBiometricOutcome(
+                openPinSheetMode = mode,
+                pinError = "Biometric verification cancelled. Enter your Vault PIN to disable Passbook lock.",
+            )
+        } else {
+            PassbookBiometricOutcome(
+                authFeedback = "Biometric verification cancelled. Try again or use your Vault PIN.",
+            )
+        }
+    }
+
+    VaultBiometricAuthResult.Unavailable -> {
+        if (isPinConfigured) {
+            PassbookBiometricOutcome(
+                openPinSheetMode = mode,
+                pinError = "Biometrics unavailable. Enter your Vault PIN.",
+            )
+        } else {
+            PassbookBiometricOutcome(
+                authFeedback = "Biometrics unavailable on this device.",
+            )
+        }
+    }
+
+    is VaultBiometricAuthResult.Failed -> {
+        if (mode == PassbookAuthMode.DISABLE_LOCK && isPinConfigured) {
+            PassbookBiometricOutcome(
+                openPinSheetMode = mode,
+                pinError = "Biometric verification failed. Enter your Vault PIN to disable Passbook lock.",
+            )
+        } else {
+            PassbookBiometricOutcome(
+                authFeedback = "Biometric verification failed. Try again or use your Vault PIN.",
+            )
+        }
+    }
 }
 
 private sealed interface PendingVaultLockAction {
@@ -1298,6 +1422,14 @@ internal fun PreLockVaultPinGateOverlay(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.45f))
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        event.changes.forEach { it.consume() }
+                    }
+                }
+            }
             .testTag("pre_lock_vault_pin_gate_overlay"),
         contentAlignment = Alignment.BottomCenter,
     ) {
