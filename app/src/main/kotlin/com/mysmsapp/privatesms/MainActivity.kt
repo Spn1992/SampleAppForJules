@@ -1344,6 +1344,7 @@ private fun emptyVaultTrashInventory(): VaultTrashInventory = VaultTrashInventor
 )
 
 @Composable
+@Suppress("CyclomaticComplexMethod")
 private fun FinancePassbookSection(
     activity: FragmentActivity,
     authSessionManager: VaultAuthSessionManager,
