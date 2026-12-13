@@ -88,4 +88,15 @@
     <string name="bin_standard_section_single">Standard Recycle Bin (1 message)</string>
     <string name="bin_standard_section_plural">Standard Recycle Bin (%1$d messages)</string>
     <string name="bin_locked_purge_requires_unlock">Unlock Private Vault to purge private Recycle Bin items.</string>
+
+    <string name="settings_appearance_title">Appearance</string>
+    <string name="settings_appearance_subtitle">Choose how MySMSApp looks on this device.</string>
+    <string name="settings_appearance_mode_group_cd">Theme mode</string>
+    <string name="settings_appearance_mode_system">System</string>
+    <string name="settings_appearance_mode_light">Light</string>
+    <string name="settings_appearance_mode_dark">Dark</string>
+    <string name="settings_appearance_mode_amoled">AMOLED</string>
+    <string name="settings_dynamic_color_title">Dynamic colour</string>
+    <string name="settings_dynamic_color_subtitle">Match wallpaper colours on Android 12+</string>
+    <string name="settings_dynamic_color_switch_cd">Dynamic colour</string>
 </resources>
