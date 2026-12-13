@@ -405,31 +405,42 @@ class AndroidTelephonyThreadRepository(
                 selectionArgs,
                 "${Telephony.Sms.DATE} DESC",
             )?.use { cursor ->
-                val threadIdx = cursor.getColumnIndex(Telephony.Sms.THREAD_ID)
-                val addrIdx = cursor.getColumnIndex(Telephony.Sms.ADDRESS)
-                val bodyIdx = cursor.getColumnIndex(Telephony.Sms.BODY)
-                val typeIdx = cursor.getColumnIndex(Telephony.Sms.TYPE)
-                while (cursor.moveToNext()) {
-                    val rowType = if (typeIdx >= 0 && !cursor.isNull(typeIdx)) cursor.getInt(typeIdx) else -1
-                    if (rowType != Telephony.Sms.MESSAGE_TYPE_DRAFT) continue
-                    val rowThreadId = if (threadIdx >= 0 && !cursor.isNull(threadIdx)) cursor.getLong(threadIdx) else 0L
-                    val rowAddress = if (addrIdx >= 0 && !cursor.isNull(addrIdx)) cursor.getString(addrIdx).orEmpty().trim() else ""
-                    val matchesTarget = if (threadId > 0L) {
-                        rowThreadId == threadId
-                    } else {
-                        rowAddress.equals(normalizedFallback, ignoreCase = true) ||
-                            (normalizedFallback.isNotEmpty() &&
-                                normalizeAddressForMatch(rowAddress) == normalizeAddressForMatch(normalizedFallback))
-                    }
-                    if (!matchesTarget) continue
-                    val body = if (bodyIdx >= 0 && !cursor.isNull(bodyIdx)) cursor.getString(bodyIdx).orEmpty() else ""
-                    if (body.isNotBlank()) {
-                        return@use body
-                    }
-                }
-                null
+                extractMatchingDraftBody(cursor, threadId, normalizedFallback)
             }
         }.getOrNull()
+    }
+
+    private fun extractMatchingDraftBody(
+        cursor: Cursor,
+        threadId: Long,
+        normalizedFallback: String,
+    ): String? {
+        val threadIdx = cursor.getColumnIndex(Telephony.Sms.THREAD_ID)
+        val addrIdx = cursor.getColumnIndex(Telephony.Sms.ADDRESS)
+        val bodyIdx = cursor.getColumnIndex(Telephony.Sms.BODY)
+        val typeIdx = cursor.getColumnIndex(Telephony.Sms.TYPE)
+        while (cursor.moveToNext()) {
+            val rowType = if (typeIdx >= 0 && !cursor.isNull(typeIdx)) cursor.getInt(typeIdx) else -1
+            if (rowType != Telephony.Sms.MESSAGE_TYPE_DRAFT) continue
+            val rowThreadId = if (threadIdx >= 0 && !cursor.isNull(threadIdx)) cursor.getLong(threadIdx) else 0L
+            val rowAddress = if (addrIdx >= 0 && !cursor.isNull(addrIdx)) cursor.getString(addrIdx).orEmpty().trim() else ""
+            if (!matchesDraftTarget(rowThreadId, rowAddress, threadId, normalizedFallback)) continue
+            val body = if (bodyIdx >= 0 && !cursor.isNull(bodyIdx)) cursor.getString(bodyIdx).orEmpty() else ""
+            if (body.isNotBlank()) return body
+        }
+        return null
+    }
+
+    private fun matchesDraftTarget(
+        rowThreadId: Long,
+        rowAddress: String,
+        targetThreadId: Long,
+        normalizedFallback: String,
+    ): Boolean {
+        if (targetThreadId > 0L) return rowThreadId == targetThreadId
+        return rowAddress.equals(normalizedFallback, ignoreCase = true) ||
+            (normalizedFallback.isNotEmpty() &&
+                normalizeAddressForMatch(rowAddress) == normalizeAddressForMatch(normalizedFallback))
     }
 
     override suspend fun saveDraft(
@@ -563,16 +574,8 @@ class AndroidTelephonyThreadRepository(
                     val rowAddress = if (addrIdx >= 0 && !cursor.isNull(addrIdx)) cursor.getString(addrIdx).orEmpty().trim() else ""
                     val rowBody = if (bodyIdx >= 0 && !cursor.isNull(bodyIdx)) cursor.getString(bodyIdx).orEmpty() else ""
                     val timestamps = cursor.readSmsTimestamps()
-                    val effectiveDate = if (timestamps.date.value > 0L) {
-                        timestamps.date.value
-                    } else {
-                        timestamps.dateSent.value
-                    }
-                    val rowType = if (typeIdx >= 0 && !cursor.isNull(typeIdx)) {
-                        cursor.getInt(typeIdx)
-                    } else {
-                        Telephony.Sms.MESSAGE_TYPE_INBOX
-                    }
+                    val effectiveDate = if (timestamps.date.value > 0L) timestamps.date.value else timestamps.dateSent.value
+                    val rowType = if (typeIdx >= 0 && !cursor.isNull(typeIdx)) cursor.getInt(typeIdx) else Telephony.Sms.MESSAGE_TYPE_INBOX
                     if (rowType == Telephony.Sms.MESSAGE_TYPE_DRAFT) continue
                     val rowSubId = if (subIdx >= 0 && !cursor.isNull(subIdx)) cursor.getInt(subIdx) else -1
                     val rowRead = if (readIdx >= 0 && !cursor.isNull(readIdx)) cursor.getInt(readIdx) != 0 else true
