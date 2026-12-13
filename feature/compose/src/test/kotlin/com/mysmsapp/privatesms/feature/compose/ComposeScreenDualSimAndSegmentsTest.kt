@@ -308,6 +308,54 @@ class ComposeScreenDualSimAndSegmentsTest {
 
     @Test
     fun `ComposeScreen shows contact autocomplete suggestions, selects recipient, and captures Stitch screenshot`() {
+        val viewModel = createAutocompleteTestViewModel()
+
+        composeRule.setContent {
+            MySmsTheme {
+                ComposeRoute(
+                    viewModel = viewModel,
+                    onBackClick = {},
+                    onMessageSent = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Type "Anan" in the To field -> anchored suggestion card appears
+        composeRule.onNodeWithTag(ComposeTestTags.RECIPIENTS_INPUT).performTextInput("Anan")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(ComposeTestTags.PICK_CONTACT_BUTTON).assertIsDisplayed()
+        composeRule.onNodeWithTag(ComposeTestTags.CONTACT_SUGGESTIONS_CARD).assertIsDisplayed()
+        composeRule.onNodeWithText("Ananya Sharma").assertIsDisplayed()
+        composeRule.onNodeWithText("+91 98201 44510 · Mobile").assertIsDisplayed()
+        composeRule.onNodeWithText("Anand Verma").assertIsDisplayed()
+        composeRule.onNodeWithText("+91 98112 77320 · Work").assertIsDisplayed()
+        composeRule.onNodeWithText("Ananya Mehta").assertIsDisplayed()
+        composeRule.onNodeWithTag(ComposeTestTags.OPEN_SYSTEM_CONTACTS_BUTTON).assertIsDisplayed()
+
+        val screenshotFile = File("/tmp/compose_recipient_picker.png")
+        saveAllRootViewsScreenshot(screenshotFile)
+        assertTrue("Compose recipient picker screenshot must be non-empty", screenshotFile.length() > 1024)
+
+        // Tap first suggestion -> populates phone number and dismisses card
+        composeRule.onNodeWithTag(ComposeTestTags.contactSuggestionRow(0)).performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("+91 98201 44510", viewModel.uiState.value.recipients)
+        assertTrue(viewModel.uiState.value.contactSuggestions.isEmpty())
+
+        // Picked contact with multiple phone numbers shows chooser dialog and appends chosen number
+        viewModel.onPickedContactUri(Uri.parse("content://com.android.contacts/contacts/201"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(ComposeTestTags.MULTI_NUMBER_PICKER_DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithTag("compose_multi_number_option_1").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("+91 98201 44510, +91 98112 77320", viewModel.uiState.value.recipients)
+    }
+
+    private fun createAutocompleteTestViewModel(): ComposeViewModel {
         val fakeContacts = listOf(
             ContactSummary(
                 displayName = "Ananya Sharma",
@@ -372,7 +420,7 @@ class ComposeScreenDualSimAndSegmentsTest {
                 override fun startInitialSortIfAuthorized() = Unit
             },
         )
-        val viewModel = ComposeViewModel(
+        return ComposeViewModel(
             savedStateHandle = SavedStateHandle(),
             smsRoleController = roleController,
             outboundSmsCustodyHandler = outboundHandler,
@@ -380,50 +428,6 @@ class ComposeScreenDualSimAndSegmentsTest {
             contactsResolver = contactsResolver,
             ioDispatcher = Dispatchers.Unconfined,
         )
-
-        composeRule.setContent {
-            MySmsTheme {
-                ComposeRoute(
-                    viewModel = viewModel,
-                    onBackClick = {},
-                    onMessageSent = {},
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        // Type "Anan" in the To field -> anchored suggestion card appears
-        composeRule.onNodeWithTag(ComposeTestTags.RECIPIENTS_INPUT).performTextInput("Anan")
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag(ComposeTestTags.PICK_CONTACT_BUTTON).assertIsDisplayed()
-        composeRule.onNodeWithTag(ComposeTestTags.CONTACT_SUGGESTIONS_CARD).assertIsDisplayed()
-        composeRule.onNodeWithText("Ananya Sharma").assertIsDisplayed()
-        composeRule.onNodeWithText("+91 98201 44510 · Mobile").assertIsDisplayed()
-        composeRule.onNodeWithText("Anand Verma").assertIsDisplayed()
-        composeRule.onNodeWithText("+91 98112 77320 · Work").assertIsDisplayed()
-        composeRule.onNodeWithText("Ananya Mehta").assertIsDisplayed()
-        composeRule.onNodeWithTag(ComposeTestTags.OPEN_SYSTEM_CONTACTS_BUTTON).assertIsDisplayed()
-
-        val screenshotFile = File("/tmp/compose_recipient_picker.png")
-        saveAllRootViewsScreenshot(screenshotFile)
-        assertTrue("Compose recipient picker screenshot must be non-empty", screenshotFile.length() > 1024)
-
-        // Tap first suggestion -> populates phone number and dismisses card
-        composeRule.onNodeWithTag(ComposeTestTags.contactSuggestionRow(0)).performClick()
-        composeRule.waitForIdle()
-
-        assertEquals("+91 98201 44510", viewModel.uiState.value.recipients)
-        assertTrue(viewModel.uiState.value.contactSuggestions.isEmpty())
-
-        // Picked contact with multiple phone numbers shows chooser dialog and appends chosen number
-        viewModel.onPickedContactUri(Uri.parse("content://com.android.contacts/contacts/201"))
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag(ComposeTestTags.MULTI_NUMBER_PICKER_DIALOG).assertIsDisplayed()
-        composeRule.onNodeWithTag("compose_multi_number_option_1").performClick()
-        composeRule.waitForIdle()
-
-        assertEquals("+91 98201 44510, +91 98112 77320", viewModel.uiState.value.recipients)
     }
 
     @Test
