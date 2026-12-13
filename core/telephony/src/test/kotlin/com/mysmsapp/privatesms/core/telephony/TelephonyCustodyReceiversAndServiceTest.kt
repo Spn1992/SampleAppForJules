@@ -277,7 +277,11 @@ class TelephonyCustodyReceiversAndServiceTest {
             accessGuard = guard,
             inboxCounter = ContentResolverTelephonyInboxCounter(context, guard, testDispatcher),
             ioDispatcher = testDispatcher,
-            threadLoader = ContentResolverTelephonyInboxThreadLoader(context, guard, testDispatcher),
+            threadLoader = ContentResolverTelephonyInboxThreadLoader(
+                context = context,
+                accessGuard = guard,
+                syncConfig = ThreadLoaderSyncConfig(ioDispatcher = testDispatcher),
+            ),
         )
         val mmsHandler = InboundMmsPersistenceHandler(
             context = context,

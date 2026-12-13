@@ -242,17 +242,25 @@ object EmptyTelephonyInboxThreadLoader : TelephonyInboxThreadLoader {
     ): List<InboxThreadSummary> = emptyList()
 }
 
+data class ThreadLoaderSyncConfig(
+    val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    val scorer: JointSmsScorer = JointSmsScorer(),
+    val batchSize: Int = ContentResolverTelephonyInboxThreadLoader.DEFAULT_BATCH_SIZE,
+)
+
 @Singleton
 class ContentResolverTelephonyInboxThreadLoader(
     private val context: Context,
     private val accessGuard: TelephonyAccessGuard,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val scorer: JointSmsScorer = JointSmsScorer(),
     private val batchIngestor: TelephonySmsBatchIngestor = NoOpTelephonySmsBatchIngestor,
-    private val batchSize: Int = DEFAULT_BATCH_SIZE,
     private val watermarkStore: TelephonySyncWatermarkStore = InMemoryTelephonySyncWatermarkStore(),
     private val contactsResolver: ContactsResolver = EmptyContactsResolver,
+    private val syncConfig: ThreadLoaderSyncConfig = ThreadLoaderSyncConfig(),
 ) : TelephonyInboxThreadLoader {
+
+    private val ioDispatcher: CoroutineDispatcher get() = syncConfig.ioDispatcher
+    private val scorer: JointSmsScorer get() = syncConfig.scorer
+    private val batchSize: Int get() = syncConfig.batchSize
 
     @Inject
     constructor(
@@ -264,12 +272,10 @@ class ContentResolverTelephonyInboxThreadLoader(
     ) : this(
         context = context,
         accessGuard = accessGuard,
-        ioDispatcher = Dispatchers.IO,
-        scorer = JointSmsScorer(),
         batchIngestor = batchIngestor,
-        batchSize = DEFAULT_BATCH_SIZE,
         watermarkStore = watermarkStore,
         contactsResolver = contactsResolver,
+        syncConfig = ThreadLoaderSyncConfig(),
     )
 
     private val threadCacheLock = Any()

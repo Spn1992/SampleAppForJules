@@ -269,43 +269,91 @@ data class ComposeUiState(
  * or [MmsTransportCoordinator] strictly on explicit user tap of [onSendClicked], or schedules via
  * [ScheduledSmsRadioDispatcher] strictly on explicit tap of [onConfirmScheduleClicked].
  */
-@HiltViewModel
-class ComposeViewModel(
-    savedStateHandle: SavedStateHandle,
-    private val smsRoleController: SmsRoleController,
-    private val outboundSmsCustodyHandler: OutboundSmsCustodyHandler,
-    private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
-    private val mmsTransportCoordinator: MmsTransportCoordinator? = null,
-    private val mmsAttachmentUriLoader: MmsAttachmentUriLoader? = null,
-    private val scheduledSmsRadioDispatcher: ScheduledSmsRadioDispatcher? = null,
-    private val scheduledMessageLedgerDao: ScheduledMessageLedgerDao? = null,
-    private val contactsResolver: ContactsResolver = EmptyContactsResolver,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-) : ViewModel() {
+class ComposeMmsDependencies private constructor() {
+    var transportCoordinator: MmsTransportCoordinator? = null
+        private set
+    var attachmentUriLoader: MmsAttachmentUriLoader? = null
+        private set
 
     @Inject
     constructor(
-        savedStateHandle: SavedStateHandle,
-        smsRoleController: SmsRoleController,
-        outboundSmsCustodyHandler: OutboundSmsCustodyHandler,
+        transportCoordinator: MmsTransportCoordinator,
+        attachmentUriLoader: MmsAttachmentUriLoader,
+    ) : this() {
+        this.transportCoordinator = transportCoordinator
+        this.attachmentUriLoader = attachmentUriLoader
+    }
+
+    companion object {
+        fun create(
+            transportCoordinator: MmsTransportCoordinator? = null,
+            attachmentUriLoader: MmsAttachmentUriLoader? = null,
+        ): ComposeMmsDependencies = ComposeMmsDependencies().apply {
+            this.transportCoordinator = transportCoordinator
+            this.attachmentUriLoader = attachmentUriLoader
+        }
+    }
+}
+
+class ComposeSchedulingDependencies private constructor() {
+    var radioDispatcher: ScheduledSmsRadioDispatcher? = null
+        private set
+    var ledgerDao: ScheduledMessageLedgerDao? = null
+        private set
+
+    @Inject
+    constructor(
+        radioDispatcher: ScheduledSmsRadioDispatcher,
+        ledgerDao: ScheduledMessageLedgerDao,
+    ) : this() {
+        this.radioDispatcher = radioDispatcher
+        this.ledgerDao = ledgerDao
+    }
+
+    companion object {
+        fun create(
+            radioDispatcher: ScheduledSmsRadioDispatcher? = null,
+            ledgerDao: ScheduledMessageLedgerDao? = null,
+        ): ComposeSchedulingDependencies = ComposeSchedulingDependencies().apply {
+            this.radioDispatcher = radioDispatcher
+            this.ledgerDao = ledgerDao
+        }
+    }
+}
+
+class ComposeRuntimeDependencies(
+    val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
+    val contactsResolver: ContactsResolver = EmptyContactsResolver,
+    val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) {
+    @Inject
+    constructor(
         activeSimProvider: ActiveSimProvider,
-        mmsTransportCoordinator: MmsTransportCoordinator,
-        mmsAttachmentUriLoader: MmsAttachmentUriLoader,
-        scheduledSmsRadioDispatcher: ScheduledSmsRadioDispatcher,
-        scheduledMessageLedgerDao: ScheduledMessageLedgerDao,
         contactsResolver: ContactsResolver,
     ) : this(
-        savedStateHandle = savedStateHandle,
-        smsRoleController = smsRoleController,
-        outboundSmsCustodyHandler = outboundSmsCustodyHandler,
         activeSimProvider = activeSimProvider,
-        mmsTransportCoordinator = mmsTransportCoordinator,
-        mmsAttachmentUriLoader = mmsAttachmentUriLoader,
-        scheduledSmsRadioDispatcher = scheduledSmsRadioDispatcher,
-        scheduledMessageLedgerDao = scheduledMessageLedgerDao,
         contactsResolver = contactsResolver,
         ioDispatcher = Dispatchers.IO,
     )
+}
+
+@HiltViewModel
+class ComposeViewModel @Inject constructor(
+    savedStateHandle: SavedStateHandle,
+    private val smsRoleController: SmsRoleController,
+    private val outboundSmsCustodyHandler: OutboundSmsCustodyHandler,
+    private val mmsDependencies: ComposeMmsDependencies = ComposeMmsDependencies.create(),
+    private val schedulingDependencies: ComposeSchedulingDependencies = ComposeSchedulingDependencies.create(),
+    private val runtimeDependencies: ComposeRuntimeDependencies = ComposeRuntimeDependencies(),
+) : ViewModel() {
+
+    private val activeSimProvider: ActiveSimProvider get() = runtimeDependencies.activeSimProvider
+    private val contactsResolver: ContactsResolver get() = runtimeDependencies.contactsResolver
+    private val ioDispatcher: CoroutineDispatcher get() = runtimeDependencies.ioDispatcher
+    private val mmsTransportCoordinator: MmsTransportCoordinator? get() = mmsDependencies.transportCoordinator
+    private val mmsAttachmentUriLoader: MmsAttachmentUriLoader? get() = mmsDependencies.attachmentUriLoader
+    private val scheduledSmsRadioDispatcher: ScheduledSmsRadioDispatcher? get() = schedulingDependencies.radioDispatcher
+    private val scheduledMessageLedgerDao: ScheduledMessageLedgerDao? get() = schedulingDependencies.ledgerDao
 
     private var contactSearchJob: Job? = null
 
@@ -1045,100 +1093,15 @@ fun ComposeScreen(
 ) {
     var simMenuExpanded by remember { mutableStateOf(false) }
 
-    if (uiState.showSimPermissionRationale) {
-        AlertDialog(
-            onDismissRequest = onDismissSimPermissionRationale,
-            modifier = Modifier.testTag(ComposeTestTags.SIM_PERMISSION_DIALOG),
-            title = { Text("Choose which SIM sends your SMS") },
-            text = {
-                Text(
-                    "Allow phone state access so MySMSApp can list your active SIM cards. " +
-                        "If you decline, messages still send using your default SIM.",
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = onConfirmSimPermissionRequest) {
-                    Text("Allow")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = onDismissSimPermissionRationale) {
-                    Text("Use default SIM")
-                }
-            },
-        )
-    }
-    if (uiState.showContactsPermissionRationale) {
-        AlertDialog(
-            onDismissRequest = onDismissContactsPermissionRationale,
-            modifier = Modifier.testTag(ComposeTestTags.CONTACTS_PERMISSION_DIALOG),
-            title = { Text("Access contacts to find recipients") },
-            text = {
-                Text(
-                    "Allow contacts access so MySMSApp can suggest saved contacts as you type and " +
-                        "resolve names and photos in your inbox. You can still enter phone numbers manually if you decline.",
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = onConfirmContactsPermissionRequest) {
-                    Text("Allow")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = onDismissContactsPermissionRationale) {
-                    Text("Not now")
-                }
-            },
-        )
-    }
-
-    if (uiState.multiNumberContactChoices.isNotEmpty()) {
-        val contactName = uiState.multiNumberContactChoices.first().displayName
-        AlertDialog(
-            onDismissRequest = onDismissMultiNumberContactDialog,
-            modifier = Modifier.testTag(ComposeTestTags.MULTI_NUMBER_PICKER_DIALOG),
-            title = { Text(contactName.ifBlank { "Choose phone number" }) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    uiState.multiNumberContactChoices.forEachIndexed { index, choice ->
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .clickable { onSelectMultiNumberContact(choice) }
-                                .testTag("compose_multi_number_option_$index"),
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text(
-                                    text = choice.phoneNumber,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                choice.phoneTypeLabel?.takeIf { it.isNotBlank() }?.let { typeLabel ->
-                                    Text(
-                                        text = typeLabel,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = onDismissMultiNumberContactDialog) {
-                    Text("Cancel")
-                }
-            },
-        )
-    }
+    ComposeScreenDialogs(
+        uiState = uiState,
+        onConfirmSimPermissionRequest = onConfirmSimPermissionRequest,
+        onDismissSimPermissionRationale = onDismissSimPermissionRationale,
+        onConfirmContactsPermissionRequest = onConfirmContactsPermissionRequest,
+        onDismissContactsPermissionRationale = onDismissContactsPermissionRationale,
+        onSelectMultiNumberContact = onSelectMultiNumberContact,
+        onDismissMultiNumberContactDialog = onDismissMultiNumberContactDialog,
+    )
 
     Box(modifier = modifier.fillMaxSize()) {
         Scaffold(
@@ -1271,54 +1234,13 @@ fun ComposeScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box {
-                            Surface(
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                shape = CircleShape,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier
-                                    .testTag(ComposeTestTags.SIM_CHIP)
-                                    .clickable {
-                                        when {
-                                            !uiState.hasReadPhoneStatePermission -> onRequestSimPermissionRationale()
-                                            uiState.availableSims.size > 1 -> simMenuExpanded = true
-                                        }
-                                    },
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.SimCard,
-                                        contentDescription = "Active SIM",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Text(
-                                        text = uiState.selectedSimChipLabel,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                            }
-
-                            DropdownMenu(
-                                expanded = simMenuExpanded,
-                                onDismissRequest = { simMenuExpanded = false },
-                            ) {
-                                for (sim in uiState.availableSims) {
-                                    DropdownMenuItem(
-                                        text = { Text(sim.chipLabel) },
-                                        onClick = {
-                                            simMenuExpanded = false
-                                            onSelectSim(sim.subscriptionId)
-                                        },
-                                    )
-                                }
-                            }
-                        }
+                        ComposeSimSelectorChip(
+                            uiState = uiState,
+                            simMenuExpanded = simMenuExpanded,
+                            onExpandedChange = { simMenuExpanded = it },
+                            onRequestSimPermissionRationale = onRequestSimPermissionRationale,
+                            onSelectSim = onSelectSim,
+                        )
 
                         OutlinedButton(
                             onClick = onAttachClick,

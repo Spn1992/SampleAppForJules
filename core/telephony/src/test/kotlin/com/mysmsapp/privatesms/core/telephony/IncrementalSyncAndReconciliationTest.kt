@@ -72,10 +72,12 @@ class IncrementalSyncAndReconciliationTest {
             val loader = ContentResolverTelephonyInboxThreadLoader(
                 context = context,
                 accessGuard = guard,
-                ioDispatcher = StandardTestDispatcher(testScheduler),
                 batchIngestor = ingestor,
-                batchSize = 250,
                 watermarkStore = watermarkStore,
+                syncConfig = ThreadLoaderSyncConfig(
+                    ioDispatcher = StandardTestDispatcher(testScheduler),
+                    batchSize = 250,
+                ),
             )
 
             val initialThreads = loader.loadThreadsReadOnly()
@@ -150,9 +152,11 @@ class IncrementalSyncAndReconciliationTest {
             val loader = ContentResolverTelephonyInboxThreadLoader(
                 context = context,
                 accessGuard = guard,
-                ioDispatcher = StandardTestDispatcher(testScheduler),
-                batchSize = 250,
                 watermarkStore = InMemoryTelephonySyncWatermarkStore(),
+                syncConfig = ThreadLoaderSyncConfig(
+                    ioDispatcher = StandardTestDispatcher(testScheduler),
+                    batchSize = 250,
+                ),
             )
 
             val threads = loader.loadThreadsReadOnly()
@@ -272,10 +276,12 @@ class IncrementalSyncAndReconciliationTest {
             val loader = ContentResolverTelephonyInboxThreadLoader(
                 context = context,
                 accessGuard = guard,
-                ioDispatcher = StandardTestDispatcher(testScheduler),
                 batchIngestor = ingestor,
-                batchSize = 5,
                 watermarkStore = InMemoryTelephonySyncWatermarkStore(),
+                syncConfig = ThreadLoaderSyncConfig(
+                    ioDispatcher = StandardTestDispatcher(testScheduler),
+                    batchSize = 5,
+                ),
             )
 
             val threads = loader.loadThreadsReadOnly()
@@ -319,10 +325,12 @@ class IncrementalSyncAndReconciliationTest {
             val loader = ContentResolverTelephonyInboxThreadLoader(
                 context = context,
                 accessGuard = authorizedGuard(),
-                ioDispatcher = StandardTestDispatcher(testScheduler),
                 batchIngestor = ingestor,
-                batchSize = 250,
                 watermarkStore = InMemoryTelephonySyncWatermarkStore(),
+                syncConfig = ThreadLoaderSyncConfig(
+                    ioDispatcher = StandardTestDispatcher(testScheduler),
+                    batchSize = 250,
+                ),
             )
 
             assertEquals(2, loader.loadThreadsReadOnly().size)

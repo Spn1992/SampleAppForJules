@@ -177,9 +177,11 @@ class LiveConversationViewModelThreadingTest {
             offlinePassbookRepository = passbookRepo,
             telephonyThreadRepository = threadRepo,
             outboundSmsCustodyHandler = custodyHandler,
-            activeSimProvider = simProvider,
-            smsRoleController = roleController,
-            ioDispatcher = testDispatcher,
+            runtimeDependencies = com.mysmsapp.privatesms.feature.inbox.ConversationRuntimeDependencies(
+                activeSimProvider = simProvider,
+                smsRoleController = roleController,
+                ioDispatcher = testDispatcher,
+            ),
         )
 
         // Constructing the ViewModel during navigation must NOT do synchronous Binder IPC
