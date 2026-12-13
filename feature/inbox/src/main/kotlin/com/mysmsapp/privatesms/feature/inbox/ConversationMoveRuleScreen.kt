@@ -154,6 +154,8 @@ data class MmsMessageMeta(
 
 data class ConversationMoveUiState(
     val threadHeader: TraiHeaderInfo,
+    val contactDisplayName: String? = null,
+    val contactPhotoUri: String? = null,
     val dateLabel: String = "Today",
     val messages: List<EvaluatedSmsMessage>,
     val selectedMessageId: String?,
@@ -172,6 +174,19 @@ data class ConversationMoveUiState(
     val isSendingReply: Boolean = false,
     val isSmsRoleHeld: Boolean = true,
 ) {
+    val headerDisplayTitle: String
+        get() = contactDisplayName?.takeIf { it.isNotBlank() } ?: threadHeader.rawSender
+
+    val headerDisplaySubtitle: String
+        get() {
+            val resolvedName = contactDisplayName?.trim().orEmpty()
+            return if (resolvedName.isNotEmpty() && !resolvedName.equals(threadHeader.rawSender, ignoreCase = true)) {
+                threadHeader.rawSender
+            } else {
+                threadHeader.displaySubtitle
+            }
+        }
+
     val selectedItem: EvaluatedSmsMessage?
         get() = messages.firstOrNull { it.sms.messageId == selectedMessageId }
             ?: messages.lastOrNull()
@@ -254,6 +269,9 @@ fun ConversationMoveRuleScreen(
         Column(modifier = Modifier.fillMaxSize()) {
             ConversationTopBar(
                 header = state.threadHeader,
+                displayTitle = state.headerDisplayTitle,
+                displaySubtitle = state.headerDisplaySubtitle,
+                contactPhotoUri = state.contactPhotoUri,
                 onBackClick = onBackClick,
                 onLockConversationToVault = onLockConversationToVault,
                 onMoveConversationToTrash = onMoveConversationToTrash,
@@ -523,13 +541,26 @@ private fun ConversationDateSeparator(
 @Composable
 private fun ConversationTopBar(
     header: TraiHeaderInfo,
+    displayTitle: String = header.rawSender,
+    displaySubtitle: String = header.displaySubtitle,
+    contactPhotoUri: String? = null,
     onBackClick: () -> Unit,
     onLockConversationToVault: () -> Unit,
     onMoveConversationToTrash: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
     var overflowExpanded by remember { mutableStateOf(false) }
-    val avatarInitials = remember(header.rawSender) { extractSenderInitials(header.rawSender) }
+    val avatarInitials = remember(displayTitle) { extractSenderInitials(displayTitle) }
+    val contactBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = contactPhotoUri) {
+        value = if (contactPhotoUri.isNullOrBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                decodeConversationContactPhoto(context, contactPhotoUri)
+            }
+        }
+    }
 
     Surface(
         color = colors.surfaceContainerLow,
@@ -562,7 +593,17 @@ private fun ConversationTopBar(
                         .size(40.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        if (avatarInitials != null) {
+                        val photo = contactBitmap
+                        if (photo != null) {
+                            Image(
+                                bitmap = photo,
+                                contentDescription = displayTitle,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(CircleShape),
+                            )
+                        } else if (avatarInitials != null) {
                             Text(
                                 text = avatarInitials,
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
@@ -584,19 +625,22 @@ private fun ConversationTopBar(
                     verticalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
                     Text(
-                        text = header.rawSender,
+                        text = displayTitle,
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = colors.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.semantics { heading() },
+                        modifier = Modifier
+                            .testTag("conversation_top_bar_title")
+                            .semantics { heading() },
                     )
                     Text(
-                        text = header.displaySubtitle,
+                        text = displaySubtitle,
                         style = MaterialTheme.typography.labelMedium,
                         color = colors.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("conversation_top_bar_subtitle"),
                     )
                 }
 
@@ -1993,6 +2037,18 @@ private fun formatThreadDateSeparator(date: LocalDate): String {
         date.year == today.year -> date.format(THREAD_DATE_SAME_YEAR_FORMATTER)
         else -> date.format(THREAD_DATE_OTHER_YEAR_FORMATTER)
     }
+}
+
+private fun decodeConversationContactPhoto(
+    context: Context,
+    uriString: String,
+): ImageBitmap? {
+    val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
+    return runCatching {
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream)?.asImageBitmap()
+        }
+    }.getOrNull()
 }
 
 private fun extractSenderInitials(rawSender: String): String? {
