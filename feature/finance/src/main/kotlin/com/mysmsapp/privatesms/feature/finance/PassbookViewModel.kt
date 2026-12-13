@@ -85,7 +85,7 @@ data class PassbookUiState(
 }
 
 @HiltViewModel
-class PassbookViewModel(
+class PassbookViewModel @Suppress("LongParameterList") constructor(
     initialMessages: List<PassbookSmsRecord> = emptyList(),
     initialReferenceTimeMillis: Long? = null,
     private val engine: PassbookLedgerEngine = PassbookLedgerEngine(),

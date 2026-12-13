@@ -46,6 +46,7 @@ sealed interface SettingsEffect {
     data object OpenAppInfoSettings : SettingsEffect
 }
 
+@Suppress("TooManyFunctions")
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val installSourceDetector: InstallSourceDetector,

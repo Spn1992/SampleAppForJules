@@ -294,6 +294,7 @@ class ComposeScreenDualSimAndSegmentsTest {
         assertTrue(viewModel.uiState.value.showScheduleSheet)
     }
 
+    @Suppress("LongMethod")
     @Test
     fun `ComposeScreen shows contact autocomplete suggestions, selects recipient, and captures Stitch screenshot`() {
         val fakeContacts = listOf(

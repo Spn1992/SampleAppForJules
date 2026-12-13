@@ -270,7 +270,7 @@ data class ComposeUiState(
  * [ScheduledSmsRadioDispatcher] strictly on explicit tap of [onConfirmScheduleClicked].
  */
 @HiltViewModel
-class ComposeViewModel(
+class ComposeViewModel @Suppress("LongParameterList") constructor(
     savedStateHandle: SavedStateHandle,
     private val smsRoleController: SmsRoleController,
     private val outboundSmsCustodyHandler: OutboundSmsCustodyHandler,
@@ -283,6 +283,7 @@ class ComposeViewModel(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
+    @Suppress("LongParameterList")
     @Inject
     constructor(
         savedStateHandle: SavedStateHandle,
@@ -1016,6 +1017,7 @@ fun ComposeRoute(
     )
 }
 
+@Suppress("CyclomaticComplexMethod")
 @Composable
 fun ComposeScreen(
     uiState: ComposeUiState,

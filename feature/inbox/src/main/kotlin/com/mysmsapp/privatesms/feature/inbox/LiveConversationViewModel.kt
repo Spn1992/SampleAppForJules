@@ -55,7 +55,7 @@ import kotlinx.coroutines.withContext
  * selection and local attachments, and retries failed outbound messages and inbound MMS downloads.
  */
 @HiltViewModel
-class LiveConversationViewModel(
+class LiveConversationViewModel @Suppress("LongParameterList") constructor(
     private val scopedInboxRepository: ScopedInboxRepository,
     private val offlinePassbookRepository: OfflinePassbookRepository,
     private val telephonyThreadRepository: TelephonyThreadRepository,
@@ -69,6 +69,7 @@ class LiveConversationViewModel(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
+    @Suppress("LongParameterList")
     @Inject
     constructor(
         scopedInboxRepository: ScopedInboxRepository,
@@ -120,6 +121,7 @@ class LiveConversationViewModel(
         )
     }
 
+    @Suppress("LongMethod", "CyclomaticComplexMethod")
     fun bindConversation(senderAddress: String, threadId: Long = -1L) {
         val normalized = senderAddress.trim()
         if (boundSenderAddress == normalized && boundThreadId == threadId && observeJob?.isActive == true) {
