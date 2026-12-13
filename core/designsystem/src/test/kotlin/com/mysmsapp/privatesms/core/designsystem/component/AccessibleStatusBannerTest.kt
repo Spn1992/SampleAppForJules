@@ -53,50 +53,7 @@ class AccessibleStatusBannerTest {
     @Test
     fun rendersAllSeveritiesWithLiveRegionSemanticsAndMergedDescendants() {
         composeRule.setContent {
-            MySmsTheme(darkTheme = false) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    AccessibleStatusBanner(
-                        message = "Backup completed cleanly.",
-                        severity = AccessibleStatusBannerSeverity.Info,
-                        modifier = Modifier.testTag("banner_info"),
-                    )
-                    AccessibleStatusBanner(
-                        message = "Sorting inbox on-device · 50+ SMS & MMS scanned",
-                        severity = AccessibleStatusBannerSeverity.Progress,
-                        leadingIcon = Icons.Filled.VerifiedUser,
-                        progressContent = {
-                            LinearProgressIndicator(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("banner_progress_indicator"),
-                            )
-                        },
-                        modifier = Modifier.testTag("banner_progress"),
-                    )
-                    AccessibleStatusBanner(
-                        message = "Default SMS access is required before sending.",
-                        severity = AccessibleStatusBannerSeverity.Warning,
-                        trailingContent = {
-                            Text(
-                                text = "Action",
-                                modifier = Modifier.testTag("banner_trailing"),
-                            )
-                        },
-                        modifier = Modifier.testTag("banner_warning"),
-                    )
-                    AccessibleStatusBanner(
-                        title = "Possible phishing alert",
-                        message = "Promotional sender contains an OTP or banking request.",
-                        severity = AccessibleStatusBannerSeverity.SecurityAlert,
-                        leadingIcon = Icons.Outlined.WarningAmber,
-                        leadingIconContentDescription = "Phishing warning",
-                        modifier = Modifier.testTag("banner_security_alert"),
-                    )
-                }
-            }
+            AllBannerVariantsShowcase()
         }
         composeRule.waitForIdle()
 
@@ -131,6 +88,54 @@ class AccessibleStatusBannerTest {
         val screenshotFile = File("/tmp/accessible_status_banner_variants.png")
         saveRootScreenshot(screenshotFile)
         assertTrue("Banner variants screenshot must be non-empty", screenshotFile.exists() && screenshotFile.length() > 1024)
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun AllBannerVariantsShowcase() {
+        MySmsTheme(darkTheme = false) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                AccessibleStatusBanner(
+                    message = "Backup completed cleanly.",
+                    severity = AccessibleStatusBannerSeverity.Info,
+                    modifier = Modifier.testTag("banner_info"),
+                )
+                AccessibleStatusBanner(
+                    message = "Sorting inbox on-device · 50+ SMS & MMS scanned",
+                    severity = AccessibleStatusBannerSeverity.Progress,
+                    leadingIcon = Icons.Filled.VerifiedUser,
+                    progressContent = {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("banner_progress_indicator"),
+                        )
+                    },
+                    modifier = Modifier.testTag("banner_progress"),
+                )
+                AccessibleStatusBanner(
+                    message = "Default SMS access is required before sending.",
+                    severity = AccessibleStatusBannerSeverity.Warning,
+                    trailingContent = {
+                        Text(
+                            text = "Action",
+                            modifier = Modifier.testTag("banner_trailing"),
+                        )
+                    },
+                    modifier = Modifier.testTag("banner_warning"),
+                )
+                AccessibleStatusBanner(
+                    title = "Possible phishing alert",
+                    message = "Promotional sender contains an OTP or banking request.",
+                    severity = AccessibleStatusBannerSeverity.SecurityAlert,
+                    leadingIcon = Icons.Outlined.WarningAmber,
+                    leadingIconContentDescription = "Phishing warning",
+                    modifier = Modifier.testTag("banner_security_alert"),
+                )
+            }
+        }
     }
 
     private fun saveRootScreenshot(outputFile: File) {

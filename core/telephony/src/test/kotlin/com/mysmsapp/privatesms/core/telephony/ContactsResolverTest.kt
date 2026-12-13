@@ -1,0 +1,355 @@
+package com.mysmsapp.privatesms.core.telephony
+
+import android.Manifest
+import android.app.Application
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.database.Cursor
+import android.database.MatrixCursor
+import android.net.Uri
+import android.provider.ContactsContract
+import android.provider.Telephony
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.model.SmsCategory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class ContactsResolverTest {
+
+    private lateinit var app: Application
+    private lateinit var contactsProvider: FakeContactsProvider
+    private lateinit var resolver: AndroidContactsResolver
+
+    @Before
+    fun setUp() {
+        app = ApplicationProvider.getApplicationContext()
+        contactsProvider = Robolectric.setupContentProvider(
+            FakeContactsProvider::class.java,
+            ContactsContract.AUTHORITY,
+        )
+        resolver = AndroidContactsResolver(app)
+    }
+
+    @Test
+    fun `lookupByPhoneNumber returns null and skips queries when READ_CONTACTS is denied`() {
+        shadowOf(app).denyPermissions(Manifest.permission.READ_CONTACTS)
+
+        assertFalse(resolver.hasReadContactsPermission())
+        assertNull(resolver.lookupByPhoneNumber("+91 98201 44510"))
+        assertTrue(resolver.searchContacts("Anan").isEmpty())
+        assertEquals(0, contactsProvider.queryCount)
+    }
+
+    @Test
+    fun `lookupByPhoneNumber resolves contact, caches lookup, and skips DLT headers`() {
+        shadowOf(app).grantPermissions(Manifest.permission.READ_CONTACTS)
+        contactsProvider.phoneLookupEntries["9820144510"] = FakeContactRow(
+            contactId = "101",
+            displayName = "Ananya Sharma",
+            number = "+91 98201 44510",
+            photoUri = "content://com.android.contacts/contacts/101/photo",
+            type = ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE,
+            lookupKey = "k-101",
+        )
+
+        // Alphanumeric TRAI DLT senders and 4-digit short codes must never hit PhoneLookup
+        assertNull(resolver.lookupByPhoneNumber("VM-HDFCBK-T"))
+        assertNull(resolver.lookupByPhoneNumber("AX-HDFCBK-S"))
+        assertNull(resolver.lookupByPhoneNumber("AD-AIRTEL-S"))
+        assertNull(resolver.lookupByPhoneNumber("1909"))
+        assertEquals(0, contactsProvider.queryCount)
+
+        // First lookup hits provider
+        val first = resolver.lookupByPhoneNumber("+91 98201 44510")
+        assertNotNull(first)
+        assertEquals("Ananya Sharma", first!!.displayName)
+        assertEquals("content://com.android.contacts/contacts/101/photo", first.photoThumbnailUri)
+        assertEquals("AS", first.avatarInitials)
+        assertEquals(1, contactsProvider.queryCount)
+
+        // Second lookup with different formatting hits in-memory cache
+        val second = resolver.lookupByPhoneNumber("9820144510")
+        assertEquals(first, second)
+        assertEquals(1, contactsProvider.queryCount)
+
+        // Revoking READ_CONTACTS immediately stops returning cached contact data
+        shadowOf(app).denyPermissions(Manifest.permission.READ_CONTACTS)
+        assertNull(resolver.lookupByPhoneNumber("+91 98201 44510"))
+    }
+
+    @Test
+    fun `searchContacts matches by name and number and deduplicates results`() {
+        shadowOf(app).grantPermissions(Manifest.permission.READ_CONTACTS)
+        contactsProvider.phoneRows += listOf(
+            FakeContactRow("101", "Ananya Sharma", "+91 98201 44510", null, ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE, "k-101"),
+            FakeContactRow("101", "Ananya Sharma", "+91 98201 44510", null, ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE, "k-101"),
+            FakeContactRow("102", "Anand Verma", "+91 98112 77320", "content://photo/102", ContactsContract.CommonDataKinds.Phone.TYPE_WORK, "k-102"),
+            FakeContactRow("103", "Rohan Kulkarni", "+91 99001 99887", null, ContactsContract.CommonDataKinds.Phone.TYPE_HOME, "k-103"),
+        )
+
+        val byName = resolver.searchContacts("Anan", limit = 5)
+        assertEquals(2, byName.size)
+        assertEquals("Ananya Sharma", byName[0].displayName)
+        assertEquals("Anand Verma", byName[1].displayName)
+        assertEquals("content://photo/102", byName[1].photoThumbnailUri)
+
+        val byDigits = resolver.searchContacts("99887", limit = 5)
+        assertEquals(1, byDigits.size)
+        assertEquals("Rohan Kulkarni", byDigits.single().displayName)
+    }
+
+    @Test
+    fun `resolveContactFromPickedUri returns all distinct numbers for a multi-number contact`() {
+        shadowOf(app).grantPermissions(Manifest.permission.READ_CONTACTS)
+        contactsProvider.phoneRows += listOf(
+            FakeContactRow("201", "Anand Verma", "+91 98112 77320", "content://photo/201", ContactsContract.CommonDataKinds.Phone.TYPE_WORK, "k-201"),
+            FakeContactRow("201", "Anand Verma", "+91 98112 00001", "content://photo/201", ContactsContract.CommonDataKinds.Phone.TYPE_HOME, "k-201"),
+            FakeContactRow("202", "Other Person", "+91 90000 00000", null, ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE, "k-202"),
+        )
+
+        val pickedUri = Uri.withAppendedPath(ContactsContract.Contacts.CONTENT_URI, "201")
+        val resolved = resolver.resolveContactFromPickedUri(pickedUri)
+        assertEquals(2, resolved.size)
+        assertEquals(listOf("+91 98112 77320", "+91 98112 00001"), resolved.map { it.phoneNumber })
+    }
+
+    @Test
+    fun `ContentResolverTelephonyInboxThreadLoader resolves saved contact names and preserves DLT senders`() = runTest {
+        val smsProvider = Robolectric.setupContentProvider(FakeSmsProvider::class.java, "sms")
+        val now = 1_765_000_000_000L
+        smsProvider.addSmsRow(
+            id = 1L,
+            threadId = 10L,
+            address = "+91 98201 44510",
+            body = "See you at 6 PM!",
+            date = now,
+            read = 0,
+        )
+        smsProvider.addSmsRow(
+            id = 2L,
+            threadId = 11L,
+            address = "VM-HDFCBK-T",
+            body = "482910 is your OTP for HDFC Bank login.",
+            date = now - 60_000L,
+            read = 1,
+        )
+
+        val fakeContactsResolver = object : ContactsResolver {
+            override fun hasReadContactsPermission(): Boolean = true
+            override fun lookupByPhoneNumber(address: String): ContactSummary? =
+                if (address.contains("98201")) {
+                    ContactSummary(
+                        displayName = "Ananya Sharma",
+                        phoneNumber = "+91 98201 44510",
+                        photoThumbnailUri = "content://contacts/photo/1",
+                    )
+                } else {
+                    null
+                }
+            override fun searchContacts(query: String, limit: Int): List<ContactSummary> = emptyList()
+            override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> = emptyList()
+        }
+
+        val guard = TelephonyAccessGuard(
+            onboardingStateStore = object : OnboardingStateStore {
+                override val completionState = kotlinx.coroutines.flow.MutableStateFlow<OnboardingCompletionState>(
+                    OnboardingCompletionState.Completed,
+                )
+                override suspend fun markOnboardingCompleted() = Unit
+                override suspend fun resetOnboarding() = Unit
+                override fun isOnboardingCompletedSync(): Boolean = true
+            },
+            smsRoleController = object : SmsRoleController {
+                override val packageName: String = app.packageName
+                override val sdkInt: Int = 34
+                override fun isSmsRoleAvailable(): Boolean = true
+                override fun isSmsRoleHeld(): Boolean = true
+                override fun isNotificationsPermissionGranted(): Boolean = true
+                override fun createRequestSmsRoleIntent(): android.content.Intent = android.content.Intent()
+                override fun createAppInfoSettingsIntent(): android.content.Intent = android.content.Intent()
+            },
+        )
+
+        val loader = ContentResolverTelephonyInboxThreadLoader(
+            context = app,
+            accessGuard = guard,
+            ioDispatcher = Dispatchers.Unconfined,
+            contactsResolver = fakeContactsResolver,
+        )
+
+        val threads = loader.loadThreadsReadOnly()
+        assertEquals(2, threads.size)
+
+        val personalThread = threads.first { it.threadId == 10L }
+        assertEquals("+91 98201 44510", personalThread.senderAddress)
+        assertEquals("Ananya Sharma", personalThread.displayTitle)
+        assertEquals("AS", personalThread.avatarInitials)
+        assertEquals("content://contacts/photo/1", personalThread.contactPhotoUri)
+        assertEquals(SmsCategory.PERSONAL, personalThread.category)
+
+        val dltThread = threads.first { it.threadId == 11L }
+        assertEquals("VM-HDFCBK-T", dltThread.senderAddress)
+        assertEquals("VM-HDFCBK-T", dltThread.displayTitle)
+        assertNull(dltThread.contactPhotoUri)
+        assertEquals(SmsCategory.TRANSACTIONS, dltThread.category)
+    }
+
+    data class FakeContactRow(
+        val contactId: String,
+        val displayName: String,
+        val number: String,
+        val photoUri: String?,
+        val type: Int,
+        val lookupKey: String,
+    )
+
+    class FakeContactsProvider : ContentProvider() {
+        var queryCount: Int = 0
+        val phoneLookupEntries = LinkedHashMap<String, FakeContactRow>()
+        val phoneRows = ArrayList<FakeContactRow>()
+
+        override fun onCreate(): Boolean = true
+
+        override fun query(
+            uri: Uri,
+            projection: Array<out String>?,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+            sortOrder: String?,
+        ): Cursor {
+            queryCount += 1
+            val uriStr = uri.toString()
+            return when {
+                uriStr.startsWith(ContactsContract.PhoneLookup.CONTENT_FILTER_URI.toString()) -> {
+                    val encoded = uri.lastPathSegment.orEmpty()
+                    val digits = encoded.filter { it.isDigit() }.takeLast(10)
+                    val cursor = MatrixCursor(
+                        arrayOf(
+                            ContactsContract.PhoneLookup.DISPLAY_NAME,
+                            ContactsContract.PhoneLookup.NUMBER,
+                            ContactsContract.PhoneLookup.PHOTO_THUMBNAIL_URI,
+                            ContactsContract.PhoneLookup.LOOKUP_KEY,
+                            ContactsContract.PhoneLookup.TYPE,
+                            ContactsContract.PhoneLookup.LABEL,
+                        ),
+                    )
+                    phoneLookupEntries[digits]?.let { row ->
+                        cursor.addRow(arrayOf(row.displayName, row.number, row.photoUri, row.lookupKey, row.type, null))
+                    }
+                    cursor
+                }
+                uriStr.startsWith(ContactsContract.CommonDataKinds.Phone.CONTENT_URI.toString()) -> {
+                    val cursor = MatrixCursor(
+                        arrayOf(
+                            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                            ContactsContract.CommonDataKinds.Phone.NUMBER,
+                            ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI,
+                            ContactsContract.CommonDataKinds.Phone.TYPE,
+                            ContactsContract.CommonDataKinds.Phone.LABEL,
+                            ContactsContract.CommonDataKinds.Phone.LOOKUP_KEY,
+                        ),
+                    )
+                    val filtered = if (selection?.contains(ContactsContract.CommonDataKinds.Phone.CONTACT_ID) == true &&
+                        !selectionArgs.isNullOrEmpty()
+                    ) {
+                        val targetId = selectionArgs[0]
+                        phoneRows.filter { it.contactId == targetId }
+                    } else {
+                        phoneRows
+                    }
+                    for (row in filtered) {
+                        cursor.addRow(arrayOf(row.displayName, row.number, row.photoUri, row.type, null, row.lookupKey))
+                    }
+                    cursor
+                }
+                uriStr.startsWith(ContactsContract.Contacts.CONTENT_URI.toString()) -> {
+                    val contactId = uri.lastPathSegment.orEmpty()
+                    val cursor = MatrixCursor(
+                        arrayOf(
+                            ContactsContract.Contacts._ID,
+                            ContactsContract.Contacts.DISPLAY_NAME,
+                            ContactsContract.Contacts.PHOTO_THUMBNAIL_URI,
+                            ContactsContract.Contacts.LOOKUP_KEY,
+                        ),
+                    )
+                    phoneRows.firstOrNull { it.contactId == contactId }?.let { row ->
+                        cursor.addRow(arrayOf(row.contactId, row.displayName, row.photoUri, row.lookupKey))
+                    }
+                    cursor
+                }
+                else -> MatrixCursor(projection ?: arrayOf("_id"))
+            }
+        }
+
+        override fun getType(uri: Uri): String? = null
+        override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+        override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+        override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
+    }
+
+    class FakeSmsProvider : ContentProvider() {
+        private val rows = ArrayList<Array<Any?>>()
+
+        fun addSmsRow(
+            id: Long,
+            threadId: Long,
+            address: String,
+            body: String,
+            date: Long,
+            read: Int,
+        ) {
+            rows += arrayOf(id, threadId, address, body, date, date, read, Telephony.Sms.MESSAGE_TYPE_INBOX, -1)
+        }
+
+        override fun onCreate(): Boolean = true
+
+        override fun query(
+            uri: Uri,
+            projection: Array<out String>?,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+            sortOrder: String?,
+        ): Cursor {
+            val cursor = MatrixCursor(
+                arrayOf(
+                    Telephony.Sms._ID,
+                    Telephony.Sms.THREAD_ID,
+                    Telephony.Sms.ADDRESS,
+                    Telephony.Sms.BODY,
+                    Telephony.Sms.DATE,
+                    Telephony.Sms.DATE_SENT,
+                    Telephony.Sms.READ,
+                    Telephony.Sms.TYPE,
+                    Telephony.Sms.SUBSCRIPTION_ID,
+                ),
+            )
+            val minId = selectionArgs?.firstOrNull()?.toLongOrNull() ?: 0L
+            for (row in rows) {
+                val id = row[0] as Long
+                if (id > minId) {
+                    cursor.addRow(row)
+                }
+            }
+            return cursor
+        }
+
+        override fun getType(uri: Uri): String? = null
+        override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+        override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+        override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
+    }
+}
