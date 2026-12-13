@@ -1399,7 +1399,7 @@ fun ComposeScreen(
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         ),
                     ) {
                         Text(if (uiState.isMmsMode) "Send MMS" else "Send SMS")
@@ -1692,7 +1692,7 @@ private fun ScheduleSendBottomSheet(
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 ),
             ) {
                 Text(if (isEditing) "Update schedule" else "Confirm schedule")
