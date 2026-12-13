@@ -282,23 +282,26 @@ object DependencyIsolationRules {
         when {
             group == "com.squareup.okhttp3" || group.startsWith("com.squareup.okhttp") -> "okhttp3"
             group == "com.squareup.retrofit2" || group.startsWith("com.squareup.retrofit") -> "retrofit2"
-            group == "io.ktor" && (
-                artifact.startsWith("ktor-client") ||
-                    artifact.startsWith("ktor-network") ||
-                    artifact.startsWith("ktor-http-cio")
-            ) -> "ktor-client"
+            group == "io.ktor" &&
+                (
+                    artifact.startsWith("ktor-client") ||
+                        artifact.startsWith("ktor-network") ||
+                        artifact.startsWith("ktor-http-cio")
+                ) -> "ktor-client"
             group == "com.android.volley" || artifact == "volley" -> "volley"
             group == "org.chromium.net" ||
                 artifact.startsWith("cronet") ||
                 groupArtifact.startsWith("com.google.android.gms:play-services-cronet") -> "cronet"
             (group == "io.coil-kt.coil3" && artifact.startsWith("coil-network")) ||
                 (
-                    group == "io.coil-kt" && (
-                        artifact == "coil" || artifact == "coil-base" ||
-                            artifact.startsWith(
-                                "coil-network",
-                            )
-                    )
+                    group == "io.coil-kt" &&
+                        (
+                            artifact == "coil" ||
+                                artifact == "coil-base" ||
+                                artifact.startsWith(
+                                    "coil-network",
+                                )
+                        )
                 ) -> "coil-network"
             group.startsWith("org.apache.httpcomponents.client5") ||
                 artifact.startsWith("httpclient5") ||
