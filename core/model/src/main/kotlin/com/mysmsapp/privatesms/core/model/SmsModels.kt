@@ -206,5 +206,6 @@ data class IncomingSms(
     val body: String,
     val timestampEpochMs: Long = 0L,
     val formattedTime: String = "",
-    val isSavedContact: Boolean = false
+    val isSavedContact: Boolean = false,
+    val simSlot: Int = 0
 )
