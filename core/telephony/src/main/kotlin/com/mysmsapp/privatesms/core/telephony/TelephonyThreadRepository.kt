@@ -138,6 +138,7 @@ interface TelephonyThreadRepository {
 }
 
 @Singleton
+@Suppress("LargeClass")
 class AndroidTelephonyThreadRepository(
     private val context: Context,
     private val accessGuard: TelephonyAccessGuard,

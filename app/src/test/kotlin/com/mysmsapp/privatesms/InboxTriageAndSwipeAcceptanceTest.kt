@@ -62,6 +62,7 @@ class InboxTriageAndSwipeAcceptanceTest {
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
+    @Suppress("LongMethod")
     fun `numeric unread badge, pin and star indicators, unread chip, archived Golden Rule, and screenshot capture`() {
         val now = 1_765_500_000_000L
         val sampleThreads = listOf(
@@ -187,6 +188,7 @@ class InboxTriageAndSwipeAcceptanceTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun `bulk selection bar triggers Pin, Star, Archive, Move To sheet, disables Mark Read when ROLE_SMS lost, and exposes TalkBack customActions`() {
         val now = 1_765_500_000_000L
         val thread = InboxThreadSummary(

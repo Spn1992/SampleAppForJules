@@ -31,6 +31,7 @@ import org.robolectric.annotation.Config
 class ThreadTriageAndReadStateTest {
 
     @Test
+    @Suppress("LongMethod")
     fun `loadThreadsReadOnly joins encrypted triage flags and sorts pinned threads above newer unpinned threads`() =
         runTest {
             val context = ApplicationProvider.getApplicationContext<Context>()
@@ -188,6 +189,7 @@ class TriageFakeSmsProvider : ContentProvider() {
 
     override fun onCreate(): Boolean = true
 
+    @Suppress("CyclomaticComplexMethod")
     override fun query(
         uri: Uri,
         projection: Array<out String>?,

@@ -410,6 +410,7 @@ class PrivateSmsDatabaseMigrationTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun `MIGRATION_4_5 creates thread_triage_state without losing existing rows and persists flags across reopen`() = runTest {
         assertFalse(DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION)
         val context = ApplicationProvider.getApplicationContext<Context>()

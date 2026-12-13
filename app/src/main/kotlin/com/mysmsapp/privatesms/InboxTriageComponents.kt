@@ -255,48 +255,61 @@ internal fun InboxSwipeableThreadRow(
         enableDismissFromStartToEnd = canSwipeRight,
         enableDismissFromEndToStart = canSwipeLeft,
         backgroundContent = {
-            val direction = dismissState.dismissDirection
-            val activeAction = when (direction) {
-                SwipeToDismissBoxValue.EndToStart -> leftSwipeAction
-                SwipeToDismissBoxValue.StartToEnd -> rightSwipeAction
-                SwipeToDismissBoxValue.Settled -> null
-            }
-            if (activeAction != null) {
-                val (bgColor, fgColor) = swipeActionColors(activeAction)
-                val alignment = if (direction == SwipeToDismissBoxValue.EndToStart) {
-                    Alignment.CenterEnd
-                } else {
-                    Alignment.CenterStart
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(bgColor)
-                        .padding(horizontal = 24.dp),
-                    contentAlignment = alignment,
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Icon(
-                            imageVector = swipeActionIconForThread(activeAction, thread),
-                            contentDescription = null,
-                            tint = fgColor,
-                            modifier = Modifier.size(22.dp),
-                        )
-                        Text(
-                            text = swipeActionLabelForThread(activeAction, thread),
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = fgColor,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
+            InboxSwipeActionBackground(
+                direction = dismissState.dismissDirection,
+                thread = thread,
+                leftSwipeAction = leftSwipeAction,
+                rightSwipeAction = rightSwipeAction,
+            )
         },
         content = { content() },
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun InboxSwipeActionBackground(
+    direction: SwipeToDismissBoxValue,
+    thread: InboxThreadSummary,
+    leftSwipeAction: InboxSwipeAction,
+    rightSwipeAction: InboxSwipeAction,
+) {
+    val activeAction = when (direction) {
+        SwipeToDismissBoxValue.EndToStart -> leftSwipeAction
+        SwipeToDismissBoxValue.StartToEnd -> rightSwipeAction
+        SwipeToDismissBoxValue.Settled -> null
+    } ?: return
+    val (bgColor, fgColor) = swipeActionColors(activeAction)
+    val alignment = if (direction == SwipeToDismissBoxValue.EndToStart) {
+        Alignment.CenterEnd
+    } else {
+        Alignment.CenterStart
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(bgColor)
+            .padding(horizontal = 24.dp),
+        contentAlignment = alignment,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Icon(
+                imageVector = swipeActionIconForThread(activeAction, thread),
+                contentDescription = null,
+                tint = fgColor,
+                modifier = Modifier.size(22.dp),
+            )
+            Text(
+                text = swipeActionLabelForThread(activeAction, thread),
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = fgColor,
+                maxLines = 1,
+            )
+        }
+    }
 }
 
 /**

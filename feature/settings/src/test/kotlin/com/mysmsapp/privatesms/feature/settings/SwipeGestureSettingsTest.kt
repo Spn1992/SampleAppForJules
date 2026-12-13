@@ -45,6 +45,7 @@ class SwipeGestureSettingsTest {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
+    @Suppress("LongMethod")
     fun `selecting left and right swipe gestures in Settings persists to AppMetadataDao`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)

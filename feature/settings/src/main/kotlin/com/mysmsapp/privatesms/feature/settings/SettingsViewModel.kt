@@ -46,6 +46,7 @@ sealed interface SettingsEffect {
 }
 
 @HiltViewModel
+@Suppress("TooManyFunctions")
 class SettingsViewModel private constructor(
     private val installSourceDetector: InstallSourceDetector,
     private val smsRoleController: SmsRoleController,

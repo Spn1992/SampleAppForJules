@@ -247,6 +247,7 @@ object EmptyTelephonyInboxThreadLoader : TelephonyInboxThreadLoader {
 }
 
 @Singleton
+@Suppress("LongParameterList")
 class ContentResolverTelephonyInboxThreadLoader(
     private val context: Context,
     private val accessGuard: TelephonyAccessGuard,
@@ -256,6 +257,7 @@ class ContentResolverTelephonyInboxThreadLoader(
     private val batchSize: Int = DEFAULT_BATCH_SIZE,
     private val watermarkStore: TelephonySyncWatermarkStore = InMemoryTelephonySyncWatermarkStore(),
     private val threadTriageStateDao: ThreadTriageStateDao? = null,
+    private val contactsResolver: ContactsResolver = EmptyContactsResolver,
 ) : TelephonyInboxThreadLoader {
 
     @Inject
@@ -265,6 +267,7 @@ class ContentResolverTelephonyInboxThreadLoader(
         batchIngestor: TelephonySmsBatchIngestor,
         watermarkStore: TelephonySyncWatermarkStore,
         threadTriageStateDao: ThreadTriageStateDao,
+        contactsResolver: ContactsResolver,
     ) : this(
         context = context,
         accessGuard = accessGuard,
@@ -274,6 +277,7 @@ class ContentResolverTelephonyInboxThreadLoader(
         batchSize = DEFAULT_BATCH_SIZE,
         watermarkStore = watermarkStore,
         threadTriageStateDao = threadTriageStateDao,
+        contactsResolver = contactsResolver,
     )
 
     private val threadCacheLock = Any()
@@ -441,8 +445,18 @@ class ContentResolverTelephonyInboxThreadLoader(
             return
         }
         val unreadByKey = HashMap<String, Int>()
-        var queriedAny = false
+        val smsQueried = collectUnreadSmsCounts(unreadByKey)
+        val mmsQueried = collectUnreadMmsCounts(unreadByKey)
+        if (!smsQueried && !mmsQueried) return
+        synchronized(threadCacheLock) {
+            for ((key, acc) in threadAccumulators) {
+                acc.setUnreadCount(unreadByKey[key] ?: 0)
+            }
+        }
+    }
 
+    private fun collectUnreadSmsCounts(unreadByKey: MutableMap<String, Int>): Boolean {
+        var queried = false
         runCatching {
             context.contentResolver.query(
                 Telephony.Sms.CONTENT_URI,
@@ -451,7 +465,7 @@ class ContentResolverTelephonyInboxThreadLoader(
                 null,
                 null,
             )?.use { cursor ->
-                queriedAny = true
+                queried = true
                 while (cursor.moveToNext()) {
                     if (cursor.getIntOrDefault(Telephony.Sms.READ, 1) != 0) continue
                     val tid = cursor.getLongOrDefault(Telephony.Sms.THREAD_ID, 0L)
@@ -465,7 +479,11 @@ class ContentResolverTelephonyInboxThreadLoader(
                 }
             }
         }
+        return queried
+    }
 
+    private fun collectUnreadMmsCounts(unreadByKey: MutableMap<String, Int>): Boolean {
+        var queried = false
         runCatching {
             context.contentResolver.query(
                 Telephony.Mms.CONTENT_URI,
@@ -474,7 +492,7 @@ class ContentResolverTelephonyInboxThreadLoader(
                 null,
                 null,
             )?.use { cursor ->
-                queriedAny = true
+                queried = true
                 while (cursor.moveToNext()) {
                     if (cursor.getIntOrDefault(Telephony.Mms.READ, 1) != 0) continue
                     val tid = cursor.getLongOrDefault(Telephony.Mms.THREAD_ID, 0L)
@@ -489,13 +507,7 @@ class ContentResolverTelephonyInboxThreadLoader(
                 }
             }
         }
-
-        if (!queriedAny) return
-        synchronized(threadCacheLock) {
-            for ((key, acc) in threadAccumulators) {
-                acc.setUnreadCount(unreadByKey[key] ?: 0)
-            }
-        }
+        return queried
     }
 
     private fun snapshotSortedThreads(
@@ -505,7 +517,11 @@ class ContentResolverTelephonyInboxThreadLoader(
         val snapshot = synchronized(threadCacheLock) {
             threadAccumulators.values.mapNotNull { acc ->
                 val triage = triageByThreadKey[acc.threadKey]
-                acc.toSummary(nowMs = nowMs, triage = triage)
+                acc.toSummary(
+                    nowMs = nowMs,
+                    triage = triage,
+                    contactsResolver = contactsResolver,
+                )
             }
         }
         return snapshot.sortedWith(
@@ -1022,17 +1038,21 @@ class ContentResolverTelephonyInboxThreadLoader(
         fun toSummary(
             nowMs: Long,
             triage: ThreadTriageStateEntity? = null,
+            contactsResolver: ContactsResolver = EmptyContactsResolver,
         ): InboxThreadSummary? {
             val latest = latestMessage ?: return null
-            val senderTitle = latest.sender.ifBlank { "Unknown sender" }
+            val rawSender = latest.sender.ifBlank { "Unknown sender" }
+            val resolvedContact = contactsResolver.lookupByPhoneNumber(rawSender)
+            val resolvedDisplayTitle = resolvedContact?.displayName?.takeIf { it.isNotBlank() } ?: rawSender
             val resolvedCategory = latestDecision?.category
-                ?: inferLightweightCategory(senderTitle, otpDetected)
+                ?: inferLightweightCategory(rawSender, otpDetected)
             return InboxThreadSummary(
                 threadKey = threadKey,
                 threadId = latest.threadId,
-                senderAddress = senderTitle,
-                displayTitle = senderTitle,
-                avatarInitials = computeAvatarInitials(senderTitle),
+                senderAddress = rawSender,
+                displayTitle = resolvedDisplayTitle,
+                avatarInitials = computeAvatarInitials(resolvedDisplayTitle),
+                contactPhotoUri = resolvedContact?.photoThumbnailUri,
                 snippet = latest.snippet,
                 isMms = latest.isMms,
                 mmsDownloadState = latest.mmsDownloadState,

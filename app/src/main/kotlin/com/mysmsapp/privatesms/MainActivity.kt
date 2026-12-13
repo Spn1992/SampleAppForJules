@@ -1,7 +1,9 @@
 package com.mysmsapp.privatesms
 
+import android.content.Context
 import android.content.Intent
 import android.database.ContentObserver
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -12,6 +14,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -84,9 +87,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -289,6 +296,7 @@ enum class PrimarySectionTab(val label: String) {
 private const val CONTENT_OBSERVER_DEBOUNCE_MS = 250L
 
 @AndroidEntryPoint
+@Suppress("TooManyFunctions")
 class MainActivity : FragmentActivity() {
 
     @Inject
@@ -1875,6 +1883,7 @@ private fun MainWorkspaceShell(
 }
 
 @Composable
+@Suppress("CyclomaticComplexMethod")
 fun InboxHomeScreen(
     appName: String,
     isSmsRoleHeld: Boolean,
@@ -2874,8 +2883,21 @@ private fun InboxSortingStatusCard(
     }
 }
 
+private fun decodeInboxContactPhoto(
+    context: Context,
+    uriString: String,
+): ImageBitmap? {
+    val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
+    return runCatching {
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream)?.asImageBitmap()
+        }
+    }.getOrNull()
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
+@Suppress("CyclomaticComplexMethod")
 internal fun InboxThreadRow(
     thread: InboxThreadSummary,
     paletteIndex: Int,
@@ -2890,6 +2912,20 @@ internal fun InboxThreadRow(
     onRetryMmsClick: () -> Unit = {},
 ) {
     val (avatarBg, avatarFg) = avatarPaletteFor(paletteIndex)
+    val context = LocalContext.current
+    val contactPhotoBitmap by produceState<ImageBitmap?>(
+        initialValue = null,
+        key1 = thread.contactPhotoUri,
+    ) {
+        val uriString = thread.contactPhotoUri
+        value = if (uriString.isNullOrBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                decodeInboxContactPhoto(context, uriString)
+            }
+        }
+    }
     val rowBg = if (isSelected) {
         MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.70f)
     } else {
@@ -2965,11 +3001,23 @@ internal fun InboxThreadRow(
                     modifier = Modifier.size(22.dp),
                 )
             } else {
-                Text(
-                    text = thread.avatarInitials,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = avatarFg,
-                )
+                val photo = contactPhotoBitmap
+                if (photo != null) {
+                    Image(
+                        bitmap = photo,
+                        contentDescription = thread.displayTitle,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape),
+                    )
+                } else {
+                    Text(
+                        text = thread.avatarInitials,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = avatarFg,
+                    )
+                }
             }
         }
 
