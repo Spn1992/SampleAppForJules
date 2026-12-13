@@ -331,12 +331,12 @@ class BackupRestoreUnlockAndOAuthTest {
 
             advanceUntilIdle()
 
-            // Printable recovery key stays gated behind authentication, while the fresh key is generated in storage.
-            assertEquals("", viewModel.uiState.value.printableRecoveryKey)
             assertEquals(
                 BackupSettingsViewModel.CREDENTIAL_RECOVERY_NOTICE_TEXT,
                 viewModel.uiState.value.credentialRecoveryNotice,
             )
+            // Recovery key must remain gated until user authenticates.
+            assertEquals("", viewModel.uiState.value.printableRecoveryKey)
 
             viewModel.onRecoveryKeyAuthenticated()
             assertTrue(
