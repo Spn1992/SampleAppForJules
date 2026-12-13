@@ -1,21 +1,44 @@
 package com.mysmsapp.privatesms
 
+import android.app.Activity
 import android.content.Context
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Text
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InstallSourceClassification
+import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
+import com.mysmsapp.privatesms.core.security.FlagSecureWindowController
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
+import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
+import com.mysmsapp.privatesms.core.security.VaultBiometricAvailability
+import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
+import com.mysmsapp.privatesms.feature.applock.AppLockGateOverlay
+import com.mysmsapp.privatesms.feature.applock.AppLockTestTags
 import com.mysmsapp.privatesms.feature.applock.ApplockDestination
 import com.mysmsapp.privatesms.feature.settings.SettingsScreen
 import com.mysmsapp.privatesms.feature.settings.SettingsTestTags
 import com.mysmsapp.privatesms.feature.settings.SettingsUiState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -74,5 +97,107 @@ class AppLockAndRoutesWiringTest {
             .performClick()
 
         assertTrue(appLockClicked)
+    }
+
+    @Test
+    fun passbookDisableLock_fallsBackToVaultPinOnBiometricCancelledAndFailed() {
+        val cancelledWithPin = resolvePassbookBiometricOutcome(
+            mode = PassbookAuthMode.DISABLE_LOCK,
+            result = VaultBiometricAuthResult.Cancelled,
+            isPinConfigured = true,
+        )
+        assertEquals(PassbookAuthMode.DISABLE_LOCK, cancelledWithPin.openPinSheetMode)
+        assertNotNull(cancelledWithPin.pinError)
+
+        val failedWithPin = resolvePassbookBiometricOutcome(
+            mode = PassbookAuthMode.DISABLE_LOCK,
+            result = VaultBiometricAuthResult.Failed(errorCode = 7, message = "Lockout"),
+            isPinConfigured = true,
+        )
+        assertEquals(PassbookAuthMode.DISABLE_LOCK, failedWithPin.openPinSheetMode)
+        assertNotNull(failedWithPin.pinError)
+
+        val cancelledWithoutPin = resolvePassbookBiometricOutcome(
+            mode = PassbookAuthMode.DISABLE_LOCK,
+            result = VaultBiometricAuthResult.Cancelled,
+            isPinConfigured = false,
+        )
+        assertNull(cancelledWithoutPin.openPinSheetMode)
+        assertNotNull(cancelledWithoutPin.authFeedback)
+    }
+
+    @Test
+    fun rootFlagSecureRemainsActiveWhileUnlocked_andUnderlyingTreeHiddenFromAccessibilityWhileLocked() {
+        val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+            configureVaultPin("1234".toCharArray())
+            setAppLockEnabled(true)
+            lockSession()
+        }
+        val fakeBiometric = object : VaultBiometricAuthenticator {
+            override fun checkAvailability(
+                context: Context,
+                allowDeviceCredentialFallback: Boolean,
+            ): VaultBiometricAvailability = VaultBiometricAvailability.AVAILABLE
+
+            override fun authenticate(
+                activity: Activity,
+                request: VaultBiometricPromptRequest,
+                onResult: (VaultBiometricAuthResult) -> Unit,
+            ) {
+                onResult(VaultBiometricAuthResult.Succeeded)
+            }
+        }
+
+        composeRule.setContent {
+            MySmsTheme {
+                val isAppLockEnabled by authSession.isAppLockEnabled.collectAsState()
+                val isAppUnlocked by authSession.isAppUnlocked.collectAsState()
+                val isAppLocked = isAppLockEnabled && !isAppUnlocked
+
+                FlagSecureScreenEffect(enabled = isAppLockEnabled)
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(
+                                if (isAppLocked) {
+                                    Modifier.clearAndSetSemantics { hideFromAccessibility() }
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                    ) {
+                        Text(
+                            text = "Private Inbox Thread",
+                            modifier = Modifier.testTag("underlying_navhost_content"),
+                        )
+                    }
+                    if (isAppLocked) {
+                        AppLockGateOverlay(
+                            authSessionManager = authSession,
+                            biometricAuthenticator = fakeBiometric,
+                            appName = "MySMSApp",
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Locked: FLAG_SECURE is active and underlying content is absent from semantics tree
+        assertTrue(FlagSecureWindowController.isFlagSecureActive(composeRule.activity.window))
+        composeRule.onNodeWithTag(AppLockTestTags.GATE_OVERLAY).assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("underlying_navhost_content").fetchSemanticsNodes().size)
+
+        // Unlock: underlying content is restored AND FLAG_SECURE stays active for Recents protection
+        authSession.unlockWithBiometricSuccess()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("underlying_navhost_content").assertIsDisplayed()
+        assertTrue(FlagSecureWindowController.isFlagSecureActive(composeRule.activity.window))
+
+        // Disable App Lock: FLAG_SECURE clears
+        authSession.setAppLockEnabled(false)
+        composeRule.waitForIdle()
+        assertFalse(FlagSecureWindowController.isFlagSecureActive(composeRule.activity.window))
     }
 }
