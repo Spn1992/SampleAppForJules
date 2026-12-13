@@ -52,10 +52,12 @@ fun ScreenTopBar(
     titleColor: Color = MaterialTheme.colorScheme.onSurface,
     titleMaxLines: Int = Int.MAX_VALUE,
     titleOverflow: TextOverflow = TextOverflow.Clip,
+    titleTestTag: String? = null,
     subtitleStyle: TextStyle = MaterialTheme.typography.bodySmall,
     subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     subtitleMaxLines: Int = Int.MAX_VALUE,
     subtitleOverflow: TextOverflow = TextOverflow.Clip,
+    subtitleTestTag: String? = null,
     titleSubtitleSpacing: Dp = 0.dp,
 ) {
     Row(
@@ -93,23 +95,36 @@ fun ScreenTopBar(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(titleSubtitleSpacing),
         ) {
+            val titleModifier = if (titleTestTag != null) {
+                Modifier
+                    .testTag(titleTestTag)
+                    .semantics { heading() }
+            } else {
+                Modifier.semantics { heading() }
+            }
             Text(
                 text = title,
                 style = titleStyle,
                 color = titleColor,
                 maxLines = titleMaxLines,
                 overflow = titleOverflow,
-                modifier = Modifier.semantics { heading() },
+                modifier = titleModifier,
             )
             if (subtitleContent != null) {
                 subtitleContent()
             } else if (subtitle != null) {
+                val subtitleModifier = if (subtitleTestTag != null) {
+                    Modifier.testTag(subtitleTestTag)
+                } else {
+                    Modifier
+                }
                 Text(
                     text = subtitle,
                     style = subtitleStyle,
                     color = subtitleColor,
                     maxLines = subtitleMaxLines,
                     overflow = subtitleOverflow,
+                    modifier = subtitleModifier,
                 )
             }
         }
