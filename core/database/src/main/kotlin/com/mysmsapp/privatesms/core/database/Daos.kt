@@ -61,6 +61,9 @@ interface ClassificationAuditDao {
     @Query("SELECT * FROM classification_audit_records WHERE messageId = :messageId LIMIT 1")
     suspend fun getByMessageId(messageId: String): ClassificationAuditEntity?
 
+    @Query("SELECT * FROM classification_audit_records WHERE messageId IN (:messageIds)")
+    suspend fun getByMessageIds(messageIds: List<String>): List<ClassificationAuditEntity>
+
     @Query("SELECT * FROM classification_audit_records WHERE visibleInAllMessages = 1 ORDER BY evaluatedAtEpochMs DESC")
     suspend fun getAllReachableInAllMessages(): List<ClassificationAuditEntity>
 
