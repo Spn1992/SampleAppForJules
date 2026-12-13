@@ -85,6 +85,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -214,6 +215,8 @@ fun BackupSettingsRoute(
                         if (isPinConfigured) {
                             recoveryAuthError = "Biometric verification cancelled. Enter your Vault PIN to continue."
                             showRecoveryPinSheet = true
+                        } else {
+                            recoveryAuthError = "Biometric verification cancelled. Verify your identity to view the recovery key."
                         }
                     }
 
@@ -221,6 +224,8 @@ fun BackupSettingsRoute(
                         if (isPinConfigured) {
                             recoveryAuthError = "Biometric verification failed. Enter your Vault PIN to continue."
                             showRecoveryPinSheet = true
+                        } else {
+                            recoveryAuthError = "Biometric verification failed. Verify your identity to view the recovery key."
                         }
                     }
                 }
@@ -332,6 +337,7 @@ fun BackupSettingsRoute(
             onSavePassphrase = viewModel::onSaveBackupPassphrase,
             onClickRecoveryKey = ::launchRecoveryKeyAuth,
             onDismissRecoveryKeyDialog = viewModel::onDismissRecoveryKeyDialog,
+            recoveryAuthError = if (showRecoveryPinSheet) null else recoveryAuthError,
             onClickRestoreFile = {
                 openBackupDocumentLauncher.launch(arrayOf("application/octet-stream", "*/*"))
             },
@@ -348,6 +354,14 @@ fun BackupSettingsRoute(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.45f))
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                event.changes.forEach { it.consume() }
+                            }
+                        }
+                    }
                     .testTag("recovery_key_pin_gate_overlay"),
                 contentAlignment = Alignment.BottomCenter,
             ) {
@@ -429,6 +443,7 @@ fun BackupSettingsScreen(
     onSavePassphrase: (CharArray) -> Unit = {},
     onClickRecoveryKey: () -> Unit = {},
     onDismissRecoveryKeyDialog: () -> Unit = {},
+    recoveryAuthError: String? = null,
     onClickRestoreFile: () -> Unit = {},
     onUnlockAndRestore: (BackupUnlockCredential) -> Unit = {},
     onUnlockWithSavedDeviceKey: () -> Unit = {},
@@ -481,6 +496,24 @@ fun BackupSettingsScreen(
                     onClickRecoveryKey = onClickRecoveryKey,
                     onClickRestoreFile = onClickRestoreFile,
                 )
+
+                if (!recoveryAuthError.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .testTag("recovery_auth_error_banner"),
+                    ) {
+                        Text(
+                            text = recoveryAuthError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        )
+                    }
+                }
 
                 if (state.statusMessage != null) {
                     Text(
