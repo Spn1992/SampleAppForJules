@@ -15,7 +15,9 @@ import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.OutboundDeliveryState
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.SubscriptionIdExtractor
@@ -57,6 +59,7 @@ import kotlinx.coroutines.withContext
  * selection and local attachments, and retries failed outbound messages and inbound MMS downloads.
  */
 @HiltViewModel
+@Suppress("LongParameterList")
 class LiveConversationViewModel(
     private val scopedInboxRepository: ScopedInboxRepository,
     private val offlinePassbookRepository: OfflinePassbookRepository,
@@ -69,6 +72,7 @@ class LiveConversationViewModel(
     private val mmsAttachmentUriLoader: MmsAttachmentUriLoader? = null,
     private val scheduledSmsRadioDispatcher: ScheduledSmsRadioDispatcher? = null,
     private val exactAlarmCapability: ExactAlarmCapability? = null,
+    private val contactsResolver: ContactsResolver = EmptyContactsResolver,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
@@ -85,6 +89,7 @@ class LiveConversationViewModel(
         mmsAttachmentUriLoader: MmsAttachmentUriLoader,
         scheduledSmsRadioDispatcher: ScheduledSmsRadioDispatcher,
         exactAlarmCapability: ExactAlarmCapability,
+        contactsResolver: ContactsResolver,
     ) : this(
         scopedInboxRepository = scopedInboxRepository,
         offlinePassbookRepository = offlinePassbookRepository,
@@ -97,6 +102,7 @@ class LiveConversationViewModel(
         mmsAttachmentUriLoader = mmsAttachmentUriLoader,
         scheduledSmsRadioDispatcher = scheduledSmsRadioDispatcher,
         exactAlarmCapability = exactAlarmCapability,
+        contactsResolver = contactsResolver,
         ioDispatcher = Dispatchers.IO,
     )
 
@@ -125,6 +131,7 @@ class LiveConversationViewModel(
         )
     }
 
+    @Suppress("CyclomaticComplexMethod", "LongMethod")
     fun bindConversation(senderAddress: String, threadId: Long = -1L) {
         val normalized = senderAddress.trim()
         if (boundSenderAddress == normalized && boundThreadId == threadId && observeJob?.isActive == true) {
@@ -140,6 +147,8 @@ class LiveConversationViewModel(
         _uiState.update { current ->
             current.copy(
                 threadHeader = TraiHeaderParser.parse(initialHeaderDisplay),
+                contactDisplayName = null,
+                contactPhotoUri = null,
                 activeSheetMode = ActiveSheetMode.NONE,
             )
         }
@@ -147,6 +156,11 @@ class LiveConversationViewModel(
         refreshSimAndRoleState()
 
         observeJob = viewModelScope.launch {
+            if (normalized.isNotEmpty()) {
+                launch {
+                    resolveAndApplyContactHeader(normalized)
+                }
+            }
             val resolvedThreadId = if (threadId > 0L) {
                 threadId
             } else {
@@ -280,6 +294,9 @@ class LiveConversationViewModel(
         if (boundSenderAddress.isNullOrBlank() && resolvedSender.isNotBlank()) {
             boundSenderAddress = resolvedSender
         }
+        val resolvedContact = withContext(ioDispatcher) {
+            contactsResolver.lookupByPhoneNumber(resolvedSender)
+        }
 
         val evaluated = withContext(ioDispatcher) {
             val incomingModels = threadRecords.map { rec ->
@@ -305,6 +322,8 @@ class LiveConversationViewModel(
                 ?: evaluated.lastOrNull()
             current.copy(
                 threadHeader = TraiHeaderParser.parse(resolvedSender),
+                contactDisplayName = resolvedContact?.displayName,
+                contactPhotoUri = resolvedContact?.photoThumbnailUri,
                 dateLabel = latestDateLabel,
                 messages = evaluated,
                 outboundMetaByMessageId = outboundMeta,
@@ -314,6 +333,22 @@ class LiveConversationViewModel(
             )
         }
         return true
+    }
+
+    private suspend fun resolveAndApplyContactHeader(senderAddress: String) {
+        val contact = withContext(ioDispatcher) {
+            contactsResolver.lookupByPhoneNumber(senderAddress)
+        } ?: return
+        _uiState.update { current ->
+            if (boundSenderAddress != senderAddress) {
+                current
+            } else {
+                current.copy(
+                    contactDisplayName = contact.displayName,
+                    contactPhotoUri = contact.photoThumbnailUri,
+                )
+            }
+        }
     }
 
     private fun buildOutboundMetaMap(records: List<ThreadSmsRecord>): Map<String, OutboundMessageMeta> {
@@ -493,6 +528,7 @@ class LiveConversationViewModel(
         }
     }
 
+    @Suppress("LongMethod", "ComplexCondition")
     fun onConfirmScheduleReply(nowEpochMillis: Long = System.currentTimeMillis()) {
         val recipient = boundSenderAddress?.trim().orEmpty()
         val snapshot = _uiState.value

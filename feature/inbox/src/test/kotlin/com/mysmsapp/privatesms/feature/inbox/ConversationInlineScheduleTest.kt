@@ -45,6 +45,7 @@ class ConversationInlineScheduleTest {
     val composeRule = createComposeRule()
 
     @Test
+    @Suppress("LongMethod")
     fun `ConversationMoveRuleScreen opens Stitch ScheduleSendBottomSheet, validates 48dp targets, and captures screenshot`() {
         var confirmClicks = 0
 

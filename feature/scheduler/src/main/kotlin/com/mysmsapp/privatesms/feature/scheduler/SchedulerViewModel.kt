@@ -83,6 +83,7 @@ class SchedulerViewModel @Inject constructor(
         }
     }
 
+    @Suppress("LongParameterList")
     fun onEditScheduledMessage(
         scheduleUuid: String,
         scheduledForEpochMillis: Long,
@@ -123,6 +124,7 @@ class SchedulerViewModel @Inject constructor(
     fun createRequestExactAlarmIntent(): Intent =
         exactAlarmCapability.createRequestExactAlarmIntent()
 
+    @Suppress("LongMethod")
     private fun buildSchedulerUiState(
         allMessages: List<ScheduledMessageWithParts>,
         canScheduleExactAlarms: Boolean,

@@ -158,6 +158,7 @@ data class SchedulerUiState(
 }
 
 @Composable
+@Suppress("CyclomaticComplexMethod")
 fun SchedulerRoute(
     viewModel: SchedulerViewModel,
     onBackClick: () -> Unit,
@@ -474,6 +475,7 @@ private fun launchExactAlarmSettings(
 }
 
 @Composable
+@Suppress("CyclomaticComplexMethod")
 fun SchedulerScreen(
     state: SchedulerUiState,
     onBackClick: () -> Unit = {},

@@ -230,6 +230,7 @@ class ScheduledSmsRadioDispatcherEditTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun `updateScheduledMessage on NEEDS_ATTENTION preserves SENT parts and never re-queues them`() = runTest {
         val now = 1_750_000_000_000L
         val originalTime = now + 3_600_000L

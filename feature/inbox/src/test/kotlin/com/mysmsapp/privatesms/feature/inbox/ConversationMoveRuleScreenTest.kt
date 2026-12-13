@@ -502,6 +502,45 @@ class ConversationMoveRuleScreenTest {
         assertTrue(darkPng.exists() && darkPng.length() > 0)
     }
 
+    @Test
+    fun `ConversationTopBar renders resolved contact name with raw phone number subtitle and initials`() {
+        val personalMessages = listOf(
+            IncomingSms(
+                messageId = "msg-contact-1",
+                sender = "+91 98201 44510",
+                body = "Hi! Are we still on for lunch today?",
+                timestampEpochMs = 1_764_920_040_000L,
+                formattedTime = "10:14 AM",
+            ),
+        )
+        val evaluated = runBlocking { repository.evaluateAndPersistBatch(personalMessages) }
+        val uiState = ConversationMoveUiState(
+            threadHeader = com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser.parse("+91 98201 44510"),
+            contactDisplayName = "Ananya Sharma",
+            contactPhotoUri = null,
+            messages = evaluated,
+            selectedMessageId = null,
+            activeSheetMode = ActiveSheetMode.NONE,
+        )
+
+        composeRule.setContent {
+            MySmsTheme {
+                Box(
+                    modifier = Modifier
+                        .width(390.dp)
+                        .height(844.dp),
+                ) {
+                    ConversationMoveRuleScreen(state = uiState)
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Ananya Sharma").assertIsDisplayed()
+        composeRule.onNodeWithText("+91 98201 44510").assertIsDisplayed()
+        composeRule.onNodeWithText("AS").assertIsDisplayed()
+    }
+
     @OptIn(ExperimentalRoborazziApi::class)
     private fun saveRootScreenshot(file: File) {
         composeRule.onNode(androidx.compose.ui.test.isRoot()).captureRoboImage(

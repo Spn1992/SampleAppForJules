@@ -356,6 +356,7 @@ class ScheduledSmsRadioDispatcher @Inject constructor(
      * segments are strictly preserved and never re-queued; only `FAILED` segments are returned to
      * `QUEUED` and `bodyText` is kept intact so character slice offsets remain valid.
      */
+    @Suppress("LongParameterList", "LongMethod")
     suspend fun updateScheduledMessage(
         scheduleUuid: String,
         scheduledForEpochMillis: Long,

@@ -68,6 +68,7 @@ class SchedulerQueueControlsTest {
     private lateinit var viewModel: SchedulerViewModel
 
     @Before
+    @Suppress("LongMethod")
     fun setUp() {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val dpDir = context.createDeviceProtectedStorageContext().noBackupFilesDir
@@ -170,6 +171,7 @@ class SchedulerQueueControlsTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun `SchedulerRoute prompts confirmation dialog before canceling scheduled card and opens two-action sheet for Needs Attention`() {
         val now = System.currentTimeMillis()
         val scheduledUuid = "11111111-1111-4111-8111-111111111111"

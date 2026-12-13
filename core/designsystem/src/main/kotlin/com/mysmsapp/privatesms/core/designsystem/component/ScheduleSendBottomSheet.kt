@@ -86,6 +86,7 @@ object ScheduleSendTimeCalculator {
     private val timeOnlyFormatter: DateTimeFormatter =
         DateTimeFormatter.ofPattern("h:mm a", Locale.US)
 
+    @Suppress("LongParameterList")
     fun computePresetEpochMillis(
         preset: ScheduleSendPreset,
         nowEpochMillis: Long = System.currentTimeMillis(),
