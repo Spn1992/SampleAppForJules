@@ -77,12 +77,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -93,7 +96,10 @@ import androidx.compose.ui.unit.dp
 import androidx.core.util.Consumer
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.NavType
@@ -336,6 +342,13 @@ class MainActivity : FragmentActivity() {
                 val onboardingState by onboardingStateStore.completionState.collectAsStateWithLifecycle()
                 val composeDraft by pendingComposeDraft.collectAsStateWithLifecycle()
                 val conversationDeepLink by pendingConversationDeepLink.collectAsStateWithLifecycle()
+                val authSessionManager = remember { vaultAuthSessionManager.get() }
+                val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsStateWithLifecycle()
+                val isAppUnlocked by authSessionManager.isAppUnlocked.collectAsStateWithLifecycle()
+
+                // Keep FLAG_SECURE active whenever whole-app lock is enabled so TaskSnapshotController
+                // cannot capture unredacted Recents thumbnails before onStop() runs.
+                FlagSecureScreenEffect(enabled = isAppLockEnabled)
 
                 // Hold NavHost creation until OnboardingCompletionState leaves Loading (Requirement 14)
                 if (onboardingState == OnboardingCompletionState.Loading) {
@@ -350,13 +363,11 @@ class MainActivity : FragmentActivity() {
                     val navController = rememberNavController()
                     val passbookViewModel: PassbookViewModel = hiltViewModel()
                     val capabilities = IntelligenceCapabilityFlags.ReleaseDefault
-                    val authSessionManager = remember { vaultAuthSessionManager.get() }
-                    val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsStateWithLifecycle()
-                    val isAppUnlocked by authSessionManager.isAppUnlocked.collectAsStateWithLifecycle()
                     val preLockScope = rememberCoroutineScope()
                     var pendingVaultLockAction by remember { mutableStateOf<PendingVaultLockAction?>(null) }
                     var preLockPinError by remember { mutableStateOf<String?>(null) }
                     var isConfiguringPreLockPin by remember { mutableStateOf(false) }
+                    val isAppLocked = isAppLockEnabled && !isAppUnlocked
                     val startDestination =
                         remember {
                             if (onboardingState == OnboardingCompletionState.Completed) {
@@ -393,109 +404,141 @@ class MainActivity : FragmentActivity() {
                     }
 
                     Box(modifier = Modifier.fillMaxSize()) {
-                        NavHost(
-                            navController = navController,
-                            startDestination = startDestination,
+                        Box(
+                            modifier =
+                                Modifier
+                                    .fillMaxSize()
+                                    .then(
+                                        if (isAppLocked) {
+                                            Modifier.clearAndSetSemantics { hideFromAccessibility() }
+                                        } else {
+                                            Modifier
+                                        },
+                                    ),
                         ) {
-                            composable(AppRoutes.ONBOARDING) {
-                                val vm: OnboardingViewModel = hiltViewModel()
-                                OnboardingRoute(
-                                    viewModel = vm,
-                                    onOnboardingCompleted = {
-                                        navController.navigate(AppRoutes.INBOX) {
-                                            popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
-                                        }
-                                    },
-                                )
-                            }
-
-                            composable(AppRoutes.INBOX) {
-                                val context = LocalContext.current
-                                val passbookState by passbookViewModel.uiState.collectAsStateWithLifecycle()
-                                val sortState by backgroundInboxSorter.sortingState.collectAsStateWithLifecycle()
-                                val threads by backgroundInboxSorter.threads.collectAsStateWithLifecycle()
-                                var isRoleHeld by remember { mutableStateOf(smsRoleController.isSmsRoleHeld()) }
-                                var activeSection by remember { mutableStateOf(PrimarySectionTab.MESSAGES) }
-                                var inboxStatusBanner by remember { mutableStateOf<String?>(null) }
-                                var retryingMmsThreadKeys by remember { mutableStateOf(setOf<String>()) }
-                                val resumeScope = rememberCoroutineScope()
-
-                                LaunchedEffect(threads) {
-                                    val activeRetryableKeys =
-                                        threads
-                                            .filter { it.mmsDownloadState == MmsDownloadState.RETRYABLE_FAILURE }
-                                            .map { it.threadKey }
-                                            .toSet()
-                                    retryingMmsThreadKeys = retryingMmsThreadKeys.intersect(activeRetryableKeys)
-                                }
-
-                                val vaultInventory by produceState(initialValue = emptyVaultTrashInventory()) {
-                                    val inventoryFlow =
-                                        withContext(Dispatchers.IO) {
-                                            val authMgr = vaultAuthSessionManager.get()
-                                            val lockedFlow = authMgr.isUnlocked.map { unlocked -> !unlocked }
-                                            vaultTrashStateMachine.get().observeInventory(lockedFlow)
-                                        }
-                                    inventoryFlow.collect { value = it }
-                                }
-                                val visibleInboxMessagesFlow =
-                                    remember {
-                                        flow {
-                                            val repo =
-                                                withContext(Dispatchers.IO) {
-                                                    inboxMessagesRepository.get()
-                                                }
-                                            emitAll(repo.observeVisibleInboxMessages())
-                                        }
-                                    }
-
-                                FlagSecureScreenEffect(enabled = activeSection == PrimarySectionTab.FINANCE)
-
-                                val isPinConfigured by authSessionManager.isPinConfigured.collectAsStateWithLifecycle()
-                                val throttledUntilMillis by authSessionManager.throttledUntilMillis.collectAsStateWithLifecycle()
-                                var passbookAuthMode by remember { mutableStateOf<PassbookAuthMode?>(null) }
-                                var passbookAuthFeedback by remember { mutableStateOf<String?>(null) }
-                                var passbookPinError by remember { mutableStateOf<String?>(null) }
-                                var isVerifyingPassbookPin by remember { mutableStateOf(false) }
-                                var passbookThrottleSeconds by remember { mutableLongStateOf(0L) }
-
-                                LaunchedEffect(throttledUntilMillis, authSessionManager) {
-                                    while (true) {
-                                        val remainingMs = authSessionManager.remainingThrottleMillis()
-                                        passbookThrottleSeconds =
-                                            if (remainingMs > 0L) {
-                                                ceil(remainingMs / 1000.0).toLong()
-                                            } else {
-                                                0L
+                            NavHost(
+                                navController = navController,
+                                startDestination = startDestination,
+                            ) {
+                                composable(AppRoutes.ONBOARDING) {
+                                    val vm: OnboardingViewModel = hiltViewModel()
+                                    OnboardingRoute(
+                                        viewModel = vm,
+                                        onOnboardingCompleted = {
+                                            navController.navigate(AppRoutes.INBOX) {
+                                                popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
                                             }
-                                        if (remainingMs <= 0L) break
-                                        delay(250L)
-                                    }
+                                        },
+                                    )
                                 }
 
-                                fun launchPassbookBiometric(mode: PassbookAuthMode) {
-                                    val title =
-                                        when (mode) {
-                                            PassbookAuthMode.UNLOCK -> "Unlock Finance Passbook"
-                                            PassbookAuthMode.DISABLE_LOCK -> "Disable Finance Passbook Lock"
+                                composable(AppRoutes.INBOX) {
+                                    val context = LocalContext.current
+                                    val passbookState by passbookViewModel.uiState.collectAsStateWithLifecycle()
+                                    val sortState by backgroundInboxSorter.sortingState.collectAsStateWithLifecycle()
+                                    val threads by backgroundInboxSorter.threads.collectAsStateWithLifecycle()
+                                    var isRoleHeld by remember { mutableStateOf(smsRoleController.isSmsRoleHeld()) }
+                                    var activeSection by remember { mutableStateOf(PrimarySectionTab.MESSAGES) }
+                                    var inboxStatusBanner by remember { mutableStateOf<String?>(null) }
+                                    var retryingMmsThreadKeys by remember { mutableStateOf(setOf<String>()) }
+                                    val resumeScope = rememberCoroutineScope()
+
+                                    LaunchedEffect(threads) {
+                                        val activeRetryableKeys =
+                                            threads
+                                                .filter { it.mmsDownloadState == MmsDownloadState.RETRYABLE_FAILURE }
+                                                .map { it.threadKey }
+                                                .toSet()
+                                        retryingMmsThreadKeys = retryingMmsThreadKeys.intersect(activeRetryableKeys)
+                                    }
+
+                                    val vaultInventory by produceState(initialValue = emptyVaultTrashInventory()) {
+                                        val inventoryFlow =
+                                            withContext(Dispatchers.IO) {
+                                                val authMgr = vaultAuthSessionManager.get()
+                                                val lockedFlow = authMgr.isUnlocked.map { unlocked -> !unlocked }
+                                                vaultTrashStateMachine.get().observeInventory(lockedFlow)
+                                            }
+                                        inventoryFlow.collect { value = it }
+                                    }
+                                    val visibleInboxMessagesFlow =
+                                        remember {
+                                            flow {
+                                                val repo =
+                                                    withContext(Dispatchers.IO) {
+                                                        inboxMessagesRepository.get()
+                                                    }
+                                                emitAll(repo.observeVisibleInboxMessages())
+                                            }
                                         }
-                                    val subtitle =
-                                        when (mode) {
-                                            PassbookAuthMode.UNLOCK -> "Verify your identity to view balances and transactions"
-                                            PassbookAuthMode.DISABLE_LOCK -> "Verify your identity to turn off Passbook lock"
+
+                                    FlagSecureScreenEffect(enabled = activeSection == PrimarySectionTab.FINANCE)
+
+                                    val isPinConfigured by authSessionManager.isPinConfigured.collectAsStateWithLifecycle()
+                                    val throttledUntilMillis by authSessionManager.throttledUntilMillis.collectAsStateWithLifecycle()
+                                    var passbookAuthMode by remember { mutableStateOf<PassbookAuthMode?>(null) }
+                                    var passbookAuthFeedback by remember { mutableStateOf<String?>(null) }
+                                    var passbookPinError by remember { mutableStateOf<String?>(null) }
+                                    var isVerifyingPassbookPin by remember { mutableStateOf(false) }
+                                    var passbookThrottleSeconds by remember { mutableLongStateOf(0L) }
+                                    val inboxLifecycleOwner = LocalLifecycleOwner.current
+
+                                    DisposableEffect(inboxLifecycleOwner) {
+                                        val observer =
+                                            LifecycleEventObserver { _, event ->
+                                                if (event == Lifecycle.Event.ON_STOP) {
+                                                    passbookAuthMode = null
+                                                    passbookPinError = null
+                                                }
+                                            }
+                                        inboxLifecycleOwner.lifecycle.addObserver(observer)
+                                        onDispose {
+                                            inboxLifecycleOwner.lifecycle.removeObserver(observer)
                                         }
-                                    vaultBiometricAuthenticator.authenticate(
-                                        activity = this@MainActivity,
-                                        request =
-                                            VaultBiometricPromptRequest(
-                                                title = title,
-                                                subtitle = subtitle,
-                                                negativeButtonText = if (isPinConfigured) "Use Vault PIN" else "Cancel",
-                                                allowDeviceCredentialFallback = true,
-                                            ),
-                                        onResult = { result ->
-                                            when (result) {
-                                                VaultBiometricAuthResult.Succeeded -> {
+                                    }
+
+                                    LaunchedEffect(throttledUntilMillis, authSessionManager) {
+                                        while (true) {
+                                            val remainingMs = authSessionManager.remainingThrottleMillis()
+                                            passbookThrottleSeconds =
+                                                if (remainingMs > 0L) {
+                                                    ceil(remainingMs / 1000.0).toLong()
+                                                } else {
+                                                    0L
+                                                }
+                                            if (remainingMs <= 0L) break
+                                            delay(250L)
+                                        }
+                                    }
+
+                                    fun launchPassbookBiometric(mode: PassbookAuthMode) {
+                                        val title =
+                                            when (mode) {
+                                                PassbookAuthMode.UNLOCK -> "Unlock Finance Passbook"
+                                                PassbookAuthMode.DISABLE_LOCK -> "Disable Finance Passbook Lock"
+                                            }
+                                        val subtitle =
+                                            when (mode) {
+                                                PassbookAuthMode.UNLOCK -> "Verify your identity to view balances and transactions"
+                                                PassbookAuthMode.DISABLE_LOCK -> "Verify your identity to turn off Passbook lock"
+                                            }
+                                        vaultBiometricAuthenticator.authenticate(
+                                            activity = this@MainActivity,
+                                            request =
+                                                VaultBiometricPromptRequest(
+                                                    title = title,
+                                                    subtitle = subtitle,
+                                                    negativeButtonText = if (isPinConfigured) "Use Vault PIN" else "Cancel",
+                                                    allowDeviceCredentialFallback = true,
+                                                ),
+                                            onResult = { result ->
+                                                val outcome =
+                                                    resolvePassbookBiometricOutcome(
+                                                        mode = mode,
+                                                        result = result,
+                                                        isPinConfigured = isPinConfigured,
+                                                    )
+                                                if (outcome.biometricSucceeded) {
                                                     authSessionManager.unlockWithBiometricSuccess()
                                                     if (mode == PassbookAuthMode.DISABLE_LOCK) {
                                                         passbookViewModel.disableFinanceLockAfterAuth()
@@ -503,718 +546,729 @@ class MainActivity : FragmentActivity() {
                                                     passbookAuthMode = null
                                                     passbookAuthFeedback = null
                                                     passbookPinError = null
-                                                }
-
-                                                VaultBiometricAuthResult.Cancelled -> {
-                                                    passbookAuthFeedback =
-                                                        "Biometric verification cancelled. Try again or use your Vault PIN."
-                                                }
-
-                                                VaultBiometricAuthResult.Unavailable -> {
-                                                    if (isPinConfigured) {
-                                                        passbookPinError = "Biometrics unavailable. Enter your Vault PIN."
-                                                        passbookAuthMode = mode
-                                                    } else {
-                                                        passbookAuthFeedback = "Biometrics unavailable on this device."
+                                                } else {
+                                                    if (outcome.openPinSheetMode != null) {
+                                                        passbookAuthMode = outcome.openPinSheetMode
+                                                    }
+                                                    if (outcome.pinError != null) {
+                                                        passbookPinError = outcome.pinError
+                                                    }
+                                                    if (outcome.authFeedback != null) {
+                                                        passbookAuthFeedback = outcome.authFeedback
                                                     }
                                                 }
+                                            },
+                                        )
+                                    }
 
-                                                is VaultBiometricAuthResult.Failed -> {
-                                                    passbookAuthFeedback =
-                                                        "Biometric verification failed. Try again or use your Vault PIN."
+                                    LifecycleResumeEffect(onboardingState) {
+                                        isRoleHeld = smsRoleController.isSmsRoleHeld()
+                                        backgroundInboxSorter.syncAuthorizationState()
+                                        resumeScope.launch(Dispatchers.IO) {
+                                            runCatching {
+                                                directBootScheduleCoordinator.reconcileAll(
+                                                    ReconcileReason.FOREGROUND_RESUME,
+                                                )
+                                            }
+                                            if (onboardingState == OnboardingCompletionState.Completed && isRoleHeld) {
+                                                runCatching {
+                                                    telephonySyncReconciler.get().reconcileWithProvider()
+                                                }
+                                            }
+                                        }
+                                        onPauseOrDispose { }
+                                    }
+
+                                    DisposableEffect(onboardingState, isRoleHeld) {
+                                        val observerHandler = Handler(Looper.getMainLooper())
+                                        val debouncedRefresh =
+                                            Runnable {
+                                                backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
+                                            }
+                                        val sorterObserver =
+                                            if (
+                                                onboardingState == OnboardingCompletionState.Completed &&
+                                                isRoleHeld
+                                            ) {
+                                                object : ContentObserver(observerHandler) {
+                                                    override fun onChange(selfChange: Boolean) {
+                                                        observerHandler.removeCallbacks(debouncedRefresh)
+                                                        observerHandler.postDelayed(
+                                                            debouncedRefresh,
+                                                            CONTENT_OBSERVER_DEBOUNCE_MS,
+                                                        )
+                                                    }
+                                                }.also { obs ->
+                                                    runCatching {
+                                                        context.contentResolver.registerContentObserver(
+                                                            Telephony.Sms.CONTENT_URI,
+                                                            true,
+                                                            obs,
+                                                        )
+                                                        context.contentResolver.registerContentObserver(
+                                                            Telephony.Mms.CONTENT_URI,
+                                                            true,
+                                                            obs,
+                                                        )
+                                                    }
+                                                }
+                                            } else {
+                                                null
+                                            }
+                                        var disposed = false
+                                        var syncObserver: TelephonyContentObserver? = null
+                                        val syncRegistrationJob =
+                                            if (
+                                                onboardingState == OnboardingCompletionState.Completed &&
+                                                isRoleHeld
+                                            ) {
+                                                resumeScope.launch(Dispatchers.IO) {
+                                                    val reconciler = telephonySyncReconciler.get()
+                                                    if (disposed) return@launch
+                                                    val obs =
+                                                        TelephonyContentObserver(
+                                                            reconciler = reconciler,
+                                                            scope = resumeScope,
+                                                            ioDispatcher = Dispatchers.IO,
+                                                        )
+                                                    syncObserver = obs
+                                                    runCatching { obs.registerOn(context.contentResolver) }
+                                                    if (disposed) {
+                                                        runCatching { obs.unregisterFrom(context.contentResolver) }
+                                                    }
+                                                }
+                                            } else {
+                                                null
+                                            }
+                                        onDispose {
+                                            disposed = true
+                                            syncRegistrationJob?.cancel()
+                                            observerHandler.removeCallbacks(debouncedRefresh)
+                                            if (sorterObserver != null) {
+                                                runCatching {
+                                                    context.contentResolver.unregisterContentObserver(sorterObserver)
+                                                }
+                                            }
+                                            syncObserver?.let { obs ->
+                                                runCatching {
+                                                    obs.unregisterFrom(context.contentResolver)
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    MainWorkspaceShell(
+                                        appName = bootstrapMetadata.appName,
+                                        isSmsRoleHeld = isRoleHeld,
+                                        sortingState = sortState,
+                                        threads = threads,
+                                        vaultTrashInventory = vaultInventory,
+                                        statusBannerMessage = inboxStatusBanner,
+                                        onDismissStatusBanner = { inboxStatusBanner = null },
+                                        activeSection = activeSection,
+                                        onSelectSection = { activeSection = it },
+                                        passbookState = passbookState,
+                                        visibleInboxMessagesFlow = visibleInboxMessagesFlow,
+                                        searchInboxMessages = { query ->
+                                            withContext(Dispatchers.IO) {
+                                                messageSearchRepository.get().searchInboxMessages(query)
+                                            }
+                                        },
+                                        capabilities = capabilities,
+                                        onToggleHideBalances = passbookViewModel::toggleHideBalances,
+                                        onHeaderLockClick = {
+                                            when {
+                                                passbookState.isFinanceLocked -> launchPassbookBiometric(PassbookAuthMode.UNLOCK)
+                                                passbookState.isFinanceLockEnabled -> launchPassbookBiometric(PassbookAuthMode.DISABLE_LOCK)
+                                                else -> {
+                                                    passbookAuthFeedback = null
+                                                    passbookViewModel.enableFinanceLock()
                                                 }
                                             }
                                         },
-                                    )
-                                }
-
-                                LifecycleResumeEffect(onboardingState) {
-                                    isRoleHeld = smsRoleController.isSmsRoleHeld()
-                                    backgroundInboxSorter.syncAuthorizationState()
-                                    resumeScope.launch(Dispatchers.IO) {
-                                        runCatching {
-                                            directBootScheduleCoordinator.reconcileAll(
-                                                ReconcileReason.FOREGROUND_RESUME,
-                                            )
-                                        }
-                                        if (onboardingState == OnboardingCompletionState.Completed && isRoleHeld) {
-                                            runCatching {
-                                                telephonySyncReconciler.get().reconcileWithProvider()
+                                        onUnlockWithBiometrics = { launchPassbookBiometric(PassbookAuthMode.UNLOCK) },
+                                        onUnlockWithPin = {
+                                            if (isPinConfigured) {
+                                                passbookPinError = null
+                                                passbookAuthMode = PassbookAuthMode.UNLOCK
+                                            } else {
+                                                passbookAuthFeedback =
+                                                    "No Vault PIN configured yet. Use Biometrics or set a Vault PIN in Settings."
                                             }
-                                        }
-                                    }
-                                    onPauseOrDispose { }
-                                }
-
-                                DisposableEffect(onboardingState, isRoleHeld) {
-                                    val observerHandler = Handler(Looper.getMainLooper())
-                                    val debouncedRefresh =
-                                        Runnable {
-                                            backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
-                                        }
-                                    val sorterObserver =
-                                        if (
-                                            onboardingState == OnboardingCompletionState.Completed &&
-                                            isRoleHeld
-                                        ) {
-                                            object : ContentObserver(observerHandler) {
-                                                override fun onChange(selfChange: Boolean) {
-                                                    observerHandler.removeCallbacks(debouncedRefresh)
-                                                    observerHandler.postDelayed(
-                                                        debouncedRefresh,
-                                                        CONTENT_OBSERVER_DEBOUNCE_MS,
+                                        },
+                                        passbookAuthFeedbackMessage = passbookAuthFeedback,
+                                        onSelectTransaction = passbookViewModel::selectTransaction,
+                                        onApplyOverride = passbookViewModel::applyTransactionOverride,
+                                        onHighlightSms = passbookViewModel::highlightSourceSms,
+                                        onOpenSettingsClick = {
+                                            navController.navigate(AppRoutes.SETTINGS) {
+                                                launchSingleTop = true
+                                            }
+                                        },
+                                        onOpenVaultAndRecycleBinClick = {
+                                            navController.navigate(AppRoutes.VAULT_AND_RECYCLE_BIN) {
+                                                launchSingleTop = true
+                                            }
+                                        },
+                                        onOpenComposeClick = {
+                                            navController.navigate(ComposeDestination.ROUTE) {
+                                                launchSingleTop = true
+                                            }
+                                        },
+                                        onOpenRemindersClick = {
+                                            navController.navigate(AppRoutes.REMINDERS) {
+                                                launchSingleTop = true
+                                            }
+                                        },
+                                        onOpenSchedulerClick = {
+                                            navController.navigate(AppRoutes.SCHEDULER) {
+                                                launchSingleTop = true
+                                            }
+                                        },
+                                        onOpenThreadClick = { thread ->
+                                            navController.navigate(
+                                                AppRoutes.conversationRoute(
+                                                    senderAddress = thread.senderAddress,
+                                                    threadId = thread.threadId,
+                                                ),
+                                            ) {
+                                                launchSingleTop = true
+                                            }
+                                        },
+                                        onOpenSearchConversation = { sender, threadId ->
+                                            navController.navigate(
+                                                AppRoutes.conversationRoute(
+                                                    senderAddress = sender,
+                                                    threadId = threadId,
+                                                ),
+                                            ) {
+                                                launchSingleTop = true
+                                            }
+                                        },
+                                        onLockThreadsToVault = { selectedThreads ->
+                                            if (!vaultAuthSessionManager.get().isPinConfigured.value) {
+                                                preLockPinError = null
+                                                pendingVaultLockAction =
+                                                    PendingVaultLockAction.Threads(
+                                                        threads = selectedThreads,
+                                                        onLocked = { count ->
+                                                            inboxStatusBanner =
+                                                                if (count > 0) {
+                                                                    "Locked $count message(s) into Private Vault."
+                                                                } else {
+                                                                    "Locked ${selectedThreads.size} conversation(s) to Private Vault."
+                                                                }
+                                                        },
                                                     )
-                                                }
-                                            }.also { obs ->
-                                                runCatching {
-                                                    context.contentResolver.registerContentObserver(
-                                                        Telephony.Sms.CONTENT_URI,
-                                                        true,
-                                                        obs,
-                                                    )
-                                                    context.contentResolver.registerContentObserver(
-                                                        Telephony.Mms.CONTENT_URI,
-                                                        true,
-                                                        obs,
-                                                    )
-                                                }
-                                            }
-                                        } else {
-                                            null
-                                        }
-                                    var disposed = false
-                                    var syncObserver: TelephonyContentObserver? = null
-                                    val syncRegistrationJob =
-                                        if (
-                                            onboardingState == OnboardingCompletionState.Completed &&
-                                            isRoleHeld
-                                        ) {
-                                            resumeScope.launch(Dispatchers.IO) {
-                                                val reconciler = telephonySyncReconciler.get()
-                                                if (disposed) return@launch
-                                                val obs =
-                                                    TelephonyContentObserver(
-                                                        reconciler = reconciler,
-                                                        scope = resumeScope,
-                                                        ioDispatcher = Dispatchers.IO,
-                                                    )
-                                                syncObserver = obs
-                                                runCatching { obs.registerOn(context.contentResolver) }
-                                                if (disposed) {
-                                                    runCatching { obs.unregisterFrom(context.contentResolver) }
-                                                }
-                                            }
-                                        } else {
-                                            null
-                                        }
-                                    onDispose {
-                                        disposed = true
-                                        syncRegistrationJob?.cancel()
-                                        observerHandler.removeCallbacks(debouncedRefresh)
-                                        if (sorterObserver != null) {
-                                            runCatching {
-                                                context.contentResolver.unregisterContentObserver(sorterObserver)
-                                            }
-                                        }
-                                        syncObserver?.let { obs ->
-                                            runCatching {
-                                                obs.unregisterFrom(context.contentResolver)
-                                            }
-                                        }
-                                    }
-                                }
-
-                                MainWorkspaceShell(
-                                    appName = bootstrapMetadata.appName,
-                                    isSmsRoleHeld = isRoleHeld,
-                                    sortingState = sortState,
-                                    threads = threads,
-                                    vaultTrashInventory = vaultInventory,
-                                    statusBannerMessage = inboxStatusBanner,
-                                    onDismissStatusBanner = { inboxStatusBanner = null },
-                                    activeSection = activeSection,
-                                    onSelectSection = { activeSection = it },
-                                    passbookState = passbookState,
-                                    visibleInboxMessagesFlow = visibleInboxMessagesFlow,
-                                    searchInboxMessages = { query ->
-                                        withContext(Dispatchers.IO) {
-                                            messageSearchRepository.get().searchInboxMessages(query)
-                                        }
-                                    },
-                                    capabilities = capabilities,
-                                    onToggleHideBalances = passbookViewModel::toggleHideBalances,
-                                    onHeaderLockClick = {
-                                        when {
-                                            passbookState.isFinanceLocked -> launchPassbookBiometric(PassbookAuthMode.UNLOCK)
-                                            passbookState.isFinanceLockEnabled -> launchPassbookBiometric(PassbookAuthMode.DISABLE_LOCK)
-                                            else -> {
-                                                passbookAuthFeedback = null
-                                                passbookViewModel.enableFinanceLock()
-                                            }
-                                        }
-                                    },
-                                    onUnlockWithBiometrics = { launchPassbookBiometric(PassbookAuthMode.UNLOCK) },
-                                    onUnlockWithPin = {
-                                        if (isPinConfigured) {
-                                            passbookPinError = null
-                                            passbookAuthMode = PassbookAuthMode.UNLOCK
-                                        } else {
-                                            passbookAuthFeedback =
-                                                "No Vault PIN configured yet. Use Biometrics or set a Vault PIN in Settings."
-                                        }
-                                    },
-                                    passbookAuthFeedbackMessage = passbookAuthFeedback,
-                                    onSelectTransaction = passbookViewModel::selectTransaction,
-                                    onApplyOverride = passbookViewModel::applyTransactionOverride,
-                                    onHighlightSms = passbookViewModel::highlightSourceSms,
-                                    onOpenSettingsClick = {
-                                        navController.navigate(AppRoutes.SETTINGS) {
-                                            launchSingleTop = true
-                                        }
-                                    },
-                                    onOpenVaultAndRecycleBinClick = {
-                                        navController.navigate(AppRoutes.VAULT_AND_RECYCLE_BIN) {
-                                            launchSingleTop = true
-                                        }
-                                    },
-                                    onOpenComposeClick = {
-                                        navController.navigate(ComposeDestination.ROUTE) {
-                                            launchSingleTop = true
-                                        }
-                                    },
-                                    onOpenRemindersClick = {
-                                        navController.navigate(AppRoutes.REMINDERS) {
-                                            launchSingleTop = true
-                                        }
-                                    },
-                                    onOpenSchedulerClick = {
-                                        navController.navigate(AppRoutes.SCHEDULER) {
-                                            launchSingleTop = true
-                                        }
-                                    },
-                                    onOpenThreadClick = { thread ->
-                                        navController.navigate(
-                                            AppRoutes.conversationRoute(
-                                                senderAddress = thread.senderAddress,
-                                                threadId = thread.threadId,
-                                            ),
-                                        ) {
-                                            launchSingleTop = true
-                                        }
-                                    },
-                                    onOpenSearchConversation = { sender, threadId ->
-                                        navController.navigate(
-                                            AppRoutes.conversationRoute(
-                                                senderAddress = sender,
-                                                threadId = threadId,
-                                            ),
-                                        ) {
-                                            launchSingleTop = true
-                                        }
-                                    },
-                                    onLockThreadsToVault = { selectedThreads ->
-                                        if (!vaultAuthSessionManager.get().isPinConfigured.value) {
-                                            preLockPinError = null
-                                            pendingVaultLockAction =
-                                                PendingVaultLockAction.Threads(
-                                                    threads = selectedThreads,
-                                                    onLocked = { count ->
+                                            } else {
+                                                resumeScope.launch(Dispatchers.IO) {
+                                                    val count =
+                                                        transitionThreadsInVaultTrash(
+                                                            threads = selectedThreads,
+                                                            moveToTrash = false,
+                                                        )
+                                                    withContext(Dispatchers.Main) {
                                                         inboxStatusBanner =
                                                             if (count > 0) {
                                                                 "Locked $count message(s) into Private Vault."
                                                             } else {
                                                                 "Locked ${selectedThreads.size} conversation(s) to Private Vault."
                                                             }
-                                                    },
-                                                )
-                                        } else {
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        onMoveThreadsToTrash = { selectedThreads ->
                                             resumeScope.launch(Dispatchers.IO) {
                                                 val count =
                                                     transitionThreadsInVaultTrash(
                                                         threads = selectedThreads,
-                                                        moveToTrash = false,
+                                                        moveToTrash = true,
                                                     )
                                                 withContext(Dispatchers.Main) {
                                                     inboxStatusBanner =
                                                         if (count > 0) {
-                                                            "Locked $count message(s) into Private Vault."
+                                                            "Moved $count message(s) to Recycle Bin (30-day recovery)."
                                                         } else {
-                                                            "Locked ${selectedThreads.size} conversation(s) to Private Vault."
+                                                            "Moved ${selectedThreads.size} conversation(s) to Recycle Bin."
                                                         }
                                                 }
                                             }
-                                        }
-                                    },
-                                    onMoveThreadsToTrash = { selectedThreads ->
-                                        resumeScope.launch(Dispatchers.IO) {
-                                            val count =
-                                                transitionThreadsInVaultTrash(
-                                                    threads = selectedThreads,
-                                                    moveToTrash = true,
-                                                )
-                                            withContext(Dispatchers.Main) {
-                                                inboxStatusBanner =
-                                                    if (count > 0) {
-                                                        "Moved $count message(s) to Recycle Bin (30-day recovery)."
-                                                    } else {
-                                                        "Moved ${selectedThreads.size} conversation(s) to Recycle Bin."
-                                                    }
-                                            }
-                                        }
-                                    },
-                                )
+                                        },
+                                    )
 
-                                val activePassbookAuthMode = passbookAuthMode
-                                if (activePassbookAuthMode != null) {
-                                    FlagSecureScreenEffect(enabled = true)
-                                    Box(
-                                        modifier =
-                                            Modifier
-                                                .fillMaxSize()
-                                                .background(Color.Black.copy(alpha = 0.45f))
-                                                .testTag("passbook_vault_pin_gate_overlay"),
-                                        contentAlignment = Alignment.BottomCenter,
-                                    ) {
-                                        SharedVaultPinSheet(
-                                            isPinConfigured = true,
-                                            remainingThrottleSeconds = passbookThrottleSeconds,
-                                            errorMessage = passbookPinError,
-                                            isBusy = isVerifyingPassbookPin,
-                                            onClose = {
-                                                passbookAuthMode = null
-                                                passbookPinError = null
-                                            },
-                                            onRequestBiometricUnlock = {
-                                                launchPassbookBiometric(activePassbookAuthMode)
-                                            },
-                                            onRequestDeviceLockRecovery = {
-                                                launchPassbookBiometric(activePassbookAuthMode)
-                                            },
-                                            onSubmitPinForUnlock = { pin ->
-                                                if (isVerifyingPassbookPin) {
-                                                    SecretMemory.zeroize(pin)
-                                                } else {
-                                                    isVerifyingPassbookPin = true
-                                                    resumeScope.launch {
-                                                        try {
-                                                            val matched =
-                                                                withContext(Dispatchers.Default) {
-                                                                    authSessionManager.unlockWithPin(pin)
-                                                                }
-                                                            if (matched) {
-                                                                if (activePassbookAuthMode == PassbookAuthMode.DISABLE_LOCK) {
-                                                                    passbookViewModel.disableFinanceLockAfterAuth()
-                                                                }
-                                                                passbookAuthMode = null
-                                                                passbookPinError = null
-                                                                passbookAuthFeedback = null
-                                                            } else {
-                                                                val remMs = authSessionManager.remainingThrottleMillis()
-                                                                passbookThrottleSeconds =
-                                                                    if (remMs > 0L) {
-                                                                        ceil(remMs / 1000.0).toLong()
-                                                                    } else {
-                                                                        0L
-                                                                    }
-                                                                passbookPinError = "Incorrect Vault PIN. Try again."
+                                    val activePassbookAuthMode = passbookAuthMode
+                                    if (activePassbookAuthMode != null) {
+                                        FlagSecureScreenEffect(enabled = true)
+                                        Box(
+                                            modifier =
+                                                Modifier
+                                                    .fillMaxSize()
+                                                    .background(Color.Black.copy(alpha = 0.45f))
+                                                    .pointerInput(Unit) {
+                                                        awaitPointerEventScope {
+                                                            while (true) {
+                                                                val event = awaitPointerEvent()
+                                                                event.changes.forEach { it.consume() }
                                                             }
-                                                        } finally {
-                                                            SecretMemory.zeroize(pin)
-                                                            isVerifyingPassbookPin = false
+                                                        }
+                                                    }.testTag("passbook_vault_pin_gate_overlay"),
+                                            contentAlignment = Alignment.BottomCenter,
+                                        ) {
+                                            SharedVaultPinSheet(
+                                                isPinConfigured = true,
+                                                remainingThrottleSeconds = passbookThrottleSeconds,
+                                                errorMessage = passbookPinError,
+                                                isBusy = isVerifyingPassbookPin,
+                                                onClose = {
+                                                    passbookAuthMode = null
+                                                    passbookPinError = null
+                                                },
+                                                onRequestBiometricUnlock = {
+                                                    launchPassbookBiometric(activePassbookAuthMode)
+                                                },
+                                                onRequestDeviceLockRecovery = {
+                                                    launchPassbookBiometric(activePassbookAuthMode)
+                                                },
+                                                onSubmitPinForUnlock = { pin ->
+                                                    if (isVerifyingPassbookPin) {
+                                                        SecretMemory.zeroize(pin)
+                                                    } else {
+                                                        isVerifyingPassbookPin = true
+                                                        resumeScope.launch {
+                                                            try {
+                                                                val matched =
+                                                                    withContext(Dispatchers.Default) {
+                                                                        authSessionManager.unlockWithPin(pin)
+                                                                    }
+                                                                if (matched) {
+                                                                    if (activePassbookAuthMode == PassbookAuthMode.DISABLE_LOCK) {
+                                                                        passbookViewModel.disableFinanceLockAfterAuth()
+                                                                    }
+                                                                    passbookAuthMode = null
+                                                                    passbookPinError = null
+                                                                    passbookAuthFeedback = null
+                                                                } else {
+                                                                    val remMs = authSessionManager.remainingThrottleMillis()
+                                                                    passbookThrottleSeconds =
+                                                                        if (remMs > 0L) {
+                                                                            ceil(remMs / 1000.0).toLong()
+                                                                        } else {
+                                                                            0L
+                                                                        }
+                                                                    passbookPinError = "Incorrect Vault PIN. Try again."
+                                                                }
+                                                            } finally {
+                                                                SecretMemory.zeroize(pin)
+                                                                isVerifyingPassbookPin = false
+                                                            }
                                                         }
                                                     }
-                                                }
-                                            },
-                                            onConfigureNewPin = { pin -> SecretMemory.zeroize(pin) },
-                                            modifier = Modifier.verticalScroll(rememberScrollState()),
-                                        )
+                                                },
+                                                onConfigureNewPin = { pin -> SecretMemory.zeroize(pin) },
+                                                modifier = Modifier.verticalScroll(rememberScrollState()),
+                                            )
+                                        }
                                     }
                                 }
-                            }
 
-                            composable(
-                                route = ComposeDestination.ROUTE_PATTERN,
-                                arguments =
-                                    listOf(
-                                        navArgument(ComposeDestination.ARG_RECIPIENTS) {
-                                            type = NavType.StringType
-                                            defaultValue = ""
-                                        },
-                                        navArgument(ComposeDestination.ARG_BODY) {
-                                            type = NavType.StringType
-                                            defaultValue = ""
-                                        },
-                                        navArgument(ComposeDestination.ARG_SCHEDULE_UUID) {
-                                            type = NavType.StringType
-                                            defaultValue = ""
-                                        },
-                                        navArgument(ComposeDestination.ARG_OPEN_SCHEDULE_SHEET) {
-                                            type = NavType.BoolType
-                                            defaultValue = false
-                                        },
-                                    ),
-                            ) { backStackEntry ->
-                                val vm: ComposeViewModel = hiltViewModel()
-                                val recipientsArg =
-                                    backStackEntry.arguments
-                                        ?.getString(ComposeDestination.ARG_RECIPIENTS)
-                                        .orEmpty()
-                                val bodyArg =
-                                    backStackEntry.arguments
-                                        ?.getString(ComposeDestination.ARG_BODY)
-                                        .orEmpty()
-                                ComposeRoute(
-                                    viewModel = vm,
-                                    initialRecipients = recipientsArg,
-                                    initialBody = bodyArg,
-                                    onBackClick = { navController.popBackStack() },
-                                    onMessageScheduled = { navController.popBackStack() },
-                                )
-                            }
-
-                            composable(
-                                route = AppRoutes.CONVERSATION_PATTERN,
-                                arguments =
-                                    listOf(
-                                        navArgument(AppRoutes.CONVERSATION_ARG_SENDER) {
-                                            type = NavType.StringType
-                                            defaultValue = ""
-                                        },
-                                        navArgument(AppRoutes.CONVERSATION_ARG_THREAD_ID) {
-                                            type = NavType.LongType
-                                            defaultValue = -1L
-                                        },
-                                    ),
-                            ) { backStackEntry ->
-                                // Navigation Compose decodes query parameter arguments once automatically.
-                                val senderAddress =
-                                    backStackEntry.arguments
-                                        ?.getString(AppRoutes.CONVERSATION_ARG_SENDER)
-                                        .orEmpty()
-                                val threadId =
-                                    backStackEntry.arguments
-                                        ?.getLong(AppRoutes.CONVERSATION_ARG_THREAD_ID)
-                                        ?: -1L
-                                val conversationViewModel: LiveConversationViewModel = hiltViewModel()
-                                val conversationState by conversationViewModel.uiState.collectAsStateWithLifecycle()
-                                val conversationScope = rememberCoroutineScope()
-
-                                val phoneStatePermissionLauncher =
-                                    androidx.activity.compose.rememberLauncherForActivityResult(
-                                        contract =
-                                            androidx.activity.result.contract.ActivityResultContracts
-                                                .RequestPermission(),
-                                    ) { granted ->
-                                        conversationViewModel.onSimPermissionResult(granted)
-                                    }
-                                val mmsAttachmentLauncher =
-                                    androidx.activity.compose.rememberLauncherForActivityResult(
-                                        contract =
-                                            androidx.activity.result.contract.ActivityResultContracts
-                                                .OpenDocument(),
-                                    ) { uri ->
-                                        if (uri != null) {
-                                            conversationViewModel.onAddAttachment(uri)
-                                        }
-                                    }
-
-                                LaunchedEffect(senderAddress, threadId) {
-                                    conversationViewModel.bindConversation(
-                                        senderAddress = senderAddress,
-                                        threadId = threadId,
+                                composable(
+                                    route = ComposeDestination.ROUTE_PATTERN,
+                                    arguments =
+                                        listOf(
+                                            navArgument(ComposeDestination.ARG_RECIPIENTS) {
+                                                type = NavType.StringType
+                                                defaultValue = ""
+                                            },
+                                            navArgument(ComposeDestination.ARG_BODY) {
+                                                type = NavType.StringType
+                                                defaultValue = ""
+                                            },
+                                            navArgument(ComposeDestination.ARG_SCHEDULE_UUID) {
+                                                type = NavType.StringType
+                                                defaultValue = ""
+                                            },
+                                            navArgument(ComposeDestination.ARG_OPEN_SCHEDULE_SHEET) {
+                                                type = NavType.BoolType
+                                                defaultValue = false
+                                            },
+                                        ),
+                                ) { backStackEntry ->
+                                    val vm: ComposeViewModel = hiltViewModel()
+                                    val recipientsArg =
+                                        backStackEntry.arguments
+                                            ?.getString(ComposeDestination.ARG_RECIPIENTS)
+                                            .orEmpty()
+                                    val bodyArg =
+                                        backStackEntry.arguments
+                                            ?.getString(ComposeDestination.ARG_BODY)
+                                            .orEmpty()
+                                    ComposeRoute(
+                                        viewModel = vm,
+                                        initialRecipients = recipientsArg,
+                                        initialBody = bodyArg,
+                                        onBackClick = { navController.popBackStack() },
+                                        onMessageScheduled = { navController.popBackStack() },
                                     )
                                 }
 
-                                ConversationMoveRuleScreen(
-                                    state = conversationState,
-                                    onBackClick = { navController.popBackStack() },
-                                    onSelectMessage = conversationViewModel::selectMessageForMove,
-                                    onSelectDestination = conversationViewModel::selectDestination,
-                                    onSelectScope = conversationViewModel::selectScope,
-                                    onApplyScopedMove = {
-                                        conversationViewModel.applyScopedMove {
-                                            backgroundInboxSorter.refreshInboxIfAuthorized()
+                                composable(
+                                    route = AppRoutes.CONVERSATION_PATTERN,
+                                    arguments =
+                                        listOf(
+                                            navArgument(AppRoutes.CONVERSATION_ARG_SENDER) {
+                                                type = NavType.StringType
+                                                defaultValue = ""
+                                            },
+                                            navArgument(AppRoutes.CONVERSATION_ARG_THREAD_ID) {
+                                                type = NavType.LongType
+                                                defaultValue = -1L
+                                            },
+                                        ),
+                                ) { backStackEntry ->
+                                    // Navigation Compose decodes query parameter arguments once automatically.
+                                    val senderAddress =
+                                        backStackEntry.arguments
+                                            ?.getString(AppRoutes.CONVERSATION_ARG_SENDER)
+                                            .orEmpty()
+                                    val threadId =
+                                        backStackEntry.arguments
+                                            ?.getLong(AppRoutes.CONVERSATION_ARG_THREAD_ID)
+                                            ?: -1L
+                                    val conversationViewModel: LiveConversationViewModel = hiltViewModel()
+                                    val conversationState by conversationViewModel.uiState.collectAsStateWithLifecycle()
+                                    val conversationScope = rememberCoroutineScope()
+
+                                    val phoneStatePermissionLauncher =
+                                        androidx.activity.compose.rememberLauncherForActivityResult(
+                                            contract =
+                                                androidx.activity.result.contract.ActivityResultContracts
+                                                    .RequestPermission(),
+                                        ) { granted ->
+                                            conversationViewModel.onSimPermissionResult(granted)
                                         }
-                                    },
-                                    onJustThisMessageClick = {
-                                        conversationViewModel.applyJustThisMessageMove {
-                                            backgroundInboxSorter.refreshInboxIfAuthorized()
+                                    val mmsAttachmentLauncher =
+                                        androidx.activity.compose.rememberLauncherForActivityResult(
+                                            contract =
+                                                androidx.activity.result.contract.ActivityResultContracts
+                                                    .OpenDocument(),
+                                        ) { uri ->
+                                            if (uri != null) {
+                                                conversationViewModel.onAddAttachment(uri)
+                                            }
                                         }
-                                    },
-                                    onOpenWhyIsThisHere = conversationViewModel::openWhyIsThisHere,
-                                    onEditRuleFromWhySheet = conversationViewModel::openEditRuleSheet,
-                                    onDeleteActiveRule = { ruleId ->
-                                        conversationViewModel.removeRule(ruleId) {
-                                            backgroundInboxSorter.refreshInboxIfAuthorized()
-                                        }
-                                    },
-                                    onDismissSheet = conversationViewModel::dismissSheet,
-                                    onReplyDraftChanged = conversationViewModel::onReplyDraftChanged,
-                                    onSendReply = conversationViewModel::onSendReply,
-                                    onAttachClick = {
-                                        mmsAttachmentLauncher.launch(
-                                            arrayOf("image/*", "video/*", "audio/*", "text/x-vcard", "application/pdf"),
+
+                                    LaunchedEffect(senderAddress, threadId) {
+                                        conversationViewModel.bindConversation(
+                                            senderAddress = senderAddress,
+                                            threadId = threadId,
                                         )
-                                    },
-                                    onRemoveAttachment = conversationViewModel::onRemoveAttachment,
-                                    onRetryMmsDownload = conversationViewModel::onRetryMmsDownload,
-                                    onDismissMmsStatus = conversationViewModel::onDismissMmsStatus,
-                                    onRetryFailedMessage = conversationViewModel::onRetryFailedMessage,
-                                    onSelectSim = conversationViewModel::onSelectSim,
-                                    onRequestSimPermissionRationale = conversationViewModel::onRequestSimPermissionRationale,
-                                    onConfirmSimPermissionRequest = {
-                                        conversationViewModel.dismissSimPermissionRationale()
-                                        phoneStatePermissionLauncher.launch(
-                                            android.Manifest.permission.READ_PHONE_STATE,
-                                        )
-                                    },
-                                    onDismissSimPermissionRationale = conversationViewModel::dismissSimPermissionRationale,
-                                    onLockConversationToVault = {
-                                        if (!vaultAuthSessionManager.get().isPinConfigured.value) {
-                                            preLockPinError = null
-                                            pendingVaultLockAction =
-                                                PendingVaultLockAction.Conversation(
-                                                    senderAddress = senderAddress,
-                                                    onLocked = { navController.popBackStack() },
-                                                )
-                                        } else {
+                                    }
+
+                                    ConversationMoveRuleScreen(
+                                        state = conversationState,
+                                        onBackClick = { navController.popBackStack() },
+                                        onSelectMessage = conversationViewModel::selectMessageForMove,
+                                        onSelectDestination = conversationViewModel::selectDestination,
+                                        onSelectScope = conversationViewModel::selectScope,
+                                        onApplyScopedMove = {
+                                            conversationViewModel.applyScopedMove {
+                                                backgroundInboxSorter.refreshInboxIfAuthorized()
+                                            }
+                                        },
+                                        onJustThisMessageClick = {
+                                            conversationViewModel.applyJustThisMessageMove {
+                                                backgroundInboxSorter.refreshInboxIfAuthorized()
+                                            }
+                                        },
+                                        onOpenWhyIsThisHere = conversationViewModel::openWhyIsThisHere,
+                                        onEditRuleFromWhySheet = conversationViewModel::openEditRuleSheet,
+                                        onDeleteActiveRule = { ruleId ->
+                                            conversationViewModel.removeRule(ruleId) {
+                                                backgroundInboxSorter.refreshInboxIfAuthorized()
+                                            }
+                                        },
+                                        onDismissSheet = conversationViewModel::dismissSheet,
+                                        onReplyDraftChanged = conversationViewModel::onReplyDraftChanged,
+                                        onSendReply = conversationViewModel::onSendReply,
+                                        onAttachClick = {
+                                            mmsAttachmentLauncher.launch(
+                                                arrayOf("image/*", "video/*", "audio/*", "text/x-vcard", "application/pdf"),
+                                            )
+                                        },
+                                        onRemoveAttachment = conversationViewModel::onRemoveAttachment,
+                                        onRetryMmsDownload = conversationViewModel::onRetryMmsDownload,
+                                        onDismissMmsStatus = conversationViewModel::onDismissMmsStatus,
+                                        onRetryFailedMessage = conversationViewModel::onRetryFailedMessage,
+                                        onSelectSim = conversationViewModel::onSelectSim,
+                                        onRequestSimPermissionRationale = conversationViewModel::onRequestSimPermissionRationale,
+                                        onConfirmSimPermissionRequest = {
+                                            conversationViewModel.dismissSimPermissionRationale()
+                                            phoneStatePermissionLauncher.launch(
+                                                android.Manifest.permission.READ_PHONE_STATE,
+                                            )
+                                        },
+                                        onDismissSimPermissionRationale = conversationViewModel::dismissSimPermissionRationale,
+                                        onLockConversationToVault = {
+                                            if (!vaultAuthSessionManager.get().isPinConfigured.value) {
+                                                preLockPinError = null
+                                                pendingVaultLockAction =
+                                                    PendingVaultLockAction.Conversation(
+                                                        senderAddress = senderAddress,
+                                                        onLocked = { navController.popBackStack() },
+                                                    )
+                                            } else {
+                                                conversationScope.launch(Dispatchers.IO) {
+                                                    transitionSenderInVaultTrash(
+                                                        senderAddress = senderAddress,
+                                                        moveToTrash = false,
+                                                    )
+                                                    withContext(Dispatchers.Main) {
+                                                        navController.popBackStack()
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        onMoveConversationToTrash = {
                                             conversationScope.launch(Dispatchers.IO) {
                                                 transitionSenderInVaultTrash(
                                                     senderAddress = senderAddress,
-                                                    moveToTrash = false,
+                                                    moveToTrash = true,
                                                 )
                                                 withContext(Dispatchers.Main) {
                                                     navController.popBackStack()
                                                 }
                                             }
-                                        }
-                                    },
-                                    onMoveConversationToTrash = {
-                                        conversationScope.launch(Dispatchers.IO) {
-                                            transitionSenderInVaultTrash(
-                                                senderAddress = senderAddress,
-                                                moveToTrash = true,
-                                            )
-                                            withContext(Dispatchers.Main) {
-                                                navController.popBackStack()
-                                            }
-                                        }
-                                    },
-                                )
-                            }
-
-                            composable(AppRoutes.SETTINGS) {
-                                val vm: SettingsViewModel = hiltViewModel()
-                                SettingsRoute(
-                                    viewModel = vm,
-                                    onBackClick = { navController.popBackStack() },
-                                    onOpenVaultAndRecycleBinClick = {
-                                        navController.navigate(AppRoutes.VAULT_AND_RECYCLE_BIN)
-                                    },
-                                    onOpenBackupClick = { navController.navigate(AppRoutes.BACKUP) },
-                                    onOpenAppLockClick = { navController.navigate(AppRoutes.APP_LOCK) },
-                                )
-                            }
-
-                            composable(AppRoutes.APP_LOCK) {
-                                AppLockRoute(
-                                    authSessionManager = authSessionManager,
-                                    biometricAuthenticator = vaultBiometricAuthenticator,
-                                    onBackClick = { navController.popBackStack() },
-                                )
-                            }
-
-                            composable(AppRoutes.REMINDERS) {
-                                val vm: RemindersViewModel = hiltViewModel()
-                                RemindersRoute(
-                                    viewModel = vm,
-                                    onBackClick = { navController.popBackStack() },
-                                    onOpenSchedulerClick = { navController.navigate(AppRoutes.SCHEDULER) },
-                                    capabilities = capabilities,
-                                    onOpenSourceSms = { smsId ->
-                                        passbookViewModel.highlightSourceSms(smsId)
-                                        navController.navigate(AppRoutes.INBOX) {
-                                            launchSingleTop = true
-                                        }
-                                    },
-                                    onNavigateBottomTab = { tab ->
-                                        when (tab) {
-                                            PrimaryBottomNavTab.MESSAGES ->
-                                                navController.navigate(AppRoutes.INBOX) {
-                                                    launchSingleTop = true
-                                                }
-                                            PrimaryBottomNavTab.REMINDERS -> Unit
-                                            PrimaryBottomNavTab.FINANCE,
-                                            PrimaryBottomNavTab.SEARCH,
-                                            -> Unit
-                                        }
-                                    },
-                                )
-                            }
-
-                            composable(AppRoutes.SCHEDULER) {
-                                val vm: SchedulerViewModel = hiltViewModel()
-                                SchedulerRoute(
-                                    viewModel = vm,
-                                    onBackClick = { navController.popBackStack() },
-                                    onScheduleSmsClick = {
-                                        navController.navigate(
-                                            ComposeDestination.createRoute(openSchedule = true),
-                                        )
-                                    },
-                                    onEditScheduledSmsClick = { scheduleUuid ->
-                                        navController.navigate(
-                                            ComposeDestination.createRoute(scheduleUuid = scheduleUuid),
-                                        )
-                                    },
-                                    onNavigateBottomTab = { tab ->
-                                        when (tab) {
-                                            PrimaryBottomNavTab.MESSAGES ->
-                                                navController.navigate(AppRoutes.INBOX) {
-                                                    launchSingleTop = true
-                                                }
-                                            PrimaryBottomNavTab.REMINDERS ->
-                                                navController.navigate(AppRoutes.REMINDERS) {
-                                                    launchSingleTop = true
-                                                }
-                                            PrimaryBottomNavTab.FINANCE,
-                                            PrimaryBottomNavTab.SEARCH,
-                                            -> Unit
-                                        }
-                                    },
-                                )
-                            }
-
-                            composable(AppRoutes.VAULT_AND_RECYCLE_BIN) {
-                                val authSessionManager = remember { vaultAuthSessionManager.get() }
-                                DisposableEffect(authSessionManager) {
-                                    onDispose {
-                                        authSessionManager.lockSession()
-                                    }
+                                        },
+                                    )
                                 }
-                                VaultAndRecycleBinStatefulRoute(
-                                    stateMachine = vaultTrashStateMachine.get(),
-                                    dao = privateSmsDatabase.get().vaultTrashDao(),
-                                    authSessionManager = authSessionManager,
-                                    roleController = defaultSmsRoleController.get(),
-                                    biometricAuthenticator = vaultBiometricAuthenticator,
-                                    onNavigateUpFromHub = { navController.popBackStack() },
-                                    onLaunchSystemDefaultSmsPicker = {
-                                        runCatching {
-                                            startActivity(
-                                                defaultSmsRoleController
-                                                    .get()
-                                                    .createSwitchDefaultSmsAppSettingsIntent(),
-                                            )
-                                        }
-                                    },
-                                    onRequestEncryptedSafBackup = {
-                                        navController.navigate(AppRoutes.BACKUP)
-                                    },
-                                )
-                            }
 
-                            composable(AppRoutes.BACKUP) {
-                                val vm: BackupSettingsViewModel = hiltViewModel()
-                                BackupSettingsRoute(
-                                    viewModel = vm,
-                                    onNavigateBack = { navController.popBackStack() },
-                                    authSessionManager = authSessionManager,
-                                    biometricAuthenticator = vaultBiometricAuthenticator,
-                                )
-                            }
-                        }
+                                composable(AppRoutes.SETTINGS) {
+                                    val vm: SettingsViewModel = hiltViewModel()
+                                    SettingsRoute(
+                                        viewModel = vm,
+                                        onBackClick = { navController.popBackStack() },
+                                        onOpenVaultAndRecycleBinClick = {
+                                            navController.navigate(AppRoutes.VAULT_AND_RECYCLE_BIN)
+                                        },
+                                        onOpenBackupClick = { navController.navigate(AppRoutes.BACKUP) },
+                                        onOpenAppLockClick = { navController.navigate(AppRoutes.APP_LOCK) },
+                                    )
+                                }
 
-                        val activePendingLock = pendingVaultLockAction
-                        if (activePendingLock != null) {
-                            PreLockVaultPinGateOverlay(
-                                errorMessage = preLockPinError,
-                                isBusy = isConfiguringPreLockPin,
-                                onDismiss = {
-                                    pendingVaultLockAction = null
-                                    preLockPinError = null
-                                },
-                                onRequestBiometricUnlock = {
-                                    vaultBiometricAuthenticator.authenticate(
-                                        activity = this@MainActivity,
-                                        request =
-                                            VaultBiometricPromptRequest(
-                                                title = "Unlock Private Vault",
-                                                subtitle = "Verify your identity before setting a Vault PIN",
-                                                negativeButtonText = "Cancel",
-                                                allowDeviceCredentialFallback = true,
-                                            ),
-                                        onResult = { result ->
-                                            if (result == VaultBiometricAuthResult.Succeeded) {
-                                                vaultAuthSessionManager.get().unlockWithBiometricSuccess()
-                                                preLockPinError = null
+                                composable(AppRoutes.APP_LOCK) {
+                                    val hasExistingVaultItems by produceState(initialValue = true) {
+                                        value =
+                                            withContext(Dispatchers.IO) {
+                                                runCatching {
+                                                    val dao = privateSmsDatabase.get().vaultTrashDao()
+                                                    dao.getMessagesByState(MessageStorageState.VAULT_OWNED).isNotEmpty() ||
+                                                        dao.getMessagesByState(MessageStorageState.TRASH_OWNED).any {
+                                                            it.originBeforeTrash == MessageStorageState.VAULT_OWNED
+                                                        }
+                                                }.getOrDefault(true)
+                                            }
+                                    }
+                                    AppLockRoute(
+                                        authSessionManager = authSessionManager,
+                                        biometricAuthenticator = vaultBiometricAuthenticator,
+                                        hasExistingVaultItems = hasExistingVaultItems,
+                                        onBackClick = { navController.popBackStack() },
+                                    )
+                                }
+
+                                composable(AppRoutes.REMINDERS) {
+                                    val vm: RemindersViewModel = hiltViewModel()
+                                    RemindersRoute(
+                                        viewModel = vm,
+                                        onBackClick = { navController.popBackStack() },
+                                        onOpenSchedulerClick = { navController.navigate(AppRoutes.SCHEDULER) },
+                                        capabilities = capabilities,
+                                        onOpenSourceSms = { smsId ->
+                                            passbookViewModel.highlightSourceSms(smsId)
+                                            navController.navigate(AppRoutes.INBOX) {
+                                                launchSingleTop = true
+                                            }
+                                        },
+                                        onNavigateBottomTab = { tab ->
+                                            when (tab) {
+                                                PrimaryBottomNavTab.MESSAGES ->
+                                                    navController.navigate(AppRoutes.INBOX) {
+                                                        launchSingleTop = true
+                                                    }
+                                                PrimaryBottomNavTab.REMINDERS -> Unit
+                                                PrimaryBottomNavTab.FINANCE,
+                                                PrimaryBottomNavTab.SEARCH,
+                                                -> Unit
                                             }
                                         },
                                     )
-                                },
-                                onConfirmNewPin = { pin ->
-                                    if (isConfiguringPreLockPin) {
-                                        SecretMemory.zeroize(pin)
-                                    } else {
-                                        isConfiguringPreLockPin = true
-                                        preLockScope.launch {
-                                            try {
-                                                val configured =
-                                                    withContext(Dispatchers.Default) {
-                                                        val dao = privateSmsDatabase.get().vaultTrashDao()
-                                                        val hasLegacyVaultItems =
-                                                            dao.getMessagesByState(MessageStorageState.VAULT_OWNED).isNotEmpty() ||
-                                                                dao.getMessagesByState(MessageStorageState.TRASH_OWNED).any {
-                                                                    it.originBeforeTrash == MessageStorageState.VAULT_OWNED
-                                                                }
-                                                        runCatching {
-                                                            vaultAuthSessionManager.get().configureVaultPin(
-                                                                pin = pin,
-                                                                hasExistingVaultItems = hasLegacyVaultItems,
-                                                            )
-                                                        }
+                                }
+
+                                composable(AppRoutes.SCHEDULER) {
+                                    val vm: SchedulerViewModel = hiltViewModel()
+                                    SchedulerRoute(
+                                        viewModel = vm,
+                                        onBackClick = { navController.popBackStack() },
+                                        onScheduleSmsClick = {
+                                            navController.navigate(
+                                                ComposeDestination.createRoute(openSchedule = true),
+                                            )
+                                        },
+                                        onEditScheduledSmsClick = { scheduleUuid ->
+                                            navController.navigate(
+                                                ComposeDestination.createRoute(scheduleUuid = scheduleUuid),
+                                            )
+                                        },
+                                        onNavigateBottomTab = { tab ->
+                                            when (tab) {
+                                                PrimaryBottomNavTab.MESSAGES ->
+                                                    navController.navigate(AppRoutes.INBOX) {
+                                                        launchSingleTop = true
                                                     }
-                                                if (configured.isSuccess) {
-                                                    pendingVaultLockAction = null
+                                                PrimaryBottomNavTab.REMINDERS ->
+                                                    navController.navigate(AppRoutes.REMINDERS) {
+                                                        launchSingleTop = true
+                                                    }
+                                                PrimaryBottomNavTab.FINANCE,
+                                                PrimaryBottomNavTab.SEARCH,
+                                                -> Unit
+                                            }
+                                        },
+                                    )
+                                }
+
+                                composable(AppRoutes.VAULT_AND_RECYCLE_BIN) {
+                                    val authSessionManager = remember { vaultAuthSessionManager.get() }
+                                    DisposableEffect(authSessionManager) {
+                                        onDispose {
+                                            authSessionManager.lockVaultSession()
+                                        }
+                                    }
+                                    VaultAndRecycleBinStatefulRoute(
+                                        stateMachine = vaultTrashStateMachine.get(),
+                                        dao = privateSmsDatabase.get().vaultTrashDao(),
+                                        authSessionManager = authSessionManager,
+                                        roleController = defaultSmsRoleController.get(),
+                                        biometricAuthenticator = vaultBiometricAuthenticator,
+                                        onNavigateUpFromHub = { navController.popBackStack() },
+                                        onLaunchSystemDefaultSmsPicker = {
+                                            runCatching {
+                                                startActivity(
+                                                    defaultSmsRoleController
+                                                        .get()
+                                                        .createSwitchDefaultSmsAppSettingsIntent(),
+                                                )
+                                            }
+                                        },
+                                        onRequestEncryptedSafBackup = {
+                                            navController.navigate(AppRoutes.BACKUP)
+                                        },
+                                    )
+                                }
+
+                                composable(AppRoutes.BACKUP) {
+                                    val vm: BackupSettingsViewModel = hiltViewModel()
+                                    BackupSettingsRoute(
+                                        viewModel = vm,
+                                        onNavigateBack = { navController.popBackStack() },
+                                        authSessionManager = authSessionManager,
+                                        biometricAuthenticator = vaultBiometricAuthenticator,
+                                    )
+                                }
+                            }
+
+                            val activePendingLock = pendingVaultLockAction
+                            if (activePendingLock != null) {
+                                PreLockVaultPinGateOverlay(
+                                    errorMessage = preLockPinError,
+                                    isBusy = isConfiguringPreLockPin,
+                                    onDismiss = {
+                                        pendingVaultLockAction = null
+                                        preLockPinError = null
+                                    },
+                                    onRequestBiometricUnlock = {
+                                        vaultBiometricAuthenticator.authenticate(
+                                            activity = this@MainActivity,
+                                            request =
+                                                VaultBiometricPromptRequest(
+                                                    title = "Unlock Private Vault",
+                                                    subtitle = "Verify your identity before setting a Vault PIN",
+                                                    negativeButtonText = "Cancel",
+                                                    allowDeviceCredentialFallback = true,
+                                                ),
+                                            onResult = { result ->
+                                                if (result == VaultBiometricAuthResult.Succeeded) {
+                                                    vaultAuthSessionManager.get().unlockWithBiometricSuccess()
                                                     preLockPinError = null
-                                                    when (activePendingLock) {
-                                                        is PendingVaultLockAction.Threads -> {
-                                                            val count =
+                                                }
+                                            },
+                                        )
+                                    },
+                                    onConfirmNewPin = { pin ->
+                                        if (isConfiguringPreLockPin) {
+                                            SecretMemory.zeroize(pin)
+                                        } else {
+                                            isConfiguringPreLockPin = true
+                                            preLockScope.launch {
+                                                try {
+                                                    val configured =
+                                                        withContext(Dispatchers.Default) {
+                                                            val dao = privateSmsDatabase.get().vaultTrashDao()
+                                                            val hasLegacyVaultItems =
+                                                                dao.getMessagesByState(MessageStorageState.VAULT_OWNED).isNotEmpty() ||
+                                                                    dao.getMessagesByState(MessageStorageState.TRASH_OWNED).any {
+                                                                        it.originBeforeTrash == MessageStorageState.VAULT_OWNED
+                                                                    }
+                                                            runCatching {
+                                                                vaultAuthSessionManager.get().configureVaultPin(
+                                                                    pin = pin,
+                                                                    hasExistingVaultItems = hasLegacyVaultItems,
+                                                                )
+                                                            }
+                                                        }
+                                                    if (configured.isSuccess) {
+                                                        pendingVaultLockAction = null
+                                                        preLockPinError = null
+                                                        when (activePendingLock) {
+                                                            is PendingVaultLockAction.Threads -> {
+                                                                val count =
+                                                                    withContext(Dispatchers.IO) {
+                                                                        transitionThreadsInVaultTrash(
+                                                                            threads = activePendingLock.threads,
+                                                                            moveToTrash = false,
+                                                                        )
+                                                                    }
+                                                                activePendingLock.onLocked(count)
+                                                            }
+
+                                                            is PendingVaultLockAction.Conversation -> {
                                                                 withContext(Dispatchers.IO) {
-                                                                    transitionThreadsInVaultTrash(
-                                                                        threads = activePendingLock.threads,
+                                                                    transitionSenderInVaultTrash(
+                                                                        senderAddress = activePendingLock.senderAddress,
                                                                         moveToTrash = false,
                                                                     )
                                                                 }
-                                                            activePendingLock.onLocked(count)
-                                                        }
-
-                                                        is PendingVaultLockAction.Conversation -> {
-                                                            withContext(Dispatchers.IO) {
-                                                                transitionSenderInVaultTrash(
-                                                                    senderAddress = activePendingLock.senderAddress,
-                                                                    moveToTrash = false,
-                                                                )
+                                                                activePendingLock.onLocked()
                                                             }
-                                                            activePendingLock.onLocked()
                                                         }
+                                                    } else {
+                                                        preLockPinError =
+                                                            "Authenticate with biometrics or device lock before " +
+                                                            "setting a Vault PIN for existing private items."
                                                     }
-                                                } else {
-                                                    preLockPinError =
-                                                        "Authenticate with biometrics or device lock " +
-                                                        "before setting a Vault PIN for existing private items."
+                                                } finally {
+                                                    SecretMemory.zeroize(pin)
+                                                    isConfiguringPreLockPin = false
                                                 }
-                                            } finally {
-                                                SecretMemory.zeroize(pin)
-                                                isConfiguringPreLockPin = false
                                             }
                                         }
-                                    }
-                                },
-                            )
+                                    },
+                                )
+                            }
                         }
 
-                        if (isAppLockEnabled && !isAppUnlocked) {
+                        if (isAppLocked) {
                             AppLockGateOverlay(
                                 authSessionManager = authSessionManager,
                                 biometricAuthenticator = vaultBiometricAuthenticator,
@@ -1334,10 +1388,65 @@ class MainActivity : FragmentActivity() {
     }
 }
 
-private enum class PassbookAuthMode {
+internal enum class PassbookAuthMode {
     UNLOCK,
     DISABLE_LOCK,
 }
+
+internal data class PassbookBiometricOutcome(
+    val biometricSucceeded: Boolean = false,
+    val openPinSheetMode: PassbookAuthMode? = null,
+    val pinError: String? = null,
+    val authFeedback: String? = null,
+)
+
+internal fun resolvePassbookBiometricOutcome(
+    mode: PassbookAuthMode,
+    result: VaultBiometricAuthResult,
+    isPinConfigured: Boolean,
+): PassbookBiometricOutcome =
+    when (result) {
+        VaultBiometricAuthResult.Succeeded -> PassbookBiometricOutcome(biometricSucceeded = true)
+
+        VaultBiometricAuthResult.Cancelled -> {
+            if (mode == PassbookAuthMode.DISABLE_LOCK && isPinConfigured) {
+                PassbookBiometricOutcome(
+                    openPinSheetMode = mode,
+                    pinError = "Biometric verification cancelled. Enter your Vault PIN to disable Passbook lock.",
+                )
+            } else {
+                PassbookBiometricOutcome(
+                    authFeedback = "Biometric verification cancelled. Try again or use your Vault PIN.",
+                )
+            }
+        }
+
+        VaultBiometricAuthResult.Unavailable -> {
+            if (isPinConfigured) {
+                PassbookBiometricOutcome(
+                    openPinSheetMode = mode,
+                    pinError = "Biometrics unavailable. Enter your Vault PIN.",
+                )
+            } else {
+                PassbookBiometricOutcome(
+                    authFeedback = "Biometrics unavailable on this device.",
+                )
+            }
+        }
+
+        is VaultBiometricAuthResult.Failed -> {
+            if (mode == PassbookAuthMode.DISABLE_LOCK && isPinConfigured) {
+                PassbookBiometricOutcome(
+                    openPinSheetMode = mode,
+                    pinError = "Biometric verification failed. Enter your Vault PIN to disable Passbook lock.",
+                )
+            } else {
+                PassbookBiometricOutcome(
+                    authFeedback = "Biometric verification failed. Try again or use your Vault PIN.",
+                )
+            }
+        }
+    }
 
 private sealed interface PendingVaultLockAction {
     data class Threads(
@@ -1365,7 +1474,14 @@ internal fun PreLockVaultPinGateOverlay(
             Modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.45f))
-                .testTag("pre_lock_vault_pin_gate_overlay"),
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            event.changes.forEach { it.consume() }
+                        }
+                    }
+                }.testTag("pre_lock_vault_pin_gate_overlay"),
         contentAlignment = Alignment.BottomCenter,
     ) {
         VaultPinSheet(

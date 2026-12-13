@@ -352,16 +352,17 @@ class BackupRestoreUnlockAndOAuthTest {
                         restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),
                         ioDispatcher = ioDispatcher,
                     )
-                // Printable recovery key must remain empty in UI state until explicitly authenticated.
+                // Before IO finishes, printableRecoveryKey is not loaded synchronously on main.
                 assertEquals("", viewModel.uiState.value.printableRecoveryKey)
 
                 advanceUntilIdle()
 
-                assertEquals("", viewModel.uiState.value.printableRecoveryKey)
                 assertEquals(
                     BackupSettingsViewModel.CREDENTIAL_RECOVERY_NOTICE_TEXT,
                     viewModel.uiState.value.credentialRecoveryNotice,
                 )
+                // Recovery key must remain gated until user authenticates.
+                assertEquals("", viewModel.uiState.value.printableRecoveryKey)
 
                 viewModel.onRecoveryKeyAuthenticated()
                 assertTrue(
