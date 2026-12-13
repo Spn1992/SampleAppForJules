@@ -108,19 +108,17 @@ class BackupSettingsViewModel(
         viewModelScope.launch {
             try {
                 val wasRecovered = withContext(ioDispatcher) {
-                    // Warm/recover backup credentials off the main thread without exposing the key
-                    // in UI state until the user completes Vault authentication.
+                    // Trigger lazy credential store initialization/recovery on IO without
+                    // exposing the printable recovery key in UI state prior to authentication.
                     configRepository.getPrintableRecoveryKey()
                     configRepository.consumeCredentialRecoveryNotice()
                 }
-                _uiState.update { current ->
-                    current.copy(
-                        credentialRecoveryNotice = if (wasRecovered) {
-                            CREDENTIAL_RECOVERY_NOTICE_TEXT
-                        } else {
-                            current.credentialRecoveryNotice
-                        },
-                    )
+                if (wasRecovered) {
+                    _uiState.update { current ->
+                        current.copy(
+                            credentialRecoveryNotice = CREDENTIAL_RECOVERY_NOTICE_TEXT,
+                        )
+                    }
                 }
             } catch (e: Exception) {
                 _uiState.update { current ->
