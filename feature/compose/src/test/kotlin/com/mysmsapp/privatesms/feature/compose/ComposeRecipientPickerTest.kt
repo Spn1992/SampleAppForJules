@@ -15,8 +15,10 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
-import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.ContactSummary
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
@@ -101,22 +103,24 @@ class ComposeRecipientPickerTest {
         override fun refreshInboxIfAuthorized() = Unit
     }
 
-    private class FakeContactDirectoryProvider(
+    private class FakeContactsResolver(
         private val granted: Boolean,
-        private val contacts: List<ContactSuggestion>,
-    ) : ContactDirectoryProvider {
+        private val contacts: List<ContactSummary>,
+    ) : ContactsResolver {
         override fun hasReadContactsPermission(): Boolean = granted
-        override fun searchContacts(query: String, limit: Int): List<ContactSuggestion> {
+        override fun lookupByPhoneNumber(address: String): ContactSummary? = null
+        override fun searchContacts(query: String, limit: Int): List<ContactSummary> {
             if (!granted) return emptyList()
             val q = query.trim().lowercase()
             return contacts.filter {
                 it.displayName.lowercase().contains(q) || it.phoneNumber.lowercase().contains(q)
             }.take(limit)
         }
+        override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> = emptyList()
     }
 
     @Test
-    fun selectingContactSuggestionAddsChipAndSendsToSelectedContact() {
+    fun selectingContactSuggestionPopulatesRecipientAndSendsToSelectedContact() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val gateway = RecordingSmsTransportGateway()
         val custody = OutboundSmsCustodyHandler(
@@ -125,18 +129,18 @@ class ComposeRecipientPickerTest {
             notificationDispatcher = noOpNotifications,
             backgroundInboxSorter = noOpSorter,
         )
-        val contacts = FakeContactDirectoryProvider(
+        val contacts = FakeContactsResolver(
             granted = true,
             contacts = listOf(
-                ContactSuggestion("c1", "Aarav Sharma", "+919820100101"),
-                ContactSuggestion("c2", "Meera Nair", "+919820100202"),
+                ContactSummary(displayName = "Aarav Sharma", phoneNumber = "+919820100101"),
+                ContactSummary(displayName = "Meera Nair", phoneNumber = "+919820100202"),
             ),
         )
         val viewModel = ComposeViewModel(
             savedStateHandle = SavedStateHandle(),
             smsRoleController = FakeSmsRoleController(context.packageName),
             outboundSmsCustodyHandler = custody,
-            contactDirectoryProvider = contacts,
+            contactsResolver = contacts,
             ioDispatcher = Dispatchers.Unconfined,
         )
 
@@ -147,8 +151,6 @@ class ComposeRecipientPickerTest {
                     uiState = state,
                     onRecipientsChanged = viewModel::onRecipientsChanged,
                     onSelectContactSuggestion = viewModel::onSelectContactSuggestion,
-                    onCommitTypedRecipient = viewModel::onCommitTypedRecipient,
-                    onRemoveRecipientChip = viewModel::onRemoveRecipientChip,
                     onBodyChanged = viewModel::onBodyChanged,
                     onSendClick = viewModel::onSendClicked,
                     onBackClick = {},
@@ -159,10 +161,10 @@ class ComposeRecipientPickerTest {
         composeRule.onNodeWithTag(ComposeTestTags.RECIPIENTS_INPUT).performTextInput("Aarav")
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("contact_suggestion_c1").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag(ComposeTestTags.contactSuggestionRow(0)).assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("recipient_chip_+919820100101").assertIsDisplayed()
+        assertEquals("+919820100101", viewModel.uiState.value.recipients)
         composeRule.onNodeWithTag(ComposeTestTags.BODY_INPUT).performTextInput("On my way")
         composeRule.onNodeWithTag(ComposeTestTags.SEND_BUTTON).performClick()
         composeRule.waitForIdle()
@@ -181,12 +183,12 @@ class ComposeRecipientPickerTest {
             notificationDispatcher = noOpNotifications,
             backgroundInboxSorter = noOpSorter,
         )
-        val contacts = FakeContactDirectoryProvider(granted = false, contacts = emptyList())
+        val contacts = FakeContactsResolver(granted = false, contacts = emptyList())
         val viewModel = ComposeViewModel(
             savedStateHandle = SavedStateHandle(),
             smsRoleController = FakeSmsRoleController(context.packageName),
             outboundSmsCustodyHandler = custody,
-            contactDirectoryProvider = contacts,
+            contactsResolver = contacts,
             ioDispatcher = Dispatchers.Unconfined,
         )
 
@@ -196,8 +198,7 @@ class ComposeRecipientPickerTest {
                 ComposeScreen(
                     uiState = state,
                     onRecipientsChanged = viewModel::onRecipientsChanged,
-                    onCommitTypedRecipient = viewModel::onCommitTypedRecipient,
-                    onRequestContactsPermissionRationale = viewModel::onRequestContactsPermissionRationale,
+                    onPickContactClick = viewModel::onRequestContactsPermissionRationale,
                     onDismissContactsPermissionRationale = viewModel::dismissContactsPermissionRationale,
                     onBodyChanged = viewModel::onBodyChanged,
                     onSendClick = viewModel::onSendClicked,
@@ -206,15 +207,14 @@ class ComposeRecipientPickerTest {
             }
         }
 
-        composeRule.onNodeWithTag(ComposeTestTags.CONTACTS_PERMISSION_BUTTON).assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag(ComposeTestTags.PICK_CONTACT_BUTTON).assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(ComposeTestTags.CONTACTS_PERMISSION_DIALOG).assertIsDisplayed()
         composeRule.onNodeWithText("Not now").performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag(ComposeTestTags.RECIPIENTS_INPUT).performTextInput("1909")
-        composeRule.onNodeWithTag(ComposeTestTags.ADD_TYPED_RECIPIENT_BUTTON).performClick()
         composeRule.waitForIdle()
-        assertTrue(viewModel.uiState.value.selectedRecipients.any { it.address == "1909" })
+        assertTrue(viewModel.uiState.value.parsedRecipients.contains("1909"))
     }
 }

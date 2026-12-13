@@ -5,11 +5,13 @@ import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.AndroidActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
 import com.mysmsapp.privatesms.core.telephony.AndroidInstallSourceDetector
 import com.mysmsapp.privatesms.core.telephony.AndroidSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.AndroidTelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.AndroidTelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.ContentResolverTelephonyInboxCounter
 import com.mysmsapp.privatesms.core.telephony.ContentResolverTelephonyInboxThreadLoader
 import com.mysmsapp.privatesms.core.telephony.DataStoreOnboardingStateStore
@@ -150,6 +152,12 @@ abstract class TelephonyModule {
     abstract fun bindActiveSimProvider(
         impl: AndroidActiveSimProvider,
     ): ActiveSimProvider
+
+    @Binds
+    @Singleton
+    abstract fun bindContactsResolver(
+        impl: AndroidContactsResolver,
+    ): ContactsResolver
 
     @Binds
     @Singleton

@@ -41,7 +41,6 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.AttachFile
-import androidx.compose.material.icons.outlined.Contacts
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PersonAdd
@@ -52,6 +51,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -92,7 +92,10 @@ import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
+import com.mysmsapp.privatesms.core.telephony.ContactSummary
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
@@ -115,6 +118,7 @@ import javax.inject.Inject
 import kotlin.math.max
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -140,23 +144,15 @@ object ComposeTestTags {
     const val SIM_CHIP = "compose_sim_chip"
     const val SEGMENT_COUNTER = "compose_segment_counter"
     const val SIM_PERMISSION_DIALOG = "compose_sim_permission_dialog"
-    const val CONTACTS_PERMISSION_DIALOG = "compose_contacts_permission_dialog"
-    const val CONTACTS_PERMISSION_BUTTON = "compose_contacts_permission_button"
-    const val RECIPIENT_CHIPS_ROW = "compose_recipient_chips_row"
-    const val CONTACT_SUGGESTIONS_LIST = "compose_contact_suggestions_list"
-    const val ADD_TYPED_RECIPIENT_BUTTON = "compose_add_typed_recipient_button"
     const val ATTACH_BUTTON = "compose_attach_button"
     const val ATTACHMENT_STRIP = "compose_attachment_strip"
-}
+    const val PICK_CONTACT_BUTTON = "compose_pick_contact_button"
+    const val CONTACT_SUGGESTIONS_CARD = "compose_contact_suggestions_card"
+    const val OPEN_SYSTEM_CONTACTS_BUTTON = "compose_open_system_contacts_button"
+    const val CONTACTS_PERMISSION_DIALOG = "compose_contacts_permission_dialog"
+    const val MULTI_NUMBER_PICKER_DIALOG = "compose_multi_number_picker_dialog"
 
-data class RecipientChip(
-    val address: String,
-    val displayName: String? = null,
-) {
-    val label: String
-        get() = displayName?.takeIf { it.isNotBlank() && it != address }
-            ?.let { "$it ($address)" }
-            ?: address
+    fun contactSuggestionRow(index: Int): String = "compose_contact_suggestion_$index"
 }
 
 enum class SchedulePresetOption {
@@ -217,10 +213,6 @@ object SchedulePresetCalculator {
 
 data class ComposeUiState(
     val recipients: String = "",
-    val selectedRecipients: List<RecipientChip> = emptyList(),
-    val contactSuggestions: List<ContactSuggestion> = emptyList(),
-    val hasReadContactsPermission: Boolean = false,
-    val showContactsPermissionRationale: Boolean = false,
     val body: String = "",
     val pendingAttachments: List<DraftMmsAttachment> = emptyList(),
     val isSmsRoleHeld: Boolean = true,
@@ -233,20 +225,21 @@ data class ComposeUiState(
     val selectedSubscriptionId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
     val hasReadPhoneStatePermission: Boolean = false,
     val showSimPermissionRationale: Boolean = false,
+    val hasReadContactsPermission: Boolean = false,
+    val showContactsPermissionRationale: Boolean = false,
+    val contactSuggestions: List<ContactSummary> = emptyList(),
+    val multiNumberContactChoices: List<ContactSummary> = emptyList(),
     val editingScheduleUuid: String? = null,
     val showScheduleSheet: Boolean = false,
     val selectedPreset: SchedulePresetOption = SchedulePresetOption.TOMORROW_MORNING,
     val customScheduledEpochMillis: Long? = null,
 ) {
     val parsedRecipients: List<String>
-        get() {
-            val fromChips = selectedRecipients.map { it.address.trim() }.filter { it.isNotEmpty() }
-            val fromInput = recipients
-                .split(',', ';')
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-            return (fromChips + fromInput).distinct()
-        }
+        get() = recipients
+            .split(',', ';')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
 
     val isMmsMode: Boolean
         get() = pendingAttachments.isNotEmpty() || parsedRecipients.size > 1
@@ -288,7 +281,7 @@ class ComposeViewModel(
     private val mmsAttachmentUriLoader: MmsAttachmentUriLoader? = null,
     private val scheduledSmsRadioDispatcher: ScheduledSmsRadioDispatcher? = null,
     private val scheduledMessageLedgerDao: ScheduledMessageLedgerDao? = null,
-    private val contactDirectoryProvider: ContactDirectoryProvider = EmptyContactDirectoryProvider,
+    private val contactsResolver: ContactsResolver = EmptyContactsResolver,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
@@ -302,7 +295,7 @@ class ComposeViewModel(
         mmsAttachmentUriLoader: MmsAttachmentUriLoader,
         scheduledSmsRadioDispatcher: ScheduledSmsRadioDispatcher,
         scheduledMessageLedgerDao: ScheduledMessageLedgerDao,
-        contactDirectoryProvider: ContactDirectoryProvider,
+        contactsResolver: ContactsResolver,
     ) : this(
         savedStateHandle = savedStateHandle,
         smsRoleController = smsRoleController,
@@ -312,9 +305,11 @@ class ComposeViewModel(
         mmsAttachmentUriLoader = mmsAttachmentUriLoader,
         scheduledSmsRadioDispatcher = scheduledSmsRadioDispatcher,
         scheduledMessageLedgerDao = scheduledMessageLedgerDao,
-        contactDirectoryProvider = contactDirectoryProvider,
+        contactsResolver = contactsResolver,
         ioDispatcher = Dispatchers.IO,
     )
+
+    private var contactSearchJob: Job? = null
 
     private val initialRecipients = savedStateHandle.get<String>(ComposeDestination.ARG_RECIPIENTS).orEmpty()
     private val initialBody = savedStateHandle.get<String>(ComposeDestination.ARG_BODY).orEmpty()
@@ -343,12 +338,12 @@ class ComposeViewModel(
             initialBody.isNotBlank()
         return ComposeUiState(
             recipients = initialRecipients,
-            hasReadContactsPermission = contactDirectoryProvider.hasReadContactsPermission(),
             body = initialBody,
             isSmsRoleHeld = smsRoleController.isSmsRoleHeld(),
             availableSims = sims,
             selectedSubscriptionId = defaultSubId,
             hasReadPhoneStatePermission = hasPerm,
+            hasReadContactsPermission = contactsResolver.hasReadContactsPermission(),
             editingScheduleUuid = initialScheduleUuid,
             showScheduleSheet = canOpenSheetImmediately,
         )
@@ -400,7 +395,7 @@ class ComposeViewModel(
             current.copy(
                 isSmsRoleHeld = smsRoleController.isSmsRoleHeld(),
                 hasReadPhoneStatePermission = hasPerm,
-                hasReadContactsPermission = contactDirectoryProvider.hasReadContactsPermission(),
+                hasReadContactsPermission = contactsResolver.hasReadContactsPermission(),
                 availableSims = sims,
                 selectedSubscriptionId = retainedSubId,
             )
@@ -436,73 +431,7 @@ class ComposeViewModel(
 
     fun onRecipientsChanged(next: String) {
         _uiState.update { it.copy(recipients = next, statusMessage = null) }
-        val query = next.trim()
-        if (query.isEmpty() || !contactDirectoryProvider.hasReadContactsPermission()) {
-            _uiState.update { it.copy(contactSuggestions = emptyList()) }
-            return
-        }
-        viewModelScope.launch {
-            val matches = withContext(ioDispatcher) {
-                contactDirectoryProvider.searchContacts(query)
-            }
-            _uiState.update { current ->
-                if (current.recipients.trim() == query) {
-                    val existingAddresses = current.selectedRecipients.map { it.address }.toSet()
-                    current.copy(
-                        contactSuggestions = matches.filterNot { it.phoneNumber in existingAddresses },
-                    )
-                } else {
-                    current
-                }
-            }
-        }
-    }
-
-    fun onSelectContactSuggestion(suggestion: ContactSuggestion) {
-        val address = suggestion.phoneNumber.trim()
-        if (address.isEmpty()) return
-        _uiState.update { current ->
-            val alreadyPresent = current.selectedRecipients.any { it.address == address }
-            val nextChips = if (alreadyPresent) {
-                current.selectedRecipients
-            } else {
-                current.selectedRecipients + RecipientChip(
-                    address = address,
-                    displayName = suggestion.displayName,
-                )
-            }
-            current.copy(
-                recipients = "",
-                selectedRecipients = nextChips,
-                contactSuggestions = emptyList(),
-                statusMessage = null,
-            )
-        }
-    }
-
-    fun onCommitTypedRecipient() {
-        val raw = _uiState.value.recipients
-        val entries = raw.split(',', ';').map { it.trim() }.filter { it.isNotEmpty() }
-        if (entries.isEmpty()) return
-        _uiState.update { current ->
-            val existing = current.selectedRecipients.map { it.address }.toSet()
-            val added = entries.filterNot { it in existing }.map { RecipientChip(address = it) }
-            current.copy(
-                recipients = "",
-                selectedRecipients = current.selectedRecipients + added,
-                contactSuggestions = emptyList(),
-                statusMessage = null,
-            )
-        }
-    }
-
-    fun onRemoveRecipientChip(address: String) {
-        _uiState.update { current ->
-            current.copy(
-                selectedRecipients = current.selectedRecipients.filterNot { it.address == address },
-                statusMessage = null,
-            )
-        }
+        refreshContactSuggestions(next)
     }
 
     fun onRequestContactsPermissionRationale() {
@@ -517,13 +446,147 @@ class ComposeViewModel(
         _uiState.update {
             it.copy(
                 showContactsPermissionRationale = false,
-                hasReadContactsPermission = granted && contactDirectoryProvider.hasReadContactsPermission(),
+                hasReadContactsPermission = granted,
+                contactSuggestions = if (granted) it.contactSuggestions else emptyList(),
             )
         }
-        val currentQuery = _uiState.value.recipients
-        if (granted && currentQuery.isNotBlank()) {
-            onRecipientsChanged(currentQuery)
+        if (granted) {
+            refreshContactSuggestions(_uiState.value.recipients)
         }
+    }
+
+    fun onSelectContactSuggestion(contact: ContactSummary) {
+        contactSearchJob?.cancel()
+        _uiState.update { current ->
+            current.copy(
+                recipients = mergeRecipientNumber(current.recipients, contact.phoneNumber, replaceTrailingToken = true),
+                contactSuggestions = emptyList(),
+                multiNumberContactChoices = emptyList(),
+                statusMessage = null,
+            )
+        }
+    }
+
+    fun onPickedContactUri(contactUri: Uri?) {
+        if (contactUri == null) return
+        viewModelScope.launch {
+            val matches = withContext(ioDispatcher) {
+                contactsResolver.resolveContactFromPickedUri(contactUri)
+            }
+            when {
+                matches.isEmpty() -> {
+                    _uiState.update {
+                        it.copy(statusMessage = "Selected contact has no phone number.")
+                    }
+                }
+                matches.size == 1 -> {
+                    val chosen = matches.first()
+                    _uiState.update { current ->
+                        val replaceTrailing = activeRecipientToken(current.recipients).any { ch -> ch.isLetter() }
+                        current.copy(
+                            recipients = mergeRecipientNumber(
+                                currentRecipients = current.recipients,
+                                newNumber = chosen.phoneNumber,
+                                replaceTrailingToken = replaceTrailing,
+                            ),
+                            contactSuggestions = emptyList(),
+                            multiNumberContactChoices = emptyList(),
+                            statusMessage = null,
+                        )
+                    }
+                }
+                else -> {
+                    _uiState.update {
+                        it.copy(
+                            multiNumberContactChoices = matches,
+                            contactSuggestions = emptyList(),
+                            statusMessage = null,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun onSelectMultiNumberContact(contact: ContactSummary) {
+        _uiState.update { current ->
+            val replaceTrailing = activeRecipientToken(current.recipients).any { ch -> ch.isLetter() }
+            current.copy(
+                recipients = mergeRecipientNumber(
+                    currentRecipients = current.recipients,
+                    newNumber = contact.phoneNumber,
+                    replaceTrailingToken = replaceTrailing,
+                ),
+                multiNumberContactChoices = emptyList(),
+                contactSuggestions = emptyList(),
+                statusMessage = null,
+            )
+        }
+    }
+
+    fun dismissMultiNumberContactDialog() {
+        _uiState.update { it.copy(multiNumberContactChoices = emptyList()) }
+    }
+
+    private fun refreshContactSuggestions(recipientsText: String) {
+        contactSearchJob?.cancel()
+        val activeToken = activeRecipientToken(recipientsText)
+        if (activeToken.isEmpty() || !contactsResolver.hasReadContactsPermission()) {
+            _uiState.update { it.copy(contactSuggestions = emptyList()) }
+            return
+        }
+        contactSearchJob = viewModelScope.launch {
+            val suggestions = withContext(ioDispatcher) {
+                contactsResolver.searchContacts(activeToken, limit = ContactsResolver.DEFAULT_SEARCH_LIMIT)
+            }
+            _uiState.update { current ->
+                if (activeRecipientToken(current.recipients) == activeToken) {
+                    current.copy(contactSuggestions = suggestions)
+                } else {
+                    current
+                }
+            }
+        }
+    }
+
+    private fun activeRecipientToken(recipientsText: String): String {
+        val lastDelimiter = recipientsText.lastIndexOfAny(charArrayOf(',', ';'))
+        val tail = if (lastDelimiter >= 0) {
+            recipientsText.substring(lastDelimiter + 1)
+        } else {
+            recipientsText
+        }
+        return tail.trim()
+    }
+
+    private fun mergeRecipientNumber(
+        currentRecipients: String,
+        newNumber: String,
+        replaceTrailingToken: Boolean,
+    ): String {
+        val cleanedNew = newNumber.trim()
+        if (cleanedNew.isEmpty()) return currentRecipients
+        val existingTokens = currentRecipients
+            .split(',', ';')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toMutableList()
+
+        if (replaceTrailingToken && existingTokens.isNotEmpty()) {
+            existingTokens.removeAt(existingTokens.lastIndex)
+        }
+
+        val normalizedNew = normalizeRecipientForDedupe(cleanedNew)
+        val alreadyPresent = existingTokens.any { normalizeRecipientForDedupe(it) == normalizedNew }
+        if (!alreadyPresent) {
+            existingTokens += cleanedNew
+        }
+        return existingTokens.joinToString(", ")
+    }
+
+    private fun normalizeRecipientForDedupe(value: String): String {
+        val digits = value.filter { it.isDigit() }
+        return if (digits.length >= 7) digits.takeLast(10) else value.trim().lowercase(Locale.ROOT)
     }
 
     fun onBodyChanged(next: String) {
@@ -865,16 +928,30 @@ fun ComposeRoute(
         }
     }
 
+    var pendingPickAfterPermission by remember { mutableStateOf(false) }
+
     val phoneStatePermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         viewModel.onSimPermissionResult(granted)
     }
 
+    val pickContactLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickContact(),
+    ) { uri ->
+        viewModel.onPickedContactUri(uri)
+    }
+
     val contactsPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         viewModel.onContactsPermissionResult(granted)
+        if (granted && pendingPickAfterPermission) {
+            pendingPickAfterPermission = false
+            pickContactLauncher.launch(null)
+        } else {
+            pendingPickAfterPermission = false
+        }
     }
 
     val mediaPickerLauncher = rememberLauncherForActivityResult(
@@ -888,16 +965,33 @@ fun ComposeRoute(
     ComposeScreen(
         uiState = uiState,
         onRecipientsChanged = viewModel::onRecipientsChanged,
+        onBodyChanged = viewModel::onBodyChanged,
+        onPickContactClick = {
+            if (uiState.hasReadContactsPermission) {
+                pickContactLauncher.launch(null)
+            } else {
+                viewModel.onRequestContactsPermissionRationale()
+            }
+        },
+        onOpenSystemContactsClick = {
+            if (uiState.hasReadContactsPermission) {
+                pickContactLauncher.launch(null)
+            } else {
+                viewModel.onRequestContactsPermissionRationale()
+            }
+        },
         onSelectContactSuggestion = viewModel::onSelectContactSuggestion,
-        onCommitTypedRecipient = viewModel::onCommitTypedRecipient,
-        onRemoveRecipientChip = viewModel::onRemoveRecipientChip,
-        onRequestContactsPermissionRationale = viewModel::onRequestContactsPermissionRationale,
         onConfirmContactsPermissionRequest = {
             viewModel.dismissContactsPermissionRationale()
+            pendingPickAfterPermission = true
             contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
         },
-        onDismissContactsPermissionRationale = viewModel::dismissContactsPermissionRationale,
-        onBodyChanged = viewModel::onBodyChanged,
+        onDismissContactsPermissionRationale = {
+            pendingPickAfterPermission = false
+            viewModel.dismissContactsPermissionRationale()
+        },
+        onSelectMultiNumberContact = viewModel::onSelectMultiNumberContact,
+        onDismissMultiNumberContactDialog = viewModel::dismissMultiNumberContactDialog,
         onAttachClick = {
             mediaPickerLauncher.launch(
                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
@@ -928,12 +1022,13 @@ fun ComposeScreen(
     onBodyChanged: (String) -> Unit,
     onSendClick: () -> Unit,
     onBackClick: () -> Unit,
-    onSelectContactSuggestion: (ContactSuggestion) -> Unit = {},
-    onCommitTypedRecipient: () -> Unit = {},
-    onRemoveRecipientChip: (String) -> Unit = {},
-    onRequestContactsPermissionRationale: () -> Unit = {},
+    onPickContactClick: () -> Unit = {},
+    onOpenSystemContactsClick: () -> Unit = onPickContactClick,
+    onSelectContactSuggestion: (ContactSummary) -> Unit = {},
     onConfirmContactsPermissionRequest: () -> Unit = {},
     onDismissContactsPermissionRationale: () -> Unit = {},
+    onSelectMultiNumberContact: (ContactSummary) -> Unit = {},
+    onDismissMultiNumberContactDialog: () -> Unit = {},
     onAttachClick: () -> Unit = {},
     onRemoveAttachment: (String) -> Unit = {},
     onSelectSim: (Int) -> Unit = {},
@@ -948,30 +1043,6 @@ fun ComposeScreen(
     modifier: Modifier = Modifier,
 ) {
     var simMenuExpanded by remember { mutableStateOf(false) }
-
-    if (uiState.showContactsPermissionRationale) {
-        AlertDialog(
-            onDismissRequest = onDismissContactsPermissionRationale,
-            modifier = Modifier.testTag(ComposeTestTags.CONTACTS_PERMISSION_DIALOG),
-            title = { Text("Search saved contacts") },
-            text = {
-                Text(
-                    "Allow Contacts access so MySMSApp can suggest saved names and numbers offline. " +
-                        "You can always type any phone number or short code without granting Contacts access.",
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = onConfirmContactsPermissionRequest) {
-                    Text("Allow")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = onDismissContactsPermissionRationale) {
-                    Text("Not now")
-                }
-            },
-        )
-    }
 
     if (uiState.showSimPermissionRationale) {
         AlertDialog(
@@ -996,6 +1067,78 @@ fun ComposeScreen(
             },
         )
     }
+    if (uiState.showContactsPermissionRationale) {
+        AlertDialog(
+            onDismissRequest = onDismissContactsPermissionRationale,
+            modifier = Modifier.testTag(ComposeTestTags.CONTACTS_PERMISSION_DIALOG),
+            title = { Text("Access contacts to find recipients") },
+            text = {
+                Text(
+                    "Allow contacts access so MySMSApp can suggest saved contacts as you type and " +
+                        "resolve names and photos in your inbox. You can still enter phone numbers manually if you decline.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = onConfirmContactsPermissionRequest) {
+                    Text("Allow")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissContactsPermissionRationale) {
+                    Text("Not now")
+                }
+            },
+        )
+    }
+
+    if (uiState.multiNumberContactChoices.isNotEmpty()) {
+        val contactName = uiState.multiNumberContactChoices.first().displayName
+        AlertDialog(
+            onDismissRequest = onDismissMultiNumberContactDialog,
+            modifier = Modifier.testTag(ComposeTestTags.MULTI_NUMBER_PICKER_DIALOG),
+            title = { Text(contactName.ifBlank { "Choose phone number" }) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    uiState.multiNumberContactChoices.forEachIndexed { index, choice ->
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clickable { onSelectMultiNumberContact(choice) }
+                                .testTag("compose_multi_number_option_$index"),
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = choice.phoneNumber,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                choice.phoneTypeLabel?.takeIf { it.isNotBlank() }?.let { typeLabel ->
+                                    Text(
+                                        text = typeLabel,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = onDismissMultiNumberContactDialog) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
     Box(modifier = modifier.fillMaxSize()) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -1063,150 +1206,39 @@ fun ComposeScreen(
                     }
                 }
 
-                if (uiState.selectedRecipients.isNotEmpty()) {
-                    Row(
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = uiState.recipients,
+                        onValueChange = onRecipientsChanged,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .testTag(ComposeTestTags.RECIPIENT_CHIPS_ROW),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        for (chip in uiState.selectedRecipients) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                shape = CircleShape,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("recipient_chip_${chip.address}"),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(start = 12.dp, end = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Text(
-                                        text = chip.label,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    IconButton(
-                                        onClick = { onRemoveRecipientChip(chip.address) },
-                                        modifier = Modifier
-                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                            .testTag("remove_recipient_chip_${chip.address}"),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Close,
-                                            contentDescription = "Remove ${chip.label}",
-                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                OutlinedTextField(
-                    value = uiState.recipients,
-                    onValueChange = onRecipientsChanged,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag(ComposeTestTags.RECIPIENTS_INPUT),
-                    label = { Text("To") },
-                    placeholder = {
-                        Text(
-                            if (uiState.hasReadContactsPermission) {
-                                "Contact name, phone number, or short code"
-                            } else {
-                                "Phone number or short code (e.g. 1909)"
-                            },
-                        )
-                    },
-                    trailingIcon = {
-                        if (uiState.recipients.isNotBlank()) {
+                            .testTag(ComposeTestTags.RECIPIENTS_INPUT),
+                        label = { Text("To") },
+                        placeholder = { Text("Name or phone number") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        trailingIcon = {
                             IconButton(
-                                onClick = onCommitTypedRecipient,
+                                onClick = onPickContactClick,
                                 modifier = Modifier
                                     .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                    .testTag(ComposeTestTags.ADD_TYPED_RECIPIENT_BUTTON),
+                                    .testTag(ComposeTestTags.PICK_CONTACT_BUTTON),
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.PersonAdd,
-                                    contentDescription = "Add recipient",
+                                    contentDescription = "Open Android contact picker",
                                     tint = MaterialTheme.colorScheme.primary,
                                 )
                             }
-                        } else if (!uiState.hasReadContactsPermission) {
-                            IconButton(
-                                onClick = onRequestContactsPermissionRationale,
-                                modifier = Modifier
-                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                    .testTag(ComposeTestTags.CONTACTS_PERMISSION_BUTTON),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Contacts,
-                                    contentDescription = "Search saved contacts",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                )
+                        },
+                    )
 
-                if (uiState.contactSuggestions.isNotEmpty()) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag(ComposeTestTags.CONTACT_SUGGESTIONS_LIST),
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            for (suggestion in uiState.contactSuggestions) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .clickable { onSelectContactSuggestion(suggestion) }
-                                        .padding(horizontal = 14.dp, vertical = 10.dp)
-                                        .testTag("contact_suggestion_${suggestion.contactId}"),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = suggestion.displayName,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            text = suggestion.phoneNumber,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    Icon(
-                                        imageVector = Icons.Outlined.PersonAdd,
-                                        contentDescription = "Add ${suggestion.displayName}",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
-                            }
-                        }
+                    if (uiState.contactSuggestions.isNotEmpty()) {
+                        ContactSuggestionsCard(
+                            suggestions = uiState.contactSuggestions,
+                            onSelectContact = onSelectContactSuggestion,
+                            onOpenSystemContacts = onOpenSystemContactsClick,
+                        )
                     }
                 }
 
@@ -1409,6 +1441,132 @@ fun ComposeScreen(
                 onAdjustCustomSchedule = onAdjustCustomSchedule,
                 onConfirmScheduleClick = onConfirmScheduleClick,
                 modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ContactSuggestionsCard(
+    suggestions: List<ContactSummary>,
+    onSelectContact: (ContactSummary) -> Unit,
+    onOpenSystemContacts: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(ComposeTestTags.CONTACT_SUGGESTIONS_CARD),
+        shape = RoundedCornerShape(12.dp),
+        color = colors.surfaceContainerLowest,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+        shadowElevation = 2.dp,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            suggestions.forEachIndexed { index, contact ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .clickable { onSelectContact(contact) }
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .testTag(ComposeTestTags.contactSuggestionRow(index)),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    ContactSuggestionAvatar(
+                        displayName = contact.displayName,
+                        initials = contact.avatarInitials,
+                        photoUri = contact.photoThumbnailUri,
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = contact.displayName,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = contact.formattedSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .background(colors.surfaceContainerLow.copy(alpha = 0.5f))
+                    .clickable(onClick = onOpenSystemContacts)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .testTag(ComposeTestTags.OPEN_SYSTEM_CONTACTS_BUTTON),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Open system Contacts",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.primary,
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = colors.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContactSuggestionAvatar(
+    displayName: String,
+    initials: String,
+    photoUri: String?,
+) {
+    val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = photoUri) {
+        value = if (photoUri.isNullOrBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                decodeSampledComposeThumbnail(context, photoUri, maxDimensionPx = 128)
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(colors.secondaryContainer),
+        contentAlignment = Alignment.Center,
+    ) {
+        val loaded = bitmap
+        if (loaded != null) {
+            Image(
+                bitmap = loaded,
+                contentDescription = displayName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Text(
+                text = initials,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.primary,
             )
         }
     }
