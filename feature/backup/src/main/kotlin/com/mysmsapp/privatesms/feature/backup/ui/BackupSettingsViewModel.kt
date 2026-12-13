@@ -108,8 +108,8 @@ class BackupSettingsViewModel(
         viewModelScope.launch {
             try {
                 val wasRecovered = withContext(ioDispatcher) {
-                    // Initialize/recover the keystore-backed credential store off the main thread
-                    // without exposing printableRecoveryKey in UI state prior to authentication.
+                    // Trigger lazy credential store initialization/recovery on IO without
+                    // exposing the printable recovery key in UI state prior to authentication.
                     configRepository.getPrintableRecoveryKey()
                     configRepository.consumeCredentialRecoveryNotice()
                 }
