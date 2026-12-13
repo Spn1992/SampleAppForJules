@@ -8,6 +8,7 @@ import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
+import com.mysmsapp.privatesms.core.model.SmartReminderItem
 import com.mysmsapp.privatesms.core.model.UserTransactionOverride
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
@@ -15,12 +16,14 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -37,6 +40,7 @@ data class PassbookUiState(
     val highlightedSmsId: String? = null,
     val referenceTimeMillis: Long = System.currentTimeMillis(),
     val userOverrides: Map<String, UserTransactionOverride> = emptyMap(),
+    val loadedSelectedSourceSms: PassbookSmsRecord? = null,
 ) {
     val selectedAccount: FinancialAccountRef?
         get() = summary.accounts.firstOrNull { it.accountId == selectedAccountId }
@@ -61,7 +65,8 @@ data class PassbookUiState(
     val selectedSourceSms: PassbookSmsRecord?
         get() {
             val txn = selectedTransaction ?: return null
-            return messages.firstOrNull { it.smsId == txn.sourceSmsId }
+            return loadedSelectedSourceSms?.takeIf { it.smsId == txn.sourceSmsId }
+                ?: messages.firstOrNull { it.smsId == txn.sourceSmsId }
         }
 
     companion object {
@@ -105,6 +110,7 @@ class PassbookViewModel(
     private val repository: OfflinePassbookRepository? = null,
     private val financeAuthSessionManager: FinanceAuthSessionManager = FinanceAuthSessionManager(),
     private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
     @Inject
@@ -119,17 +125,29 @@ class PassbookViewModel(
         repository = repository,
         financeAuthSessionManager = financeAuthSessionManager,
         defaultDispatcher = Dispatchers.Default,
+        ioDispatcher = Dispatchers.IO,
     )
 
-    private data class LedgerInputs(
-        val messages: List<PassbookSmsRecord>,
+    private data class PersistedLedgerSnapshot(
+        val transactions: List<FinancialTransaction>,
+        val accounts: List<FinancialAccountRef>,
+        val reminders: List<SmartReminderItem>,
         val overrides: Map<String, UserTransactionOverride>,
-        val pinnedReferenceTimeMillis: Long?,
-        val monthLabelOverride: String?,
+    )
+
+    private data class ComputedLedgerUpdate(
+        val summary: MonthlyPassbookSummary,
+        val referenceTimeMillis: Long,
+        val overrides: Map<String, UserTransactionOverride>,
     )
 
     private val pinnedReferenceTimeFlow = MutableStateFlow(initialReferenceTimeMillis)
     private val monthLabelOverrideFlow = MutableStateFlow<String?>(null)
+
+    @Volatile
+    private var latestPersistedSnapshot: PersistedLedgerSnapshot? = null
+    private var sourceSmsLookupJob: Job? = null
+    private var allMessagesLoadJob: Job? = null
 
     private val _uiState: MutableStateFlow<PassbookUiState> = MutableStateFlow(
         run {
@@ -181,47 +199,58 @@ class PassbookViewModel(
 
         repository?.let { repo ->
             viewModelScope.launch {
-                combine(
-                    repo.observeAllMessages(),
+                val persistedFlow = combine(
+                    repo.observeTransactions(),
+                    repo.observeAccounts(),
+                    repo.observeReminders(),
                     repo.observeUserOverrides(),
+                ) { transactions, accounts, reminders, overrides ->
+                    PersistedLedgerSnapshot(
+                        transactions = transactions,
+                        accounts = accounts,
+                        reminders = reminders,
+                        overrides = overrides,
+                    )
+                }
+                val timeConfigFlow = combine(
                     pinnedReferenceTimeFlow,
                     monthLabelOverrideFlow,
-                ) { messages, overrides, pinnedRefTime, monthOverride ->
-                    LedgerInputs(messages, overrides, pinnedRefTime, monthOverride)
-                }.collectLatest { inputs ->
-                    val effectiveRefTime = inputs.pinnedReferenceTimeMillis
-                        ?: inputs.messages.maxOfOrNull { it.timestampEpochMillis }
+                ) { pinnedRefTime, monthOverride ->
+                    pinnedRefTime to monthOverride
+                }
+                combine(persistedFlow, timeConfigFlow) { persisted, (pinnedRefTime, monthOverride) ->
+                    latestPersistedSnapshot = persisted
+                    val effectiveRefTime = pinnedRefTime
+                        ?: persisted.transactions.maxOfOrNull { it.occurredAtEpochMillis }
                         ?: System.currentTimeMillis()
-                    val summary = if (inputs.messages.size > BACKGROUND_COMPUTE_THRESHOLD) {
-                        withContext(defaultDispatcher) {
-                            engine.processCorpus(
-                                messages = inputs.messages,
-                                userOverrides = inputs.overrides,
-                                referenceTimeEpochMillis = effectiveRefTime,
-                                monthLabelOverride = inputs.monthLabelOverride,
+                    val summary = engine.buildSummaryFromPersistedRows(
+                        transactions = persisted.transactions,
+                        accounts = persisted.accounts,
+                        reminders = persisted.reminders,
+                        userOverrides = persisted.overrides,
+                        referenceTimeEpochMillis = effectiveRefTime,
+                        monthLabelOverride = monthOverride,
+                    )
+                    ComputedLedgerUpdate(
+                        summary = summary,
+                        referenceTimeMillis = effectiveRefTime,
+                        overrides = persisted.overrides,
+                    )
+                }
+                    .flowOn(defaultDispatcher)
+                    .collectLatest { update ->
+                        _uiState.update { current ->
+                            val stillValidAccountId = current.selectedAccountId?.takeIf { selectedId ->
+                                update.summary.accounts.any { it.accountId == selectedId }
+                            }
+                            current.copy(
+                                summary = update.summary,
+                                selectedAccountId = stillValidAccountId,
+                                referenceTimeMillis = update.referenceTimeMillis,
+                                userOverrides = update.overrides,
                             )
                         }
-                    } else {
-                        engine.processCorpus(
-                            messages = inputs.messages,
-                            userOverrides = inputs.overrides,
-                            referenceTimeEpochMillis = effectiveRefTime,
-                            monthLabelOverride = inputs.monthLabelOverride,
-                        )
                     }
-                    _uiState.update { current ->
-                        val stillValidAccountId = current.selectedAccountId?.takeIf { selectedId ->
-                            summary.accounts.any { it.accountId == selectedId }
-                        }
-                        current.copy(
-                            messages = inputs.messages,
-                            summary = summary,
-                            selectedAccountId = stillValidAccountId,
-                            referenceTimeMillis = effectiveRefTime,
-                            userOverrides = inputs.overrides,
-                        )
-                    }
-                }
             }
         }
     }
@@ -275,27 +304,82 @@ class PassbookViewModel(
     }
 
     fun selectTransaction(transactionId: String?) {
-        _uiState.update { it.copy(selectedTransactionId = transactionId) }
+        sourceSmsLookupJob?.cancel()
+        val txn = transactionId?.let { id ->
+            _uiState.value.summary.allTransactions.firstOrNull { it.id == id }
+        }
+        _uiState.update { current ->
+            val cached = txn?.let { t ->
+                current.loadedSelectedSourceSms?.takeIf { it.smsId == t.sourceSmsId }
+                    ?: current.messages.firstOrNull { it.smsId == t.sourceSmsId }
+            }
+            current.copy(
+                selectedTransactionId = transactionId,
+                loadedSelectedSourceSms = cached,
+            )
+        }
+        val repo = repository
+        if (txn != null && repo != null && _uiState.value.loadedSelectedSourceSms == null) {
+            sourceSmsLookupJob = viewModelScope.launch {
+                val loaded = withContext(ioDispatcher) {
+                    repo.getSmsById(txn.sourceSmsId)
+                }
+                _uiState.update { current ->
+                    if (current.selectedTransactionId == transactionId) {
+                        current.copy(loadedSelectedSourceSms = loaded)
+                    } else {
+                        current
+                    }
+                }
+            }
+        }
     }
 
     fun highlightSourceSms(smsId: String?) {
-        _uiState.update { it.copy(highlightedSmsId = smsId, selectedTransactionId = null) }
+        allMessagesLoadJob?.cancel()
+        _uiState.update { current ->
+            current.copy(
+                highlightedSmsId = smsId,
+                selectedTransactionId = null,
+                messages = if (smsId == null && repository != null) emptyList() else current.messages,
+            )
+        }
+        val repo = repository
+        if (smsId != null && repo != null) {
+            allMessagesLoadJob = viewModelScope.launch {
+                val snapshot = withContext(ioDispatcher) {
+                    repo.getAllMessagesSnapshot()
+                }
+                _uiState.update { current ->
+                    if (current.highlightedSmsId == smsId) {
+                        current.copy(messages = snapshot)
+                    } else {
+                        current
+                    }
+                }
+            }
+        }
     }
 
     fun setReferenceTime(epochMillis: Long, monthLabelOverride: String? = monthLabelOverrideFlow.value) {
         pinnedReferenceTimeFlow.value = epochMillis
         monthLabelOverrideFlow.value = monthLabelOverride
-        _uiState.update { current ->
-            val recomputed = engine.processCorpus(
-                messages = current.messages,
-                userOverrides = current.userOverrides,
-                referenceTimeEpochMillis = epochMillis,
-                monthLabelOverride = monthLabelOverride,
-            )
-            current.copy(
-                referenceTimeMillis = epochMillis,
-                summary = recomputed,
-            )
+        if (repository == null) {
+            viewModelScope.launch(defaultDispatcher) {
+                val current = _uiState.value
+                val recomputed = engine.processCorpus(
+                    messages = current.messages,
+                    userOverrides = current.userOverrides,
+                    referenceTimeEpochMillis = epochMillis,
+                    monthLabelOverride = monthLabelOverride,
+                )
+                _uiState.update { state ->
+                    state.copy(
+                        referenceTimeMillis = epochMillis,
+                        summary = recomputed,
+                    )
+                }
+            }
         }
     }
 
@@ -307,16 +391,27 @@ class PassbookViewModel(
         pinnedReferenceTimeFlow.value = referenceTimeMillis
         monthLabelOverrideFlow.value = monthLabelOverride
         val overrides = _uiState.value.userOverrides
-        val summary = engine.processCorpus(
-            messages = messages,
-            userOverrides = overrides,
-            referenceTimeEpochMillis = referenceTimeMillis,
-            monthLabelOverride = monthLabelOverride,
-        )
-        repository?.persistComputedLedger(messages, summary, referenceTimeMillis)
+        val summary = withContext(defaultDispatcher) {
+            engine.processCorpus(
+                messages = messages,
+                userOverrides = overrides,
+                referenceTimeEpochMillis = referenceTimeMillis,
+                monthLabelOverride = monthLabelOverride,
+            )
+        }
+        repository?.let { repo ->
+            withContext(ioDispatcher) {
+                repo.persistComputedLedger(
+                    messages = messages,
+                    summary = summary,
+                    nowMillis = referenceTimeMillis,
+                    clearExistingDerived = true,
+                )
+            }
+        }
         _uiState.update { current ->
             current.copy(
-                messages = messages,
+                messages = if (repository == null || current.highlightedSmsId != null) messages else current.messages,
                 summary = summary,
                 referenceTimeMillis = referenceTimeMillis,
                 userOverrides = overrides,
@@ -329,36 +424,52 @@ class PassbookViewModel(
         newState: FinancialTransactionState,
         newMerchantName: String?,
     ) {
-        val now = _uiState.value.referenceTimeMillis
-        val override = UserTransactionOverride(
-            transactionId = transactionId,
-            overriddenState = newState,
-            overriddenMerchantName = newMerchantName?.trim()?.takeIf { it.isNotEmpty() },
-            updatedAtEpochMillis = now,
-        )
-        val nextOverrides = _uiState.value.userOverrides + (transactionId to override)
-        val nextSummary = engine.processCorpus(
-            messages = _uiState.value.messages,
-            userOverrides = nextOverrides,
-            referenceTimeEpochMillis = now,
-            monthLabelOverride = monthLabelOverrideFlow.value,
-        )
-        _uiState.update { current ->
-            current.copy(
-                userOverrides = nextOverrides,
-                summary = nextSummary,
+        viewModelScope.launch(defaultDispatcher) {
+            val current = _uiState.value
+            val now = current.referenceTimeMillis
+            val override = UserTransactionOverride(
+                transactionId = transactionId,
+                overriddenState = newState,
+                overriddenMerchantName = newMerchantName?.trim()?.takeIf { it.isNotEmpty() },
+                updatedAtEpochMillis = now,
             )
-        }
+            val nextOverrides = current.userOverrides + (transactionId to override)
+            val repo = repository
+            val nextSummary = if (repo != null) {
+                val snapshot = latestPersistedSnapshot
+                engine.buildSummaryFromPersistedRows(
+                    transactions = snapshot?.transactions ?: current.summary.allTransactions,
+                    accounts = snapshot?.accounts ?: current.summary.accounts,
+                    reminders = snapshot?.reminders ?: current.summary.syncedReminders,
+                    userOverrides = nextOverrides,
+                    referenceTimeEpochMillis = now,
+                    monthLabelOverride = monthLabelOverrideFlow.value,
+                )
+            } else {
+                engine.processCorpus(
+                    messages = current.messages,
+                    userOverrides = nextOverrides,
+                    referenceTimeEpochMillis = now,
+                    monthLabelOverride = monthLabelOverrideFlow.value,
+                )
+            }
+            _uiState.update { state ->
+                state.copy(
+                    userOverrides = nextOverrides,
+                    summary = nextSummary,
+                )
+            }
 
-        repository?.let { repo ->
-            viewModelScope.launch {
-                repo.saveUserOverride(transactionId, newState, newMerchantName, now)
-                repo.persistComputedLedger(_uiState.value.messages, nextSummary, now)
+            if (repo != null) {
+                withContext(ioDispatcher) {
+                    repo.saveUserOverride(transactionId, newState, newMerchantName, now)
+                    repo.persistDerivedLedgerOnly(
+                        summary = nextSummary,
+                        nowMillis = now,
+                        clearExistingDerived = true,
+                    )
+                }
             }
         }
-    }
-
-    companion object {
-        private const val BACKGROUND_COMPUTE_THRESHOLD = 32
     }
 }

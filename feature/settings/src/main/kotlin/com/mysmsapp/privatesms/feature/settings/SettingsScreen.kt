@@ -1,8 +1,11 @@
 package com.mysmsapp.privatesms.feature.settings
 
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,21 +19,27 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,17 +47,24 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.RestrictedSettingsUnlockChecklistContent
+import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.model.OemSkin
 
 object SettingsTestTags {
@@ -59,6 +75,11 @@ object SettingsTestTags {
     const val SETTINGS_RETRY_ROLE_BUTTON = "settings_retry_role_button"
     const val SETTINGS_OPEN_BACKUP_BUTTON = "settings_open_backup_button"
     const val SETTINGS_OPEN_APP_LOCK_BUTTON = "settings_open_app_lock_button"
+    const val SETTINGS_APPEARANCE_CARD = "settings_appearance_card"
+    const val SETTINGS_DYNAMIC_COLOR_SWITCH = "settings_dynamic_color_switch"
+
+    fun themeOption(preference: ThemePreference): String =
+        "settings_theme_option_${preference.name.lowercase()}"
 }
 
 /**
@@ -178,6 +199,8 @@ fun SettingsRoute(
         onRetryRolePromptClick = viewModel::onManualRetryRoleClicked,
         onToggleOemGuide = viewModel::onToggleOemGuide,
         onSelectOemSkin = viewModel::onSelectOemSkin,
+        onSelectThemePreference = viewModel::onSelectThemePreference,
+        onToggleDynamicColor = viewModel::onToggleDynamicColor,
         onOpenVaultAndRecycleBinClick = onOpenVaultAndRecycleBinClick,
         onOpenBackupClick = onOpenBackupClick,
         onOpenAppLockClick = onOpenAppLockClick,
@@ -194,6 +217,9 @@ fun SettingsScreen(
     onRetryRolePromptClick: () -> Unit,
     onToggleOemGuide: () -> Unit,
     onSelectOemSkin: (OemSkin) -> Unit,
+    onSelectThemePreference: (ThemePreference) -> Unit = {},
+    onToggleDynamicColor: (Boolean) -> Unit = {},
+    showDynamicColorToggle: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
     onOpenVaultAndRecycleBinClick: (() -> Unit)? = null,
     onOpenBackupClick: (() -> Unit)? = null,
     onOpenAppLockClick: (() -> Unit)? = null,
@@ -243,6 +269,15 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            // Appearance Card (System / Light / Dark / AMOLED + Android 12+ Dynamic colour)
+            SettingsAppearanceCard(
+                selectedPreference = uiState.themePreference,
+                dynamicColor = uiState.dynamicColor,
+                showDynamicColorToggle = showDynamicColorToggle,
+                onSelectThemePreference = onSelectThemePreference,
+                onToggleDynamicColor = onToggleDynamicColor,
+            )
+
             // Default SMS Role Status Card
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -549,6 +584,168 @@ fun SettingsScreen(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsAppearanceCard(
+    selectedPreference: ThemePreference,
+    dynamicColor: Boolean,
+    showDynamicColorToggle: Boolean,
+    onSelectThemePreference: (ThemePreference) -> Unit,
+    onToggleDynamicColor: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val themeModeGroupCd = stringResource(R.string.settings_appearance_mode_group_cd)
+    val dynamicColorSwitchCd = stringResource(R.string.settings_dynamic_color_switch_cd)
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag(SettingsTestTags.SETTINGS_APPEARANCE_CARD),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = stringResource(R.string.settings_appearance_title),
+                    modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(R.string.settings_appearance_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectableGroup()
+                    .semantics { contentDescription = themeModeGroupCd },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ThemePreference.entries.forEach { option ->
+                        val isSelected = option == selectedPreference
+                        val label = when (option) {
+                            ThemePreference.SYSTEM -> stringResource(R.string.settings_appearance_mode_system)
+                            ThemePreference.LIGHT -> stringResource(R.string.settings_appearance_mode_light)
+                            ThemePreference.DARK -> stringResource(R.string.settings_appearance_mode_dark)
+                            ThemePreference.AMOLED -> stringResource(R.string.settings_appearance_mode_amoled)
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clip(CircleShape)
+                                .selectable(
+                                    selected = isSelected,
+                                    role = Role.RadioButton,
+                                    onClick = { onSelectThemePreference(option) },
+                                )
+                                .testTag(SettingsTestTags.themeOption(option)),
+                            shape = CircleShape,
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                Color.Transparent
+                            },
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    }
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (showDynamicColorToggle) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_dynamic_color_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_dynamic_color_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = dynamicColor,
+                        onCheckedChange = onToggleDynamicColor,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            checkedTrackColor = MaterialTheme.colorScheme.primaryContainer,
+                            uncheckedThumbColor = MaterialTheme.colorScheme.outline,
+                            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        ),
+                        modifier = Modifier
+                            .semantics { contentDescription = dynamicColorSwitchCd }
+                            .testTag(SettingsTestTags.SETTINGS_DYNAMIC_COLOR_SWITCH),
+                    )
                 }
             }
         }
