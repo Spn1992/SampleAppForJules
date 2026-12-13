@@ -115,6 +115,12 @@ class VaultAuthSessionManager(
         }
     }
 
+    fun lockVaultSession() {
+        synchronized(lock) {
+            _isUnlocked.value = false
+        }
+    }
+
     fun configureVaultPin(
         pin: CharArray,
     ) {
@@ -245,11 +251,12 @@ class VaultAuthSessionManager(
     fun onUserInteraction() {
         synchronized(lock) {
             val now = clockMillis()
-            if (_isUnlocked.value && now - lastActivityMillis > inactivityTimeoutMillis) {
+            val anyUnlocked = _isUnlocked.value || _isFinanceUnlocked.value || _isAppUnlocked.value
+            if (anyUnlocked && now - lastActivityMillis > inactivityTimeoutMillis) {
                 _isUnlocked.value = false
                 _isFinanceUnlocked.value = false
                 _isAppUnlocked.value = false
-            } else if (_isUnlocked.value || _isFinanceUnlocked.value || _isAppUnlocked.value) {
+            } else if (anyUnlocked) {
                 lastActivityMillis = now
             }
         }
@@ -258,7 +265,8 @@ class VaultAuthSessionManager(
     fun checkAutoLockOnTimeout() {
         synchronized(lock) {
             val now = clockMillis()
-            if (_isUnlocked.value && now - lastActivityMillis >= inactivityTimeoutMillis) {
+            val anyUnlocked = _isUnlocked.value || _isFinanceUnlocked.value || _isAppUnlocked.value
+            if (anyUnlocked && now - lastActivityMillis >= inactivityTimeoutMillis) {
                 _isUnlocked.value = false
                 _isFinanceUnlocked.value = false
                 _isAppUnlocked.value = false

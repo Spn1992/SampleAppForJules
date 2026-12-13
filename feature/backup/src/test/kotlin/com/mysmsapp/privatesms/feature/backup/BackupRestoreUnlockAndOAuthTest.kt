@@ -332,13 +332,14 @@ class BackupRestoreUnlockAndOAuthTest {
             advanceUntilIdle()
 
             assertEquals(
+                BackupSettingsViewModel.CREDENTIAL_RECOVERY_NOTICE_TEXT,
+                viewModel.uiState.value.credentialRecoveryNotice,
+            )
+            // Recovery key must remain gated until user authenticates.
+            assertEquals(
                 "Printable recovery key must remain hidden until explicitly authenticated",
                 "",
                 viewModel.uiState.value.printableRecoveryKey,
-            )
-            assertEquals(
-                BackupSettingsViewModel.CREDENTIAL_RECOVERY_NOTICE_TEXT,
-                viewModel.uiState.value.credentialRecoveryNotice,
             )
             viewModel.onRecoveryKeyAuthenticated()
             assertTrue(
