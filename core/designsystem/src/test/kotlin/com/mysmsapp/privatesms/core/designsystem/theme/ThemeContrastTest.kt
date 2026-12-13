@@ -5,28 +5,72 @@ import androidx.compose.ui.graphics.Color
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
- * Verifies WCAG 2.2 Level AA contrast ratios across all semantic [ColorPair] and
- * `accentForeground` tokens in [LightColors], [DarkColors], [AmoledColors],
- * [LightExtendedColors], and [DarkExtendedColors].
+ * Verifies WCAG 2.2 Level AA contrast ratios across all semantic [ColorPair],
+ * `accentForeground`, Material [ColorScheme], and extended color tokens in
+ * [LightColors], [DarkColors], [AmoledColors], [LightExtendedColors],
+ * [DarkExtendedColors], and [AmoledExtendedColors].
  */
 class ThemeContrastTest {
 
     @Test
-    fun `light extended semantic color pairs meet WCAG 2_2 AA text and non-text thresholds`() {
+    fun `LightColors semantic pairs meet WCAG AA contrast`() {
+        assertColorSchemeContrast("LightColors", LightColors)
+    }
+
+    @Test
+    fun `DarkColors semantic pairs meet WCAG AA contrast`() {
+        assertColorSchemeContrast("DarkColors", DarkColors)
+    }
+
+    @Test
+    fun `AmoledColors semantic pairs meet WCAG AA contrast and use pure black surfaces`() {
+        assertColorSchemeContrast("AmoledColors", AmoledColors)
+        assertEquals(Color.Black, AmoledColors.background)
+        assertEquals(Color.Black, AmoledColors.surface)
+        assertEquals(Color.Black, AmoledColors.surfaceContainerLowest)
+    }
+
+    @Test
+    fun `LightExtendedColors semantic pairs meet WCAG AA contrast`() {
+        assertExtendedColorsContrast("LightExtendedColors", LightExtendedColors)
         assertColorPairMeetsAa("LightExtendedColors.primaryAction", LightExtendedColors.primaryAction)
         assertColorPairMeetsAa("LightExtendedColors.prominentContainer", LightExtendedColors.prominentContainer)
         assertColorPairMeetsAa("LightExtendedColors.solidAction", LightExtendedColors.solidAction)
     }
 
     @Test
-    fun `dark extended semantic color pairs meet WCAG 2_2 AA text and non-text thresholds`() {
+    fun `DarkExtendedColors semantic pairs meet WCAG AA contrast`() {
+        assertExtendedColorsContrast("DarkExtendedColors", DarkExtendedColors)
         assertColorPairMeetsAa("DarkExtendedColors.primaryAction", DarkExtendedColors.primaryAction)
         assertColorPairMeetsAa("DarkExtendedColors.prominentContainer", DarkExtendedColors.prominentContainer)
         assertColorPairMeetsAa("DarkExtendedColors.solidAction", DarkExtendedColors.solidAction)
+    }
+
+    @Test
+    fun `AmoledExtendedColors semantic pairs meet WCAG AA contrast and use pure black surfaceLowest`() {
+        assertExtendedColorsContrast("AmoledExtendedColors", AmoledExtendedColors)
+        assertColorPairMeetsAa("AmoledExtendedColors.primaryAction", AmoledExtendedColors.primaryAction)
+        assertColorPairMeetsAa("AmoledExtendedColors.prominentContainer", AmoledExtendedColors.prominentContainer)
+        assertColorPairMeetsAa("AmoledExtendedColors.solidAction", AmoledExtendedColors.solidAction)
+        assertEquals(Color.Black, AmoledExtendedColors.surfaceLowest)
+    }
+
+    @Test
+    fun `resolveUseDarkTheme resolves every ThemePreference accurately`() {
+        assertFalse(resolveUseDarkTheme(ThemePreference.SYSTEM, systemDark = false))
+        assertTrue(resolveUseDarkTheme(ThemePreference.SYSTEM, systemDark = true))
+        assertFalse(resolveUseDarkTheme(ThemePreference.LIGHT, systemDark = true))
+        assertFalse(resolveUseDarkTheme(ThemePreference.LIGHT, systemDark = false))
+        assertTrue(resolveUseDarkTheme(ThemePreference.DARK, systemDark = false))
+        assertTrue(resolveUseDarkTheme(ThemePreference.DARK, systemDark = true))
+        assertTrue(resolveUseDarkTheme(ThemePreference.AMOLED, systemDark = false))
+        assertTrue(resolveUseDarkTheme(ThemePreference.AMOLED, systemDark = true))
     }
 
     @Test
@@ -71,6 +115,8 @@ class ThemeContrastTest {
             "AmoledColors.surfaceContainerHighest" to AmoledColors.surfaceContainerHighest,
             "DarkExtendedColors.surfaceLowest" to DarkExtendedColors.surfaceLowest,
             "DarkExtendedColors.surfaceContainerLow" to DarkExtendedColors.surfaceContainerLow,
+            "AmoledExtendedColors.surfaceLowest" to AmoledExtendedColors.surfaceLowest,
+            "AmoledExtendedColors.surfaceContainerLow" to AmoledExtendedColors.surfaceContainerLow,
         )
         surfaces.forEach { (name, surface) ->
             assertContrastAtLeast(
@@ -83,18 +129,6 @@ class ThemeContrastTest {
     }
 
     @Test
-    fun `all Material color schemes maintain WCAG 2_2 AA contrast for core paired roles`() {
-        val schemes = listOf(
-            "LightColors" to LightColors,
-            "DarkColors" to DarkColors,
-            "AmoledColors" to AmoledColors,
-        )
-        schemes.forEach { (name, scheme) ->
-            assertSchemeCorePairs(name, scheme)
-        }
-    }
-
-    @Test
     fun `legacy broken dark primaryContainer with onPrimary pair is rejected below AA`() {
         val legacyBrokenRatio = contrastRatio(DarkColors.onPrimary, DarkColors.primaryContainer)
         assertTrue(
@@ -103,46 +137,65 @@ class ThemeContrastTest {
         )
     }
 
-    private fun assertSchemeCorePairs(name: String, scheme: ColorScheme) {
-        assertContrastAtLeast("$name.primary/onPrimary", scheme.onPrimary, scheme.primary, WCAG_AA_NORMAL_TEXT)
-        assertContrastAtLeast(
-            "$name.primaryContainer/onPrimaryContainer",
-            scheme.onPrimaryContainer,
-            scheme.primaryContainer,
-            WCAG_AA_NORMAL_TEXT,
+    private fun assertColorSchemeContrast(name: String, scheme: ColorScheme) {
+        val pairs = listOf(
+            "onPrimary on primary" to (scheme.onPrimary to scheme.primary),
+            "onPrimaryContainer on primaryContainer" to (scheme.onPrimaryContainer to scheme.primaryContainer),
+            "onSecondary on secondary" to (scheme.onSecondary to scheme.secondary),
+            "onSecondaryContainer on secondaryContainer" to (scheme.onSecondaryContainer to scheme.secondaryContainer),
+            "onTertiary on tertiary" to (scheme.onTertiary to scheme.tertiary),
+            "onTertiaryContainer on tertiaryContainer" to (scheme.onTertiaryContainer to scheme.tertiaryContainer),
+            "onBackground on background" to (scheme.onBackground to scheme.background),
+            "onSurface on surface" to (scheme.onSurface to scheme.surface),
+            "onSurface on surfaceContainerLowest" to (scheme.onSurface to scheme.surfaceContainerLowest),
+            "onSurface on surfaceContainerLow" to (scheme.onSurface to scheme.surfaceContainerLow),
+            "onSurface on surfaceContainer" to (scheme.onSurface to scheme.surfaceContainer),
+            "onSurface on surfaceContainerHigh" to (scheme.onSurface to scheme.surfaceContainerHigh),
+            "onSurface on surfaceContainerHighest" to (scheme.onSurface to scheme.surfaceContainerHighest),
+            "onSurfaceVariant on surface" to (scheme.onSurfaceVariant to scheme.surface),
+            "onSurfaceVariant on surfaceContainerLow" to (scheme.onSurfaceVariant to scheme.surfaceContainerLow),
+            "onSurfaceVariant on surfaceContainer" to (scheme.onSurfaceVariant to scheme.surfaceContainer),
+            "onSurfaceVariant on surfaceContainerHighest" to (scheme.onSurfaceVariant to scheme.surfaceContainerHighest),
+            "primary on surface" to (scheme.primary to scheme.surface),
+            "primary on surfaceContainerLow" to (scheme.primary to scheme.surfaceContainerLow),
+            "onError on error" to (scheme.onError to scheme.error),
+            "onErrorContainer on errorContainer" to (scheme.onErrorContainer to scheme.errorContainer),
         )
-        assertContrastAtLeast("$name.secondary/onSecondary", scheme.onSecondary, scheme.secondary, WCAG_AA_NORMAL_TEXT)
-        assertContrastAtLeast(
-            "$name.secondaryContainer/onSecondaryContainer",
-            scheme.onSecondaryContainer,
-            scheme.secondaryContainer,
-            WCAG_AA_NORMAL_TEXT,
+
+        pairs.forEach { (label, pair) ->
+            assertContrastAtLeast(
+                label = "$name: $label",
+                foreground = pair.first,
+                background = pair.second,
+                minimumRatio = WCAG_AA_NORMAL_TEXT,
+            )
+        }
+    }
+
+    private fun assertExtendedColorsContrast(name: String, extended: PrivateSmsExtendedColors) {
+        val pairs = listOf(
+            "onPrimaryFixed on primaryFixed" to (extended.onPrimaryFixed to extended.primaryFixed),
+            "onPrimaryContainerSolid on primaryContainerSolid" to
+                (extended.onPrimaryContainerSolid to extended.primaryContainerSolid),
+            "onSecondaryFixed on secondaryFixed" to (extended.onSecondaryFixed to extended.secondaryFixed),
+            "onSecondaryFixedVariant on secondaryFixed" to
+                (extended.onSecondaryFixedVariant to extended.secondaryFixed),
+            "onAutoPayBadgeContainer on autoPayBadgeContainer" to
+                (extended.onAutoPayBadgeContainer to extended.autoPayBadgeContainer),
+            "onAvatarTealContainer on avatarTealContainer" to
+                (extended.onAvatarTealContainer to extended.avatarTealContainer),
+            "onAvatarCoralContainer on avatarCoralContainer" to
+                (extended.onAvatarCoralContainer to extended.avatarCoralContainer),
         )
-        assertContrastAtLeast(
-            "$name.tertiaryContainer/onTertiaryContainer",
-            scheme.onTertiaryContainer,
-            scheme.tertiaryContainer,
-            WCAG_AA_NORMAL_TEXT,
-        )
-        assertContrastAtLeast(
-            "$name.errorContainer/onErrorContainer",
-            scheme.onErrorContainer,
-            scheme.errorContainer,
-            WCAG_AA_NORMAL_TEXT,
-        )
-        assertContrastAtLeast("$name.onSurface/surface", scheme.onSurface, scheme.surface, WCAG_AA_NORMAL_TEXT)
-        assertContrastAtLeast(
-            "$name.onSurfaceVariant/surface",
-            scheme.onSurfaceVariant,
-            scheme.surface,
-            WCAG_AA_NORMAL_TEXT,
-        )
-        assertContrastAtLeast(
-            "$name.onSurfaceVariant/surfaceContainerHighest",
-            scheme.onSurfaceVariant,
-            scheme.surfaceContainerHighest,
-            WCAG_AA_NORMAL_TEXT,
-        )
+
+        pairs.forEach { (label, pair) ->
+            assertContrastAtLeast(
+                label = "$name: $label",
+                foreground = pair.first,
+                background = pair.second,
+                minimumRatio = WCAG_AA_NORMAL_TEXT,
+            )
+        }
     }
 
     private fun assertColorPairMeetsAa(label: String, pair: ColorPair) {
@@ -173,9 +226,9 @@ class ThemeContrastTest {
         )
     }
 
-    private fun contrastRatio(first: Color, second: Color): Double {
-        val l1 = relativeLuminance(first)
-        val l2 = relativeLuminance(second)
+    private fun contrastRatio(foreground: Color, background: Color): Double {
+        val l1 = relativeLuminance(foreground)
+        val l2 = relativeLuminance(background)
         val lighter = max(l1, l2)
         val darker = min(l1, l2)
         return (lighter + 0.05) / (darker + 0.05)
