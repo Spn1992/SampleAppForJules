@@ -224,6 +224,7 @@ class ContactsResolverTest {
 
         override fun onCreate(): Boolean = true
 
+        @Suppress("LongMethod")
         override fun query(
             uri: Uri,
             projection: Array<out String>?,
@@ -304,6 +305,7 @@ class ContactsResolverTest {
     class FakeSmsProvider : ContentProvider() {
         private val rows = ArrayList<Array<Any?>>()
 
+        @Suppress("LongParameterList")
         fun addSmsRow(
             id: Long,
             threadId: Long,

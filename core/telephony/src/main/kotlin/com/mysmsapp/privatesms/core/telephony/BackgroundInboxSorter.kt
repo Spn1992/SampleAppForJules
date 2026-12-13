@@ -243,7 +243,7 @@ object EmptyTelephonyInboxThreadLoader : TelephonyInboxThreadLoader {
 }
 
 @Singleton
-class ContentResolverTelephonyInboxThreadLoader(
+class ContentResolverTelephonyInboxThreadLoader @Suppress("LongParameterList") constructor(
     private val context: Context,
     private val accessGuard: TelephonyAccessGuard,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
