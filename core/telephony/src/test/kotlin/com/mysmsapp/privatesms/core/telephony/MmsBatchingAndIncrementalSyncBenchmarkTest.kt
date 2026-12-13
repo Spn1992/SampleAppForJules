@@ -20,6 +20,7 @@ import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsAddressEntry
 import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -75,6 +76,209 @@ class MmsBatchingAndIncrementalSyncBenchmarkTest {
         database.close()
     }
 
+    private fun seedBenchmarkCorpus(
+        smsProvider: CountingAospSmsProvider,
+        mmsProvider: CountingAospMmsProvider,
+        nowMs: Long,
+        nowSec: Long,
+    ) {
+        for (i in 1..1000) {
+            val id = i.toLong()
+            smsProvider.rows[id] = BenchSmsRow(
+                id = id,
+                threadId = (i % 50 + 1).toLong(),
+                address = "+91980000${String.format(Locale.US, "%04d", i % 50)}",
+                body = "Benchmark SMS message #$i",
+                dateMs = nowMs - (2000 - i) * 1000L,
+                read = i > 5,
+            )
+        }
+        for (i in 1..200) {
+            val mmsId = i.toLong()
+            mmsProvider.pduRows[mmsId] = BenchMmsRow(
+                id = mmsId,
+                threadId = (100 + i % 40).toLong(),
+                dateSec = nowSec - (500 - i),
+                read = true,
+                subject = "MMS Photo #$i",
+                size = 4096L,
+            )
+            mmsProvider.addrRows[mmsId] = listOf(
+                BenchAddrRow(msgId = mmsId, type = 137, address = "+91991100${String.format(Locale.US, "%04d", i % 40)}"),
+            )
+            mmsProvider.partRows[mmsId] = listOf(
+                BenchPartRow(partId = mmsId * 10 + 1, msgId = mmsId, seq = 0, contentType = "text/plain", text = "Caption #$i"),
+                BenchPartRow(partId = mmsId * 10 + 2, msgId = mmsId, seq = 1, contentType = "image/jpeg", text = null),
+            )
+        }
+    }
+
+    private data class BenchmarkHarness(
+        val reconciler: TelephonySyncReconciler,
+        val guard: TelephonyAccessGuard,
+        val sorter: DefaultBackgroundInboxSorter,
+        val counterCalls: AtomicInteger,
+        val ingestCalls: AtomicInteger,
+        val finalizeCalls: AtomicInteger,
+    )
+
+    private fun buildBenchmarkHarness(
+        nowMs: Long,
+        testDispatcher: kotlinx.coroutines.test.TestDispatcher,
+    ): BenchmarkHarness {
+        val gateway = AndroidTelephonyProviderGateway(context)
+        val stateMachine = VaultTrashStateMachine(
+            dao = dao,
+            providerGateway = gateway,
+            attachmentCrypto = crypto,
+            clockMillis = { nowMs },
+        )
+        val reconciler = TelephonySyncReconciler(
+            dao = dao,
+            providerGateway = gateway,
+            stateMachine = stateMachine,
+            clockMillis = { nowMs },
+        )
+        val onboardingStore = BenchOnboardingStore(OnboardingCompletionState.Completed)
+        val roleController = BenchRoleController(held = true)
+        val guard = TelephonyAccessGuard(onboardingStore, roleController)
+        val ingestCalls = AtomicInteger(0)
+        val finalizeCalls = AtomicInteger(0)
+        val batchIngestor = object : TelephonySmsBatchIngestor {
+            override suspend fun ingestBatch(
+                messages: List<IngestedTelephonyMessage>,
+            ): Map<String, ClassificationDecision> {
+                ingestCalls.incrementAndGet()
+                return emptyMap()
+            }
+
+            override suspend fun finalizePassbookSnapshot() {
+                finalizeCalls.incrementAndGet()
+            }
+        }
+        val loader = ContentResolverTelephonyInboxThreadLoader(
+            context = context,
+            accessGuard = guard,
+            ioDispatcher = testDispatcher,
+            batchIngestor = batchIngestor,
+            batchSize = 500,
+            watermarkStore = InMemoryTelephonySyncWatermarkStore(),
+        )
+        val counterCalls = AtomicInteger(0)
+        val counter = object : TelephonyInboxCounter {
+            override suspend fun countInboxMessagesReadOnly(): Int {
+                counterCalls.incrementAndGet()
+                return 1200
+            }
+        }
+        val sorter = DefaultBackgroundInboxSorter(
+            onboardingStateStore = onboardingStore,
+            smsRoleController = roleController,
+            accessGuard = guard,
+            inboxCounter = counter,
+            ioDispatcher = testDispatcher,
+            threadLoader = loader,
+        )
+        return BenchmarkHarness(reconciler, guard, sorter, counterCalls, ingestCalls, finalizeCalls)
+    }
+
+    private suspend fun assertSingleUriArrivals(
+        smsProvider: CountingAospSmsProvider,
+        mmsProvider: CountingAospMmsProvider,
+        reconciler: TelephonySyncReconciler,
+        nowMs: Long,
+        nowSec: Long,
+    ): Double {
+        smsProvider.resetCounters()
+        mmsProvider.resetCounters()
+        smsProvider.rows[1001L] = BenchSmsRow(
+            id = 1001L,
+            threadId = 2L,
+            address = "+919800000001",
+            body = "Fresh single inbound SMS",
+            dateMs = nowMs + 10_000L,
+            read = false,
+        )
+        val singleSmsReport = reconciler.reconcileWithProvider("content://sms/1001")
+        val singleSmsQueries = smsProvider.totalQueryCount.get() + mmsProvider.totalQueryCount.get()
+        assertEquals(1, singleSmsReport.importedProviderMessages)
+        assertTrue("Single-URI SMS reconciliation must execute <= 4 queries (actual=$singleSmsQueries)", singleSmsQueries <= 4)
+
+        smsProvider.resetCounters()
+        mmsProvider.resetCounters()
+        mmsProvider.pduRows[201L] = BenchMmsRow(
+            id = 201L,
+            threadId = 101L,
+            dateSec = nowSec + 20L,
+            read = false,
+            subject = "Fresh single MMS",
+            size = 8192L,
+        )
+        mmsProvider.addrRows[201L] = listOf(BenchAddrRow(msgId = 201L, type = 137, address = "+919911000001"))
+        mmsProvider.partRows[201L] = listOf(BenchPartRow(partId = 9001L, msgId = 201L, seq = 0, contentType = "text/plain", text = "New photo"))
+
+        val singleMmsStart = System.nanoTime()
+        val singleMmsReport = reconciler.reconcileWithProvider("content://mms/201")
+        val singleMmsMs = (System.nanoTime() - singleMmsStart) / 1_000_000.0
+        val singleMmsQueries = smsProvider.totalQueryCount.get() + mmsProvider.totalQueryCount.get()
+        assertEquals(1, singleMmsReport.importedProviderMessages)
+        assertTrue("Single-URI MMS reconciliation must execute <= 4 queries (actual=$singleMmsQueries)", singleMmsQueries <= 4)
+        return singleMmsMs
+    }
+
+    private suspend fun assertInitialAndSteadyStateSync(
+        smsProvider: CountingAospSmsProvider,
+        mmsProvider: CountingAospMmsProvider,
+        harness: BenchmarkHarness,
+        advance: () -> Unit,
+    ): Triple<Double, Double, Double> {
+        val initialReconcileStart = System.nanoTime()
+        val initialReport = harness.reconciler.reconcileWithProvider()
+        val initialReconcileMs = (System.nanoTime() - initialReconcileStart) / 1_000_000.0
+        assertEquals(1200, initialReport.importedProviderMessages)
+        assertEquals("AndroidTelephonyProviderGateway must never pass null projections", 0, smsProvider.nullProjectionCount.get())
+        assertEquals("AndroidTelephonyProviderGateway must never pass null projections", 0, mmsProvider.nullProjectionCount.get())
+        assertEquals("Full initial sync of 200 MMS must batch /part into ceil(200/500)=1 query", 1, mmsProvider.batchPartQueryCount.get())
+        assertEquals("Per-row /part fallback must not run when collection /part succeeds", 0, mmsProvider.perRowPartQueryCount.get())
+
+        smsProvider.resetCounters()
+        mmsProvider.resetCounters()
+        val initialLoaderStart = System.nanoTime()
+        harness.sorter.startInitialSortIfAuthorized()
+        advance()
+        val initialLoaderMs = (System.nanoTime() - initialLoaderStart) / 1_000_000.0
+        assertEquals(1, mmsProvider.batchPartQueryCount.get())
+        assertEquals(0, mmsProvider.perRowPartQueryCount.get())
+        assertEquals(1, harness.finalizeCalls.get())
+        assertTrue(harness.sorter.threads.value.isNotEmpty())
+
+        smsProvider.resetCounters()
+        mmsProvider.resetCounters()
+        harness.counterCalls.set(0)
+        harness.ingestCalls.set(0)
+        harness.finalizeCalls.set(0)
+
+        val resumeStart = System.nanoTime()
+        harness.sorter.refreshInboxIfAuthorized()
+        advance()
+        val resumeReport = harness.reconciler.reconcileWithProvider()
+        val resumeElapsedMs = (System.nanoTime() - resumeStart) / 1_000_000.0
+
+        val steadyStateTotalQueries = smsProvider.totalQueryCount.get() + mmsProvider.totalQueryCount.get()
+        assertEquals(0, resumeReport.importedProviderMessages)
+        assertEquals(0, harness.counterCalls.get())
+        assertEquals(0, harness.ingestCalls.get())
+        assertEquals(0, harness.finalizeCalls.get())
+        assertEquals(0, mmsProvider.perRowAddrQueryCount.get())
+        assertEquals(0, mmsProvider.perRowPartQueryCount.get())
+        assertEquals(0, mmsProvider.batchPartQueryCount.get())
+        assertTrue(
+            "Steady-state resume must execute <= 6 provider queries (actual=$steadyStateTotalQueries)",
+            steadyStateTotalQueries <= 6,
+        )
+        return Triple(initialReconcileMs, initialLoaderMs, resumeElapsedMs)
+    }
+
     @Test
     fun `benchmark 1000 SMS and 200 MMS verifies chunked parts, steady-state resume under 6 queries, single-URI under 4 queries, and in-place markThreadAsRead`() =
         runTest {
@@ -85,185 +289,30 @@ class MmsBatchingAndIncrementalSyncBenchmarkTest {
 
             val nowMs = 1_740_000_000_000L
             val nowSec = nowMs / 1000L
-            for (i in 1..1000) {
-                val id = i.toLong()
-                smsProvider.rows[id] = BenchSmsRow(
-                    id = id,
-                    threadId = (i % 50 + 1).toLong(),
-                    address = "+91980000${String.format("%04d", i % 50)}",
-                    body = "Benchmark SMS message #$i",
-                    dateMs = nowMs - (2000 - i) * 1000L,
-                    read = i > 5,
-                )
-            }
-            for (i in 1..200) {
-                val mmsId = i.toLong()
-                mmsProvider.pduRows[mmsId] = BenchMmsRow(
-                    id = mmsId,
-                    threadId = (100 + i % 40).toLong(),
-                    dateSec = nowSec - (500 - i),
-                    read = true,
-                    subject = "MMS Photo #$i",
-                    size = 4096L,
-                )
-                mmsProvider.addrRows[mmsId] = listOf(
-                    BenchAddrRow(msgId = mmsId, type = 137, address = "+91991100${String.format("%04d", i % 40)}"),
-                )
-                mmsProvider.partRows[mmsId] = listOf(
-                    BenchPartRow(partId = mmsId * 10 + 1, msgId = mmsId, seq = 0, contentType = "text/plain", text = "Caption #$i"),
-                    BenchPartRow(partId = mmsId * 10 + 2, msgId = mmsId, seq = 1, contentType = "image/jpeg", text = null),
-                )
-            }
-
-            val gateway = AndroidTelephonyProviderGateway(context)
-            val stateMachine = VaultTrashStateMachine(
-                dao = dao,
-                providerGateway = gateway,
-                attachmentCrypto = crypto,
-                clockMillis = { nowMs },
-            )
-            val reconciler = TelephonySyncReconciler(
-                dao = dao,
-                providerGateway = gateway,
-                stateMachine = stateMachine,
-                clockMillis = { nowMs },
-            )
-
-            val onboardingStore = BenchOnboardingStore(OnboardingCompletionState.Completed)
-            val roleController = BenchRoleController(held = true)
-            val guard = TelephonyAccessGuard(onboardingStore, roleController)
-            val ingestCalls = AtomicInteger(0)
-            val finalizeCalls = AtomicInteger(0)
-            val batchIngestor = object : TelephonySmsBatchIngestor {
-                override suspend fun ingestBatch(
-                    messages: List<IngestedTelephonyMessage>,
-                ): Map<String, ClassificationDecision> {
-                    ingestCalls.incrementAndGet()
-                    return emptyMap()
-                }
-
-                override suspend fun finalizePassbookSnapshot() {
-                    finalizeCalls.incrementAndGet()
-                }
-            }
+            seedBenchmarkCorpus(smsProvider, mmsProvider, nowMs, nowSec)
 
             val testDispatcher = StandardTestDispatcher(testScheduler)
-            val loader = ContentResolverTelephonyInboxThreadLoader(
-                context = context,
-                accessGuard = guard,
-                ioDispatcher = testDispatcher,
-                batchIngestor = batchIngestor,
-                batchSize = 500,
-                watermarkStore = InMemoryTelephonySyncWatermarkStore(),
-            )
-            val counterCalls = AtomicInteger(0)
-            val counter = object : TelephonyInboxCounter {
-                override suspend fun countInboxMessagesReadOnly(): Int {
-                    counterCalls.incrementAndGet()
-                    return 1200
-                }
-            }
-            val sorter = DefaultBackgroundInboxSorter(
-                onboardingStateStore = onboardingStore,
-                smsRoleController = roleController,
-                accessGuard = guard,
-                inboxCounter = counter,
-                ioDispatcher = testDispatcher,
-                threadLoader = loader,
+            val harness = buildBenchmarkHarness(nowMs, testDispatcher)
+
+            // 1 & 2. Initial sync and steady-state foreground resume
+            val (initialReconcileMs, initialLoaderMs, resumeElapsedMs) = assertInitialAndSteadyStateSync(
+                smsProvider = smsProvider,
+                mmsProvider = mmsProvider,
+                harness = harness,
+                advance = { advanceUntilIdle() },
             )
 
-            // 1. Initial sync (reconciler + inbox loader)
-            val initialReconcileStart = System.nanoTime()
-            val initialReport = reconciler.reconcileWithProvider()
-            val initialReconcileMs = (System.nanoTime() - initialReconcileStart) / 1_000_000.0
-            assertEquals(1200, initialReport.importedProviderMessages)
-            assertEquals("AndroidTelephonyProviderGateway must never pass null projections", 0, smsProvider.nullProjectionCount.get())
-            assertEquals("AndroidTelephonyProviderGateway must never pass null projections", 0, mmsProvider.nullProjectionCount.get())
-            assertEquals("Full initial sync of 200 MMS must batch /part into ceil(200/500)=1 query", 1, mmsProvider.batchPartQueryCount.get())
-            assertEquals("Per-row /part fallback must not run when collection /part succeeds", 0, mmsProvider.perRowPartQueryCount.get())
-
-            smsProvider.resetCounters()
-            mmsProvider.resetCounters()
-            val initialLoaderStart = System.nanoTime()
-            sorter.startInitialSortIfAuthorized()
-            advanceUntilIdle()
-            val initialLoaderMs = (System.nanoTime() - initialLoaderStart) / 1_000_000.0
-            assertEquals(1, mmsProvider.batchPartQueryCount.get())
-            assertEquals(0, mmsProvider.perRowPartQueryCount.get())
-            assertEquals(1, finalizeCalls.get())
-            assertTrue(sorter.threads.value.isNotEmpty())
-
-            // 2. Steady-state foreground resume (refreshInboxIfAuthorized + reconcileWithProvider)
-            smsProvider.resetCounters()
-            mmsProvider.resetCounters()
-            counterCalls.set(0)
-            ingestCalls.set(0)
-            finalizeCalls.set(0)
-
-            val resumeStart = System.nanoTime()
-            sorter.refreshInboxIfAuthorized()
-            advanceUntilIdle()
-            val resumeReport = reconciler.reconcileWithProvider()
-            val resumeElapsedMs = (System.nanoTime() - resumeStart) / 1_000_000.0
-
-            val steadyStateTotalQueries = smsProvider.totalQueryCount.get() + mmsProvider.totalQueryCount.get()
-            assertEquals(0, resumeReport.importedProviderMessages)
-            assertEquals(0, counterCalls.get())
-            assertEquals(0, ingestCalls.get())
-            assertEquals(0, finalizeCalls.get())
-            assertEquals(0, mmsProvider.perRowAddrQueryCount.get())
-            assertEquals(0, mmsProvider.perRowPartQueryCount.get())
-            assertEquals(0, mmsProvider.batchPartQueryCount.get())
-            assertTrue(
-                "Steady-state resume must execute <= 6 provider queries (actual=$steadyStateTotalQueries)",
-                steadyStateTotalQueries <= 6,
-            )
-
-            // 3. Single inbound SMS reconciliation via triggeredUri
-            smsProvider.resetCounters()
-            mmsProvider.resetCounters()
-            smsProvider.rows[1001L] = BenchSmsRow(
-                id = 1001L,
-                threadId = 2L,
-                address = "+919800000001",
-                body = "Fresh single inbound SMS",
-                dateMs = nowMs + 10_000L,
-                read = false,
-            )
-            val singleSmsReport = reconciler.reconcileWithProvider("content://sms/1001")
-            val singleSmsQueries = smsProvider.totalQueryCount.get() + mmsProvider.totalQueryCount.get()
-            assertEquals(1, singleSmsReport.importedProviderMessages)
-            assertTrue("Single-URI SMS reconciliation must execute <= 4 queries (actual=$singleSmsQueries)", singleSmsQueries <= 4)
-
-            // 4. Single inbound MMS reconciliation via triggeredUri
-            smsProvider.resetCounters()
-            mmsProvider.resetCounters()
-            mmsProvider.pduRows[201L] = BenchMmsRow(
-                id = 201L,
-                threadId = 101L,
-                dateSec = nowSec + 20L,
-                read = false,
-                subject = "Fresh single MMS",
-                size = 8192L,
-            )
-            mmsProvider.addrRows[201L] = listOf(BenchAddrRow(msgId = 201L, type = 137, address = "+919911000001"))
-            mmsProvider.partRows[201L] = listOf(BenchPartRow(partId = 9001L, msgId = 201L, seq = 0, contentType = "text/plain", text = "New photo"))
-
-            val singleMmsStart = System.nanoTime()
-            val singleMmsReport = reconciler.reconcileWithProvider("content://mms/201")
-            val singleMmsMs = (System.nanoTime() - singleMmsStart) / 1_000_000.0
-            val singleMmsQueries = smsProvider.totalQueryCount.get() + mmsProvider.totalQueryCount.get()
-            assertEquals(1, singleMmsReport.importedProviderMessages)
-            assertTrue("Single-URI MMS reconciliation must execute <= 4 queries (actual=$singleMmsQueries)", singleMmsQueries <= 4)
+            // 3 & 4. Single inbound SMS & MMS reconciliation via triggeredUri
+            val singleMmsMs = assertSingleUriArrivals(smsProvider, mmsProvider, harness.reconciler, nowMs, nowSec)
 
             // 5. markThreadAsRead triggers incremental read-state refresh with 0 full rescans
             smsProvider.resetCounters()
             mmsProvider.resetCounters()
-            val unreadThread = sorter.threads.value.first { it.unreadCount > 0 }
+            val unreadThread = harness.sorter.threads.value.first { it.unreadCount > 0 }
             val threadRepo = AndroidTelephonyThreadRepository(
                 context = context,
-                accessGuard = guard,
-                backgroundInboxSorter = sorter,
+                accessGuard = harness.guard,
+                backgroundInboxSorter = harness.sorter,
                 ioDispatcher = testDispatcher,
             )
             val markReadStart = System.nanoTime()
@@ -279,7 +328,7 @@ class MmsBatchingAndIncrementalSyncBenchmarkTest {
             assertEquals("markThreadAsRead must execute 0 provider queries (in-place read refresh)", 0, markReadQueries)
             assertEquals(
                 0,
-                sorter.threads.value.first { it.threadId == unreadThread.threadId }.unreadCount,
+                harness.sorter.threads.value.first { it.threadId == unreadThread.threadId }.unreadCount,
             )
 
             // Sanity check elapsed timings are non-negative (benchmark metrics recorded)
@@ -292,7 +341,7 @@ class MmsBatchingAndIncrementalSyncBenchmarkTest {
             val provider = AospSimulatingTelephonyProvider(tempFolder.newFolder("aosp_bench_parts"))
             for (i in 1..1000) {
                 provider.seedSms(
-                    address = "+91980000${String.format("%04d", i % 50)}",
+                    address = "+91980000${String.format(Locale.US, "%04d", i % 50)}",
                     body = "AOSP bench SMS $i",
                     dateMillis = 1_740_000_000_000L + i * 1000L,
                 )
@@ -300,7 +349,7 @@ class MmsBatchingAndIncrementalSyncBenchmarkTest {
             for (i in 1..200) {
                 provider.seedGroupMms(
                     subject = "Group MMS $i",
-                    addresses = listOf(MmsAddressEntry(0, "+91990000${String.format("%04d", i % 40)}", MmsAddressEntry.PDU_HEADER_FROM)),
+                    addresses = listOf(MmsAddressEntry(0, "+91990000${String.format(Locale.US, "%04d", i % 40)}", MmsAddressEntry.PDU_HEADER_FROM)),
                     parts = listOf(AospSimulatingTelephonyProvider.SeedPartSpec(seq = 0, contentType = "text/plain", textContent = "Hi $i")),
                     dateSeconds = 1_740_000_000L + i,
                 )
@@ -354,7 +403,7 @@ class MmsBatchingAndIncrementalSyncBenchmarkTest {
             for (i in 1..25) {
                 val id = i.toLong()
                 mmsProvider.pduRows[id] = BenchMmsRow(id, 200L + id, nowSec + i, true, "MMS $i", 2048L)
-                mmsProvider.addrRows[id] = listOf(BenchAddrRow(id, 137, "+9198765432${String.format("%02d", i)}"))
+                mmsProvider.addrRows[id] = listOf(BenchAddrRow(id, 137, "+9198765432${String.format(Locale.US, "%02d", i)}"))
                 mmsProvider.partRows[id] = listOf(BenchPartRow(id * 10, id, 0, "text/plain", "Body $i"))
             }
 
@@ -620,18 +669,21 @@ class CountingAospSmsProvider : ContentProvider() {
         if (projection == null) {
             nullProjectionCount.incrementAndGet()
         }
-        val cols = projection ?: arrayOf(
-            Telephony.Sms._ID,
-            Telephony.Sms.THREAD_ID,
-            Telephony.Sms.ADDRESS,
-            Telephony.Sms.BODY,
-            Telephony.Sms.DATE,
-            Telephony.Sms.DATE_SENT,
-            Telephony.Sms.READ,
-            Telephony.Sms.TYPE,
-            Telephony.Sms.SUBSCRIPTION_ID,
-        )
+        val cols = projection ?: DEFAULT_SMS_COLUMNS
+        val filtered = filterAndSortSmsRows(uri, selection, selectionArgs, sortOrder)
+        val cursor = MatrixCursor(cols)
+        for (row in filtered) {
+            cursor.addRow(buildSmsRowValues(cols, row))
+        }
+        return cursor
+    }
 
+    private fun filterAndSortSmsRows(
+        uri: Uri,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+        sortOrder: String?,
+    ): List<BenchSmsRow> {
         val singleId = uri.pathSegments.lastOrNull()?.toLongOrNull()
         var filtered = if (singleId != null) {
             listOfNotNull(rows[singleId])
@@ -655,31 +707,25 @@ class CountingAospSmsProvider : ContentProvider() {
 
         val limit = sortOrder?.let { Regex("LIMIT\\s+(\\d+)", RegexOption.IGNORE_CASE).find(it) }
             ?.groupValues?.get(1)?.toIntOrNull()
-        if (limit != null) {
-            filtered = filtered.take(limit)
-        }
+        return if (limit != null) filtered.take(limit) else filtered
+    }
 
-        val cursor = MatrixCursor(cols)
-        for (row in filtered) {
-            val values: Array<Any?> = Array(cols.size) { idx ->
-                when (cols[idx]) {
-                    Telephony.Sms._ID -> row.id
-                    Telephony.Sms.THREAD_ID -> row.threadId
-                    Telephony.Sms.ADDRESS -> row.address
-                    Telephony.Sms.BODY -> row.body
-                    Telephony.Sms.DATE -> row.dateMs
-                    Telephony.Sms.DATE_SENT -> row.dateMs
-                    Telephony.Sms.READ -> if (row.read) 1 else 0
-                    Telephony.Sms.SEEN -> if (row.read) 1 else 0
-                    Telephony.Sms.STATUS -> Telephony.Sms.STATUS_NONE
-                    Telephony.Sms.TYPE -> Telephony.Sms.MESSAGE_TYPE_INBOX
-                    Telephony.Sms.SUBSCRIPTION_ID -> 1
-                    else -> null
-                }
-            }
-            cursor.addRow(values)
-        }
-        return cursor
+    private fun buildSmsRowValues(cols: Array<out String>, row: BenchSmsRow): Array<Any?> {
+        val readFlag = if (row.read) 1 else 0
+        val columnMap = mapOf<String, Any?>(
+            Telephony.Sms._ID to row.id,
+            Telephony.Sms.THREAD_ID to row.threadId,
+            Telephony.Sms.ADDRESS to row.address,
+            Telephony.Sms.BODY to row.body,
+            Telephony.Sms.DATE to row.dateMs,
+            Telephony.Sms.DATE_SENT to row.dateMs,
+            Telephony.Sms.READ to readFlag,
+            Telephony.Sms.SEEN to readFlag,
+            Telephony.Sms.STATUS to Telephony.Sms.STATUS_NONE,
+            Telephony.Sms.TYPE to Telephony.Sms.MESSAGE_TYPE_INBOX,
+            Telephony.Sms.SUBSCRIPTION_ID to 1,
+        )
+        return Array(cols.size) { idx -> columnMap[cols[idx]] }
     }
 
     override fun update(
@@ -688,11 +734,12 @@ class CountingAospSmsProvider : ContentProvider() {
         selection: String?,
         selectionArgs: Array<out String>?,
     ): Int {
-        val targetThreadId = selectionArgs?.firstOrNull()?.toLongOrNull()
+        val targetThreadId = selectionArgs?.firstOrNull()?.toLongOrNull() ?: return 0
         val markRead = values?.getAsInteger(Telephony.Sms.READ) == 1
+        if (!markRead) return 0
         var updated = 0
         for (row in rows.values) {
-            if (targetThreadId != null && row.threadId == targetThreadId && !row.read && markRead) {
+            if (row.threadId == targetThreadId && !row.read) {
                 row.read = true
                 updated += 1
             }
@@ -703,6 +750,20 @@ class CountingAospSmsProvider : ContentProvider() {
     override fun getType(uri: Uri): String? = null
     override fun insert(uri: Uri, values: ContentValues?): Uri? = null
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+
+    companion object {
+        private val DEFAULT_SMS_COLUMNS = arrayOf(
+            Telephony.Sms._ID,
+            Telephony.Sms.THREAD_ID,
+            Telephony.Sms.ADDRESS,
+            Telephony.Sms.BODY,
+            Telephony.Sms.DATE,
+            Telephony.Sms.DATE_SENT,
+            Telephony.Sms.READ,
+            Telephony.Sms.TYPE,
+            Telephony.Sms.SUBSCRIPTION_ID,
+        )
+    }
 }
 
 data class BenchMmsRow(
@@ -771,83 +832,106 @@ class CountingAospMmsProvider : ContentProvider() {
             nullProjectionCount.incrementAndGet()
         }
         val segments = uri.pathSegments
-        return when {
-            segments.isEmpty() -> queryPduCollection(projection, selection, selectionArgs, sortOrder)
-            segments.size == 1 && segments[0] == "addr" -> {
-                // Match real AOSP MmsProvider: content://mms/addr is not a valid collection URI
-                throw IllegalArgumentException("Unsupported collection URI: $uri")
-            }
-            segments.size == 1 && segments[0] == "part" -> {
-                batchPartQueryCount.incrementAndGet()
-                if (rejectCollectionPartUri) {
-                    throw IllegalArgumentException("Provider rejected collection part URI: $uri")
-                }
-                val idSet = selectionArgs?.mapNotNull { it.toLongOrNull() }?.toSet().orEmpty()
-                val cols = projection ?: arrayOf(
-                    BaseColumns._ID,
-                    Telephony.Mms.Part.MSG_ID,
-                    Telephony.Mms.Part.SEQ,
-                    Telephony.Mms.Part.CONTENT_TYPE,
-                    Telephony.Mms.Part.TEXT,
-                )
-                val cursor = MatrixCursor(cols)
-                for ((mid, parts) in partRows) {
-                    if (idSet.isNotEmpty() && mid !in idSet) continue
-                    for (part in parts) {
-                        cursor.addRow(buildPartValues(cols, part))
-                    }
-                }
-                cursor
-            }
-            segments.size == 1 && segments[0].toLongOrNull() != null -> {
-                val id = segments[0].toLong()
-                val cols = projection ?: arrayOf(BaseColumns._ID)
-                val cursor = MatrixCursor(cols)
-                pduRows[id]?.let { cursor.addRow(buildPduValues(cols, it)) }
-                cursor
-            }
-            segments.size == 2 && segments[1] == "addr" -> {
-                perRowAddrQueryCount.incrementAndGet()
-                val mmsId = segments[0].toLongOrNull() ?: -1L
-                val cols = projection ?: arrayOf(
-                    Telephony.Mms.Addr._ID,
-                    Telephony.Mms.Addr.TYPE,
-                    Telephony.Mms.Addr.ADDRESS,
-                    Telephony.Mms.Addr.CHARSET,
-                )
-                val cursor = MatrixCursor(cols)
-                addrRows[mmsId].orEmpty().forEachIndexed { idx, addr ->
-                    val values: Array<Any?> = Array(cols.size) { colIdx ->
-                        when (cols[colIdx]) {
-                            Telephony.Mms.Addr._ID -> (idx + 1).toLong()
-                            Telephony.Mms.Addr.MSG_ID -> addr.msgId
-                            Telephony.Mms.Addr.TYPE -> addr.type
-                            Telephony.Mms.Addr.ADDRESS -> addr.address
-                            Telephony.Mms.Addr.CHARSET -> 106
-                            else -> null
-                        }
-                    }
-                    cursor.addRow(values)
-                }
-                cursor
-            }
-            segments.size == 2 && segments[1] == "part" -> {
-                perRowPartQueryCount.incrementAndGet()
-                val mmsId = segments[0].toLongOrNull() ?: -1L
-                val cols = projection ?: arrayOf(
-                    BaseColumns._ID,
-                    Telephony.Mms.Part.SEQ,
-                    Telephony.Mms.Part.CONTENT_TYPE,
-                    Telephony.Mms.Part.TEXT,
-                )
-                val cursor = MatrixCursor(cols)
-                for (part in partRows[mmsId].orEmpty()) {
-                    cursor.addRow(buildPartValues(cols, part))
-                }
-                cursor
-            }
+        return when (segments.size) {
+            0 -> queryPduCollection(projection, selection, selectionArgs, sortOrder)
+            1 -> dispatchSingleSegmentQuery(uri, segments[0], projection, selectionArgs)
+            2 -> dispatchTwoSegmentQuery(segments[0], segments[1], projection)
             else -> MatrixCursor(projection ?: emptyArray())
         }
+    }
+
+    private fun dispatchSingleSegmentQuery(
+        uri: Uri,
+        segment: String,
+        projection: Array<out String>?,
+        selectionArgs: Array<out String>?,
+    ): Cursor = when {
+        segment == "addr" -> throw IllegalArgumentException("Unsupported collection URI: $uri")
+        segment == "part" -> queryPartCollection(uri, projection, selectionArgs)
+        segment.toLongOrNull() != null -> querySinglePdu(segment.toLong(), projection)
+        else -> MatrixCursor(projection ?: emptyArray())
+    }
+
+    private fun dispatchTwoSegmentQuery(
+        firstSegment: String,
+        secondSegment: String,
+        projection: Array<out String>?,
+    ): Cursor {
+        val mmsId = firstSegment.toLongOrNull() ?: -1L
+        return when (secondSegment) {
+            "addr" -> queryPerRowAddr(mmsId, projection)
+            "part" -> queryPerRowPart(mmsId, projection)
+            else -> MatrixCursor(projection ?: emptyArray())
+        }
+    }
+
+    private fun queryPartCollection(
+        uri: Uri,
+        projection: Array<out String>?,
+        selectionArgs: Array<out String>?,
+    ): Cursor {
+        batchPartQueryCount.incrementAndGet()
+        require(!rejectCollectionPartUri) { "Provider rejected collection part URI: $uri" }
+        val idSet = selectionArgs?.mapNotNull { it.toLongOrNull() }?.toSet().orEmpty()
+        val cols = projection ?: arrayOf(
+            BaseColumns._ID,
+            Telephony.Mms.Part.MSG_ID,
+            Telephony.Mms.Part.SEQ,
+            Telephony.Mms.Part.CONTENT_TYPE,
+            Telephony.Mms.Part.TEXT,
+        )
+        val cursor = MatrixCursor(cols)
+        for ((mid, parts) in partRows) {
+            if (idSet.isNotEmpty() && mid !in idSet) continue
+            for (part in parts) {
+                cursor.addRow(buildPartValues(cols, part))
+            }
+        }
+        return cursor
+    }
+
+    private fun querySinglePdu(id: Long, projection: Array<out String>?): Cursor {
+        val cols = projection ?: arrayOf(BaseColumns._ID)
+        val cursor = MatrixCursor(cols)
+        pduRows[id]?.let { cursor.addRow(buildPduValues(cols, it)) }
+        return cursor
+    }
+
+    private fun queryPerRowAddr(mmsId: Long, projection: Array<out String>?): Cursor {
+        perRowAddrQueryCount.incrementAndGet()
+        val cols = projection ?: arrayOf(
+            Telephony.Mms.Addr._ID,
+            Telephony.Mms.Addr.TYPE,
+            Telephony.Mms.Addr.ADDRESS,
+            Telephony.Mms.Addr.CHARSET,
+        )
+        val cursor = MatrixCursor(cols)
+        addrRows[mmsId].orEmpty().forEachIndexed { idx, addr ->
+            val columnMap = mapOf<String, Any?>(
+                Telephony.Mms.Addr._ID to (idx + 1).toLong(),
+                Telephony.Mms.Addr.MSG_ID to addr.msgId,
+                Telephony.Mms.Addr.TYPE to addr.type,
+                Telephony.Mms.Addr.ADDRESS to addr.address,
+                Telephony.Mms.Addr.CHARSET to 106,
+            )
+            cursor.addRow(Array(cols.size) { colIdx -> columnMap[cols[colIdx]] })
+        }
+        return cursor
+    }
+
+    private fun queryPerRowPart(mmsId: Long, projection: Array<out String>?): Cursor {
+        perRowPartQueryCount.incrementAndGet()
+        val cols = projection ?: arrayOf(
+            BaseColumns._ID,
+            Telephony.Mms.Part.SEQ,
+            Telephony.Mms.Part.CONTENT_TYPE,
+            Telephony.Mms.Part.TEXT,
+        )
+        val cursor = MatrixCursor(cols)
+        for (part in partRows[mmsId].orEmpty()) {
+            cursor.addRow(buildPartValues(cols, part))
+        }
+        return cursor
     }
 
     private fun queryPduCollection(
@@ -882,24 +966,24 @@ class CountingAospMmsProvider : ContentProvider() {
         return cursor
     }
 
-    private fun buildPduValues(cols: Array<out String>, row: BenchMmsRow): Array<Any?> =
-        Array(cols.size) { idx ->
-            when (cols[idx]) {
-                BaseColumns._ID -> row.id
-                Telephony.Mms.THREAD_ID -> row.threadId
-                Telephony.Mms.DATE -> row.dateSec
-                Telephony.Mms.DATE_SENT -> row.dateSec
-                Telephony.Mms.READ -> if (row.read) 1 else 0
-                Telephony.Mms.SEEN -> if (row.read) 1 else 0
-                Telephony.Mms.MESSAGE_BOX -> Telephony.Mms.MESSAGE_BOX_INBOX
-                Telephony.Mms.MESSAGE_TYPE -> 132
-                Telephony.Mms.SUBJECT -> row.subject
-                Telephony.Mms.MESSAGE_SIZE -> row.size
-                Telephony.Mms.STATUS -> 128
-                Telephony.Mms.SUBSCRIPTION_ID -> 1
-                else -> null
-            }
-        }
+    private fun buildPduValues(cols: Array<out String>, row: BenchMmsRow): Array<Any?> {
+        val readFlag = if (row.read) 1 else 0
+        val columnMap = mapOf<String, Any?>(
+            BaseColumns._ID to row.id,
+            Telephony.Mms.THREAD_ID to row.threadId,
+            Telephony.Mms.DATE to row.dateSec,
+            Telephony.Mms.DATE_SENT to row.dateSec,
+            Telephony.Mms.READ to readFlag,
+            Telephony.Mms.SEEN to readFlag,
+            Telephony.Mms.MESSAGE_BOX to Telephony.Mms.MESSAGE_BOX_INBOX,
+            Telephony.Mms.MESSAGE_TYPE to 132,
+            Telephony.Mms.SUBJECT to row.subject,
+            Telephony.Mms.MESSAGE_SIZE to row.size,
+            Telephony.Mms.STATUS to 128,
+            Telephony.Mms.SUBSCRIPTION_ID to 1,
+        )
+        return Array(cols.size) { idx -> columnMap[cols[idx]] }
+    }
 
     private fun buildPartValues(cols: Array<out String>, part: BenchPartRow): Array<Any?> =
         Array(cols.size) { idx ->

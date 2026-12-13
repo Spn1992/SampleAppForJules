@@ -63,6 +63,7 @@ data class InsertedProviderMessage(
  * Abstraction over Android's `TelephonyProvider` (`content://sms`, `content://mms`,
  * `content://mms/<id>/addr`, `content://mms/<id>/part`).
  */
+@Suppress("TooManyFunctions")
 interface TelephonyProviderGateway {
     fun readSmsEnvelope(providerSmsId: Long): SmsEnvelope?
     fun readMmsRecord(providerPduId: Long): ProviderMmsRecord?
@@ -195,26 +196,33 @@ class AndroidTelephonyProviderGateway(
         if (distinctIds.isEmpty()) return emptyList()
         val results = ArrayList<SmsEnvelope>(distinctIds.size)
         for (chunk in distinctIds.chunked(MAX_IN_CLAUSE_CHUNK_SIZE)) {
-            val chunkSet = chunk.toHashSet()
-            val placeholders = chunk.joinToString(",") { "?" }
-            val selection = "${Telephony.Sms._ID} IN ($placeholders)"
-            val selectionArgs = chunk.map { it.toString() }.toTypedArray()
-            resolver.query(
-                Telephony.Sms.CONTENT_URI,
-                SMS_ENVELOPE_PROJECTION,
-                selection,
-                selectionArgs,
-                "${Telephony.Sms.DATE} DESC",
-            )?.use { cursor ->
-                while (cursor.moveToNext()) {
-                    val envelope = cursor.toSmsEnvelope()
-                    if (envelope.originalProviderId in chunkSet) {
-                        results += envelope
-                    }
+            readSmsEnvelopesChunk(chunk, results)
+        }
+        return results
+    }
+
+    private fun readSmsEnvelopesChunk(
+        chunk: List<Long>,
+        results: MutableList<SmsEnvelope>,
+    ) {
+        val chunkSet = chunk.toHashSet()
+        val placeholders = chunk.joinToString(",") { "?" }
+        val selection = "${Telephony.Sms._ID} IN ($placeholders)"
+        val selectionArgs = chunk.map { it.toString() }.toTypedArray()
+        resolver.query(
+            Telephony.Sms.CONTENT_URI,
+            SMS_ENVELOPE_PROJECTION,
+            selection,
+            selectionArgs,
+            "${Telephony.Sms.DATE} DESC",
+        )?.use { cursor ->
+            while (cursor.moveToNext()) {
+                val envelope = cursor.toSmsEnvelope()
+                if (envelope.originalProviderId in chunkSet) {
+                    results += envelope
                 }
             }
         }
-        return results
     }
 
     override fun readMmsRecord(providerPduId: Long): ProviderMmsRecord? {
@@ -234,24 +242,7 @@ class AndroidTelephonyProviderGateway(
 
         val headers = ArrayList<MmsPduHeader>(distinctIds.size)
         for (chunk in distinctIds.chunked(MAX_IN_CLAUSE_CHUNK_SIZE)) {
-            val chunkSet = chunk.toHashSet()
-            val placeholders = chunk.joinToString(",") { "?" }
-            val selection = "${Telephony.Mms._ID} IN ($placeholders)"
-            val selectionArgs = chunk.map { it.toString() }.toTypedArray()
-            resolver.query(
-                Telephony.Mms.CONTENT_URI,
-                MMS_PDU_PROJECTION,
-                selection,
-                selectionArgs,
-                "${Telephony.Mms.DATE} DESC",
-            )?.use { cursor ->
-                while (cursor.moveToNext()) {
-                    val header = cursor.toMmsPduHeader()
-                    if (header.originalPduId in chunkSet) {
-                        headers += header
-                    }
-                }
-            }
+            readMmsHeadersChunk(chunk, headers)
         }
         if (headers.isEmpty()) return emptyList()
 
@@ -262,6 +253,30 @@ class AndroidTelephonyProviderGateway(
                 addresses = readMmsAddresses(header.originalPduId),
                 parts = partsByPduId[header.originalPduId].orEmpty(),
             )
+        }
+    }
+
+    private fun readMmsHeadersChunk(
+        chunk: List<Long>,
+        headers: MutableList<MmsPduHeader>,
+    ) {
+        val chunkSet = chunk.toHashSet()
+        val placeholders = chunk.joinToString(",") { "?" }
+        val selection = "${Telephony.Mms._ID} IN ($placeholders)"
+        val selectionArgs = chunk.map { it.toString() }.toTypedArray()
+        resolver.query(
+            Telephony.Mms.CONTENT_URI,
+            MMS_PDU_PROJECTION,
+            selection,
+            selectionArgs,
+            "${Telephony.Mms.DATE} DESC",
+        )?.use { cursor ->
+            while (cursor.moveToNext()) {
+                val header = cursor.toMmsPduHeader()
+                if (header.originalPduId in chunkSet) {
+                    headers += header
+                }
+            }
         }
     }
 
@@ -513,50 +528,57 @@ class AndroidTelephonyProviderGateway(
         var collectionQuerySupported = true
 
         for (chunk in distinctIds.chunked(MAX_IN_CLAUSE_CHUNK_SIZE)) {
-            if (!collectionQuerySupported) {
-                for (pduId in chunk) {
-                    partsByPduId[pduId] = readMmsParts(pduId).toMutableList()
-                }
+            if (collectionQuerySupported && tryReadMmsPartsBatchChunk(chunk, partsByPduId)) {
                 continue
             }
-
-            val chunkSet = chunk.toHashSet()
-            val placeholders = chunk.joinToString(",") { "?" }
-            val selection = "${Telephony.Mms.Part.MSG_ID} IN ($placeholders)"
-            val selectionArgs = chunk.map { it.toString() }.toTypedArray()
-
-            var chunkSucceeded = false
-            try {
-                resolver.query(
-                    MmsUris.allPartUri(),
-                    MMS_PART_BATCH_PROJECTION,
-                    selection,
-                    selectionArgs,
-                    "${Telephony.Mms.Part.SEQ} ASC, ${Telephony.Mms.Part._ID} ASC",
-                )?.use { cursor ->
-                    if (cursor.getColumnIndex(Telephony.Mms.Part.MSG_ID) >= 0) {
-                        chunkSucceeded = true
-                        while (cursor.moveToNext()) {
-                            val mid = cursor.getLongOrDefault(Telephony.Mms.Part.MSG_ID, -1L)
-                            if (mid !in chunkSet) continue
-                            val list = partsByPduId.getOrPut(mid) { mutableListOf() }
-                            list += cursor.toProviderMmsPartDescriptor(seqOrder = list.size)
-                        }
-                    }
-                }
-            } catch (_: RuntimeException) {
-                chunkSucceeded = false
-            }
-
-            if (!chunkSucceeded) {
-                collectionQuerySupported = false
-                for (pduId in chunk) {
-                    partsByPduId[pduId] = readMmsParts(pduId).toMutableList()
-                }
+            collectionQuerySupported = false
+            for (pduId in chunk) {
+                partsByPduId[pduId] = readMmsParts(pduId).toMutableList()
             }
         }
 
         return partsByPduId
+    }
+
+    private fun tryReadMmsPartsBatchChunk(
+        chunk: List<Long>,
+        partsByPduId: MutableMap<Long, MutableList<ProviderMmsPartDescriptor>>,
+    ): Boolean {
+        val chunkSet = chunk.toHashSet()
+        val placeholders = chunk.joinToString(",") { "?" }
+        val selection = "${Telephony.Mms.Part.MSG_ID} IN ($placeholders)"
+        val selectionArgs = chunk.map { it.toString() }.toTypedArray()
+
+        return try {
+            resolver.query(
+                MmsUris.allPartUri(),
+                MMS_PART_BATCH_PROJECTION,
+                selection,
+                selectionArgs,
+                "${Telephony.Mms.Part.SEQ} ASC, ${Telephony.Mms.Part._ID} ASC",
+            )?.use { cursor ->
+                readBatchPartsCursor(cursor, chunkSet, partsByPduId)
+            } ?: false
+        } catch (_: RuntimeException) {
+            false
+        }
+    }
+
+    private fun readBatchPartsCursor(
+        cursor: Cursor,
+        chunkSet: Set<Long>,
+        partsByPduId: MutableMap<Long, MutableList<ProviderMmsPartDescriptor>>,
+    ): Boolean {
+        if (cursor.getColumnIndex(Telephony.Mms.Part.MSG_ID) < 0) {
+            return false
+        }
+        while (cursor.moveToNext()) {
+            val mid = cursor.getLongOrDefault(Telephony.Mms.Part.MSG_ID, -1L)
+            if (mid !in chunkSet) continue
+            val list = partsByPduId.getOrPut(mid) { mutableListOf() }
+            list += cursor.toProviderMmsPartDescriptor(seqOrder = list.size)
+        }
+        return true
     }
 
     companion object {

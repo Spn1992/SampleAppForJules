@@ -250,6 +250,7 @@ object EmptyTelephonyInboxThreadLoader : TelephonyInboxThreadLoader {
 }
 
 @Singleton
+@Suppress("LongParameterList")
 class ContentResolverTelephonyInboxThreadLoader(
     private val context: Context,
     private val accessGuard: TelephonyAccessGuard,
@@ -401,6 +402,33 @@ class ContentResolverTelephonyInboxThreadLoader(
         if (page.isEmpty()) return 0
         val cachedDecisions = HashMap<String, ClassificationDecision>(page.size)
         val uncachedMessages = ArrayList<RawProviderMessage>()
+        partitionCachedClassifications(page, cachedDecisions, uncachedMessages)
+
+        val uncachedIngested = uncachedMessages.map { msg -> toIngestedMessage(msg, nowMs) }
+        val persistedDecisions = if (ingestIntoStore && uncachedIngested.isNotEmpty()) {
+            batchIngestor.ingestBatch(uncachedIngested)
+        } else {
+            emptyMap()
+        }
+
+        val pageDecisions = HashMap<String, ClassificationDecision>(page.size)
+        pageDecisions.putAll(cachedDecisions)
+        val newCacheEntries = resolveUncachedDecisions(
+            uncachedMessages = uncachedMessages,
+            uncachedIngested = uncachedIngested,
+            persistedDecisions = persistedDecisions,
+            pageDecisions = pageDecisions,
+        )
+
+        mergePageIntoAccumulators(page, pageDecisions, newCacheEntries)
+        return uncachedMessages.size
+    }
+
+    private fun partitionCachedClassifications(
+        page: List<RawProviderMessage>,
+        cachedDecisions: MutableMap<String, ClassificationDecision>,
+        uncachedMessages: MutableList<RawProviderMessage>,
+    ) {
         synchronized(threadCacheLock) {
             for (msg in page) {
                 val cached = classificationCache[msg.cacheKey]
@@ -411,28 +439,26 @@ class ContentResolverTelephonyInboxThreadLoader(
                 }
             }
         }
+    }
 
-        val uncachedIngested = uncachedMessages.map { msg ->
-            val senderTitle = msg.sender.ifBlank { "Unknown sender" }
-            IngestedTelephonyMessage(
-                smsId = msg.stableSmsId,
-                threadId = msg.threadId,
-                senderAddress = senderTitle,
-                body = msg.snippet,
-                timestampEpochMs = msg.timestampEpochMs,
-                formattedTime = formatRelativeThreadTime(msg.timestampEpochMs, nowMs),
-                simSlot = if (msg.subId >= 0) msg.subId else 0,
-                isMms = msg.isMms,
-            )
-        }
-        val persistedDecisions = if (ingestIntoStore && uncachedIngested.isNotEmpty()) {
-            batchIngestor.ingestBatch(uncachedIngested)
-        } else {
-            emptyMap()
-        }
+    private fun toIngestedMessage(msg: RawProviderMessage, nowMs: Long): IngestedTelephonyMessage =
+        IngestedTelephonyMessage(
+            smsId = msg.stableSmsId,
+            threadId = msg.threadId,
+            senderAddress = msg.sender.ifBlank { "Unknown sender" },
+            body = msg.snippet,
+            timestampEpochMs = msg.timestampEpochMs,
+            formattedTime = formatRelativeThreadTime(msg.timestampEpochMs, nowMs),
+            simSlot = if (msg.subId >= 0) msg.subId else 0,
+            isMms = msg.isMms,
+        )
 
-        val pageDecisions = HashMap<String, ClassificationDecision>(page.size)
-        pageDecisions.putAll(cachedDecisions)
+    private fun resolveUncachedDecisions(
+        uncachedMessages: List<RawProviderMessage>,
+        uncachedIngested: List<IngestedTelephonyMessage>,
+        persistedDecisions: Map<String, ClassificationDecision>,
+        pageDecisions: MutableMap<String, ClassificationDecision>,
+    ): List<Pair<MessageCacheKey, ClassificationDecision>> {
         val newCacheEntries = ArrayList<Pair<MessageCacheKey, ClassificationDecision>>(uncachedMessages.size)
         for (index in uncachedMessages.indices) {
             val msg = uncachedMessages[index]
@@ -449,7 +475,14 @@ class ContentResolverTelephonyInboxThreadLoader(
             pageDecisions[item.smsId] = decision
             newCacheEntries += msg.cacheKey to decision
         }
+        return newCacheEntries
+    }
 
+    private fun mergePageIntoAccumulators(
+        page: List<RawProviderMessage>,
+        pageDecisions: Map<String, ClassificationDecision>,
+        newCacheEntries: List<Pair<MessageCacheKey, ClassificationDecision>>,
+    ) {
         synchronized(threadCacheLock) {
             for ((key, decision) in newCacheEntries) {
                 classificationCache[key] = decision
@@ -463,7 +496,6 @@ class ContentResolverTelephonyInboxThreadLoader(
                 acc.merge(msg, decision)
             }
         }
-        return uncachedMessages.size
     }
 
     private suspend fun rebuildThreadAccumulatorsFromProvider(
@@ -719,6 +751,13 @@ class ContentResolverTelephonyInboxThreadLoader(
         return CursorPageResult(emptyList(), hasMorePages = false, observedTotal = 0)
     }
 
+    private data class CachedMmsLookup(
+        val cachedSenders: Map<Long, String>,
+        val cachedParts: Map<Long, MmsPartsPreview>,
+        val uncachedSenderIds: List<Long>,
+        val uncachedPartIds: List<Long>,
+    )
+
     private fun hydrateMmsHeadersBatch(headers: List<RawMmsHeader>): List<RawProviderMessage> {
         if (headers.isEmpty()) return emptyList()
 
@@ -732,55 +771,22 @@ class ContentResolverTelephonyInboxThreadLoader(
             )
         }
 
-        val cachedSenders = HashMap<Long, String>(headers.size)
-        val cachedParts = HashMap<Long, MmsPartsPreview>(headers.size)
-        val uncachedSenderIds = ArrayList<Long>()
-        val uncachedPartIds = ArrayList<Long>()
-
-        synchronized(threadCacheLock) {
-            for (idx in headers.indices) {
-                val mmsId = headers[idx].mmsId
-                val key = cacheKeys[idx]
-                val sender = mmsSenderCache[key]
-                if (sender != null) {
-                    cachedSenders[mmsId] = sender
-                } else {
-                    uncachedSenderIds += mmsId
-                }
-                val partPreview = mmsPartsPreviewCache[key]
-                if (partPreview != null) {
-                    cachedParts[mmsId] = partPreview
-                } else {
-                    uncachedPartIds += mmsId
-                }
-            }
-        }
-
-        val queriedSenders = if (uncachedSenderIds.isNotEmpty()) {
-            queryMmsSendersBatch(uncachedSenderIds)
+        val lookup = lookupCachedMmsMetadata(headers, cacheKeys)
+        val queriedSenders = if (lookup.uncachedSenderIds.isNotEmpty()) {
+            queryMmsSendersBatch(lookup.uncachedSenderIds)
         } else {
             emptyMap()
         }
-        val queriedParts = if (uncachedPartIds.isNotEmpty()) {
-            queryMmsPartsBatch(uncachedPartIds)
+        val queriedParts = if (lookup.uncachedPartIds.isNotEmpty()) {
+            queryMmsPartsBatch(lookup.uncachedPartIds)
         } else {
             emptyMap()
         }
-
-        if (queriedSenders.isNotEmpty() || queriedParts.isNotEmpty()) {
-            synchronized(threadCacheLock) {
-                for (idx in headers.indices) {
-                    val mmsId = headers[idx].mmsId
-                    val key = cacheKeys[idx]
-                    queriedSenders[mmsId]?.let { mmsSenderCache[key] = it }
-                    queriedParts[mmsId]?.let { mmsPartsPreviewCache[key] = it }
-                }
-            }
-        }
+        storeQueriedMmsMetadata(headers, cacheKeys, queriedSenders, queriedParts)
 
         return headers.mapIndexed { idx, hdr ->
-            val sender = cachedSenders[hdr.mmsId] ?: queriedSenders[hdr.mmsId].orEmpty()
-            val partPreview = cachedParts[hdr.mmsId] ?: queriedParts[hdr.mmsId] ?: MmsPartsPreview()
+            val sender = lookup.cachedSenders[hdr.mmsId] ?: queriedSenders[hdr.mmsId].orEmpty()
+            val partPreview = lookup.cachedParts[hdr.mmsId] ?: queriedParts[hdr.mmsId] ?: MmsPartsPreview()
             val downloadState = downloadStates[idx]
             val snippet = buildMmsSnippet(
                 subject = hdr.subject,
@@ -802,6 +808,42 @@ class ContentResolverTelephonyInboxThreadLoader(
         }
     }
 
+    private fun lookupCachedMmsMetadata(
+        headers: List<RawMmsHeader>,
+        cacheKeys: List<MessageCacheKey>,
+    ): CachedMmsLookup {
+        val cachedSenders = HashMap<Long, String>(headers.size)
+        val cachedParts = HashMap<Long, MmsPartsPreview>(headers.size)
+        val uncachedSenderIds = ArrayList<Long>()
+        val uncachedPartIds = ArrayList<Long>()
+        synchronized(threadCacheLock) {
+            for (idx in headers.indices) {
+                val mmsId = headers[idx].mmsId
+                val key = cacheKeys[idx]
+                mmsSenderCache[key]?.let { cachedSenders[mmsId] = it } ?: run { uncachedSenderIds += mmsId }
+                mmsPartsPreviewCache[key]?.let { cachedParts[mmsId] = it } ?: run { uncachedPartIds += mmsId }
+            }
+        }
+        return CachedMmsLookup(cachedSenders, cachedParts, uncachedSenderIds, uncachedPartIds)
+    }
+
+    private fun storeQueriedMmsMetadata(
+        headers: List<RawMmsHeader>,
+        cacheKeys: List<MessageCacheKey>,
+        queriedSenders: Map<Long, String>,
+        queriedParts: Map<Long, MmsPartsPreview>,
+    ) {
+        if (queriedSenders.isEmpty() && queriedParts.isEmpty()) return
+        synchronized(threadCacheLock) {
+            for (idx in headers.indices) {
+                val mmsId = headers[idx].mmsId
+                val key = cacheKeys[idx]
+                queriedSenders[mmsId]?.let { mmsSenderCache[key] = it }
+                queriedParts[mmsId]?.let { mmsPartsPreviewCache[key] = it }
+            }
+        }
+    }
+
     private fun queryMmsSendersBatch(mmsIds: List<Long>): Map<Long, String> {
         val distinctIds = mmsIds.distinct()
         if (distinctIds.isEmpty()) return emptyMap()
@@ -810,70 +852,81 @@ class ContentResolverTelephonyInboxThreadLoader(
         var collectionAddrSupported = true
 
         for (chunk in distinctIds.chunked(MAX_IN_CLAUSE_CHUNK_SIZE)) {
-            if (!collectionAddrSupported) {
-                for (mmsId in chunk) {
-                    resolved[mmsId] = queryMmsSenderAddress(mmsId)
-                }
+            if (collectionAddrSupported && tryQueryMmsSendersBatchChunk(chunk, resolved)) {
                 continue
             }
-
-            val idSet = chunk.toHashSet()
-            val placeholders = chunk.joinToString(",") { "?" }
-            val selection = "${Telephony.Mms.Addr.MSG_ID} IN ($placeholders)"
-            val selectionArgs = chunk.map { it.toString() }.toTypedArray()
-
-            val fromById = HashMap<Long, String>(chunk.size)
-            val fallbackById = HashMap<Long, String>(chunk.size)
-            var batchReturnedRows = false
-
-            try {
-                context.contentResolver.query(
-                    MmsUris.allAddrUri(),
-                    arrayOf(
-                        Telephony.Mms.Addr.MSG_ID,
-                        Telephony.Mms.Addr.TYPE,
-                        Telephony.Mms.Addr.ADDRESS,
-                    ),
-                    selection,
-                    selectionArgs,
-                    null,
-                )?.use { cursor ->
-                    val hasMsgIdCol = cursor.getColumnIndex(Telephony.Mms.Addr.MSG_ID) >= 0
-                    if (hasMsgIdCol) {
-                        while (cursor.moveToNext()) {
-                            val mmsId = cursor.getLongOrDefault(Telephony.Mms.Addr.MSG_ID, -1L)
-                            if (mmsId !in idSet) continue
-                            batchReturnedRows = true
-                            val addr = cursor.getStringOrEmpty(Telephony.Mms.Addr.ADDRESS).trim()
-                            if (addr.isEmpty() || addr.equals("insert-address-token", ignoreCase = true)) {
-                                continue
-                            }
-                            val type = cursor.getIntOrDefault(Telephony.Mms.Addr.TYPE, 0)
-                            if (type == MMS_ADDR_TYPE_FROM) {
-                                fromById.putIfAbsent(mmsId, addr)
-                            } else {
-                                fallbackById.putIfAbsent(mmsId, addr)
-                            }
-                        }
-                    }
-                }
-            } catch (_: Exception) {
-                // Fall back to per-message addr URI when provider does not expose content://mms/addr.
-                batchReturnedRows = false
-            }
-
-            if (batchReturnedRows) {
-                for (mmsId in chunk) {
-                    resolved[mmsId] = fromById[mmsId] ?: fallbackById[mmsId].orEmpty()
-                }
-            } else {
-                collectionAddrSupported = false
-                for (mmsId in chunk) {
-                    resolved[mmsId] = queryMmsSenderAddress(mmsId)
-                }
+            collectionAddrSupported = false
+            for (mmsId in chunk) {
+                resolved[mmsId] = queryMmsSenderAddress(mmsId)
             }
         }
         return resolved
+    }
+
+    private fun tryQueryMmsSendersBatchChunk(
+        chunk: List<Long>,
+        resolved: MutableMap<Long, String>,
+    ): Boolean {
+        val idSet = chunk.toHashSet()
+        val placeholders = chunk.joinToString(",") { "?" }
+        val selection = "${Telephony.Mms.Addr.MSG_ID} IN ($placeholders)"
+        val selectionArgs = chunk.map { it.toString() }.toTypedArray()
+
+        val fromById = HashMap<Long, String>(chunk.size)
+        val fallbackById = HashMap<Long, String>(chunk.size)
+        var batchReturnedRows = false
+
+        try {
+            context.contentResolver.query(
+                MmsUris.allAddrUri(),
+                arrayOf(
+                    Telephony.Mms.Addr.MSG_ID,
+                    Telephony.Mms.Addr.TYPE,
+                    Telephony.Mms.Addr.ADDRESS,
+                ),
+                selection,
+                selectionArgs,
+                null,
+            )?.use { cursor ->
+                if (cursor.getColumnIndex(Telephony.Mms.Addr.MSG_ID) >= 0) {
+                    batchReturnedRows = readBatchAddrRows(cursor, idSet, fromById, fallbackById)
+                }
+            }
+        } catch (_: Exception) {
+            // Fall back to per-message addr URI when provider does not expose content://mms/addr.
+            return false
+        }
+
+        if (!batchReturnedRows) return false
+        for (mmsId in chunk) {
+            resolved[mmsId] = fromById[mmsId] ?: fallbackById[mmsId].orEmpty()
+        }
+        return true
+    }
+
+    private fun readBatchAddrRows(
+        cursor: Cursor,
+        idSet: Set<Long>,
+        fromById: MutableMap<Long, String>,
+        fallbackById: MutableMap<Long, String>,
+    ): Boolean {
+        var batchReturnedRows = false
+        while (cursor.moveToNext()) {
+            val mmsId = cursor.getLongOrDefault(Telephony.Mms.Addr.MSG_ID, -1L)
+            if (mmsId !in idSet) continue
+            batchReturnedRows = true
+            val addr = cursor.getStringOrEmpty(Telephony.Mms.Addr.ADDRESS).trim()
+            if (addr.isEmpty() || addr.equals("insert-address-token", ignoreCase = true)) {
+                continue
+            }
+            val type = cursor.getIntOrDefault(Telephony.Mms.Addr.TYPE, 0)
+            if (type == MMS_ADDR_TYPE_FROM) {
+                fromById.putIfAbsent(mmsId, addr)
+            } else {
+                fallbackById.putIfAbsent(mmsId, addr)
+            }
+        }
+        return batchReturnedRows
     }
 
     private fun queryMmsPartsBatch(mmsIds: List<Long>): Map<Long, MmsPartsPreview> {

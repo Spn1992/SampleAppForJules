@@ -234,65 +234,74 @@ class ContactsResolverTest {
             queryCount += 1
             val uriStr = uri.toString()
             return when {
-                uriStr.startsWith(ContactsContract.PhoneLookup.CONTENT_FILTER_URI.toString()) -> {
-                    val encoded = uri.lastPathSegment.orEmpty()
-                    val digits = encoded.filter { it.isDigit() }.takeLast(10)
-                    val cursor = MatrixCursor(
-                        arrayOf(
-                            ContactsContract.PhoneLookup.DISPLAY_NAME,
-                            ContactsContract.PhoneLookup.NUMBER,
-                            ContactsContract.PhoneLookup.PHOTO_THUMBNAIL_URI,
-                            ContactsContract.PhoneLookup.LOOKUP_KEY,
-                            ContactsContract.PhoneLookup.TYPE,
-                            ContactsContract.PhoneLookup.LABEL,
-                        ),
-                    )
-                    phoneLookupEntries[digits]?.let { row ->
-                        cursor.addRow(arrayOf(row.displayName, row.number, row.photoUri, row.lookupKey, row.type, null))
-                    }
-                    cursor
-                }
-                uriStr.startsWith(ContactsContract.CommonDataKinds.Phone.CONTENT_URI.toString()) -> {
-                    val cursor = MatrixCursor(
-                        arrayOf(
-                            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-                            ContactsContract.CommonDataKinds.Phone.NUMBER,
-                            ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI,
-                            ContactsContract.CommonDataKinds.Phone.TYPE,
-                            ContactsContract.CommonDataKinds.Phone.LABEL,
-                            ContactsContract.CommonDataKinds.Phone.LOOKUP_KEY,
-                        ),
-                    )
-                    val filtered = if (selection?.contains(ContactsContract.CommonDataKinds.Phone.CONTACT_ID) == true &&
-                        !selectionArgs.isNullOrEmpty()
-                    ) {
-                        val targetId = selectionArgs[0]
-                        phoneRows.filter { it.contactId == targetId }
-                    } else {
-                        phoneRows
-                    }
-                    for (row in filtered) {
-                        cursor.addRow(arrayOf(row.displayName, row.number, row.photoUri, row.type, null, row.lookupKey))
-                    }
-                    cursor
-                }
-                uriStr.startsWith(ContactsContract.Contacts.CONTENT_URI.toString()) -> {
-                    val contactId = uri.lastPathSegment.orEmpty()
-                    val cursor = MatrixCursor(
-                        arrayOf(
-                            ContactsContract.Contacts._ID,
-                            ContactsContract.Contacts.DISPLAY_NAME,
-                            ContactsContract.Contacts.PHOTO_THUMBNAIL_URI,
-                            ContactsContract.Contacts.LOOKUP_KEY,
-                        ),
-                    )
-                    phoneRows.firstOrNull { it.contactId == contactId }?.let { row ->
-                        cursor.addRow(arrayOf(row.contactId, row.displayName, row.photoUri, row.lookupKey))
-                    }
-                    cursor
-                }
+                uriStr.startsWith(ContactsContract.PhoneLookup.CONTENT_FILTER_URI.toString()) ->
+                    queryPhoneLookup(uri)
+                uriStr.startsWith(ContactsContract.CommonDataKinds.Phone.CONTENT_URI.toString()) ->
+                    queryPhoneData(selection, selectionArgs)
+                uriStr.startsWith(ContactsContract.Contacts.CONTENT_URI.toString()) ->
+                    queryContactById(uri)
                 else -> MatrixCursor(projection ?: arrayOf("_id"))
             }
+        }
+
+        private fun queryPhoneLookup(uri: Uri): Cursor {
+            val encoded = uri.lastPathSegment.orEmpty()
+            val digits = encoded.filter { it.isDigit() }.takeLast(10)
+            val cursor = MatrixCursor(
+                arrayOf(
+                    ContactsContract.PhoneLookup.DISPLAY_NAME,
+                    ContactsContract.PhoneLookup.NUMBER,
+                    ContactsContract.PhoneLookup.PHOTO_THUMBNAIL_URI,
+                    ContactsContract.PhoneLookup.LOOKUP_KEY,
+                    ContactsContract.PhoneLookup.TYPE,
+                    ContactsContract.PhoneLookup.LABEL,
+                ),
+            )
+            phoneLookupEntries[digits]?.let { row ->
+                cursor.addRow(arrayOf(row.displayName, row.number, row.photoUri, row.lookupKey, row.type, null))
+            }
+            return cursor
+        }
+
+        private fun queryPhoneData(selection: String?, selectionArgs: Array<out String>?): Cursor {
+            val cursor = MatrixCursor(
+                arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER,
+                    ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI,
+                    ContactsContract.CommonDataKinds.Phone.TYPE,
+                    ContactsContract.CommonDataKinds.Phone.LABEL,
+                    ContactsContract.CommonDataKinds.Phone.LOOKUP_KEY,
+                ),
+            )
+            val filtered = if (selection?.contains(ContactsContract.CommonDataKinds.Phone.CONTACT_ID) == true &&
+                !selectionArgs.isNullOrEmpty()
+            ) {
+                val targetId = selectionArgs[0]
+                phoneRows.filter { it.contactId == targetId }
+            } else {
+                phoneRows
+            }
+            for (row in filtered) {
+                cursor.addRow(arrayOf(row.displayName, row.number, row.photoUri, row.type, null, row.lookupKey))
+            }
+            return cursor
+        }
+
+        private fun queryContactById(uri: Uri): Cursor {
+            val contactId = uri.lastPathSegment.orEmpty()
+            val cursor = MatrixCursor(
+                arrayOf(
+                    ContactsContract.Contacts._ID,
+                    ContactsContract.Contacts.DISPLAY_NAME,
+                    ContactsContract.Contacts.PHOTO_THUMBNAIL_URI,
+                    ContactsContract.Contacts.LOOKUP_KEY,
+                ),
+            )
+            phoneRows.firstOrNull { it.contactId == contactId }?.let { row ->
+                cursor.addRow(arrayOf(row.contactId, row.displayName, row.photoUri, row.lookupKey))
+            }
+            return cursor
         }
 
         override fun getType(uri: Uri): String? = null
@@ -304,6 +313,7 @@ class ContactsResolverTest {
     class FakeSmsProvider : ContentProvider() {
         private val rows = ArrayList<Array<Any?>>()
 
+        @Suppress("LongParameterList")
         fun addSmsRow(
             id: Long,
             threadId: Long,

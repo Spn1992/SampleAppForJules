@@ -294,8 +294,7 @@ class ComposeScreenDualSimAndSegmentsTest {
         assertTrue(viewModel.uiState.value.showScheduleSheet)
     }
 
-    @Test
-    fun `ComposeScreen shows contact autocomplete suggestions, selects recipient, and captures Stitch screenshot`() {
+    private fun createAutocompleteTestViewModel(): ComposeViewModel {
         val fakeContacts = listOf(
             ContactSummary(
                 displayName = "Ananya Sharma",
@@ -360,7 +359,7 @@ class ComposeScreenDualSimAndSegmentsTest {
                 override fun startInitialSortIfAuthorized() = Unit
             },
         )
-        val viewModel = ComposeViewModel(
+        return ComposeViewModel(
             savedStateHandle = SavedStateHandle(),
             smsRoleController = roleController,
             outboundSmsCustodyHandler = outboundHandler,
@@ -368,6 +367,11 @@ class ComposeScreenDualSimAndSegmentsTest {
             contactsResolver = contactsResolver,
             ioDispatcher = Dispatchers.Unconfined,
         )
+    }
+
+    @Test
+    fun `ComposeScreen shows contact autocomplete suggestions, selects recipient, and captures Stitch screenshot`() {
+        val viewModel = createAutocompleteTestViewModel()
 
         composeRule.setContent {
             MySmsTheme {
