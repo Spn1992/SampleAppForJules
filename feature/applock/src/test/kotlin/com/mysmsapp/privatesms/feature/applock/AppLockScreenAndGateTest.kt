@@ -5,18 +5,23 @@ import android.content.Context
 import android.content.pm.ActivityInfo
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.geometry.Offset
 import androidx.fragment.app.FragmentActivity
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -96,11 +101,14 @@ class AppLockScreenAndGateTest {
         composeRule.waitForIdle()
         assertTrue(authSession.isAppLockEnabled.value)
 
-        // Attempt to disable with cancelled biometric -> must remain enabled
+        // Attempt to disable with cancelled biometric -> must remain enabled and offer PIN fallback sheet
         biometricResult = VaultBiometricAuthResult.Cancelled
         composeRule.onNodeWithTag(AppLockTestTags.SWITCH).performClick()
         composeRule.waitForIdle()
         assertTrue(authSession.isAppLockEnabled.value)
+        composeRule.onNodeWithTag("vault_pin_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("close_vault_pin_sheet_btn").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(AppLockTestTags.FEEDBACK_BANNER).assertIsDisplayed()
 
         // Attempt to disable with biometric unavailable -> falls back to PIN sheet, valid PIN disables
@@ -212,6 +220,170 @@ class AppLockScreenAndGateTest {
         // Simulating MainActivity.onStop() -> lockSession() immediately restores the lock gate
         authSession.lockSession()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag(AppLockTestTags.GATE_OVERLAY).assertIsDisplayed()
+    }
+
+    @Test
+    fun appLockRoute_blocksEnablingWhenNoPinAndBiometricsUnavailable() {
+        val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
+        val unavailableBiometric = object : VaultBiometricAuthenticator {
+            override fun checkAvailability(
+                context: Context,
+                allowDeviceCredentialFallback: Boolean,
+            ): VaultBiometricAvailability = VaultBiometricAvailability.NONE_ENROLLED
+
+            override fun authenticate(
+                activity: Activity,
+                request: VaultBiometricPromptRequest,
+                onResult: (VaultBiometricAuthResult) -> Unit,
+            ) {
+                onResult(VaultBiometricAuthResult.Unavailable)
+            }
+        }
+
+        composeRule.setContent {
+            MySmsTheme {
+                AppLockRoute(
+                    authSessionManager = authSession,
+                    biometricAuthenticator = unavailableBiometric,
+                    onBackClick = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(AppLockTestTags.SWITCH).performClick()
+        composeRule.waitForIdle()
+
+        assertFalse(authSession.isAppLockEnabled.value)
+        composeRule.onNodeWithTag(AppLockTestTags.FEEDBACK_BANNER).assertIsDisplayed()
+    }
+
+    @Test
+    fun appLockRoute_requiresBiometricVerificationBeforePinCreationWhenProtectedItemsOrBiometricsExist() {
+        val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
+        var biometricResult: VaultBiometricAuthResult = VaultBiometricAuthResult.Cancelled
+        var biometricPromptCount = 0
+        val fakeBiometric = object : VaultBiometricAuthenticator {
+            override fun checkAvailability(
+                context: Context,
+                allowDeviceCredentialFallback: Boolean,
+            ): VaultBiometricAvailability = VaultBiometricAvailability.AVAILABLE
+
+            override fun authenticate(
+                activity: Activity,
+                request: VaultBiometricPromptRequest,
+                onResult: (VaultBiometricAuthResult) -> Unit,
+            ) {
+                biometricPromptCount += 1
+                onResult(biometricResult)
+            }
+        }
+
+        composeRule.setContent {
+            MySmsTheme {
+                AppLockRoute(
+                    authSessionManager = authSession,
+                    biometricAuthenticator = fakeBiometric,
+                    hasExistingVaultItems = true,
+                    onBackClick = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Cancelled biometric must NOT open PIN creation sheet
+        composeRule.onNodeWithTag(AppLockTestTags.SETUP_PIN_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, biometricPromptCount)
+        assertEquals(0, composeRule.onAllNodesWithTag("vault_pin_sheet").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag(AppLockTestTags.FEEDBACK_BANNER).assertIsDisplayed()
+
+        // Successful biometric unlocks and opens PIN creation sheet
+        biometricResult = VaultBiometricAuthResult.Succeeded
+        composeRule.onNodeWithTag(AppLockTestTags.SETUP_PIN_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(2, biometricPromptCount)
+        composeRule.onNodeWithTag("vault_pin_sheet").assertIsDisplayed()
+
+        // Tapping biometric key inside CONFIGURE_PIN sheet invokes authenticator (not a no-op)
+        composeRule.onNodeWithTag("vault_pin_key_biometric").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(3, biometricPromptCount)
+
+        // Create and confirm PIN
+        listOf('4', '2', '4', '2').forEach { digit ->
+            composeRule.onNodeWithTag("vault_pin_key_$digit").performScrollTo().performClick()
+        }
+        composeRule.onNodeWithTag("vault_pin_submit_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        listOf('4', '2', '4', '2').forEach { digit ->
+            composeRule.onNodeWithTag("vault_pin_key_$digit").performScrollTo().performClick()
+        }
+        composeRule.onNodeWithTag("vault_pin_submit_btn").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            authSession.isPinConfigured.value
+        }
+        assertTrue(authSession.isPinConfigured.value)
+    }
+
+    @Test
+    fun appLockGateOverlay_consumesBackgroundTouchesAndInterceptsBackPress() {
+        val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+            configureVaultPin("2468".toCharArray())
+            setAppLockEnabled(true)
+            lockSession()
+        }
+        val fakeBiometric = object : VaultBiometricAuthenticator {
+            override fun checkAvailability(
+                context: Context,
+                allowDeviceCredentialFallback: Boolean,
+            ): VaultBiometricAvailability = VaultBiometricAvailability.AVAILABLE
+
+            override fun authenticate(
+                activity: Activity,
+                request: VaultBiometricPromptRequest,
+                onResult: (VaultBiometricAuthResult) -> Unit,
+            ) {
+                onResult(VaultBiometricAuthResult.Cancelled)
+            }
+        }
+        var underlyingClicks = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Button(
+                        onClick = { underlyingClicks += 1 },
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .testTag("underlying_action_btn"),
+                    ) {
+                        Text("Secret Action")
+                    }
+                    AppLockGateOverlay(
+                        authSessionManager = authSession,
+                        biometricAuthenticator = fakeBiometric,
+                        appName = "PrivateSMS",
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Tap at the top-left corner where the underlying button sits behind the lock gate
+        composeRule.onNodeWithTag(AppLockTestTags.GATE_OVERLAY).performTouchInput {
+            click(Offset(24f, 24f))
+        }
+        composeRule.waitForIdle()
+        assertEquals(0, underlyingClicks)
+
+        // Pressing system Back while locked must not dismiss overlay or finish activity
+        composeRule.runOnUiThread {
+            composeRule.activity.onBackPressedDispatcher.onBackPressed()
+        }
+        composeRule.waitForIdle()
+        assertFalse(composeRule.activity.isFinishing)
         composeRule.onNodeWithTag(AppLockTestTags.GATE_OVERLAY).assertIsDisplayed()
     }
 }

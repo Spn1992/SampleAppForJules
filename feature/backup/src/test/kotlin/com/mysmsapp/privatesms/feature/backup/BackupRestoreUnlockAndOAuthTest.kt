@@ -335,7 +335,7 @@ class BackupRestoreUnlockAndOAuthTest {
                 BackupSettingsViewModel.CREDENTIAL_RECOVERY_NOTICE_TEXT,
                 viewModel.uiState.value.credentialRecoveryNotice,
             )
-            // Recovery key must remain hidden in UI state until authenticated.
+            // Recovery key must remain gated until user authenticates.
             assertEquals("", viewModel.uiState.value.printableRecoveryKey)
 
             viewModel.onRecoveryKeyAuthenticated()
