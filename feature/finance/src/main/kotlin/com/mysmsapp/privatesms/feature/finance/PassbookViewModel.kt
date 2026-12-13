@@ -104,7 +104,6 @@ data class PassbookUiState(
 
 @HiltViewModel
 class PassbookViewModel(
-    initialMessages: List<PassbookSmsRecord> = emptyList(),
     initialReferenceTimeMillis: Long? = null,
     private val engine: PassbookLedgerEngine = PassbookLedgerEngine(),
     private val repository: OfflinePassbookRepository? = null,
@@ -119,7 +118,6 @@ class PassbookViewModel(
         engine: PassbookLedgerEngine,
         financeAuthSessionManager: FinanceAuthSessionManager,
     ) : this(
-        initialMessages = emptyList(),
         initialReferenceTimeMillis = null,
         engine = engine,
         repository = repository,
@@ -153,28 +151,12 @@ class PassbookViewModel(
         run {
             val initialLockEnabled = financeAuthSessionManager.isFinanceLockEnabled.value
             val initialLocked = initialLockEnabled && !financeAuthSessionManager.isFinanceUnlocked.value
-            val effectiveRefTime = initialReferenceTimeMillis
-                ?: initialMessages.maxOfOrNull { it.timestampEpochMillis }
-                ?: System.currentTimeMillis()
-            if (initialMessages.isEmpty()) {
-                PassbookUiState.empty(
-                    referenceTimeMillis = effectiveRefTime,
-                    isFinanceLockEnabled = initialLockEnabled,
-                    isFinanceLocked = initialLocked,
-                )
-            } else {
-                PassbookUiState(
-                    messages = initialMessages,
-                    summary = engine.processCorpus(
-                        messages = initialMessages,
-                        userOverrides = emptyMap(),
-                        referenceTimeEpochMillis = effectiveRefTime,
-                    ),
-                    isFinanceLockEnabled = initialLockEnabled,
-                    isFinanceLocked = initialLocked,
-                    referenceTimeMillis = effectiveRefTime,
-                )
-            }
+            val effectiveRefTime = initialReferenceTimeMillis ?: System.currentTimeMillis()
+            PassbookUiState.empty(
+                referenceTimeMillis = effectiveRefTime,
+                isFinanceLockEnabled = initialLockEnabled,
+                isFinanceLocked = initialLocked,
+            )
         },
     )
     val uiState: StateFlow<PassbookUiState> = _uiState.asStateFlow()
@@ -285,22 +267,14 @@ class PassbookViewModel(
         }
     }
 
-    fun enableFinanceLock() {
-        financeAuthSessionManager.setFinanceLockEnabled(enabled = true, unlockCurrentSession = false)
-    }
-
-    fun enableFinanceLockAfterAuth() {
-        financeAuthSessionManager.setFinanceLockEnabled(enabled = true, unlockCurrentSession = true)
-    }
-
-    fun disableFinanceLockAfterAuth() {
-        financeAuthSessionManager.setFinanceLockEnabled(enabled = false)
-    }
-
-    fun lockFinanceIfEnabled() {
-        if (financeAuthSessionManager.isFinanceLockEnabled.value) {
-            financeAuthSessionManager.lockSession()
-        }
+    fun setFinanceLockEnabled(
+        enabled: Boolean,
+        unlockCurrentSession: Boolean = false,
+    ) {
+        financeAuthSessionManager.setFinanceLockEnabled(
+            enabled = enabled,
+            unlockCurrentSession = unlockCurrentSession,
+        )
     }
 
     fun selectTransaction(transactionId: String?) {

@@ -63,7 +63,15 @@ class FinanceAuthSessionManager(
     val throttledUntilMillis: StateFlow<Long> = _throttledUntilMillis.asStateFlow()
 
     init {
-        loadPersistedStateLocked()
+        val record = runCatching { pinStore.read() }.getOrElse { FinancePinRecord() }
+        storedSalt = record.saltBase64?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
+        storedPinHash = record.pinHashBase64?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
+        storedIterations = if (record.pbkdf2Iterations > 0) record.pbkdf2Iterations else pbkdf2Iterations
+        failedAttemptsCount = record.failedAttempts.coerceAtLeast(0)
+        throttledUntilMs = record.throttledUntilMillis.coerceAtLeast(0L)
+        persistedFinanceLockEnabled = record.financeLockEnabled
+        _isFinanceUnlocked.value = false
+        publishStateLocked()
     }
 
     fun setFinanceLockEnabled(
@@ -82,8 +90,7 @@ class FinanceAuthSessionManager(
             } else {
                 _isFinanceUnlocked.value = true
             }
-            persistStateLocked()
-            publishStateLocked()
+            publishStateLocked(persist = true)
         }
     }
 
@@ -99,7 +106,7 @@ class FinanceAuthSessionManager(
                 }
             }
             val salt = ByteArray(16).also { secureRandom.nextBytes(it) }
-            val hash = derivePinHash(pin, salt, pbkdf2Iterations)
+            val hash = deriveFinancePinHash(pin, salt, pbkdf2Iterations)
             synchronized(lock) {
                 val pinAlreadyConfigured = storedSalt != null && storedPinHash != null
                 check(_isFinanceUnlocked.value || !persistedFinanceLockEnabled || !pinAlreadyConfigured) {
@@ -112,8 +119,7 @@ class FinanceAuthSessionManager(
                 storedIterations = pbkdf2Iterations
                 failedAttemptsCount = 0
                 throttledUntilMs = 0L
-                persistStateLocked()
-                publishStateLocked()
+                publishStateLocked(persist = true)
             }
         } finally {
             SecretMemory.zeroize(pin)
@@ -123,13 +129,11 @@ class FinanceAuthSessionManager(
     fun unlockWithBiometricSuccess() {
         synchronized(lock) {
             val hadThrottleState = failedAttemptsCount != 0 || throttledUntilMs != 0L
+            val hasPersistedCredential = persistedFinanceLockEnabled || (storedSalt != null && storedPinHash != null)
             failedAttemptsCount = 0
             throttledUntilMs = 0L
             lastActivityMillis = clockMillis()
-            if (hadThrottleState && (persistedFinanceLockEnabled || (storedSalt != null && storedPinHash != null))) {
-                persistStateLocked()
-            }
-            publishStateLocked()
+            publishStateLocked(persist = hadThrottleState && hasPersistedCredential)
             _isFinanceUnlocked.value = true
         }
     }
@@ -148,7 +152,7 @@ class FinanceAuthSessionManager(
                 expectedCopy = expected.copyOf()
                 iterations = storedIterations
             }
-            val candidate = derivePinHash(pin, saltCopy, iterations)
+            val candidate = deriveFinancePinHash(pin, saltCopy, iterations)
             val matched = try {
                 MessageDigest.isEqual(expectedCopy, candidate)
             } finally {
@@ -162,15 +166,13 @@ class FinanceAuthSessionManager(
                     failedAttemptsCount = 0
                     throttledUntilMs = 0L
                     lastActivityMillis = postNow
-                    persistStateLocked()
-                    publishStateLocked()
+                    publishStateLocked(persist = true)
                     _isFinanceUnlocked.value = true
                 } else {
                     failedAttemptsCount += 1
                     val backoffSeconds = (1L shl failedAttemptsCount.coerceAtMost(6))
                     throttledUntilMs = postNow + backoffSeconds * 1000L
-                    persistStateLocked()
-                    publishStateLocked()
+                    publishStateLocked(persist = true)
                     _isFinanceUnlocked.value = false
                 }
             }
@@ -185,8 +187,6 @@ class FinanceAuthSessionManager(
 
     fun isThrottled(nowMillis: Long = clockMillis()): Boolean =
         remainingThrottleMillis(nowMillis) > 0L
-
-    fun currentTimeMillis(): Long = clockMillis()
 
     fun onUserInteraction() {
         synchronized(lock) {
@@ -218,46 +218,24 @@ class FinanceAuthSessionManager(
         }
     }
 
-    private fun loadPersistedStateLocked() {
-        val record = runCatching { pinStore.read() }.getOrElse { FinancePinRecord() }
-        storedSalt = record.saltBase64?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
-        storedPinHash = record.pinHashBase64?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
-        storedIterations = if (record.pbkdf2Iterations > 0) record.pbkdf2Iterations else pbkdf2Iterations
-        failedAttemptsCount = record.failedAttempts.coerceAtLeast(0)
-        throttledUntilMs = record.throttledUntilMillis.coerceAtLeast(0L)
-        persistedFinanceLockEnabled = record.financeLockEnabled
-        _isFinanceUnlocked.value = false
-        publishStateLocked()
-    }
-
-    private fun persistStateLocked() {
-        val encoder = Base64.getEncoder()
-        pinStore.write(
-            FinancePinRecord(
-                financeLockEnabled = persistedFinanceLockEnabled,
-                saltBase64 = storedSalt?.let { encoder.encodeToString(it) },
-                pinHashBase64 = storedPinHash?.let { encoder.encodeToString(it) },
-                pbkdf2Iterations = storedIterations,
-                failedAttempts = failedAttemptsCount,
-                throttledUntilMillis = throttledUntilMs,
-            ),
-        )
-    }
-
-    private fun publishStateLocked() {
+    private fun publishStateLocked(persist: Boolean = false) {
+        if (persist) {
+            val encoder = Base64.getEncoder()
+            pinStore.write(
+                FinancePinRecord(
+                    financeLockEnabled = persistedFinanceLockEnabled,
+                    saltBase64 = storedSalt?.let { encoder.encodeToString(it) },
+                    pinHashBase64 = storedPinHash?.let { encoder.encodeToString(it) },
+                    pbkdf2Iterations = storedIterations,
+                    failedAttempts = failedAttemptsCount,
+                    throttledUntilMillis = throttledUntilMs,
+                ),
+            )
+        }
         _isPinConfigured.value = storedSalt != null && storedPinHash != null
         _failedAttempts.value = failedAttemptsCount
         _throttledUntilMillis.value = throttledUntilMs
         _isFinanceLockEnabled.value = persistedFinanceLockEnabled
-    }
-
-    private fun derivePinHash(pin: CharArray, salt: ByteArray, iterations: Int): ByteArray {
-        val spec = PBEKeySpec(pin, salt, iterations, 256)
-        return try {
-            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
-        } finally {
-            spec.clearPassword()
-        }
     }
 
     companion object {
@@ -265,5 +243,14 @@ class FinanceAuthSessionManager(
         const val MAX_PIN_LENGTH = 8
         const val DEFAULT_INACTIVITY_TIMEOUT_MILLIS = 5L * 60L * 1000L
         const val DEFAULT_PBKDF2_ITERATIONS = 600_000
+    }
+}
+
+private fun deriveFinancePinHash(pin: CharArray, salt: ByteArray, iterations: Int): ByteArray {
+    val spec = PBEKeySpec(pin, salt, iterations, 256)
+    return try {
+        SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+    } finally {
+        spec.clearPassword()
     }
 }

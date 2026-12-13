@@ -129,7 +129,9 @@ class PassbookComposeUiAndScreenshotTest {
                     PassbookScreen(
                         state = uiState,
                         onToggleHideBalances = viewModel::toggleHideBalances,
-                        onHeaderLockClick = viewModel::enableFinanceLock,
+                        onHeaderLockClick = {
+                            viewModel.setFinanceLockEnabled(enabled = true, unlockCurrentSession = false)
+                        },
                         onUnlockWithBiometrics = {},
                         onUnlockWithPin = {},
                         onSelectTransaction = viewModel::selectTransaction,
@@ -235,7 +237,9 @@ class PassbookComposeUiAndScreenshotTest {
                     PassbookScreen(
                         state = uiState,
                         onToggleHideBalances = viewModel::toggleHideBalances,
-                        onHeaderLockClick = viewModel::enableFinanceLock,
+                        onHeaderLockClick = {
+                            viewModel.setFinanceLockEnabled(enabled = true, unlockCurrentSession = false)
+                        },
                         onUnlockWithBiometrics = {},
                         onUnlockWithPin = {},
                         onSelectTransaction = viewModel::selectTransaction,
@@ -287,13 +291,13 @@ class PassbookComposeUiAndScreenshotTest {
                                 }
                             } else if (uiState.isFinanceLockEnabled) {
                                 if (biometricSucceeds) {
-                                    viewModel.disableFinanceLockAfterAuth()
+                                    viewModel.setFinanceLockEnabled(enabled = false)
                                     feedback = null
                                 } else {
                                     feedback = "Authenticate before disabling Finance Passbook lock."
                                 }
                             } else {
-                                viewModel.enableFinanceLockAfterAuth()
+                                viewModel.setFinanceLockEnabled(enabled = true, unlockCurrentSession = true)
                             }
                         },
                         onUnlockWithBiometrics = {
@@ -373,66 +377,46 @@ class PassbookComposeUiAndScreenshotTest {
         assertFalse(viewModel.uiState.value.isFinanceLocked)
     }
 
-    @Test
-    fun `renders all 6 accounts across banks, RuPay cards, and wallets and filters settled activity on tap`() {
-        val multiAccountMessages = listOf(
-            PassbookSmsRecord(
-                smsId = "MA-1",
-                senderAddress = "AD-HDFCBK-T",
-                body = "Rs. 420.00 debited from HDFC Bank A/c XX4821 on 12-10-2026 to Blue Tokai Coffee. UPI Ref 628510001111. Avl Bal: INR 1,42,350.00.",
-                timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 12, 10, 15),
-            ),
-            PassbookSmsRecord(
-                smsId = "MA-2",
-                senderAddress = "AD-ICICIB-T",
-                body = "INR 850.00 debited from ICICI Bank A/c XX7714 on 11-10-2026 at Swiggy. UPI Ref 628510002222. Avl Bal: INR 64,180.00.",
-                timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 11, 19, 30),
-            ),
-            PassbookSmsRecord(
-                smsId = "MA-3",
-                senderAddress = "AD-SBICRD-T",
-                body = "INR 1,680.00 spent on SBI RuPay Credit Card XX9012 via UPI at BigBasket Fresh on 11-10-2026. UPI Ref 628510003333. Avl Credit Limit: INR 85,000.00.",
-                timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 11, 14, 20),
-            ),
-            PassbookSmsRecord(
-                smsId = "MA-4",
-                senderAddress = "AD-AXISBK-T",
-                body = "INR 1,240.00 spent on Axis RuPay Credit Card XX5511 via UPI at DMart on 10-10-2026. UPI Ref 628510004444. Avl Credit Limit: INR 1,20,000.00.",
-                timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 10, 17, 10),
-            ),
-            PassbookSmsRecord(
-                smsId = "MA-5",
-                senderAddress = "AD-PAYTMB-T",
-                body = "Rs. 160.00 paid from Paytm Wallet XX8899 at Namma Metro on 11-10-2026. Avl Bal: INR 1,840.00.",
-                timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 11, 9, 5),
-            ),
-            PassbookSmsRecord(
-                smsId = "MA-6",
-                senderAddress = "AD-AMZPAY-T",
-                body = "Rs. 299.00 paid from Amazon Pay Wallet XX3344 at BookMyShow on 10-10-2026. Avl Bal: INR 620.00.",
-                timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 10, 20, 45),
-            ),
-        )
+    private fun buildSixAccountMessages(): List<PassbookSmsRecord> = listOf(
+        PassbookSmsRecord(
+            smsId = "MA-1",
+            senderAddress = "AD-HDFCBK-T",
+            body = "Rs. 420.00 debited from HDFC Bank A/c XX4821 on 12-10-2026 to Blue Tokai Coffee. UPI Ref 628510001111. Avl Bal: INR 1,42,350.00.",
+            timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 12, 10, 15),
+        ),
+        PassbookSmsRecord(
+            smsId = "MA-2",
+            senderAddress = "AD-ICICIB-T",
+            body = "INR 850.00 debited from ICICI Bank A/c XX7714 on 11-10-2026 at Swiggy. UPI Ref 628510002222. Avl Bal: INR 64,180.00.",
+            timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 11, 19, 30),
+        ),
+        PassbookSmsRecord(
+            smsId = "MA-3",
+            senderAddress = "AD-SBICRD-T",
+            body = "INR 1,680.00 spent on SBI RuPay Credit Card XX9012 via UPI at BigBasket Fresh on 11-10-2026. UPI Ref 628510003333. Avl Credit Limit: INR 85,000.00.",
+            timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 11, 14, 20),
+        ),
+        PassbookSmsRecord(
+            smsId = "MA-4",
+            senderAddress = "AD-AXISBK-T",
+            body = "INR 1,240.00 spent on Axis RuPay Credit Card XX5511 via UPI at DMart on 10-10-2026. UPI Ref 628510004444. Avl Credit Limit: INR 1,20,000.00.",
+            timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 10, 17, 10),
+        ),
+        PassbookSmsRecord(
+            smsId = "MA-5",
+            senderAddress = "AD-PAYTMB-T",
+            body = "Rs. 160.00 paid from Paytm Wallet XX8899 at Namma Metro on 11-10-2026. Avl Bal: INR 1,840.00.",
+            timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 11, 9, 5),
+        ),
+        PassbookSmsRecord(
+            smsId = "MA-6",
+            senderAddress = "AD-AMZPAY-T",
+            body = "Rs. 299.00 paid from Amazon Pay Wallet XX3344 at BookMyShow on 10-10-2026. Avl Bal: INR 620.00.",
+            timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 10, 20, 45),
+        ),
+    )
 
-        val authSession = FinanceAuthSessionManager(pbkdf2Iterations = 10_000).apply {
-            setFinanceLockEnabled(enabled = true, unlockCurrentSession = true)
-        }
-        val viewModel = PassbookViewModel(
-            repository = repository,
-            engine = engine,
-            financeAuthSessionManager = authSession,
-        )
-        runBlocking {
-            viewModel.ingestMessages(
-                messages = multiAccountMessages,
-                referenceTimeMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 12, 21, 0),
-                monthLabelOverride = "Oct 2026",
-            )
-        }
-
-        val accounts = viewModel.uiState.value.summary.accounts
-        assertEquals(6, accounts.size)
-
+    private fun renderMultiAccountPassbook(viewModel: PassbookViewModel) {
         composeRule.setContent {
             MySmsTheme {
                 val uiState by viewModel.uiState.collectAsState()
@@ -459,33 +443,48 @@ class PassbookComposeUiAndScreenshotTest {
             }
         }
         composeRule.waitForIdle()
+    }
 
-        // Verify active lock banner and Accounts & Cards (6) header
+    @Test
+    fun `renders all 6 accounts across banks, RuPay cards, and wallets and filters settled activity on tap`() {
+        val authSession = FinanceAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+            setFinanceLockEnabled(enabled = true, unlockCurrentSession = true)
+        }
+        val viewModel = PassbookViewModel(
+            repository = repository,
+            engine = engine,
+            financeAuthSessionManager = authSession,
+        )
+        runBlocking {
+            viewModel.ingestMessages(
+                messages = buildSixAccountMessages(),
+                referenceTimeMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 12, 21, 0),
+                monthLabelOverride = "Oct 2026",
+            )
+        }
+
+        val accounts = viewModel.uiState.value.summary.accounts
+        assertEquals(6, accounts.size)
+        renderMultiAccountPassbook(viewModel)
+
         composeRule.onNodeWithTag("finance_lock_active_banner").assertIsDisplayed()
         composeRule.onNodeWithText("Accounts & Cards (6)").assertIsDisplayed()
-
-        // Capture Stitch-aligned multi-account unlocked Passbook screenshot
         composeRule.saveScreenshot("/tmp/passbook_multi_account_unlocked.png")
 
-        // Verify all 4 carousel cards (2 banks + 2 RuPay cards) are reachable in LazyRow
         val hdfc = accounts.first { it.last4 == "4821" }
-        val icici = accounts.first { it.last4 == "7714" }
-        val sbi = accounts.first { it.last4 == "9012" }
-        val axis = accounts.first { it.last4 == "5511" }
-        val paytm = accounts.first { it.last4 == "8899" }
-        val amazonPay = accounts.first { it.last4 == "3344" }
-
-        listOf(hdfc, icici, sbi, axis).forEach { acc ->
+        val carouselAccounts = listOf("4821", "7714", "9012", "5511").map { last4 ->
+            accounts.first { it.last4 == last4 }
+        }
+        carouselAccounts.forEach { acc ->
             composeRule.onNodeWithTag("accounts_carousel")
                 .performScrollToNode(hasTestTag("account_card_${acc.accountId}"))
             composeRule.onNodeWithTag("account_card_${acc.accountId}").assertIsDisplayed()
         }
+        listOf("8899", "3344").forEach { last4 ->
+            val wallet = accounts.first { it.last4 == last4 }
+            composeRule.onNodeWithTag("account_card_${wallet.accountId}").assertIsDisplayed()
+        }
 
-        // Verify both stacked wallets are displayed
-        composeRule.onNodeWithTag("account_card_${paytm.accountId}").assertIsDisplayed()
-        composeRule.onNodeWithTag("account_card_${amazonPay.accountId}").assertIsDisplayed()
-
-        // Tap HDFC bank account card -> Settled Activity filters to HDFC (MA-1 only)
         composeRule.onNodeWithTag("accounts_carousel")
             .performScrollToNode(hasTestTag("account_card_${hdfc.accountId}"))
         composeRule.onNodeWithTag("account_card_${hdfc.accountId}").performClick()
@@ -496,7 +495,6 @@ class PassbookComposeUiAndScreenshotTest {
         assertEquals("MA-1", viewModel.uiState.value.filteredSettledActivity.first().sourceSmsId)
         composeRule.onNodeWithTag("clear_account_filter_chip").assertIsDisplayed()
 
-        // Tap selected HDFC card again -> clears filter and restores all 6 transactions
         composeRule.onNodeWithTag("account_card_${hdfc.accountId}").performClick()
         composeRule.waitForIdle()
         assertEquals(null, viewModel.uiState.value.selectedAccountId)

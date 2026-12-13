@@ -33,21 +33,22 @@ class FinancePinStoreAndAuthSessionTest {
         }
     }
 
+    private fun newPersistedSession(
+        wrappingKey: SecretKey,
+        clock: () -> Long,
+    ): FinanceAuthSessionManager = FinanceAuthSessionManager(
+        pinStore = KeystoreFinancePinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }),
+        clockMillis = clock,
+        inactivityTimeoutMillis = 5L * 60L * 1000L,
+        pbkdf2Iterations = 20_000,
+    )
+
     @Test
-    fun `persisted finance lock and PIN survive restarts with progressive throttling and tamper rejection`() {
+    fun `persisted finance lock and PIN survive restarts with progressive throttling`() {
         val wrappingKey = testWrappingKey()
         var now = 30_000_000L
 
-        val store1 = KeystoreFinancePinStore(
-            noBackupDir = tempDir,
-            wrappingKeyProvider = { wrappingKey },
-        )
-        val session1 = FinanceAuthSessionManager(
-            pinStore = store1,
-            clockMillis = { now },
-            inactivityTimeoutMillis = 5L * 60L * 1000L,
-            pbkdf2Iterations = 20_000,
-        )
+        val session1 = newPersistedSession(wrappingKey) { now }
         assertFalse(session1.isFinanceLockEnabled.value)
         assertFalse(session1.isPinConfigured.value)
 
@@ -64,16 +65,10 @@ class FinancePinStoreAndAuthSessionTest {
         val stateFile = File(tempDir, KeystoreFinancePinStore.ENCRYPTED_STATE_FILE_NAME)
         assertTrue(keysetFile.exists())
         assertTrue(stateFile.exists())
-        val rawDiskText = String(stateFile.readBytes(), StandardCharsets.UTF_8)
-        assertFalse(rawDiskText.contains("619402"))
+        assertFalse(String(stateFile.readBytes(), StandardCharsets.UTF_8).contains("619402"))
 
         // Cold app restart starts Finance locked when financeLockEnabled=true
-        val session2 = FinanceAuthSessionManager(
-            pinStore = KeystoreFinancePinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }),
-            clockMillis = { now },
-            inactivityTimeoutMillis = 5L * 60L * 1000L,
-            pbkdf2Iterations = 20_000,
-        )
+        val session2 = newPersistedSession(wrappingKey) { now }
         assertTrue(session2.isFinanceLockEnabled.value)
         assertTrue(session2.isPinConfigured.value)
         assertFalse(session2.isFinanceUnlocked.value)
@@ -85,12 +80,7 @@ class FinancePinStoreAndAuthSessionTest {
         assertEquals(1, session2.failedAttempts.value)
         assertTrue(session2.isThrottled(now))
 
-        val session3 = FinanceAuthSessionManager(
-            pinStore = KeystoreFinancePinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }),
-            clockMillis = { now },
-            inactivityTimeoutMillis = 5L * 60L * 1000L,
-            pbkdf2Iterations = 20_000,
-        )
+        val session3 = newPersistedSession(wrappingKey) { now }
         assertEquals(1, session3.failedAttempts.value)
         assertTrue(session3.isThrottled(now))
         assertFalse(session3.unlockWithPin("619402".toCharArray()))
@@ -101,20 +91,30 @@ class FinancePinStoreAndAuthSessionTest {
         assertTrue(session3.isFinanceUnlocked.value)
         assertEquals(0, session3.failedAttempts.value)
         assertFalse(session3.isThrottled(now))
+    }
+
+    @Test
+    fun `finance session enforces inactivity timeout and rejects tampered encrypted state`() {
+        val wrappingKey = testWrappingKey()
+        var now = 30_000_000L
+        val session = newPersistedSession(wrappingKey) { now }
+        session.configureFinancePin("619402".toCharArray())
+        session.setFinanceLockEnabled(enabled = true, unlockCurrentSession = true)
 
         // Lock on background / tab leave keeps preference enabled
-        session3.lockSession()
-        assertFalse(session3.isFinanceUnlocked.value)
-        assertTrue(session3.isFinanceLockEnabled.value)
+        session.lockSession()
+        assertFalse(session.isFinanceUnlocked.value)
+        assertTrue(session.isFinanceLockEnabled.value)
 
         // Re-unlock via biometrics and verify 5-minute inactivity timeout
-        session3.unlockWithBiometricSuccess()
-        assertTrue(session3.isFinanceUnlocked.value)
+        session.unlockWithBiometricSuccess()
+        assertTrue(session.isFinanceUnlocked.value)
         now += 5L * 60L * 1000L + 1L
-        session3.checkAutoLockOnTimeout()
-        assertFalse(session3.isFinanceUnlocked.value)
+        session.checkAutoLockOnTimeout()
+        assertFalse(session.isFinanceUnlocked.value)
 
         // Tampering with encrypted state file fails AEAD verification
+        val stateFile = File(tempDir, KeystoreFinancePinStore.ENCRYPTED_STATE_FILE_NAME)
         val tampered = stateFile.readBytes().also { bytes ->
             bytes[bytes.lastIndex] = (bytes.last().toInt() xor 0xFF).toByte()
         }
