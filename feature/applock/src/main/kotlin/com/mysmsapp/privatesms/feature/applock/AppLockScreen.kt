@@ -517,7 +517,7 @@ fun AppLockScreen(
                                 null
                             },
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                 checkedTrackColor = MaterialTheme.colorScheme.primaryContainer,
                                 uncheckedThumbColor = MaterialTheme.colorScheme.outline,
                                 uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -590,9 +590,9 @@ fun AppLockScreen(
                         OutlinedButton(
                             onClick = onSetupPinClick,
                             shape = CircleShape,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primaryContainer),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                             colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.primary,
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -793,7 +793,7 @@ fun AppLockGateOverlay(
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -819,10 +819,10 @@ fun AppLockGateOverlay(
                             showPinSheet = true
                         },
                         shape = CircleShape,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primaryContainer),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                         colors = ButtonDefaults.outlinedButtonColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            contentColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.primary,
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
