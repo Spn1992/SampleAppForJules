@@ -131,6 +131,7 @@ object BackupModule {
 
     @Provides
     @Singleton
+    @Suppress("LongParameterList")
     fun provideSmsRestoreStore(
         @ApplicationContext context: Context,
         databaseProvider: Provider<PrivateSmsDatabase>,

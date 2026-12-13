@@ -57,70 +57,7 @@ class DeviceBackupPayloadProvider @Inject constructor(
                 )
             }
 
-            val db = databaseProvider.get()
-            val rules = db.scopedMoveRuleDao().getAllRules().map { entity ->
-                SenderRuleRecord(
-                    senderPattern = entity.normalizedSender,
-                    targetCategory = entity.targetCategory,
-                    updatedAtEpochMs = entity.updatedAtEpochMs,
-                )
-            }
-            val reminders = db.reminderScheduleDao()
-                .observeAllRemindersWithSchedules()
-                .first()
-                .map { bundle ->
-                    val entity = bundle.reminder
-                    ReminderRecord(
-                        id = entity.reminderId,
-                        title = entity.title,
-                        dueEpochMs = entity.eventEpochMillis,
-                        amountMinorUnits = entity.amountPaise,
-                        sourceMessageFingerprint = entity.referenceCode,
-                        reminderType = entity.reminderType,
-                        status = entity.status,
-                        providerName = entity.providerName,
-                        recurrenceRule = entity.recurrenceRule,
-                        schedules = bundle.schedules.map { sched ->
-                            ReminderScheduleRecord(
-                                scheduleId = sched.scheduleId,
-                                triggerEpochMillis = sched.triggerEpochMillis,
-                                firedAtEpochMillis = sched.firedAtEpochMillis,
-                                snoozedUntilMillis = sched.snoozedUntilMillis,
-                            )
-                        },
-                    )
-                }
-            val finance = db.passbookDao().getTransactionsSnapshot().map { entity ->
-                FinanceTransactionRecord(
-                    id = entity.id,
-                    institution = entity.institution,
-                    isCredit = entity.direction == TransactionDirection.CREDIT,
-                    amountMinorUnits = entity.amountPaise,
-                    currency = "INR",
-                    maskedAccountLast4 = entity.last4,
-                    timestampEpochMs = entity.occurredAtEpochMillis,
-                    sourceMessageFingerprint = entity.sourceSmsId,
-                    merchantOrPayee = entity.merchantDisplayName.ifBlank { entity.merchantRaw }.ifBlank { null },
-                    availableBalancePaise = entity.reportedBalanceAfterPaise,
-                    referenceId = entity.rrn ?: entity.umnOrMandateRef,
-                    accountKind = entity.accountKind.name,
-                    state = entity.state.name,
-                    mandateStatus = entity.mandateStatus.name,
-                    paymentRail = entity.paymentRail.name,
-                    availableLimitAfterPaise = entity.availableLimitAfterPaise,
-                    maxMandateCapPaise = entity.maxMandateCapPaise,
-                    scheduledDebitEpochMillis = entity.scheduledDebitEpochMillis,
-                    umnOrMandateRef = entity.umnOrMandateRef,
-                    rrn = entity.rrn,
-                    counterpartyLast4 = entity.counterpartyLast4,
-                    userOverridden = entity.userOverridden,
-                )
-            }
-            val audits = db.classificationAuditDao()
-                .getAllReachableInAllMessages()
-                .associateBy { it.messageId }
-            val dbData = DbBackupSnapshot(rules, reminders, finance, audits)
-
+            val dbData = loadDbBackupSnapshot(databaseProvider.get())
             val messages = readTelephonySmsMessages().map { record ->
                 val audit = record.providerMessageId?.let { dbData.auditByMessageId[it.toString()] }
                 if (audit != null) {
@@ -143,6 +80,77 @@ class DeviceBackupPayloadProvider @Inject constructor(
                 senderRules = dbData.senderRules,
                 reminders = dbData.reminders,
                 financeTransactions = dbData.financeTransactions,
+            )
+        }
+
+    private suspend fun loadDbBackupSnapshot(db: PrivateSmsDatabase): DbBackupSnapshot {
+        val rules = db.scopedMoveRuleDao().getAllRules().map { entity ->
+            SenderRuleRecord(
+                senderPattern = entity.normalizedSender,
+                targetCategory = entity.targetCategory,
+                updatedAtEpochMs = entity.updatedAtEpochMs,
+            )
+        }
+        val reminders = loadReminderRecords(db)
+        val finance = loadFinanceRecords(db)
+        val audits = db.classificationAuditDao()
+            .getAllReachableInAllMessages()
+            .associateBy { it.messageId }
+        return DbBackupSnapshot(rules, reminders, finance, audits)
+    }
+
+    private suspend fun loadReminderRecords(db: PrivateSmsDatabase): List<ReminderRecord> =
+        db.reminderScheduleDao()
+            .observeAllRemindersWithSchedules()
+            .first()
+            .map { bundle ->
+                val entity = bundle.reminder
+                ReminderRecord(
+                    id = entity.reminderId,
+                    title = entity.title,
+                    dueEpochMs = entity.eventEpochMillis,
+                    amountMinorUnits = entity.amountPaise,
+                    sourceMessageFingerprint = entity.referenceCode,
+                    reminderType = entity.reminderType,
+                    status = entity.status,
+                    providerName = entity.providerName,
+                    recurrenceRule = entity.recurrenceRule,
+                    schedules = bundle.schedules.map { sched ->
+                        ReminderScheduleRecord(
+                            scheduleId = sched.scheduleId,
+                            triggerEpochMillis = sched.triggerEpochMillis,
+                            firedAtEpochMillis = sched.firedAtEpochMillis,
+                            snoozedUntilMillis = sched.snoozedUntilMillis,
+                        )
+                    },
+                )
+            }
+
+    private suspend fun loadFinanceRecords(db: PrivateSmsDatabase): List<FinanceTransactionRecord> =
+        db.passbookDao().getTransactionsSnapshot().map { entity ->
+            FinanceTransactionRecord(
+                id = entity.id,
+                institution = entity.institution,
+                isCredit = entity.direction == TransactionDirection.CREDIT,
+                amountMinorUnits = entity.amountPaise,
+                currency = "INR",
+                maskedAccountLast4 = entity.last4,
+                timestampEpochMs = entity.occurredAtEpochMillis,
+                sourceMessageFingerprint = entity.sourceSmsId,
+                merchantOrPayee = entity.merchantDisplayName.ifBlank { entity.merchantRaw }.ifBlank { null },
+                availableBalancePaise = entity.reportedBalanceAfterPaise,
+                referenceId = entity.rrn ?: entity.umnOrMandateRef,
+                accountKind = entity.accountKind.name,
+                state = entity.state.name,
+                mandateStatus = entity.mandateStatus.name,
+                paymentRail = entity.paymentRail.name,
+                availableLimitAfterPaise = entity.availableLimitAfterPaise,
+                maxMandateCapPaise = entity.maxMandateCapPaise,
+                scheduledDebitEpochMillis = entity.scheduledDebitEpochMillis,
+                umnOrMandateRef = entity.umnOrMandateRef,
+                rrn = entity.rrn,
+                counterpartyLast4 = entity.counterpartyLast4,
+                userOverridden = entity.userOverridden,
             )
         }
 

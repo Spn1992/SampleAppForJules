@@ -55,7 +55,7 @@ fun interface RestoreStagingDirectoryProvider {
 }
 
 @HiltViewModel
-class BackupSettingsViewModel(
+class BackupSettingsViewModel @Suppress("LongParameterList") constructor(
     private val configRepository: BackupConfigRepository,
     private val orchestrator: BackupOrchestrator,
     private val restoreManager: BackupRestoreManager,
@@ -71,6 +71,7 @@ class BackupSettingsViewModel(
 ) : ViewModel() {
 
     @Inject
+    @Suppress("LongParameterList")
     constructor(
         configRepository: BackupConfigRepository,
         orchestrator: BackupOrchestrator,
@@ -517,45 +518,12 @@ class BackupSettingsViewModel(
                     )
                 }
 
-                when (outcome) {
-                    is RestoreOutcome.Completed -> {
-                        _uiState.update {
-                            it.copy(
-                                isRestoring = false,
-                                pendingRestoreUnlock = null,
-                                pendingRestoreConfirmation = null,
-                                lastRestoreSummary = outcome.summary,
-                                statusMessage = "Restored ${outcome.summary.messagesInserted} messages (${outcome.summary.duplicatesSkipped} duplicates skipped)",
-                            )
-                        }
-                    }
-                    is RestoreOutcome.ConfirmationRequired -> {
-                        keepCredentialForConflict = true
-                        _uiState.update {
-                            it.copy(
-                                isRestoring = false,
-                                pendingRestoreUnlock = null,
-                                pendingRestoreConfirmation = PendingRestoreConfirmation(
-                                    archiveSource = resolvedSource,
-                                    verifiedPayloadSha256 = outcome.verifiedPayloadSha256,
-                                    conflictingMessageCount = outcome.conflictingMessageCount,
-                                    totalArchiveMessages = outcome.totalArchiveMessages,
-                                    credential = credential,
-                                ),
-                            )
-                        }
-                    }
-                    is RestoreOutcome.RoleRequired -> {
-                        _uiState.update {
-                            it.copy(
-                                isRestoring = false,
-                                pendingRestoreUnlock = null,
-                                pendingRestoreConfirmation = null,
-                                statusMessage = outcome.reason,
-                            )
-                        }
-                    }
-                }
+                keepCredentialForConflict = applyRestoreOutcome(
+                    outcome = outcome,
+                    archiveSource = resolvedSource,
+                    credential = credential,
+                    clearUnlockPrompt = true,
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -603,42 +571,12 @@ class BackupSettingsViewModel(
                         expectedPlaintextSha256Hex = pending.verifiedPayloadSha256,
                     )
                 }
-                when (outcome) {
-                    is RestoreOutcome.Completed -> {
-                        _uiState.update {
-                            it.copy(
-                                isRestoring = false,
-                                pendingRestoreConfirmation = null,
-                                lastRestoreSummary = outcome.summary,
-                                statusMessage = "Restored ${outcome.summary.messagesInserted} messages (${outcome.summary.duplicatesSkipped} duplicates skipped)",
-                            )
-                        }
-                    }
-                    is RestoreOutcome.RoleRequired -> {
-                        _uiState.update {
-                            it.copy(
-                                isRestoring = false,
-                                pendingRestoreConfirmation = null,
-                                statusMessage = outcome.reason,
-                            )
-                        }
-                    }
-                    is RestoreOutcome.ConfirmationRequired -> {
-                        keepCredentialForConflict = true
-                        _uiState.update {
-                            it.copy(
-                                isRestoring = false,
-                                pendingRestoreConfirmation = PendingRestoreConfirmation(
-                                    archiveSource = pending.archiveSource,
-                                    verifiedPayloadSha256 = outcome.verifiedPayloadSha256,
-                                    conflictingMessageCount = outcome.conflictingMessageCount,
-                                    totalArchiveMessages = outcome.totalArchiveMessages,
-                                    credential = pending.credential,
-                                ),
-                            )
-                        }
-                    }
-                }
+                keepCredentialForConflict = applyRestoreOutcome(
+                    outcome = outcome,
+                    archiveSource = pending.archiveSource,
+                    credential = pending.credential,
+                    clearUnlockPrompt = false,
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -653,6 +591,53 @@ class BackupSettingsViewModel(
                     zeroizeCredential(pending.credential)
                 }
             }
+        }
+    }
+
+    private fun applyRestoreOutcome(
+        outcome: RestoreOutcome,
+        archiveSource: RestoreArchiveSource,
+        credential: BackupUnlockCredential,
+        clearUnlockPrompt: Boolean,
+    ): Boolean = when (outcome) {
+        is RestoreOutcome.Completed -> {
+            _uiState.update {
+                it.copy(
+                    isRestoring = false,
+                    pendingRestoreUnlock = if (clearUnlockPrompt) null else it.pendingRestoreUnlock,
+                    pendingRestoreConfirmation = null,
+                    lastRestoreSummary = outcome.summary,
+                    statusMessage = "Restored ${outcome.summary.messagesInserted} messages (${outcome.summary.duplicatesSkipped} duplicates skipped)",
+                )
+            }
+            false
+        }
+        is RestoreOutcome.ConfirmationRequired -> {
+            _uiState.update {
+                it.copy(
+                    isRestoring = false,
+                    pendingRestoreUnlock = if (clearUnlockPrompt) null else it.pendingRestoreUnlock,
+                    pendingRestoreConfirmation = PendingRestoreConfirmation(
+                        archiveSource = archiveSource,
+                        verifiedPayloadSha256 = outcome.verifiedPayloadSha256,
+                        conflictingMessageCount = outcome.conflictingMessageCount,
+                        totalArchiveMessages = outcome.totalArchiveMessages,
+                        credential = credential,
+                    ),
+                )
+            }
+            true
+        }
+        is RestoreOutcome.RoleRequired -> {
+            _uiState.update {
+                it.copy(
+                    isRestoring = false,
+                    pendingRestoreUnlock = if (clearUnlockPrompt) null else it.pendingRestoreUnlock,
+                    pendingRestoreConfirmation = null,
+                    statusMessage = outcome.reason,
+                )
+            }
+            false
         }
     }
 
@@ -676,35 +661,35 @@ class BackupSettingsViewModel(
         super.onCleared()
     }
 
-    private fun zeroizeCredential(credential: BackupUnlockCredential?) {
-        if (credential is BackupUnlockCredential.Passphrase) {
-            SecretMemory.zeroize(credential.value)
-        }
-    }
-
-    private fun formatSafMetadata(saf: SafFolderConfig?): String {
-        if (saf == null) {
-            return "Select a folder via SAF (Local, Syncthing, Nextcloud, or Drive)"
-        }
-        if (!saf.hasPersistedReadWritePermission) {
-            return "Folder access expired · Tap Change folder to re-authorize"
-        }
-        val sizeBytes = saf.lastArchiveSizeBytes
-        if (saf.lastVerifiedEpochMs == null || sizeBytes == null) {
-            return "Ready · Encrypted .psmsbak archives rotate automatically"
-        }
-        val sizeMb = sizeBytes.toDouble() / (1024.0 * 1024.0)
-        val formattedSize = if (sizeMb >= 0.1) {
-            String.format(Locale.US, "%.1f MB", sizeMb)
-        } else {
-            String.format(Locale.US, "%.1f KB", sizeBytes.toDouble() / 1024.0)
-        }
-        return "Last verified · $formattedSize (.psmsbak)"
-    }
-
     companion object {
         const val CREDENTIAL_RECOVERY_NOTICE_TEXT =
             "Local encryption credentials were reset after a Keystore or storage error. " +
                 "Save your new printable recovery key and reconnect Google Drive if cloud mirroring is enabled."
     }
+}
+
+private fun zeroizeCredential(credential: BackupUnlockCredential?) {
+    if (credential is BackupUnlockCredential.Passphrase) {
+        SecretMemory.zeroize(credential.value)
+    }
+}
+
+private fun formatSafMetadata(saf: SafFolderConfig?): String {
+    if (saf == null) {
+        return "Select a folder via SAF (Local, Syncthing, Nextcloud, or Drive)"
+    }
+    if (!saf.hasPersistedReadWritePermission) {
+        return "Folder access expired · Tap Change folder to re-authorize"
+    }
+    val sizeBytes = saf.lastArchiveSizeBytes
+    if (saf.lastVerifiedEpochMs == null || sizeBytes == null) {
+        return "Ready · Encrypted .psmsbak archives rotate automatically"
+    }
+    val sizeMb = sizeBytes.toDouble() / (1024.0 * 1024.0)
+    val formattedSize = if (sizeMb >= 0.1) {
+        String.format(Locale.US, "%.1f MB", sizeMb)
+    } else {
+        String.format(Locale.US, "%.1f KB", sizeBytes.toDouble() / 1024.0)
+    }
+    return "Last verified · $formattedSize (.psmsbak)"
 }
