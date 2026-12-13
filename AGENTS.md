@@ -59,6 +59,10 @@ All changes in this repository must follow these rules:
   ```
   - Use `--stage build|test|static` to run an individual stage; any extra flags (such as `--max-workers=2` or `--dry-run`) are forwarded to `./gradlew`.
   - Additional CI-only security/signing tools (`gitleaks`, `apksigner`, and `osv-scanner`) run in `.github/workflows/ci.yml`.
+- Run Detekt static analysis across all Kotlin sources (do not regenerate `config/detekt/baseline.xml` to hide new issues):
+  ```bash
+  ./gradlew detekt
+  ```
 - Verify CI restricted-settings orchestration script:
   ```bash
   ./scripts/ci/verify_restricted_onboarding.sh --self-test

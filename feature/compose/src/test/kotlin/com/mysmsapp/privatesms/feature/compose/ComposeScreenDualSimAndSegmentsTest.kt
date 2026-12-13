@@ -17,6 +17,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
@@ -25,6 +26,8 @@ import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.ContactSummary
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
@@ -289,6 +292,197 @@ class ComposeScreenDualSimAndSegmentsTest {
         // Verify ViewModel can toggle schedule sheet without auto-sending
         viewModel.onOpenScheduleSheet()
         assertTrue(viewModel.uiState.value.showScheduleSheet)
+    }
+
+    @Test
+    fun `ComposeScreen shows contact autocomplete suggestions, selects recipient, and captures Stitch screenshot`() {
+        val fakeContacts = listOf(
+            ContactSummary(
+                displayName = "Ananya Sharma",
+                phoneNumber = "+91 98201 44510",
+                phoneTypeLabel = "Mobile",
+            ),
+            ContactSummary(
+                displayName = "Anand Verma",
+                phoneNumber = "+91 98112 77320",
+                phoneTypeLabel = "Work",
+            ),
+            ContactSummary(
+                displayName = "Ananya Mehta",
+                phoneNumber = "+91 99001 23456",
+                phoneTypeLabel = "Mobile",
+            ),
+        )
+        val contactsResolver = object : ContactsResolver {
+            override fun hasReadContactsPermission(): Boolean = true
+            override fun lookupByPhoneNumber(address: String): ContactSummary? = null
+            override fun searchContacts(query: String, limit: Int): List<ContactSummary> {
+                return fakeContacts.filter {
+                    it.displayName.contains(query, ignoreCase = true) ||
+                        it.phoneNumber.contains(query, ignoreCase = true)
+                }.take(limit)
+            }
+
+            override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> =
+                listOf(fakeContacts[0], fakeContacts[1])
+        }
+        val simProvider = object : ActiveSimProvider {
+            override fun hasReadPhoneStatePermission(): Boolean = true
+            override fun getActiveSims(): List<ActiveSimSlot> = listOf(
+                ActiveSimSlot(subscriptionId = 1, simSlotIndex = 0, carrierName = "Jio", displayName = "Jio", isDefaultSms = true),
+            )
+            override fun getDefaultSmsSubscriptionId(): Int = 1
+        }
+        val roleController = object : SmsRoleController {
+            override val packageName: String = context.packageName
+            override val sdkInt: Int = 34
+            override fun isSmsRoleAvailable(): Boolean = true
+            override fun isSmsRoleHeld(): Boolean = true
+            override fun isNotificationsPermissionGranted(): Boolean = true
+            override fun createRequestSmsRoleIntent(): android.content.Intent = android.content.Intent()
+            override fun createAppInfoSettingsIntent(): android.content.Intent = android.content.Intent()
+        }
+        val outboundHandler = OutboundSmsCustodyHandler(
+            context = context,
+            smsTransportGateway = object : SmsTransportGateway {
+                override fun sendTextSms(subId: Int, destinationAddress: String, body: String, sentIntent: PendingIntent?) = Unit
+                override fun downloadMultimediaMessage(subId: Int, contentLocation: String, destinationContentUri: Uri, downloadedIntent: PendingIntent?) = Unit
+            },
+            notificationDispatcher = object : SmsNotificationDispatcher {
+                override fun ensureChannelsRegistered() = Unit
+                override fun notifyIncomingSms(messageUri: Uri?, sender: String, body: String, subId: Int, threadId: Long?) = Unit
+                override fun notifyIncomingMms(mmsUri: Uri?, sender: String?, subject: String?, retryableDownloadPending: Boolean, subId: Int, threadId: Long?) = Unit
+                override fun notifyFailedMessage(messageUri: Uri?, recipient: String) = Unit
+            },
+            backgroundInboxSorter = object : BackgroundInboxSorter {
+                override val sortingState: StateFlow<InboxSortingState> = MutableStateFlow(InboxSortingState.UpToDate(0))
+                override fun syncAuthorizationState() = Unit
+                override fun startInitialSortIfAuthorized() = Unit
+            },
+        )
+        val viewModel = ComposeViewModel(
+            savedStateHandle = SavedStateHandle(),
+            smsRoleController = roleController,
+            outboundSmsCustodyHandler = outboundHandler,
+            activeSimProvider = simProvider,
+            contactsResolver = contactsResolver,
+            ioDispatcher = Dispatchers.Unconfined,
+        )
+
+        composeRule.setContent {
+            MySmsTheme {
+                ComposeRoute(
+                    viewModel = viewModel,
+                    onBackClick = {},
+                    onMessageSent = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Type "Anan" in the To field -> anchored suggestion card appears
+        composeRule.onNodeWithTag(ComposeTestTags.RECIPIENTS_INPUT).performTextInput("Anan")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(ComposeTestTags.PICK_CONTACT_BUTTON).assertIsDisplayed()
+        composeRule.onNodeWithTag(ComposeTestTags.CONTACT_SUGGESTIONS_CARD).assertIsDisplayed()
+        composeRule.onNodeWithText("Ananya Sharma").assertIsDisplayed()
+        composeRule.onNodeWithText("+91 98201 44510 · Mobile").assertIsDisplayed()
+        composeRule.onNodeWithText("Anand Verma").assertIsDisplayed()
+        composeRule.onNodeWithText("+91 98112 77320 · Work").assertIsDisplayed()
+        composeRule.onNodeWithText("Ananya Mehta").assertIsDisplayed()
+        composeRule.onNodeWithTag(ComposeTestTags.OPEN_SYSTEM_CONTACTS_BUTTON).assertIsDisplayed()
+
+        val screenshotFile = File("/tmp/compose_recipient_picker.png")
+        saveAllRootViewsScreenshot(screenshotFile)
+        assertTrue("Compose recipient picker screenshot must be non-empty", screenshotFile.length() > 1024)
+
+        // Tap first suggestion -> populates phone number and dismisses card
+        composeRule.onNodeWithTag(ComposeTestTags.contactSuggestionRow(0)).performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("+91 98201 44510", viewModel.uiState.value.recipients)
+        assertTrue(viewModel.uiState.value.contactSuggestions.isEmpty())
+
+        // Picked contact with multiple phone numbers shows chooser dialog and appends chosen number
+        viewModel.onPickedContactUri(Uri.parse("content://com.android.contacts/contacts/201"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(ComposeTestTags.MULTI_NUMBER_PICKER_DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithTag("compose_multi_number_option_1").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("+91 98201 44510, +91 98112 77320", viewModel.uiState.value.recipients)
+    }
+
+    @Test
+    fun `ComposeScreen shows contacts rationale dialog when READ_CONTACTS is denied`() {
+        val deniedResolver = object : ContactsResolver {
+            override fun hasReadContactsPermission(): Boolean = false
+            override fun lookupByPhoneNumber(address: String): ContactSummary? = null
+            override fun searchContacts(query: String, limit: Int): List<ContactSummary> = emptyList()
+            override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> = emptyList()
+        }
+        val roleController = object : SmsRoleController {
+            override val packageName: String = context.packageName
+            override val sdkInt: Int = 34
+            override fun isSmsRoleAvailable(): Boolean = true
+            override fun isSmsRoleHeld(): Boolean = true
+            override fun isNotificationsPermissionGranted(): Boolean = true
+            override fun createRequestSmsRoleIntent(): android.content.Intent = android.content.Intent()
+            override fun createAppInfoSettingsIntent(): android.content.Intent = android.content.Intent()
+        }
+        val outboundHandler = OutboundSmsCustodyHandler(
+            context = context,
+            smsTransportGateway = object : SmsTransportGateway {
+                override fun sendTextSms(subId: Int, destinationAddress: String, body: String, sentIntent: PendingIntent?) = Unit
+                override fun downloadMultimediaMessage(subId: Int, contentLocation: String, destinationContentUri: Uri, downloadedIntent: PendingIntent?) = Unit
+            },
+            notificationDispatcher = object : SmsNotificationDispatcher {
+                override fun ensureChannelsRegistered() = Unit
+                override fun notifyIncomingSms(messageUri: Uri?, sender: String, body: String, subId: Int, threadId: Long?) = Unit
+                override fun notifyIncomingMms(mmsUri: Uri?, sender: String?, subject: String?, retryableDownloadPending: Boolean, subId: Int, threadId: Long?) = Unit
+                override fun notifyFailedMessage(messageUri: Uri?, recipient: String) = Unit
+            },
+            backgroundInboxSorter = object : BackgroundInboxSorter {
+                override val sortingState: StateFlow<InboxSortingState> = MutableStateFlow(InboxSortingState.UpToDate(0))
+                override fun syncAuthorizationState() = Unit
+                override fun startInitialSortIfAuthorized() = Unit
+            },
+        )
+        val viewModel = ComposeViewModel(
+            savedStateHandle = SavedStateHandle(),
+            smsRoleController = roleController,
+            outboundSmsCustodyHandler = outboundHandler,
+            contactsResolver = deniedResolver,
+            ioDispatcher = Dispatchers.Unconfined,
+        )
+
+        composeRule.setContent {
+            MySmsTheme {
+                ComposeRoute(
+                    viewModel = viewModel,
+                    onBackClick = {},
+                    onMessageSent = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Manual typing works without suggestions when permission is denied
+        composeRule.onNodeWithTag(ComposeTestTags.RECIPIENTS_INPUT).performTextInput("+919820144120")
+        composeRule.waitForIdle()
+        assertTrue(viewModel.uiState.value.contactSuggestions.isEmpty())
+
+        // Tapping trailing picker button opens rationale dialog
+        composeRule.onNodeWithTag(ComposeTestTags.PICK_CONTACT_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(ComposeTestTags.CONTACTS_PERMISSION_DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithText("Access contacts to find recipients").assertIsDisplayed()
+
+        // Dismissing rationale keeps manual recipient intact
+        composeRule.onNodeWithText("Not now").performClick()
+        composeRule.waitForIdle()
+        assertEquals("+919820144120", viewModel.uiState.value.recipients)
     }
 
     private fun saveAllRootViewsScreenshot(outputFile: File) {
