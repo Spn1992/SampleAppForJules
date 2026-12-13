@@ -3,6 +3,9 @@ package com.mysmsapp.privatesms.feature.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.designsystem.component.UnlockChecklistPhase
+import com.mysmsapp.privatesms.core.designsystem.theme.InMemoryThemePreferenceStore
+import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
+import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreferenceStore
 import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InstallSourceClassification
@@ -34,6 +37,8 @@ data class SettingsUiState(
     val unlockPhase: UnlockChecklistPhase = UnlockChecklistPhase.ALLOW_RESTRICTED_SETTINGS,
     val statusAnnouncement: String? = null,
     val sortingState: InboxSortingState = InboxSortingState.BlockedUntilOnboardingComplete,
+    val themePreference: ThemePreference = ThemePreference.SYSTEM,
+    val dynamicColor: Boolean = false,
 )
 
 sealed interface SettingsEffect {
@@ -46,11 +51,24 @@ class SettingsViewModel @Inject constructor(
     private val installSourceDetector: InstallSourceDetector,
     private val smsRoleController: SmsRoleController,
     private val backgroundInboxSorter: BackgroundInboxSorter,
+    private val themePreferenceStore: ThemePreferenceStore,
 ) : ViewModel() {
+
+    constructor(
+        installSourceDetector: InstallSourceDetector,
+        smsRoleController: SmsRoleController,
+        backgroundInboxSorter: BackgroundInboxSorter,
+    ) : this(
+        installSourceDetector = installSourceDetector,
+        smsRoleController = smsRoleController,
+        backgroundInboxSorter = backgroundInboxSorter,
+        themePreferenceStore = InMemoryThemePreferenceStore(),
+    )
 
     private val initialSource = installSourceDetector.classifyInstallSource()
     private val initialSkin = installSourceDetector.detectOemSkin()
     private val initialRoleHeld = smsRoleController.isSmsRoleHeld()
+    private val initialTheme = themePreferenceStore.currentThemeStateSync()
 
     private val _uiState = MutableStateFlow(
         SettingsUiState(
@@ -62,6 +80,8 @@ class SettingsViewModel @Inject constructor(
             selectedOemSkin = initialSkin,
             isOemGuideExpanded = initialSkin != OemSkin.PIXEL,
             sortingState = backgroundInboxSorter.sortingState.value,
+            themePreference = initialTheme.themePreference,
+            dynamicColor = initialTheme.dynamicColor,
         ),
     )
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
@@ -75,6 +95,30 @@ class SettingsViewModel @Inject constructor(
             backgroundInboxSorter.sortingState.collect { sortState ->
                 _uiState.update { it.copy(sortingState = sortState) }
             }
+        }
+        viewModelScope.launch {
+            themePreferenceStore.themeState.collect { themeState ->
+                _uiState.update {
+                    it.copy(
+                        themePreference = themeState.themePreference,
+                        dynamicColor = themeState.dynamicColor,
+                    )
+                }
+            }
+        }
+    }
+
+    fun onSelectThemePreference(preference: ThemePreference) {
+        _uiState.update { it.copy(themePreference = preference) }
+        viewModelScope.launch {
+            themePreferenceStore.setThemePreference(preference)
+        }
+    }
+
+    fun onToggleDynamicColor(enabled: Boolean) {
+        _uiState.update { it.copy(dynamicColor = enabled) }
+        viewModelScope.launch {
+            themePreferenceStore.setDynamicColor(enabled)
         }
     }
 
