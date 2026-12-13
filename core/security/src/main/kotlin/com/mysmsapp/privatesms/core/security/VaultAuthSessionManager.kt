@@ -85,6 +85,12 @@ class VaultAuthSessionManager(
         }
     }
 
+    fun lockVaultSession() {
+        synchronized(lock) {
+            _isUnlocked.value = false
+        }
+    }
+
     fun configureVaultPin(
         pin: CharArray,
         hasExistingVaultItems: Boolean = false,
@@ -95,7 +101,8 @@ class VaultAuthSessionManager(
             }
             synchronized(lock) {
                 val pinAlreadyConfigured = storedSalt != null && storedPinHash != null
-                check(_isUnlocked.value || (!pinAlreadyConfigured && !hasExistingVaultItems)) {
+                val hasProtectedLocks = persistedAppLockEnabled
+                check(_isUnlocked.value || (!pinAlreadyConfigured && !hasExistingVaultItems && !hasProtectedLocks)) {
                     "Authenticate to unlock Private Vault before setting or changing the Vault PIN."
                 }
             }
@@ -103,7 +110,8 @@ class VaultAuthSessionManager(
             val hash = derivePinHash(pin, salt, pbkdf2Iterations)
             synchronized(lock) {
                 val pinAlreadyConfigured = storedSalt != null && storedPinHash != null
-                check(_isUnlocked.value || (!pinAlreadyConfigured && !hasExistingVaultItems)) {
+                val hasProtectedLocks = persistedAppLockEnabled
+                check(_isUnlocked.value || (!pinAlreadyConfigured && !hasExistingVaultItems && !hasProtectedLocks)) {
                     "Authenticate to unlock Private Vault before setting or changing the Vault PIN."
                 }
                 storedSalt?.let { SecretMemory.zeroize(it) }
@@ -194,10 +202,11 @@ class VaultAuthSessionManager(
     fun onUserInteraction() {
         synchronized(lock) {
             val now = clockMillis()
-            if (_isUnlocked.value && now - lastActivityMillis > inactivityTimeoutMillis) {
+            val anyUnlocked = _isUnlocked.value || _isAppUnlocked.value
+            if (anyUnlocked && now - lastActivityMillis > inactivityTimeoutMillis) {
                 _isUnlocked.value = false
                 _isAppUnlocked.value = false
-            } else if (_isUnlocked.value || _isAppUnlocked.value) {
+            } else if (anyUnlocked) {
                 lastActivityMillis = now
             }
         }
@@ -206,7 +215,8 @@ class VaultAuthSessionManager(
     fun checkAutoLockOnTimeout() {
         synchronized(lock) {
             val now = clockMillis()
-            if (_isUnlocked.value && now - lastActivityMillis >= inactivityTimeoutMillis) {
+            val anyUnlocked = _isUnlocked.value || _isAppUnlocked.value
+            if (anyUnlocked && now - lastActivityMillis >= inactivityTimeoutMillis) {
                 _isUnlocked.value = false
                 _isAppUnlocked.value = false
             }

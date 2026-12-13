@@ -252,4 +252,79 @@ class VaultPinStoreAndAuthSessionTest {
         )
         assertFalse(session3.isAppLockEnabled.value)
     }
+
+    @Test
+    fun `configureVaultPin blocks unauthenticated setup when app lock is enabled`() {
+        val appLockedSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+            setAppLockEnabled(true)
+            lockSession()
+        }
+        val appPin = "8765".toCharArray()
+        assertThrows(IllegalStateException::class.java) {
+            appLockedSession.configureVaultPin(appPin)
+        }
+        assertFalse(appLockedSession.isPinConfigured.value)
+        assertTrue(appPin.all { it == '\u0000' })
+
+        appLockedSession.unlockWithBiometricSuccess()
+        appLockedSession.configureVaultPin("8765".toCharArray())
+        assertTrue(appLockedSession.isPinConfigured.value)
+    }
+
+    @Test
+    fun `lockVaultSession locks only vault without locking whole-app session`() {
+        val session = VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+            configureVaultPin("1122".toCharArray())
+            setAppLockEnabled(true)
+            unlockWithBiometricSuccess()
+        }
+        assertTrue(session.isUnlocked.value)
+        assertTrue(session.isAppUnlocked.value)
+
+        session.lockVaultSession()
+        assertFalse(session.isUnlocked.value)
+        assertTrue(session.isAppUnlocked.value)
+    }
+
+    @Test
+    fun `onUserInteraction and checkAutoLockOnTimeout expire app session even when vault is locked`() {
+        var now = 100_000_000L
+        val timeout = 60_000L
+        val session = VaultAuthSessionManager(
+            clockMillis = { now },
+            inactivityTimeoutMillis = timeout,
+            pbkdf2Iterations = 10_000,
+        ).apply {
+            setAppLockEnabled(true)
+            unlockWithBiometricSuccess()
+            // Navigating out of Vault leaves only App unlocked
+            lockVaultSession()
+        }
+        assertFalse(session.isUnlocked.value)
+        assertTrue(session.isAppUnlocked.value)
+
+        // Activity before timeout refreshes lastActivityMillis
+        now += 30_000L
+        session.onUserInteraction()
+        assertTrue(session.isAppUnlocked.value)
+
+        // Advancing 30s more (total 60s since initial unlock, 30s since interaction) stays unlocked
+        now += 30_000L
+        session.checkAutoLockOnTimeout()
+        assertTrue(session.isAppUnlocked.value)
+
+        // Advancing past timeout from last interaction auto-locks App
+        now += 30_000L
+        session.checkAutoLockOnTimeout()
+        assertFalse(session.isUnlocked.value)
+        assertFalse(session.isAppUnlocked.value)
+
+        // Also verify onUserInteraction auto-locks when called after timeout
+        session.unlockWithBiometricSuccess()
+        session.lockVaultSession()
+        now += timeout + 1L
+        session.onUserInteraction()
+        assertFalse(session.isUnlocked.value)
+        assertFalse(session.isAppUnlocked.value)
+    }
 }
