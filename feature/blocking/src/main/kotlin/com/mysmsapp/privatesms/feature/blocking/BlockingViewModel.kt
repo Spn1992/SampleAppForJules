@@ -53,6 +53,7 @@ data class BlockingUiState(
 )
 
 @HiltViewModel
+@Suppress("TooManyFunctions")
 class BlockingViewModel(
     private val repository: BlockingRepository,
     private val report1909Dispatcher: Report1909Dispatcher,

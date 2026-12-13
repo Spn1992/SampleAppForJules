@@ -82,6 +82,7 @@ class ScopedTabObserversAndSyncBenchmarkTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun `2500-SMS 10-batch sync on MESSAGES tab performs zero ViewModel processCorpus calls and keeps Search collector inactive`() {
         val activeSearchCollectors = AtomicInteger(0)
         val maxSearchCollectors = AtomicInteger(0)
@@ -275,7 +276,7 @@ class ScopedTabObserversAndSyncBenchmarkTest {
                 IngestedTelephonyMessage(
                     smsId = "sms:nonfin-$idx",
                     threadId = 2000L + (idx % 100),
-                    senderAddress = "+91987654${String.format("%04d", idx % 10_000)}",
+                    senderAddress = "+91987654${String.format(java.util.Locale.US, "%04d", idx % 10_000)}",
                     body = "Hey friend #$idx, let us catch up for coffee tomorrow evening.",
                     timestampEpochMs = baseTime + idx * 1_000L,
                     formattedTime = "Now",

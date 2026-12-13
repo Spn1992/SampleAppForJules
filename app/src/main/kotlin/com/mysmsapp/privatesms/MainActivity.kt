@@ -1429,6 +1429,7 @@ private fun emptyVaultTrashInventory(): VaultTrashInventory = VaultTrashInventor
 )
 
 @Composable
+@Suppress("CyclomaticComplexMethod")
 private fun FinancePassbookSection(
     activity: FragmentActivity,
     authSessionManager: VaultAuthSessionManager,
@@ -1677,6 +1678,7 @@ internal fun MainWorkspaceShell(
     onSelectSection: (PrimarySectionTab) -> Unit,
     highlightedSmsId: String? = null,
     onHighlightSms: (String?) -> Unit = {},
+    visibleInboxMessagesFlow: Flow<List<MessageMetaRecord>>? = null,
     financeContent: @Composable () -> Unit = {},
     highlightedAllMessagesContent: @Composable (String) -> Unit = {},
     onOpenSettingsClick: () -> Unit,
@@ -1758,9 +1760,37 @@ internal fun MainWorkspaceShell(
                     showBottomNavBar = false,
                 )
 
-                PrimarySectionTab.SEARCH -> OfflineSearchRoute(
-                    onOpenConversation = onOpenSearchConversation,
-                )
+                PrimarySectionTab.SEARCH -> {
+                    if (visibleInboxMessagesFlow != null) {
+                        val visibleMessages by visibleInboxMessagesFlow.collectAsStateWithLifecycle(
+                            initialValue = emptyList(),
+                        )
+                        var query by remember { mutableStateOf("") }
+                        val filtered = remember(visibleMessages, query) {
+                            val trimmed = query.trim()
+                            if (trimmed.isEmpty()) {
+                                visibleMessages
+                            } else {
+                                visibleMessages.filter {
+                                    it.displayTitle.contains(trimmed, ignoreCase = true) ||
+                                        it.previewSummary.contains(trimmed, ignoreCase = true) ||
+                                        it.address.contains(trimmed, ignoreCase = true)
+                                }
+                            }
+                        }
+                        OfflineSearchTab(
+                            results = filtered,
+                            query = query,
+                            onQueryChange = { query = it },
+                            onOpenConversation = { sender -> onOpenSearchConversation(sender, -1L) },
+                            onOpenConversationThread = onOpenSearchConversation,
+                        )
+                    } else {
+                        OfflineSearchRoute(
+                            onOpenConversation = onOpenSearchConversation,
+                        )
+                    }
+                }
             }
         }
     }

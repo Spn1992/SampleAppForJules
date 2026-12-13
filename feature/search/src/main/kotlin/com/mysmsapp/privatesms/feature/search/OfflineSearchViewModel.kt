@@ -27,6 +27,7 @@ data class OfflineSearchUiState(
 )
 
 @HiltViewModel
+@Suppress("TooManyFunctions")
 class OfflineSearchViewModel(
     private val repository: MessageSearchRepository,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,

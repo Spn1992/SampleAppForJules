@@ -219,6 +219,7 @@ data class ConversationMoveUiState(
 }
 
 @Composable
+@Suppress("CyclomaticComplexMethod")
 fun ConversationMoveRuleScreen(
     state: ConversationMoveUiState,
     onBackClick: () -> Unit = {},

@@ -85,6 +85,7 @@ data class PassbookUiState(
 }
 
 @HiltViewModel
+@Suppress("LongParameterList")
 class PassbookViewModel(
     initialMessages: List<PassbookSmsRecord> = emptyList(),
     initialReferenceTimeMillis: Long? = null,

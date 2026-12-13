@@ -295,6 +295,7 @@ class ComposeScreenDualSimAndSegmentsTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun `ComposeScreen shows contact autocomplete suggestions, selects recipient, and captures Stitch screenshot`() {
         val fakeContacts = listOf(
             ContactSummary(

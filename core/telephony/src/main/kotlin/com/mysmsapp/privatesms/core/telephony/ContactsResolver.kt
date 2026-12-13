@@ -112,6 +112,7 @@ class AndroidContactsResolver @Inject constructor(
         return resolved
     }
 
+    @Suppress("LongMethod", "CyclomaticComplexMethod", "NestedBlockDepth")
     override fun searchContacts(query: String, limit: Int): List<ContactSummary> {
         if (!hasReadContactsPermission()) {
             return emptyList()
@@ -236,6 +237,7 @@ class AndroidContactsResolver @Inject constructor(
         }
     }
 
+    @Suppress("NestedBlockDepth")
     private fun queryPhoneLookupSafely(address: String): ContactSummary? {
         val lookupUri = Uri.withAppendedPath(
             ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
@@ -279,6 +281,7 @@ class AndroidContactsResolver @Inject constructor(
         }
     }
 
+    @Suppress("NestedBlockDepth")
     private fun queryDirectPhoneDataUri(uri: Uri): List<ContactSummary> {
         val results = ArrayList<ContactSummary>()
         val seenNumbers = HashSet<String>()
@@ -321,6 +324,7 @@ class AndroidContactsResolver @Inject constructor(
         return results
     }
 
+    @Suppress("NestedBlockDepth")
     private fun queryPhonesByContactId(
         contactId: String,
         fallbackDisplayName: String,

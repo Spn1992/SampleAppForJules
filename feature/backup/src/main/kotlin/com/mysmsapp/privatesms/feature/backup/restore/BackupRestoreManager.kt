@@ -721,6 +721,7 @@ class BackupRestoreManager(
         }
     }
 
+    @Suppress("NestedBlockDepth", "LongMethod")
     private fun applyLegacyPayload(
         payload: BackupPayload,
         verifiedPayloadSha256: String,

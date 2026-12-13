@@ -165,19 +165,12 @@ class MessageSearchRepository private constructor(
                 record.address.endsWith("-T", ignoreCase = true) ||
                     record.address.endsWith("-S", ignoreCase = true) ||
                     containsAmount(record.previewSummary) ||
-                    combined.contains("otp") ||
-                    combined.contains("debited") ||
-                    combined.contains("credited") ||
-                    combined.contains("upi") ||
-                    combined.contains("invoice")
+                    TRANSACTION_KEYWORDS.any { combined.contains(it) }
             }
 
             SmsCategory.PROMOTIONS -> {
                 record.address.endsWith("-P", ignoreCase = true) ||
-                    combined.contains("offer") ||
-                    combined.contains("sale") ||
-                    combined.contains("discount") ||
-                    combined.contains("cashback")
+                    PROMOTION_KEYWORDS.any { combined.contains(it) }
             }
 
             SmsCategory.PERSONAL -> {
@@ -186,12 +179,7 @@ class MessageSearchRepository private constructor(
                     !combined.contains("otp")
             }
 
-            SmsCategory.SPAM -> {
-                combined.contains("spam") ||
-                    combined.contains("lottery") ||
-                    combined.contains("winner") ||
-                    combined.contains("instant loan")
-            }
+            SmsCategory.SPAM -> SPAM_KEYWORDS.any { combined.contains(it) }
 
             SmsCategory.GENERAL, SmsCategory.CUSTOM_FOLDER -> true
         }
@@ -208,6 +196,9 @@ class MessageSearchRepository private constructor(
 
     private companion object {
         const val MILLIS_PER_DAY = 24L * 60L * 60L * 1000L
+        val TRANSACTION_KEYWORDS = listOf("otp", "debited", "credited", "upi", "invoice")
+        val PROMOTION_KEYWORDS = listOf("offer", "sale", "discount", "cashback")
+        val SPAM_KEYWORDS = listOf("spam", "lottery", "winner", "instant loan")
         val AMOUNT_REGEX = Regex(
             pattern = """(?i)(?:₹|rs\.?|inr|\$|€|£)\s*\d[\d,]*(?:\.\d{1,2})?|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:inr|rs\.?|rupees)\b""",
         )

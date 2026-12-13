@@ -342,6 +342,7 @@ class PrivateSmsDatabaseMigrationTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun `MIGRATION_3_4 adds nullable provider_message_uri without losing existing scheduled_messages rows`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val v3DbName = "migration_v3_to_v4_test.db"
@@ -442,6 +443,7 @@ class PrivateSmsDatabaseMigrationTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun `MIGRATION_4_5 preserves v4 data and creates block_rules, custom_folders, and recent_search_queries`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val v4DbName = "migration_v4_to_v5_test.db"

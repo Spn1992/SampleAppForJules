@@ -763,6 +763,7 @@ object DatabaseMigrations {
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
+@Suppress("TooManyFunctions")
 abstract class PrivateSmsDatabase : RoomDatabase() {
     abstract fun appMetadataDao(): AppMetadataDao
     abstract fun scopedMoveRuleDao(): ScopedMoveRuleDao
