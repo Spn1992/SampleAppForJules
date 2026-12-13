@@ -59,7 +59,38 @@ class SchedulerScreenComposeAndScreenshotTest {
         }
         composeRule.waitForIdle()
 
-        // Verify Stitch design copy, hierarchy, and per-segment statuses
+        val retryTag = "retry_failed_parts_button_11111111-2222-4333-8444-555555555555"
+        val editTag = "edit_or_cancel_button_11111111-2222-4333-8444-555555555555"
+        assertBaseStitchMockupCopyAndTouchTargets(retryTag = retryTag, editTag = editTag)
+
+        val screenshotFile = File("/tmp/scheduler_screen_stitch.png")
+        saveAllRootViewsScreenshot(screenshotFile)
+        assertTrue("Scheduler Stitch screenshot must be non-empty", screenshotFile.length() > 1024)
+
+        // Verify base screen callbacks
+        composeRule.onNodeWithTag("scheduler_new_sms_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("allow_exact_timing_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag(retryTag).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, exactAlarmClicked)
+        assertEquals(1, newSmsClicked)
+        assertEquals("11111111-2222-4333-8444-555555555555", retriedScheduleUuid)
+
+        assertActionSheetCancelConfirmationFlow { confirmedCancelUuid }
+        confirmedCancelUuid = null
+        assertEditOrCancelInlineEditorFlow(
+            editTag = editTag,
+            editedScheduleUuid = { editedScheduleUuid },
+            confirmedCancelUuid = { confirmedCancelUuid },
+            savedEditTriple = { savedEditTriple },
+        )
+    }
+
+    private fun assertBaseStitchMockupCopyAndTouchTargets(
+        retryTag: String,
+        editTag: String,
+    ) {
         composeRule.onNodeWithText("Scheduled Messages").assertIsDisplayed()
         composeRule.onNodeWithText("Offline & Private").assertIsDisplayed()
         composeRule.onNodeWithText("Exact timing paused").assertIsDisplayed()
@@ -77,39 +108,19 @@ class SchedulerScreenComposeAndScreenshotTest {
         composeRule.onNodeWithText("Rohan Sharma").assertIsDisplayed()
         composeRule.onNodeWithTag("scheduler_new_sms_button").assertIsDisplayed()
 
-        // Verify >= 48dp minimum interactive touch target heights/widths (docs/UI_SPEC.md:L5)
-        val allowExactBounds = composeRule.onNodeWithTag("allow_exact_timing_button").fetchSemanticsNode().boundsInRoot
-        val allowHeightDp = with(composeRule.density) { allowExactBounds.height.toDp() }
-        assertTrue("Allow Exact Timing CTA height ($allowHeightDp) must be >= 48.dp", allowHeightDp >= 48.dp)
+        assertMinTouchTargetHeight("allow_exact_timing_button", "Allow Exact Timing CTA")
+        assertMinTouchTargetHeight(retryTag, "Retry Failed Parts CTA")
+        assertMinTouchTargetHeight(editTag, "Edit or Cancel CTA")
+        assertMinTouchTargetHeight("scheduler_new_sms_button", "Schedule SMS FAB")
+    }
 
-        val retryTag = "retry_failed_parts_button_11111111-2222-4333-8444-555555555555"
-        val retryBounds = composeRule.onNodeWithTag(retryTag).fetchSemanticsNode().boundsInRoot
-        val retryHeightDp = with(composeRule.density) { retryBounds.height.toDp() }
-        assertTrue("Retry Failed Parts CTA height ($retryHeightDp) must be >= 48.dp", retryHeightDp >= 48.dp)
+    private fun assertMinTouchTargetHeight(tag: String, label: String) {
+        val bounds = composeRule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+        val heightDp = with(composeRule.density) { bounds.height.toDp() }
+        assertTrue("$label height ($heightDp) must be >= 48.dp", heightDp >= 48.dp)
+    }
 
-        val editTag = "edit_or_cancel_button_11111111-2222-4333-8444-555555555555"
-        val editBounds = composeRule.onNodeWithTag(editTag).fetchSemanticsNode().boundsInRoot
-        val editHeightDp = with(composeRule.density) { editBounds.height.toDp() }
-        assertTrue("Edit or Cancel CTA height ($editHeightDp) must be >= 48.dp", editHeightDp >= 48.dp)
-
-        val newSmsBounds = composeRule.onNodeWithTag("scheduler_new_sms_button").fetchSemanticsNode().boundsInRoot
-        val newSmsHeightDp = with(composeRule.density) { newSmsBounds.height.toDp() }
-        assertTrue("Schedule SMS FAB height ($newSmsHeightDp) must be >= 48.dp", newSmsHeightDp >= 48.dp)
-
-        val screenshotFile = File("/tmp/scheduler_screen_stitch.png")
-        saveAllRootViewsScreenshot(screenshotFile)
-        assertTrue("Scheduler Stitch screenshot must be non-empty", screenshotFile.length() > 1024)
-
-        // Verify base screen callbacks
-        composeRule.onNodeWithTag("scheduler_new_sms_button").performScrollTo().performClick()
-        composeRule.onNodeWithTag("allow_exact_timing_button").performScrollTo().performClick()
-        composeRule.onNodeWithTag(retryTag).performScrollTo().performClick()
-        composeRule.waitForIdle()
-
-        assertEquals(1, exactAlarmClicked)
-        assertEquals(1, newSmsClicked)
-        assertEquals("11111111-2222-4333-8444-555555555555", retriedScheduleUuid)
-
+    private fun assertActionSheetCancelConfirmationFlow(confirmedCancelUuid: () -> String?) {
         // Tap ScheduledQueueCard -> opens ScheduledMessageActionSheet for Rohan Sharma
         composeRule.onNodeWithTag("scheduled_queue_card_22222222-3333-4444-8555-666666666666")
             .performScrollTo()
@@ -133,21 +144,27 @@ class SchedulerScreenComposeAndScreenshotTest {
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.CANCEL_CONFIRM_DIALOG).assertIsDisplayed()
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.CANCEL_DISMISS_BUTTON).performClick()
         composeRule.waitForIdle()
-        assertNull("Dismissing confirmation must not cancel schedule", confirmedCancelUuid)
+        assertNull("Dismissing confirmation must not cancel schedule", confirmedCancelUuid())
 
         // Confirm cancel -> invokes onCancelScheduledSmsClick
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.CANCEL_ROW).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.CANCEL_CONFIRM_BUTTON).performClick()
         composeRule.waitForIdle()
-        assertEquals("22222222-3333-4444-8555-666666666666", confirmedCancelUuid)
+        assertEquals("22222222-3333-4444-8555-666666666666", confirmedCancelUuid())
+    }
 
+    private fun assertEditOrCancelInlineEditorFlow(
+        editTag: String,
+        editedScheduleUuid: () -> String?,
+        confirmedCancelUuid: () -> String?,
+        savedEditTriple: () -> Triple<String, String, Long>?,
+    ) {
         // Tap "Edit or cancel" on PerSegmentNeedsAttentionCard -> opens action sheet (never cancels directly!)
-        confirmedCancelUuid = null
         composeRule.onNodeWithTag(editTag).performScrollTo().performClick()
         composeRule.waitForIdle()
-        assertEquals("11111111-2222-4333-8444-555555555555", editedScheduleUuid)
-        assertNull("Tapping Edit or cancel must not cancel immediately", confirmedCancelUuid)
+        assertEquals("11111111-2222-4333-8444-555555555555", editedScheduleUuid())
+        assertNull("Tapping Edit or cancel must not cancel immediately", confirmedCancelUuid())
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.SHEET).assertIsDisplayed()
         composeRule.onNodeWithText("Maa (+91 98201 44120) · Today, 6:00 AM").assertIsDisplayed()
 
@@ -161,9 +178,9 @@ class SchedulerScreenComposeAndScreenshotTest {
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_SAVE_BUTTON).performClick()
         composeRule.waitForIdle()
 
-        assertEquals("11111111-2222-4333-8444-555555555555", savedEditTriple?.first)
-        assertEquals("Updated message text", savedEditTriple?.second)
-        assertTrue((savedEditTriple?.third ?: 0L) > 0L)
+        assertEquals("11111111-2222-4333-8444-555555555555", savedEditTriple()?.first)
+        assertEquals("Updated message text", savedEditTriple()?.second)
+        assertTrue((savedEditTriple()?.third ?: 0L) > 0L)
     }
 
     @Test
