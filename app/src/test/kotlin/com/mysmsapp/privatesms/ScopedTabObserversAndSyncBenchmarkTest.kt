@@ -101,70 +101,16 @@ class ScopedTabObserversAndSyncBenchmarkTest {
         var activeSection by mutableStateOf(PrimarySectionTab.MESSAGES)
 
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
-            scenario.onActivity { activity ->
-                activity.setContentView(
-                    ComposeView(activity).apply {
-                        setContent {
-                            MySmsTheme {
-                                MainWorkspaceShell(
-                                    appName = "MySMSApp",
-                                    isSmsRoleHeld = true,
-                                    sortingState = InboxSortingState.SortingInBackground(
-                                        processedMessages = 250,
-                                        totalMessages = 2_500,
-                                    ),
-                                    activeSection = activeSection,
-                                    onSelectSection = { activeSection = it },
-                                    highlightedSmsId = null,
-                                    financeContent = {
-                                        financeSectionComposedCount.incrementAndGet()
-                                    },
-                                    visibleInboxMessagesFlow = trackedVisibleMessagesFlow,
-                                    onOpenSettingsClick = {},
-                                )
-                            }
-                        }
-                    },
-                )
-            }
-            composeRule.waitForIdle()
+            mountMainWorkspaceShell(
+                scenario = scenario,
+                activeSectionProvider = { activeSection },
+                onSelectSection = { activeSection = it },
+                financeSectionComposedCount = financeSectionComposedCount,
+                visibleInboxMessagesFlow = trackedVisibleMessagesFlow,
+            )
 
             // Run a 2,500-SMS (10 batches x 250) sync through DefaultBackgroundInboxSorter
-            val fixture = build2500SmsFixture()
-            val countingDao = BenchmarkCountingPassbookDao(database.passbookDao())
-            val repo = OfflinePassbookRepository(countingDao)
-            val ingestor = SqlCipherTelephonySmsBatchIngestor(
-                scopedInboxRepository = ScopedInboxRepository(
-                    database = database,
-                    passbookRepository = repo,
-                ),
-                offlinePassbookRepository = repo,
-            )
-            val onboardingStore = CompletedOnboardingStore()
-            val roleController = HeldSmsRoleController()
-            val guard = TelephonyAccessGuard(onboardingStore, roleController)
-            val threadLoader = FixtureTelephonyThreadLoader(
-                messages = fixture,
-                batchIngestor = ingestor,
-                batchSize = 250,
-            )
-            val sorter = DefaultBackgroundInboxSorter(
-                onboardingStateStore = onboardingStore,
-                smsRoleController = roleController,
-                accessGuard = guard,
-                inboxCounter = object : TelephonyInboxCounter {
-                    override suspend fun countInboxMessagesReadOnly(): Int = fixture.size
-                },
-                ioDispatcher = Dispatchers.Unconfined,
-                threadLoader = threadLoader,
-            )
-
-            runBlocking {
-                sorter.startInitialSortIfAuthorized()
-                withTimeout(30_000L) {
-                    sorter.sortingState.first { it is InboxSortingState.UpToDate }
-                }
-            }
+            val countingDao = runTenBatchBackgroundSync()
             composeRule.waitForIdle()
 
             assertEquals(
@@ -202,6 +148,80 @@ class ScopedTabObserversAndSyncBenchmarkTest {
             composeRule.waitForIdle()
             assertEquals(0, activeSearchCollectors.get())
         }
+    }
+
+    private fun mountMainWorkspaceShell(
+        scenario: ActivityScenario<ComponentActivity>,
+        activeSectionProvider: () -> PrimarySectionTab,
+        onSelectSection: (PrimarySectionTab) -> Unit,
+        financeSectionComposedCount: AtomicInteger,
+        visibleInboxMessagesFlow: kotlinx.coroutines.flow.Flow<List<com.mysmsapp.privatesms.core.model.MessageMetaRecord>>,
+    ) {
+        scenario.onActivity { activity ->
+            activity.setContentView(
+                ComposeView(activity).apply {
+                    setContent {
+                        MySmsTheme {
+                            MainWorkspaceShell(
+                                appName = "MySMSApp",
+                                isSmsRoleHeld = true,
+                                sortingState = InboxSortingState.SortingInBackground(
+                                    processedMessages = 250,
+                                    totalMessages = 2_500,
+                                ),
+                                activeSection = activeSectionProvider(),
+                                onSelectSection = onSelectSection,
+                                highlightedSmsId = null,
+                                financeContent = {
+                                    financeSectionComposedCount.incrementAndGet()
+                                },
+                                visibleInboxMessagesFlow = visibleInboxMessagesFlow,
+                                onOpenSettingsClick = {},
+                            )
+                        }
+                    }
+                },
+            )
+        }
+        composeRule.waitForIdle()
+    }
+
+    private fun runTenBatchBackgroundSync(): BenchmarkCountingPassbookDao {
+        val fixture = build2500SmsFixture()
+        val countingDao = BenchmarkCountingPassbookDao(database.passbookDao())
+        val repo = OfflinePassbookRepository(countingDao)
+        val ingestor = SqlCipherTelephonySmsBatchIngestor(
+            scopedInboxRepository = ScopedInboxRepository(
+                database = database,
+                passbookRepository = repo,
+            ),
+            offlinePassbookRepository = repo,
+        )
+        val onboardingStore = CompletedOnboardingStore()
+        val roleController = HeldSmsRoleController()
+        val guard = TelephonyAccessGuard(onboardingStore, roleController)
+        val threadLoader = FixtureTelephonyThreadLoader(
+            messages = fixture,
+            batchIngestor = ingestor,
+            batchSize = 250,
+        )
+        val sorter = DefaultBackgroundInboxSorter(
+            onboardingStateStore = onboardingStore,
+            smsRoleController = roleController,
+            accessGuard = guard,
+            inboxCounter = object : TelephonyInboxCounter {
+                override suspend fun countInboxMessagesReadOnly(): Int = fixture.size
+            },
+            ioDispatcher = Dispatchers.Unconfined,
+            threadLoader = threadLoader,
+        )
+        runBlocking {
+            sorter.startInitialSortIfAuthorized()
+            withTimeout(30_000L) {
+                sorter.sortingState.first { it is InboxSortingState.UpToDate }
+            }
+        }
+        return countingDao
     }
 
     @Test
@@ -275,7 +295,7 @@ class ScopedTabObserversAndSyncBenchmarkTest {
                 IngestedTelephonyMessage(
                     smsId = "sms:nonfin-$idx",
                     threadId = 2000L + (idx % 100),
-                    senderAddress = "+91987654${String.format("%04d", idx % 10_000)}",
+                    senderAddress = "+91987654${String.format(java.util.Locale.US, "%04d", idx % 10_000)}",
                     body = "Hey friend #$idx, let us catch up for coffee tomorrow evening.",
                     timestampEpochMs = baseTime + idx * 1_000L,
                     formattedTime = "Now",

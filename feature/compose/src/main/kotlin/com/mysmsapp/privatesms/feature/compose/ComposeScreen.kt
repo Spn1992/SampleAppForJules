@@ -271,6 +271,7 @@ data class ComposeUiState(
  * [ScheduledSmsRadioDispatcher] strictly on explicit tap of [onConfirmScheduleClicked].
  */
 @HiltViewModel
+@Suppress("LongParameterList")
 class ComposeViewModel(
     savedStateHandle: SavedStateHandle,
     private val smsRoleController: SmsRoleController,
@@ -285,6 +286,7 @@ class ComposeViewModel(
 ) : ViewModel() {
 
     @Inject
+    @Suppress("LongParameterList")
     constructor(
         savedStateHandle: SavedStateHandle,
         smsRoleController: SmsRoleController,
@@ -1017,6 +1019,68 @@ fun ComposeRoute(
     )
 }
 
+private object ComposeScreenHeader {
+    @Composable
+    fun TopBar(
+        isEditingScheduledSms: Boolean,
+        onBackClick: () -> Unit,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                IconButton(
+                    onClick = onBackClick,
+                    modifier = Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .testTag(ComposeTestTags.BACK_BUTTON),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                Text(
+                    text = if (isEditingScheduledSms) "Edit scheduled SMS" else "New message",
+                    modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            OfflinePrivateBadge()
+        }
+    }
+
+    @Composable
+    fun RoleWarningBanner(isSmsRoleHeld: Boolean) {
+        if (!isSmsRoleHeld) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag(ComposeTestTags.ROLE_WARNING_BANNER),
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.errorContainer,
+            ) {
+                Text(
+                    text = "Default SMS access is required before sending. Review your draft below; nothing is sent automatically.",
+                    modifier = Modifier.padding(14.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 fun ComposeScreen(
     uiState: ComposeUiState,
@@ -1046,139 +1110,25 @@ fun ComposeScreen(
 ) {
     var simMenuExpanded by remember { mutableStateOf(false) }
 
-    if (uiState.showSimPermissionRationale) {
-        AlertDialog(
-            onDismissRequest = onDismissSimPermissionRationale,
-            modifier = Modifier.testTag(ComposeTestTags.SIM_PERMISSION_DIALOG),
-            title = { Text("Choose which SIM sends your SMS") },
-            text = {
-                Text(
-                    "Allow phone state access so MySMSApp can list your active SIM cards. " +
-                        "If you decline, messages still send using your default SIM.",
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = onConfirmSimPermissionRequest) {
-                    Text("Allow")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = onDismissSimPermissionRationale) {
-                    Text("Use default SIM")
-                }
-            },
-        )
-    }
-    if (uiState.showContactsPermissionRationale) {
-        AlertDialog(
-            onDismissRequest = onDismissContactsPermissionRationale,
-            modifier = Modifier.testTag(ComposeTestTags.CONTACTS_PERMISSION_DIALOG),
-            title = { Text("Access contacts to find recipients") },
-            text = {
-                Text(
-                    "Allow contacts access so MySMSApp can suggest saved contacts as you type and " +
-                        "resolve names and photos in your inbox. You can still enter phone numbers manually if you decline.",
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = onConfirmContactsPermissionRequest) {
-                    Text("Allow")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = onDismissContactsPermissionRationale) {
-                    Text("Not now")
-                }
-            },
-        )
-    }
-
-    if (uiState.multiNumberContactChoices.isNotEmpty()) {
-        val contactName = uiState.multiNumberContactChoices.first().displayName
-        AlertDialog(
-            onDismissRequest = onDismissMultiNumberContactDialog,
-            modifier = Modifier.testTag(ComposeTestTags.MULTI_NUMBER_PICKER_DIALOG),
-            title = { Text(contactName.ifBlank { "Choose phone number" }) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    uiState.multiNumberContactChoices.forEachIndexed { index, choice ->
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .clickable { onSelectMultiNumberContact(choice) }
-                                .testTag("compose_multi_number_option_$index"),
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text(
-                                    text = choice.phoneNumber,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                choice.phoneTypeLabel?.takeIf { it.isNotBlank() }?.let { typeLabel ->
-                                    Text(
-                                        text = typeLabel,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = onDismissMultiNumberContactDialog) {
-                    Text("Cancel")
-                }
-            },
-        )
-    }
+    ComposeDialogs(
+        uiState = uiState,
+        onConfirmSimPermissionRequest = onConfirmSimPermissionRequest,
+        onDismissSimPermissionRationale = onDismissSimPermissionRationale,
+        onConfirmContactsPermissionRequest = onConfirmContactsPermissionRequest,
+        onDismissContactsPermissionRationale = onDismissContactsPermissionRationale,
+        onSelectMultiNumberContact = onSelectMultiNumberContact,
+        onDismissMultiNumberContactDialog = onDismissMultiNumberContactDialog,
+    )
 
     Box(modifier = modifier.fillMaxSize()) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = MaterialTheme.colorScheme.surface,
             topBar = {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        IconButton(
-                            onClick = onBackClick,
-                            modifier = Modifier
-                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                .testTag(ComposeTestTags.BACK_BUTTON),
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                        Text(
-                            text = if (uiState.isEditingScheduledSms) "Edit scheduled SMS" else "New message",
-                            modifier = Modifier.semantics { heading() },
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                    OfflinePrivateBadge()
-                }
+                ComposeScreenHeader.TopBar(
+                    isEditingScheduledSms = uiState.isEditingScheduledSms,
+                    onBackClick = onBackClick,
+                )
             },
         ) { innerPadding ->
             Column(
@@ -1191,22 +1141,7 @@ fun ComposeScreen(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                if (!uiState.isSmsRoleHeld) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag(ComposeTestTags.ROLE_WARNING_BANNER),
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.errorContainer,
-                    ) {
-                        Text(
-                            text = "Default SMS access is required before sending. Review your draft below; nothing is sent automatically.",
-                            modifier = Modifier.padding(14.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
-                    }
-                }
+                ComposeScreenHeader.RoleWarningBanner(isSmsRoleHeld = uiState.isSmsRoleHeld)
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -1935,4 +1870,110 @@ private fun decodeSampledComposeThumbnail(
             BitmapFactory.decodeStream(stream, null, decodeOpts)?.asImageBitmap()
         }
     }.getOrNull()
+}
+
+@Composable
+private fun ComposeDialogs(
+    uiState: ComposeUiState,
+    onConfirmSimPermissionRequest: () -> Unit,
+    onDismissSimPermissionRationale: () -> Unit,
+    onConfirmContactsPermissionRequest: () -> Unit,
+    onDismissContactsPermissionRationale: () -> Unit,
+    onSelectMultiNumberContact: (ContactSummary) -> Unit,
+    onDismissMultiNumberContactDialog: () -> Unit,
+) {
+    if (uiState.showSimPermissionRationale) {
+        AlertDialog(
+            onDismissRequest = onDismissSimPermissionRationale,
+            modifier = Modifier.testTag(ComposeTestTags.SIM_PERMISSION_DIALOG),
+            title = { Text("Choose which SIM sends your SMS") },
+            text = {
+                Text(
+                    "Allow phone state access so MySMSApp can list your active SIM cards. " +
+                        "If you decline, messages still send using your default SIM.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = onConfirmSimPermissionRequest) {
+                    Text("Allow")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissSimPermissionRationale) {
+                    Text("Use default SIM")
+                }
+            },
+        )
+    }
+    if (uiState.showContactsPermissionRationale) {
+        AlertDialog(
+            onDismissRequest = onDismissContactsPermissionRationale,
+            modifier = Modifier.testTag(ComposeTestTags.CONTACTS_PERMISSION_DIALOG),
+            title = { Text("Access contacts to find recipients") },
+            text = {
+                Text(
+                    "Allow contacts access so MySMSApp can suggest saved contacts as you type and " +
+                        "resolve names and photos in your inbox. You can still enter phone numbers manually if you decline.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = onConfirmContactsPermissionRequest) {
+                    Text("Allow")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissContactsPermissionRationale) {
+                    Text("Not now")
+                }
+            },
+        )
+    }
+
+    if (uiState.multiNumberContactChoices.isNotEmpty()) {
+        val contactName = uiState.multiNumberContactChoices.first().displayName
+        AlertDialog(
+            onDismissRequest = onDismissMultiNumberContactDialog,
+            modifier = Modifier.testTag(ComposeTestTags.MULTI_NUMBER_PICKER_DIALOG),
+            title = { Text(contactName.ifBlank { "Choose phone number" }) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    uiState.multiNumberContactChoices.forEachIndexed { index, choice ->
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clickable { onSelectMultiNumberContact(choice) }
+                                .testTag("compose_multi_number_option_$index"),
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = choice.phoneNumber,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                choice.phoneTypeLabel?.takeIf { it.isNotBlank() }?.let { typeLabel ->
+                                    Text(
+                                        text = typeLabel,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = onDismissMultiNumberContactDialog) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
 }

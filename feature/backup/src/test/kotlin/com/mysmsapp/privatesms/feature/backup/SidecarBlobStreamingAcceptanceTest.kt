@@ -231,37 +231,12 @@ class SidecarBlobStreamingAcceptanceTest {
 
         val totalArchiveSms = 100_000
         val seededDuplicateCount = 10_000
-        StreamingBackupEngine().createAndVerifyBackup(
+        writePopulatedSmsArchive(
             destinationStore = artifactStore,
-            passphrase = passphrase.copyOf(),
+            passphrase = passphrase,
             recoveryKey = recoveryKey,
-            argon2Config = fastArgon2,
-            backupId = java.util.UUID.randomUUID(),
-            createdAtEpochMillis = 1_765_000_000_000L,
-        ) { plaintextSink ->
-            val writer = BackupArchiveNdjsonCodec.openWriter(plaintextSink)
-            writer.writeRecord(
-                NdjsonArchiveRecord.Header(
-                    schemaVersion = BackupPayload.CURRENT_SCHEMA_VERSION,
-                    backupId = "populated-100k",
-                    createdAtEpochMs = 1_765_000_000_000L,
-                    appVersion = "1.0.0",
-                ),
-            )
-            for (i in 0 until totalArchiveSms) {
-                writer.writeRecord(
-                    NdjsonArchiveRecord.Sms(
-                        SmsMessageRecord(
-                            address = "+9198765${String.format("%05d", i % 10_000)}",
-                            timestampEpochMs = 1_760_000_000_000L + i * 1_000L,
-                            body = "Populated restore SMS #$i with realistic payload text for heap test",
-                            isIncoming = (i % 2 == 0),
-                        ),
-                    ),
-                )
-            }
-            writer.flush()
-        }
+            totalArchiveSms = totalArchiveSms,
+        )
 
         // Populated store indexed by compact fingerprint -> providerId and slotKey only (zero retained body strings).
         val populatedStore = PopulatedIndexedStreamingRestoreStore(seededDuplicateCount)
@@ -281,6 +256,45 @@ class SidecarBlobStreamingAcceptanceTest {
         assertEquals(1, populatedStore.sessionsOpened)
         assertEquals(1, populatedStore.sessionsClosed)
         assertEquals(1, populatedStore.indexBuilds)
+    }
+
+    private fun writePopulatedSmsArchive(
+        destinationStore: BackupArtifactStore,
+        passphrase: CharArray,
+        recoveryKey: RecoveryKey,
+        totalArchiveSms: Int,
+    ) {
+        StreamingBackupEngine().createAndVerifyBackup(
+            destinationStore = destinationStore,
+            passphrase = passphrase.copyOf(),
+            recoveryKey = recoveryKey,
+            argon2Config = fastArgon2,
+            backupId = java.util.UUID.randomUUID(),
+            createdAtEpochMillis = 1_765_000_000_000L,
+        ) { plaintextSink ->
+            val writer = BackupArchiveNdjsonCodec.openWriter(plaintextSink)
+            writer.writeRecord(
+                NdjsonArchiveRecord.Header(
+                    schemaVersion = BackupPayload.CURRENT_SCHEMA_VERSION,
+                    backupId = "populated-100k",
+                    createdAtEpochMs = 1_765_000_000_000L,
+                    appVersion = "1.0.0",
+                ),
+            )
+            for (i in 0 until totalArchiveSms) {
+                writer.writeRecord(
+                    NdjsonArchiveRecord.Sms(
+                        SmsMessageRecord(
+                            address = "+9198765${String.format(java.util.Locale.US, "%05d", i % 10_000)}",
+                            timestampEpochMs = 1_760_000_000_000L + i * 1_000L,
+                            body = "Populated restore SMS #$i with realistic payload text for heap test",
+                            isIncoming = (i % 2 == 0),
+                        ),
+                    ),
+                )
+            }
+            writer.flush()
+        }
     }
 
     @Test
@@ -673,7 +687,7 @@ class SidecarBlobStreamingAcceptanceTest {
                     val fps = HashMap<String, Long>(cap)
                     val slots = HashSet<String>(cap)
                     for (i in 0 until initialLocalCount) {
-                        val address = "+9198765${String.format("%05d", i % 10_000)}"
+                        val address = "+9198765${String.format(java.util.Locale.US, "%05d", i % 10_000)}"
                         val ts = 1_760_000_000_000L + i * 1_000L
                         val body = "Populated restore SMS #$i with realistic payload text for heap test"
                         val type = if (i % 2 == 0) 1 else 2

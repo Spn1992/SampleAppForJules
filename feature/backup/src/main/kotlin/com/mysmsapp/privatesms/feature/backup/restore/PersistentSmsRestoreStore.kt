@@ -232,6 +232,35 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             return SmsBatchMergeStats()
         }
 
+        val state = BatchMergeState()
+        for (incoming in batch) {
+            processIncomingSmsRecord(index, incoming, conflictPolicy, state)
+        }
+
+        flushPendingInserts(index, state)
+
+        if (state.metadataLinksToPersist.isNotEmpty()) {
+            persistClassificationMetadata(state.metadataLinksToPersist)
+        }
+
+        logger.info(
+            event = "restore_telephony_persisted",
+            attributes = mapOf(
+                "insertedCount" to state.insertedCount.toString(),
+                "duplicatesSkipped" to state.duplicatesSkipped.toString(),
+                "conflictsOverwritten" to state.conflictsOverwritten.toString(),
+            ),
+        )
+
+        return SmsBatchMergeStats(
+            inserted = state.insertedCount,
+            duplicatesSkipped = state.duplicatesSkipped,
+            conflictsPreserved = state.conflictsPreserved,
+            conflictsOverwritten = state.conflictsOverwritten,
+        )
+    }
+
+    private class BatchMergeState {
         var insertedCount = 0
         var duplicatesSkipped = 0
         var conflictsPreserved = 0
@@ -240,139 +269,138 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         val pendingInserts = ArrayList<PendingInsert>(INSERT_BATCH_CHUNK_SIZE)
         val pendingFingerprints = HashSet<String>(INSERT_BATCH_CHUNK_SIZE * 2)
         val pendingSlots = HashSet<String>(INSERT_BATCH_CHUNK_SIZE * 2)
+    }
 
-        fun recordInserted(item: PendingInsert, insertedUri: Uri?) {
-            if (insertedUri == null) return
-            insertedCount++
-            val newLocalId = parseInsertedId(insertedUri)
-            index.providerIdByFingerprint[item.fingerprint] = newLocalId
-            index.providerIdBySlot[item.slotKey] = newLocalId
-            index.fingerprintBySlot[item.slotKey] = item.fingerprint
-            if (newLocalId != null && hasRestorableClassificationMetadata(item.incoming)) {
-                metadataLinksToPersist += newLocalId to item.incoming
-            }
+    private fun processIncomingSmsRecord(
+        index: SmsRestoreSessionIndex,
+        incoming: SmsMessageRecord,
+        conflictPolicy: ConflictResolutionPolicy,
+        state: BatchMergeState,
+    ) {
+        val fp = MessageDeduplicator.messageFingerprint(incoming)
+        val slotKey = MessageDeduplicator.slotIdentityKey(incoming)
+        if (fp in state.pendingFingerprints || slotKey in state.pendingSlots) {
+            flushPendingInserts(index, state)
         }
 
-        fun flushPendingInserts() {
-            if (pendingInserts.isEmpty()) return
-            val authority = Telephony.Sms.CONTENT_URI.authority
-            val results = if (authority != null) {
-                val ops = ArrayList<ContentProviderOperation>(pendingInserts.size)
-                for (item in pendingInserts) {
-                    ops.add(
-                        ContentProviderOperation.newInsert(Telephony.Sms.CONTENT_URI)
-                            .withValues(item.values)
-                            .build(),
-                    )
-                }
-                try {
-                    context.contentResolver.applyBatch(authority, ops)
-                } catch (_: UnsupportedOperationException) {
-                    null
-                } catch (_: OperationApplicationException) {
-                    null
-                }
-            } else {
-                null
+        if (index.providerIdByFingerprint.containsKey(fp)) {
+            state.duplicatesSkipped++
+            val existingLocalId = index.providerIdByFingerprint[fp]
+            if (existingLocalId != null && hasRestorableClassificationMetadata(incoming)) {
+                state.metadataLinksToPersist += existingLocalId to incoming
             }
-
-            if (results != null) {
-                for (i in pendingInserts.indices) {
-                    recordInserted(pendingInserts[i], results.getOrNull(i)?.uri)
-                }
-            } else {
-                for (item in pendingInserts) {
-                    val insertedUri = runCatching {
-                        context.contentResolver.insert(Telephony.Sms.CONTENT_URI, item.values)
-                    }.getOrNull()
-                    recordInserted(item, insertedUri)
-                }
-            }
-
-            pendingInserts.clear()
-            pendingFingerprints.clear()
-            pendingSlots.clear()
+            return
         }
 
-        for (incoming in batch) {
-            val fp = MessageDeduplicator.messageFingerprint(incoming)
-            val slotKey = MessageDeduplicator.slotIdentityKey(incoming)
-            if (fp in pendingFingerprints || slotKey in pendingSlots) {
-                flushPendingInserts()
-            }
-
-            if (index.providerIdByFingerprint.containsKey(fp)) {
-                duplicatesSkipped++
-                val existingLocalId = index.providerIdByFingerprint[fp]
-                if (existingLocalId != null && hasRestorableClassificationMetadata(incoming)) {
-                    metadataLinksToPersist += existingLocalId to incoming
-                }
-                continue
-            }
-
-            if (index.providerIdBySlot.containsKey(slotKey)) {
-                if (conflictPolicy == ConflictResolutionPolicy.OVERWRITE_CONFIRMED) {
-                    val existingId = index.providerIdBySlot[slotKey]
-                    val oldFp = index.fingerprintBySlot[slotKey]
-                    val overwrittenLocalId = overwriteConflictingRow(
-                        existingId = existingId,
-                        incoming = incoming,
-                    )
-                    if (overwrittenLocalId.succeeded) {
-                        conflictsOverwritten++
-                        if (oldFp != null) {
-                            index.providerIdByFingerprint.remove(oldFp)
-                        }
-                        index.providerIdByFingerprint[fp] = overwrittenLocalId.providerMessageId
-                        index.providerIdBySlot[slotKey] = overwrittenLocalId.providerMessageId
-                        index.fingerprintBySlot[slotKey] = fp
-                        val linkedId = overwrittenLocalId.providerMessageId
-                        if (linkedId != null && hasRestorableClassificationMetadata(incoming)) {
-                            metadataLinksToPersist += linkedId to incoming
-                        }
-                    }
-                } else {
-                    conflictsPreserved++
-                }
-                continue
-            }
-
-            pendingInserts.add(
-                PendingInsert(
-                    incoming = incoming,
-                    fingerprint = fp,
-                    slotKey = slotKey,
-                    values = toSmsContentValues(incoming),
-                ),
-            )
-            pendingFingerprints.add(fp)
-            pendingSlots.add(slotKey)
-            if (pendingInserts.size >= INSERT_BATCH_CHUNK_SIZE) {
-                flushPendingInserts()
-            }
+        if (index.providerIdBySlot.containsKey(slotKey)) {
+            handleSlotConflict(index, incoming, fp to slotKey, conflictPolicy, state)
+            return
         }
 
-        flushPendingInserts()
-
-        if (metadataLinksToPersist.isNotEmpty()) {
-            persistClassificationMetadata(metadataLinksToPersist)
-        }
-
-        logger.info(
-            event = "restore_telephony_persisted",
-            attributes = mapOf(
-                "insertedCount" to insertedCount.toString(),
-                "duplicatesSkipped" to duplicatesSkipped.toString(),
-                "conflictsOverwritten" to conflictsOverwritten.toString(),
+        state.pendingInserts.add(
+            PendingInsert(
+                incoming = incoming,
+                fingerprint = fp,
+                slotKey = slotKey,
+                values = toSmsContentValues(incoming),
             ),
         )
+        state.pendingFingerprints.add(fp)
+        state.pendingSlots.add(slotKey)
+        if (state.pendingInserts.size >= INSERT_BATCH_CHUNK_SIZE) {
+            flushPendingInserts(index, state)
+        }
+    }
 
-        return SmsBatchMergeStats(
-            inserted = insertedCount,
-            duplicatesSkipped = duplicatesSkipped,
-            conflictsPreserved = conflictsPreserved,
-            conflictsOverwritten = conflictsOverwritten,
+    private fun handleSlotConflict(
+        index: SmsRestoreSessionIndex,
+        incoming: SmsMessageRecord,
+        keys: Pair<String, String>,
+        conflictPolicy: ConflictResolutionPolicy,
+        state: BatchMergeState,
+    ) {
+        if (conflictPolicy != ConflictResolutionPolicy.OVERWRITE_CONFIRMED) {
+            state.conflictsPreserved++
+            return
+        }
+        val (fp, slotKey) = keys
+        val existingId = index.providerIdBySlot[slotKey]
+        val oldFp = index.fingerprintBySlot[slotKey]
+        val overwrittenLocalId = overwriteConflictingRow(
+            existingId = existingId,
+            incoming = incoming,
         )
+        if (!overwrittenLocalId.succeeded) return
+        state.conflictsOverwritten++
+        if (oldFp != null) {
+            index.providerIdByFingerprint.remove(oldFp)
+        }
+        index.providerIdByFingerprint[fp] = overwrittenLocalId.providerMessageId
+        index.providerIdBySlot[slotKey] = overwrittenLocalId.providerMessageId
+        index.fingerprintBySlot[slotKey] = fp
+        val linkedId = overwrittenLocalId.providerMessageId
+        if (linkedId != null && hasRestorableClassificationMetadata(incoming)) {
+            state.metadataLinksToPersist += linkedId to incoming
+        }
+    }
+
+    private fun recordInserted(
+        index: SmsRestoreSessionIndex,
+        state: BatchMergeState,
+        item: PendingInsert,
+        insertedUri: Uri?,
+    ) {
+        if (insertedUri == null) return
+        state.insertedCount++
+        val newLocalId = parseInsertedId(insertedUri)
+        index.providerIdByFingerprint[item.fingerprint] = newLocalId
+        index.providerIdBySlot[item.slotKey] = newLocalId
+        index.fingerprintBySlot[item.slotKey] = item.fingerprint
+        if (newLocalId != null && hasRestorableClassificationMetadata(item.incoming)) {
+            state.metadataLinksToPersist += newLocalId to item.incoming
+        }
+    }
+
+    private fun flushPendingInserts(
+        index: SmsRestoreSessionIndex,
+        state: BatchMergeState,
+    ) {
+        if (state.pendingInserts.isEmpty()) return
+        val results = applyInsertBatchOrNull(state.pendingInserts)
+        if (results != null) {
+            for (i in state.pendingInserts.indices) {
+                recordInserted(index, state, state.pendingInserts[i], results.getOrNull(i)?.uri)
+            }
+        } else {
+            for (item in state.pendingInserts) {
+                val insertedUri = runCatching {
+                    context.contentResolver.insert(Telephony.Sms.CONTENT_URI, item.values)
+                }.getOrNull()
+                recordInserted(index, state, item, insertedUri)
+            }
+        }
+        state.pendingInserts.clear()
+        state.pendingFingerprints.clear()
+        state.pendingSlots.clear()
+    }
+
+    private fun applyInsertBatchOrNull(pendingInserts: List<PendingInsert>): Array<android.content.ContentProviderResult>? {
+        val authority = Telephony.Sms.CONTENT_URI.authority ?: return null
+        val ops = ArrayList<ContentProviderOperation>(pendingInserts.size)
+        for (item in pendingInserts) {
+            ops.add(
+                ContentProviderOperation.newInsert(Telephony.Sms.CONTENT_URI)
+                    .withValues(item.values)
+                    .build(),
+            )
+        }
+        return try {
+            context.contentResolver.applyBatch(authority, ops)
+        } catch (_: UnsupportedOperationException) {
+            null
+        } catch (_: OperationApplicationException) {
+            null
+        }
     }
 
     private data class OverwriteOutcome(
@@ -416,94 +444,93 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     }
 
     private fun buildStreamingSessionIndex(): SmsRestoreSessionIndex {
-        val cursor = try {
-            try {
-                context.contentResolver.query(
-                    Telephony.Sms.CONTENT_URI,
-                    INDEX_SMS_PROJECTION,
-                    null,
-                    null,
-                    null,
-                )
-            } catch (_: IllegalArgumentException) {
-                context.contentResolver.query(
-                    Telephony.Sms.CONTENT_URI,
-                    null,
-                    null,
-                    null,
-                    null,
-                )
-            }
-        } catch (_: SecurityException) {
-            null
-        } ?: return SmsRestoreSessionIndex(
-            providerIdByFingerprint = HashMap(),
-            providerIdBySlot = HashMap(),
-            fingerprintBySlot = HashMap(),
-        )
-
-        cursor.use { c ->
-            if (!c.moveToFirst()) {
-                return SmsRestoreSessionIndex(
-                    providerIdByFingerprint = HashMap(),
-                    providerIdBySlot = HashMap(),
-                    fingerprintBySlot = HashMap(),
-                )
-            }
-
+        val cursor = querySmsIndexCursor() ?: return emptySessionIndex()
+        return cursor.use { c ->
+            if (!c.moveToFirst()) return emptySessionIndex()
             val initialCapacity = (c.count.coerceAtLeast(16) * 4) / 3 + 1
-            val byFingerprint = HashMap<String, Long?>(initialCapacity)
-            val bySlot = HashMap<String, Long?>(initialCapacity)
-            val fpBySlot = HashMap<String, String>(initialCapacity)
-
-            val idCol = c.getColumnIndex(Telephony.Sms._ID)
-            val addressCol = c.getColumnIndex(Telephony.Sms.ADDRESS)
-            val bodyCol = c.getColumnIndex(Telephony.Sms.BODY)
-            val dateCol = c.getColumnIndex(Telephony.Sms.DATE)
-            val dateSentCol = c.getColumnIndex(Telephony.Sms.DATE_SENT)
-            val typeCol = c.getColumnIndex(Telephony.Sms.TYPE)
-
-            do {
-                val id = if (idCol >= 0 && !c.isNull(idCol)) c.getLong(idCol) else null
-                val address = if (addressCol >= 0 && !c.isNull(addressCol)) {
-                    c.getString(addressCol).orEmpty().trim()
-                } else {
-                    ""
-                }
-                val body = if (bodyCol >= 0 && !c.isNull(bodyCol)) c.getString(bodyCol).orEmpty() else ""
-                val date = if (dateCol >= 0 && !c.isNull(dateCol)) c.getLong(dateCol) else 0L
-                val dateSent = if (dateSentCol >= 0 && !c.isNull(dateSentCol)) c.getLong(dateSentCol) else 0L
-                val effectiveDate = if (date > 0L) date else dateSent
-                val rawType = if (typeCol >= 0 && !c.isNull(typeCol)) {
-                    c.getInt(typeCol)
-                } else {
-                    Telephony.Sms.MESSAGE_TYPE_INBOX
-                }
-                val messageType = if (rawType > 0) rawType else Telephony.Sms.MESSAGE_TYPE_INBOX
-
-                val fp = MessageDeduplicator.messageFingerprint(
-                    address = address,
-                    timestampEpochMs = effectiveDate,
-                    body = body,
-                    messageType = messageType,
-                )
-                val slot = MessageDeduplicator.slotIdentityKey(
-                    address = address,
-                    timestampEpochMs = effectiveDate,
-                    messageType = messageType,
-                )
-                byFingerprint[fp] = id
-                bySlot[slot] = id
-                fpBySlot[slot] = fp
-            } while (c.moveToNext())
-
-            return SmsRestoreSessionIndex(
-                providerIdByFingerprint = byFingerprint,
-                providerIdBySlot = bySlot,
-                fingerprintBySlot = fpBySlot,
+            val index = SmsRestoreSessionIndex(
+                providerIdByFingerprint = HashMap(initialCapacity),
+                providerIdBySlot = HashMap(initialCapacity),
+                fingerprintBySlot = HashMap(initialCapacity),
             )
+            val columns = SmsIndexColumns(
+                idCol = c.getColumnIndex(Telephony.Sms._ID),
+                addressCol = c.getColumnIndex(Telephony.Sms.ADDRESS),
+                bodyCol = c.getColumnIndex(Telephony.Sms.BODY),
+                dateCol = c.getColumnIndex(Telephony.Sms.DATE),
+                dateSentCol = c.getColumnIndex(Telephony.Sms.DATE_SENT),
+                typeCol = c.getColumnIndex(Telephony.Sms.TYPE),
+            )
+            do {
+                indexSmsCursorRow(c, columns, index)
+            } while (c.moveToNext())
+            index
         }
     }
+
+    private data class SmsIndexColumns(
+        val idCol: Int,
+        val addressCol: Int,
+        val bodyCol: Int,
+        val dateCol: Int,
+        val dateSentCol: Int,
+        val typeCol: Int,
+    )
+
+    private fun emptySessionIndex() = SmsRestoreSessionIndex(
+        providerIdByFingerprint = HashMap(),
+        providerIdBySlot = HashMap(),
+        fingerprintBySlot = HashMap(),
+    )
+
+    private fun querySmsIndexCursor(): android.database.Cursor? = try {
+        try {
+            context.contentResolver.query(Telephony.Sms.CONTENT_URI, INDEX_SMS_PROJECTION, null, null, null)
+        } catch (_: IllegalArgumentException) {
+            context.contentResolver.query(Telephony.Sms.CONTENT_URI, null, null, null, null)
+        }
+    } catch (_: SecurityException) {
+        null
+    }
+
+    private fun indexSmsCursorRow(
+        c: android.database.Cursor,
+        cols: SmsIndexColumns,
+        index: SmsRestoreSessionIndex,
+    ) {
+        val id = c.getLongOrNull(cols.idCol)
+        val address = c.getStringOrEmpty(cols.addressCol).trim()
+        val body = c.getStringOrEmpty(cols.bodyCol)
+        val date = c.getLongOrNull(cols.dateCol) ?: 0L
+        val dateSent = c.getLongOrNull(cols.dateSentCol) ?: 0L
+        val effectiveDate = if (date > 0L) date else dateSent
+        val rawType = c.getIntOrNull(cols.typeCol) ?: Telephony.Sms.MESSAGE_TYPE_INBOX
+        val messageType = if (rawType > 0) rawType else Telephony.Sms.MESSAGE_TYPE_INBOX
+
+        val fp = MessageDeduplicator.messageFingerprint(
+            address = address,
+            timestampEpochMs = effectiveDate,
+            body = body,
+            messageType = messageType,
+        )
+        val slot = MessageDeduplicator.slotIdentityKey(
+            address = address,
+            timestampEpochMs = effectiveDate,
+            messageType = messageType,
+        )
+        index.providerIdByFingerprint[fp] = id
+        index.providerIdBySlot[slot] = id
+        index.fingerprintBySlot[slot] = fp
+    }
+
+    private fun android.database.Cursor.getLongOrNull(col: Int): Long? =
+        if (col >= 0 && !isNull(col)) getLong(col) else null
+
+    private fun android.database.Cursor.getIntOrNull(col: Int): Int? =
+        if (col >= 0 && !isNull(col)) getInt(col) else null
+
+    private fun android.database.Cursor.getStringOrEmpty(col: Int): String =
+        if (col >= 0 && !isNull(col)) getString(col).orEmpty() else ""
 
     override fun currentSenderRules(): List<SenderRuleRecord> {
         val db = databaseProvider.get()

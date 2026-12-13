@@ -279,86 +279,10 @@ fun SettingsScreen(
             )
 
             // Default SMS Role Status Card
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                color = if (uiState.isSmsRoleHeld) {
-                    MaterialTheme.colorScheme.surfaceContainerLow
-                } else {
-                    MaterialTheme.colorScheme.errorContainer
-                },
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (uiState.isSmsRoleHeld) {
-                                Icons.Filled.CheckCircle
-                            } else {
-                                Icons.Filled.WarningAmber
-                            },
-                            contentDescription = null,
-                            tint = if (uiState.isSmsRoleHeld) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onErrorContainer
-                            },
-                        )
-                        Text(
-                            text = if (uiState.isSmsRoleHeld) {
-                                "Default SMS app: Active"
-                            } else {
-                                "Default SMS app: Inactive (Paused)"
-                            },
-                            style = MaterialTheme.typography.titleMedium,
-                            color = if (uiState.isSmsRoleHeld) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onErrorContainer
-                            },
-                        )
-                    }
-
-                    Text(
-                        text = if (uiState.isSmsRoleHeld) {
-                            "${uiState.appName} holds RoleManager.ROLE_SMS and classifies messages offline."
-                        } else {
-                            "When another messaging app becomes default, ${uiState.appName} immediately stops reading SMS until you restore default SMS access."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (uiState.isSmsRoleHeld) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.onErrorContainer
-                        },
-                    )
-
-                    if (!uiState.isSmsRoleHeld && !uiState.showRestrictedUnlockGuide) {
-                        Button(
-                            onClick = onRestoreDefaultSmsClick,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag(SettingsTestTags.SETTINGS_RESTORE_ROLE_BUTTON),
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            ),
-                        ) {
-                            Text(
-                                text = "Restore Default SMS",
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                        }
-                    }
-                }
-            }
+            SettingsDefaultSmsRoleCard(
+                uiState = uiState,
+                onRestoreDefaultSmsClick = onRestoreDefaultSmsClick,
+            )
 
             // Reused RestrictedSettingsUnlockChecklistContent when ROLE_SMS is lost and guarded (Requirement 7)
             if (!uiState.isSmsRoleHeld && uiState.showRestrictedUnlockGuide) {
@@ -745,6 +669,93 @@ private fun SettingsAppearanceCard(
                         modifier = Modifier
                             .semantics { contentDescription = dynamicColorSwitchCd }
                             .testTag(SettingsTestTags.SETTINGS_DYNAMIC_COLOR_SWITCH),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsDefaultSmsRoleCard(
+    uiState: SettingsUiState,
+    onRestoreDefaultSmsClick: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = if (uiState.isSmsRoleHeld) {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        } else {
+            MaterialTheme.colorScheme.errorContainer
+        },
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = if (uiState.isSmsRoleHeld) {
+                        Icons.Filled.CheckCircle
+                    } else {
+                        Icons.Filled.WarningAmber
+                    },
+                    contentDescription = null,
+                    tint = if (uiState.isSmsRoleHeld) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    },
+                )
+                Text(
+                    text = if (uiState.isSmsRoleHeld) {
+                        "Default SMS app: Active"
+                    } else {
+                        "Default SMS app: Inactive (Paused)"
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (uiState.isSmsRoleHeld) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    },
+                )
+            }
+
+            Text(
+                text = if (uiState.isSmsRoleHeld) {
+                    "${uiState.appName} holds RoleManager.ROLE_SMS and classifies messages offline."
+                } else {
+                    "When another messaging app becomes default, ${uiState.appName} immediately stops reading SMS until you restore default SMS access."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (uiState.isSmsRoleHeld) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.onErrorContainer
+                },
+            )
+
+            if (!uiState.isSmsRoleHeld && !uiState.showRestrictedUnlockGuide) {
+                Button(
+                    onClick = onRestoreDefaultSmsClick,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag(SettingsTestTags.SETTINGS_RESTORE_ROLE_BUTTON),
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
+                ) {
+                    Text(
+                        text = "Restore Default SMS",
+                        style = MaterialTheme.typography.labelLarge,
                     )
                 }
             }

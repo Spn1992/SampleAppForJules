@@ -1391,47 +1391,24 @@ private fun FinancePassbookSection(
     }
 
     fun launchPassbookBiometric(mode: PassbookAuthMode) {
-        val title = when (mode) {
-            PassbookAuthMode.UNLOCK -> "Unlock Finance Passbook"
-            PassbookAuthMode.DISABLE_LOCK -> "Disable Finance Passbook Lock"
-        }
-        val subtitle = when (mode) {
-            PassbookAuthMode.UNLOCK -> "Verify your identity to view balances and transactions"
-            PassbookAuthMode.DISABLE_LOCK -> "Verify your identity to turn off Passbook lock"
-        }
-        vaultBiometricAuthenticator.authenticate(
+        launchPassbookBiometricAuth(
             activity = activity,
-            request = VaultBiometricPromptRequest(
-                title = title,
-                subtitle = subtitle,
-                negativeButtonText = if (isPinConfigured) "Use Vault PIN" else "Cancel",
-                allowDeviceCredentialFallback = true,
-            ),
-            onResult = { result ->
-                val outcome = resolvePassbookBiometricOutcome(
-                    mode = mode,
-                    result = result,
-                    isPinConfigured = isPinConfigured,
-                )
-                if (outcome.biometricSucceeded) {
-                    authSessionManager.unlockWithBiometricSuccess()
-                    if (mode == PassbookAuthMode.DISABLE_LOCK) {
-                        passbookViewModel.disableFinanceLockAfterAuth()
-                    }
-                    passbookAuthMode = null
-                    passbookAuthFeedback = null
-                    passbookPinError = null
-                } else {
-                    if (outcome.openPinSheetMode != null) {
-                        passbookAuthMode = outcome.openPinSheetMode
-                    }
-                    if (outcome.pinError != null) {
-                        passbookPinError = outcome.pinError
-                    }
-                    if (outcome.authFeedback != null) {
-                        passbookAuthFeedback = outcome.authFeedback
-                    }
+            mode = mode,
+            isPinConfigured = isPinConfigured,
+            vaultBiometricAuthenticator = vaultBiometricAuthenticator,
+            onSuccess = {
+                authSessionManager.unlockWithBiometricSuccess()
+                if (mode == PassbookAuthMode.DISABLE_LOCK) {
+                    passbookViewModel.disableFinanceLockAfterAuth()
                 }
+                passbookAuthMode = null
+                passbookAuthFeedback = null
+                passbookPinError = null
+            },
+            onFallback = { outcome ->
+                outcome.openPinSheetMode?.let { passbookAuthMode = it }
+                outcome.pinError?.let { passbookPinError = it }
+                outcome.authFeedback?.let { passbookAuthFeedback = it }
             },
         )
     }
@@ -1441,14 +1418,15 @@ private fun FinancePassbookSection(
             state = passbookState,
             onToggleHideBalances = passbookViewModel::toggleHideBalances,
             onHeaderLockClick = {
-                when {
-                    passbookState.isFinanceLocked -> launchPassbookBiometric(PassbookAuthMode.UNLOCK)
-                    passbookState.isFinanceLockEnabled -> launchPassbookBiometric(PassbookAuthMode.DISABLE_LOCK)
-                    else -> {
+                handlePassbookHeaderLockClick(
+                    isFinanceLocked = passbookState.isFinanceLocked,
+                    isFinanceLockEnabled = passbookState.isFinanceLockEnabled,
+                    onLaunchBiometric = ::launchPassbookBiometric,
+                    onEnableLock = {
                         passbookAuthFeedback = null
                         passbookViewModel.enableFinanceLock()
-                    }
-                }
+                    },
+                )
             },
             onUnlockWithBiometrics = { launchPassbookBiometric(PassbookAuthMode.UNLOCK) },
             onUnlockWithPin = {
@@ -1468,75 +1446,164 @@ private fun FinancePassbookSection(
 
         val activePassbookAuthMode = passbookAuthMode
         if (activePassbookAuthMode != null) {
-            FlagSecureScreenEffect(enabled = true)
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.45f))
-                    .pointerInput(Unit) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                event.changes.forEach { it.consume() }
+            PassbookVaultPinGateOverlay(
+                remainingThrottleSeconds = passbookThrottleSeconds,
+                errorMessage = passbookPinError,
+                isBusy = isVerifyingPassbookPin,
+                onClose = {
+                    passbookAuthMode = null
+                    passbookPinError = null
+                },
+                onRequestBiometric = { launchPassbookBiometric(activePassbookAuthMode) },
+                onSubmitPin = { pin ->
+                    verifyPassbookPinSubmission(
+                        pin = pin,
+                        isAlreadyVerifying = isVerifyingPassbookPin,
+                        authScope = authScope,
+                        authSessionManager = authSessionManager,
+                        onBusyChanged = { isVerifyingPassbookPin = it },
+                        onVerified = {
+                            if (activePassbookAuthMode == PassbookAuthMode.DISABLE_LOCK) {
+                                passbookViewModel.disableFinanceLockAfterAuth()
                             }
-                        }
-                    }
-                    .testTag("passbook_vault_pin_gate_overlay"),
-                contentAlignment = Alignment.BottomCenter,
-            ) {
-                SharedVaultPinSheet(
-                    isPinConfigured = true,
-                    remainingThrottleSeconds = passbookThrottleSeconds,
-                    errorMessage = passbookPinError,
-                    isBusy = isVerifyingPassbookPin,
-                    onClose = {
-                        passbookAuthMode = null
-                        passbookPinError = null
-                    },
-                    onRequestBiometricUnlock = {
-                        launchPassbookBiometric(activePassbookAuthMode)
-                    },
-                    onRequestDeviceLockRecovery = {
-                        launchPassbookBiometric(activePassbookAuthMode)
-                    },
-                    onSubmitPinForUnlock = { pin ->
-                        if (isVerifyingPassbookPin) {
-                            SecretMemory.zeroize(pin)
-                        } else {
-                            isVerifyingPassbookPin = true
-                            authScope.launch {
-                                try {
-                                    val matched = withContext(Dispatchers.Default) {
-                                        authSessionManager.unlockWithPin(pin)
-                                    }
-                                    if (matched) {
-                                        if (activePassbookAuthMode == PassbookAuthMode.DISABLE_LOCK) {
-                                            passbookViewModel.disableFinanceLockAfterAuth()
-                                        }
-                                        passbookAuthMode = null
-                                        passbookPinError = null
-                                        passbookAuthFeedback = null
-                                    } else {
-                                        val remMs = authSessionManager.remainingThrottleMillis()
-                                        passbookThrottleSeconds = if (remMs > 0L) {
-                                            ceil(remMs / 1000.0).toLong()
-                                        } else {
-                                            0L
-                                        }
-                                        passbookPinError = "Incorrect Vault PIN. Try again."
-                                    }
-                                } finally {
-                                    SecretMemory.zeroize(pin)
-                                    isVerifyingPassbookPin = false
-                                }
-                            }
-                        }
-                    },
-                    onConfigureNewPin = { pin -> SecretMemory.zeroize(pin) },
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                )
-            }
+                            passbookAuthMode = null
+                            passbookPinError = null
+                            passbookAuthFeedback = null
+                        },
+                        onRejected = { throttleSeconds ->
+                            passbookThrottleSeconds = throttleSeconds
+                            passbookPinError = "Incorrect Vault PIN. Try again."
+                        },
+                    )
+                },
+            )
         }
+    }
+}
+
+private fun handlePassbookHeaderLockClick(
+    isFinanceLocked: Boolean,
+    isFinanceLockEnabled: Boolean,
+    onLaunchBiometric: (PassbookAuthMode) -> Unit,
+    onEnableLock: () -> Unit,
+) {
+    when {
+        isFinanceLocked -> onLaunchBiometric(PassbookAuthMode.UNLOCK)
+        isFinanceLockEnabled -> onLaunchBiometric(PassbookAuthMode.DISABLE_LOCK)
+        else -> onEnableLock()
+    }
+}
+
+@Suppress("LongParameterList")
+private fun verifyPassbookPinSubmission(
+    pin: CharArray,
+    isAlreadyVerifying: Boolean,
+    authScope: kotlinx.coroutines.CoroutineScope,
+    authSessionManager: VaultAuthSessionManager,
+    onBusyChanged: (Boolean) -> Unit,
+    onVerified: () -> Unit,
+    onRejected: (Long) -> Unit,
+) {
+    if (isAlreadyVerifying) {
+        SecretMemory.zeroize(pin)
+        return
+    }
+    onBusyChanged(true)
+    authScope.launch {
+        try {
+            val matched = withContext(Dispatchers.Default) {
+                authSessionManager.unlockWithPin(pin)
+            }
+            if (matched) {
+                onVerified()
+            } else {
+                val remMs = authSessionManager.remainingThrottleMillis()
+                onRejected(if (remMs > 0L) ceil(remMs / 1000.0).toLong() else 0L)
+            }
+        } finally {
+            SecretMemory.zeroize(pin)
+            onBusyChanged(false)
+        }
+    }
+}
+
+@Suppress("LongParameterList")
+private fun launchPassbookBiometricAuth(
+    activity: FragmentActivity,
+    mode: PassbookAuthMode,
+    isPinConfigured: Boolean,
+    vaultBiometricAuthenticator: VaultBiometricAuthenticator,
+    onSuccess: () -> Unit,
+    onFallback: (PassbookBiometricOutcome) -> Unit,
+) {
+    val title = when (mode) {
+        PassbookAuthMode.UNLOCK -> "Unlock Finance Passbook"
+        PassbookAuthMode.DISABLE_LOCK -> "Disable Finance Passbook Lock"
+    }
+    val subtitle = when (mode) {
+        PassbookAuthMode.UNLOCK -> "Verify your identity to view balances and transactions"
+        PassbookAuthMode.DISABLE_LOCK -> "Verify your identity to turn off Passbook lock"
+    }
+    vaultBiometricAuthenticator.authenticate(
+        activity = activity,
+        request = VaultBiometricPromptRequest(
+            title = title,
+            subtitle = subtitle,
+            negativeButtonText = if (isPinConfigured) "Use Vault PIN" else "Cancel",
+            allowDeviceCredentialFallback = true,
+        ),
+        onResult = { result ->
+            val outcome = resolvePassbookBiometricOutcome(
+                mode = mode,
+                result = result,
+                isPinConfigured = isPinConfigured,
+            )
+            if (outcome.biometricSucceeded) {
+                onSuccess()
+            } else {
+                onFallback(outcome)
+            }
+        },
+    )
+}
+
+@Composable
+private fun PassbookVaultPinGateOverlay(
+    remainingThrottleSeconds: Long,
+    errorMessage: String?,
+    isBusy: Boolean,
+    onClose: () -> Unit,
+    onRequestBiometric: () -> Unit,
+    onSubmitPin: (CharArray) -> Unit,
+) {
+    FlagSecureScreenEffect(enabled = true)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.45f))
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        event.changes.forEach { it.consume() }
+                    }
+                }
+            }
+            .testTag("passbook_vault_pin_gate_overlay"),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        SharedVaultPinSheet(
+            isPinConfigured = true,
+            remainingThrottleSeconds = remainingThrottleSeconds,
+            errorMessage = errorMessage,
+            isBusy = isBusy,
+            onClose = onClose,
+            onRequestBiometricUnlock = onRequestBiometric,
+            onRequestDeviceLockRecovery = onRequestBiometric,
+            onSubmitPinForUnlock = onSubmitPin,
+            onConfigureNewPin = { pin -> SecretMemory.zeroize(pin) },
+            modifier = Modifier.verticalScroll(rememberScrollState()),
+        )
     }
 }
 

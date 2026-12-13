@@ -227,40 +227,7 @@ class OfflinePassbookRepository @Inject constructor(
             )
         }
 
-        val txnEntities = summary.allTransactions.map { txn ->
-            FinancialTransactionEntity(
-                id = txn.id,
-                sourceSmsId = txn.sourceSmsId,
-                pairedSourceSmsId = txn.pairedSourceSmsId,
-                accountId = txn.accountId,
-                counterpartyAccountId = txn.counterpartyAccountId,
-                institution = txn.institution,
-                accountKind = txn.accountKind,
-                last4 = txn.last4,
-                counterpartyLast4 = txn.counterpartyLast4,
-                state = txn.state,
-                mandateStatus = txn.mandateStatus,
-                supersededByTransactionId = txn.supersededByTransactionId,
-                matchedMandateId = txn.matchedMandateId,
-                umnOrMandateRef = txn.umnOrMandateRef,
-                rrn = txn.rrn,
-                merchantRaw = txn.merchantRaw,
-                merchantNormalized = txn.merchantNormalized,
-                merchantDisplayName = txn.merchantDisplayName,
-                amountPaise = txn.amountPaise,
-                maxMandateCapPaise = txn.maxMandateCapPaise,
-                scheduledDebitEpochMillis = txn.scheduledDebitEpochMillis,
-                occurredAtEpochMillis = txn.occurredAtEpochMillis,
-                paymentRail = txn.paymentRail,
-                direction = txn.direction,
-                reportedBalanceAfterPaise = txn.reportedBalanceAfterPaise,
-                availableLimitAfterPaise = txn.availableLimitAfterPaise,
-                confidence = txn.confidence,
-                userOverridden = txn.userOverridden,
-                createdAt = nowMillis,
-                updatedAt = nowMillis
-            )
-        }
+        val txnEntities = summary.allTransactions.map { it.toEntity(nowMillis) }
 
         val reminderEntities = summary.syncedReminders.map { rem ->
             SmartReminderEntity(
@@ -306,3 +273,37 @@ class OfflinePassbookRepository @Inject constructor(
         private const val MMS_ID_PREFIX = "mms:"
     }
 }
+
+private fun FinancialTransaction.toEntity(nowMillis: Long): FinancialTransactionEntity =
+    FinancialTransactionEntity(
+        id = id,
+        sourceSmsId = sourceSmsId,
+        pairedSourceSmsId = pairedSourceSmsId,
+        accountId = accountId,
+        counterpartyAccountId = counterpartyAccountId,
+        institution = institution,
+        accountKind = accountKind,
+        last4 = last4,
+        counterpartyLast4 = counterpartyLast4,
+        state = state,
+        mandateStatus = mandateStatus,
+        supersededByTransactionId = supersededByTransactionId,
+        matchedMandateId = matchedMandateId,
+        umnOrMandateRef = umnOrMandateRef,
+        rrn = rrn,
+        merchantRaw = merchantRaw,
+        merchantNormalized = merchantNormalized,
+        merchantDisplayName = merchantDisplayName,
+        amountPaise = amountPaise,
+        maxMandateCapPaise = maxMandateCapPaise,
+        scheduledDebitEpochMillis = scheduledDebitEpochMillis,
+        occurredAtEpochMillis = occurredAtEpochMillis,
+        paymentRail = paymentRail,
+        direction = direction,
+        reportedBalanceAfterPaise = reportedBalanceAfterPaise,
+        availableLimitAfterPaise = availableLimitAfterPaise,
+        confidence = confidence,
+        userOverridden = userOverridden,
+        createdAt = nowMillis,
+        updatedAt = nowMillis,
+    )
