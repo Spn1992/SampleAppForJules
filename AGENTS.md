@@ -52,6 +52,7 @@ All changes in this repository must follow these rules:
    - Every Passbook row preserves `sourceSmsId` linking back to `All Messages`.
 
 ## 6. Build & Verification Commands
+- **Authoritative CI Gate**: `.github/workflows/ci.yml` (`Android CI`) is the sole automated CI workflow for pull requests and pushes (`main`, `master`, `feat/**`, `stitch/**`).
 - Run all strict CI Gradle gates (architecture boundaries, dependency verification, bytecode/manifest/network isolation, debug/AndroidTest/release assembly, 16 KB native alignment, unit/Robolectric/Compose tests across all 27 modules, release Android Lint, Detekt, Licensee, and CycloneDX SBOM generation):
   ```bash
   ./scripts/ci/verify_gradle_gates.sh
