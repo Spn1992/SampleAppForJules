@@ -430,7 +430,7 @@ private fun DefaultSmsOffboardingCard(
                     colors =
                         ButtonDefaults.buttonColors(
                             containerColor = extended.primaryContainerSolid,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            contentColor = extended.onPrimaryContainerSolid,
                         ),
                     modifier =
                         Modifier

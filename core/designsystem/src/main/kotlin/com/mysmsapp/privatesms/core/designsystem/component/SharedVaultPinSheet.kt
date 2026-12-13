@@ -381,7 +381,7 @@ fun SharedVaultPinSheet(
                         Icon(
                             imageVector = Icons.Outlined.Fingerprint,
                             contentDescription = strings.biometricKeyContentDescription,
-                            tint = extended.primaryContainerSolid,
+                            tint = MaterialTheme.colorScheme.primary,
                         )
                     }
                     SharedPinKeypadDigitButton(
@@ -415,7 +415,7 @@ fun SharedVaultPinSheet(
                 colors =
                     ButtonDefaults.buttonColors(
                         containerColor = extended.primaryContainerSolid,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        contentColor = extended.onPrimaryContainerSolid,
                     ),
                 modifier =
                     Modifier
@@ -442,7 +442,7 @@ fun SharedVaultPinSheet(
                     Text(
                         text = strings.forgotPinCta,
                         style = MaterialTheme.typography.labelLarge,
-                        color = extended.primaryContainerSolid,
+                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
             }

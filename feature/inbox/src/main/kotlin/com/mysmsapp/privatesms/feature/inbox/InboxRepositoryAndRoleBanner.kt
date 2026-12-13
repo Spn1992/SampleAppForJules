@@ -121,7 +121,7 @@ fun DefaultSmsRoleBanner(
                         colors =
                             ButtonDefaults.buttonColors(
                                 containerColor = extended.primaryContainerSolid,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                contentColor = extended.onPrimaryContainerSolid,
                             ),
                     ) {
                         Text(text = stringResource(R.string.role_banner_set_default_cta))

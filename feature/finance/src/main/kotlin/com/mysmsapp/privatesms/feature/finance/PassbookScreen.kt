@@ -393,7 +393,7 @@ private fun LockedPassbookCard(
                     colors =
                         ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         ),
                     modifier =
                         Modifier
@@ -416,11 +416,11 @@ private fun LockedPassbookCard(
                 OutlinedButton(
                     onClick = onUnlockWithPin,
                     shape = CircleShape,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primaryContainer),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     colors =
                         ButtonDefaults.outlinedButtonColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            contentColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.primary,
                         ),
                     modifier =
                         Modifier
@@ -482,7 +482,8 @@ private fun NetSpendHeroCard(
             )
             Text(
                 text =
-                    "Excludes ${InrCurrencyFormatter.formatMaskedOrValue(excludedTransfersPaise, hideBalances)} internal transfers & " +
+                    "Excludes ${InrCurrencyFormatter.formatMaskedOrValue(excludedTransfersPaise, hideBalances)} " +
+                        "internal transfers & " +
                         "${InrCurrencyFormatter.formatMaskedOrValue(excludedMandateCapsPaise, hideBalances)} mandate caps",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -660,18 +661,18 @@ private fun AccountAndCardGrid(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            val avlLimit =
-                                InrCurrencyFormatter.formatMaskedOrValue(
-                                    ruPayCard.availableCreditLimitPaise ?: 0L,
-                                    hideBalances,
-                                )
-                            val asPerLastSms =
-                                SmsDateFormatter.formatAsPerLastSms(
-                                    ruPayCard.lastSmsTimestampMillis,
-                                    compactPrefix = true,
-                                )
                             Text(
-                                text = "Avl Limit $avlLimit · $asPerLastSms",
+                                text =
+                                    "Avl Limit " +
+                                        InrCurrencyFormatter.formatMaskedOrValue(
+                                            ruPayCard.availableCreditLimitPaise ?: 0L,
+                                            hideBalances,
+                                        ) +
+                                        " · " +
+                                        SmsDateFormatter.formatAsPerLastSms(
+                                            ruPayCard.lastSmsTimestampMillis,
+                                            compactPrefix = true,
+                                        ),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -701,7 +702,12 @@ private fun AccountAndCardGrid(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = "Bal ${InrCurrencyFormatter.formatMaskedOrValue(walletAccount.reportedBalancePaise ?: 0L, hideBalances)}",
+                        text =
+                            "Bal " +
+                                InrCurrencyFormatter.formatMaskedOrValue(
+                                    walletAccount.reportedBalancePaise ?: 0L,
+                                    hideBalances,
+                                ),
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -864,8 +870,12 @@ private fun ActivityTransactionRow(
                 }
             }
             FinancialTransactionState.MANDATE_REGISTRATION -> {
-                "$shortInst ··${txn.last4} · Cap up to " +
-                    "${InrCurrencyFormatter.formatMaskedOrValue(txn.maxMandateCapPaise ?: txn.amountPaise, hideBalances)} · ₹0 spend"
+                val formattedCap =
+                    InrCurrencyFormatter.formatMaskedOrValue(
+                        txn.maxMandateCapPaise ?: txn.amountPaise,
+                        hideBalances,
+                    )
+                "$shortInst ··${txn.last4} · Cap up to $formattedCap · ₹0 spend"
             }
             FinancialTransactionState.CREDIT_CARD_UPI_SPEND -> {
                 "$shortInst ··${txn.last4}"

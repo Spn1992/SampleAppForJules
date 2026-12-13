@@ -249,6 +249,7 @@ class ContentResolverTelephonyInboxThreadLoader(
     private val batchIngestor: TelephonySmsBatchIngestor = NoOpTelephonySmsBatchIngestor,
     private val batchSize: Int = DEFAULT_BATCH_SIZE,
     private val watermarkStore: TelephonySyncWatermarkStore = InMemoryTelephonySyncWatermarkStore(),
+    private val contactsResolver: ContactsResolver = EmptyContactsResolver,
 ) : TelephonyInboxThreadLoader {
     @Inject
     constructor(
@@ -256,6 +257,7 @@ class ContentResolverTelephonyInboxThreadLoader(
         accessGuard: TelephonyAccessGuard,
         batchIngestor: TelephonySmsBatchIngestor,
         watermarkStore: TelephonySyncWatermarkStore,
+        contactsResolver: ContactsResolver,
     ) : this(
         context = context,
         accessGuard = accessGuard,
@@ -264,6 +266,7 @@ class ContentResolverTelephonyInboxThreadLoader(
         batchIngestor = batchIngestor,
         batchSize = DEFAULT_BATCH_SIZE,
         watermarkStore = watermarkStore,
+        contactsResolver = contactsResolver,
     )
 
     private val threadCacheLock = Any()
@@ -422,7 +425,7 @@ class ContentResolverTelephonyInboxThreadLoader(
     private fun snapshotSortedThreads(nowMs: Long): List<InboxThreadSummary> {
         val snapshot =
             synchronized(threadCacheLock) {
-                threadAccumulators.values.mapNotNull { it.toSummary(nowMs) }
+                threadAccumulators.values.mapNotNull { it.toSummary(nowMs, contactsResolver) }
             }
         return snapshot.sortedByDescending { it.timestampEpochMs }
     }
@@ -948,18 +951,24 @@ class ContentResolverTelephonyInboxThreadLoader(
             }
         }
 
-        fun toSummary(nowMs: Long): InboxThreadSummary? {
+        fun toSummary(
+            nowMs: Long,
+            contactsResolver: ContactsResolver = EmptyContactsResolver,
+        ): InboxThreadSummary? {
             val latest = latestMessage ?: return null
-            val senderTitle = latest.sender.ifBlank { "Unknown sender" }
+            val rawSender = latest.sender.ifBlank { "Unknown sender" }
+            val resolvedContact = contactsResolver.lookupByPhoneNumber(rawSender)
+            val resolvedDisplayTitle = resolvedContact?.displayName?.takeIf { it.isNotBlank() } ?: rawSender
             val resolvedCategory =
                 latestDecision?.category
-                    ?: inferLightweightCategory(senderTitle, otpDetected)
+                    ?: inferLightweightCategory(rawSender, otpDetected)
             return InboxThreadSummary(
                 threadKey = threadKey,
                 threadId = latest.threadId,
-                senderAddress = senderTitle,
-                displayTitle = senderTitle,
-                avatarInitials = computeAvatarInitials(senderTitle),
+                senderAddress = rawSender,
+                displayTitle = resolvedDisplayTitle,
+                avatarInitials = computeAvatarInitials(resolvedDisplayTitle),
+                contactPhotoUri = resolvedContact?.photoThumbnailUri,
                 snippet = latest.snippet,
                 isMms = latest.isMms,
                 mmsDownloadState = latest.mmsDownloadState,

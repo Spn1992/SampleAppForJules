@@ -2,10 +2,12 @@ package com.mysmsapp.privatesms.core.database
 
 import com.mysmsapp.privatesms.core.logging.AppLogger
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
+import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
+import com.mysmsapp.privatesms.core.model.SmartReminderItem
 import com.mysmsapp.privatesms.core.model.UserTransactionOverride
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -33,7 +35,13 @@ class OfflinePassbookRepository
 
         fun observeAllMessages(): Flow<List<PassbookSmsRecord>> = dao.observeAllMessages().map { list -> list.map { it.toDomain() } }
 
+        fun observeAccounts(): Flow<List<FinancialAccountRef>> = dao.observeAccounts().map { list -> list.map { it.toDomain() } }
+
         fun observeTransactions(): Flow<List<FinancialTransaction>> = dao.observeTransactions().map { list -> list.map { it.toDomain() } }
+
+        fun observeReminders(): Flow<List<SmartReminderItem>> = dao.observeReminders().map { list -> list.map { it.toDomain() } }
+
+        suspend fun getSmsById(smsId: String): PassbookSmsRecord? = dao.getSmsById(smsId)?.toDomain()
 
         fun searchMessages(query: String): Flow<List<PassbookSmsRecord>> {
             val trimmed = query.trim()
@@ -53,6 +61,9 @@ class OfflinePassbookRepository
 
         suspend fun getFinancialMessagesSnapshot(financialCategory: String = FINANCIAL_CATEGORY_NAME): List<PassbookSmsRecord> =
             dao.getMessagesByCategorySnapshot(financialCategory).map { it.toDomain() }
+
+        suspend fun getFinancialEligibleMessagesSnapshot(): List<PassbookSmsRecord> =
+            dao.getFinancialEligibleMessagesSnapshot().map { it.toDomain() }
 
         suspend fun getUserOverridesSnapshot(): Map<String, UserTransactionOverride> =
             dao.getOverridesSnapshot().associate { entity -> entity.transactionId to entity.toDomain() }
@@ -143,6 +154,22 @@ class OfflinePassbookRepository
             dao.deleteTransactionsBySourceSmsId(sourceSmsId)
         }
 
+        suspend fun persistDerivedLedgerOnly(
+            summary: MonthlyPassbookSummary,
+            nowMillis: Long = System.currentTimeMillis(),
+            clearExistingDerived: Boolean = true,
+        ) {
+            val (accountEntities, txnEntities, reminderEntities) = mapDerivedEntities(summary, nowMillis)
+            dao.replaceDerivedSnapshot(
+                messages = emptyList(),
+                accounts = accountEntities,
+                transactions = txnEntities,
+                reminders = reminderEntities,
+                clearExistingDerived = clearExistingDerived,
+            )
+            logger.info("passbook_snapshot_persisted", mapOf("status" to "ok"))
+        }
+
         suspend fun persistComputedLedger(
             messages: List<PassbookSmsRecord>,
             summary: MonthlyPassbookSummary,
@@ -163,6 +190,22 @@ class OfflinePassbookRepository
                     )
                 }
 
+            val (accountEntities, txnEntities, reminderEntities) = mapDerivedEntities(summary, nowMillis)
+
+            dao.replaceDerivedSnapshot(
+                messages = smsEntities,
+                accounts = accountEntities,
+                transactions = txnEntities,
+                reminders = reminderEntities,
+                clearExistingDerived = clearExistingDerived,
+            )
+            logger.info("passbook_snapshot_persisted", mapOf("status" to "ok"))
+        }
+
+        private fun mapDerivedEntities(
+            summary: MonthlyPassbookSummary,
+            nowMillis: Long,
+        ): Triple<List<FinancialAccountEntity>, List<FinancialTransactionEntity>, List<SmartReminderEntity>> {
             val accountEntities =
                 summary.accounts.map { acc ->
                     FinancialAccountEntity(
@@ -235,14 +278,7 @@ class OfflinePassbookRepository
                     )
                 }
 
-            dao.replaceDerivedSnapshot(
-                messages = smsEntities,
-                accounts = accountEntities,
-                transactions = txnEntities,
-                reminders = reminderEntities,
-                clearExistingDerived = clearExistingDerived,
-            )
-            logger.info("passbook_snapshot_persisted", mapOf("status" to "ok"))
+            return Triple(accountEntities, txnEntities, reminderEntities)
         }
 
         suspend fun saveUserOverride(

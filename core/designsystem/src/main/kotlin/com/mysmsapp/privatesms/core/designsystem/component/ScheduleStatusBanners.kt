@@ -133,8 +133,8 @@ fun ExactTimingPausedBanner(
                     )
                     Text(
                         text =
-                            "Android turned off exact alarms. Reminders and scheduled texts use " +
-                                "a 10-minute battery window until you restore exact timing.",
+                            "Android turned off exact alarms. Reminders and scheduled texts use a " +
+                                "10-minute battery window until you restore exact timing.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.92f),
                     )
@@ -155,7 +155,7 @@ fun ExactTimingPausedBanner(
                 colors =
                     ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     ),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             ) {
@@ -201,7 +201,7 @@ fun LockedRebootReadyStrip(
             Icon(
                 imageVector = Icons.Outlined.Lock,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primaryContainer,
+                tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(18.dp),
             )
             Text(
@@ -321,7 +321,7 @@ fun PerSegmentNeedsAttentionCard(
                                 contentDescription = null,
                                 tint =
                                     when {
-                                        isSent -> MaterialTheme.colorScheme.primaryContainer
+                                        isSent -> MaterialTheme.colorScheme.primary
                                         isFailed -> MaterialTheme.colorScheme.error
                                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                                     },
@@ -348,7 +348,7 @@ fun PerSegmentNeedsAttentionCard(
                     colors =
                         ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         ),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 ) {
@@ -373,7 +373,7 @@ fun PerSegmentNeedsAttentionCard(
                     Text(
                         text = "Edit or cancel",
                         style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primaryContainer,
+                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
             }

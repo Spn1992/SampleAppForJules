@@ -538,7 +538,7 @@ fun BackupSettingsScreen(
                     colors =
                         ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         ),
                     modifier = Modifier.testTag("keep_visible_drive_file_btn"),
                 ) {
@@ -662,7 +662,7 @@ fun BackupSettingsScreen(
                     colors =
                         ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         ),
                     modifier = Modifier.testTag("merge_keep_existing_btn"),
                 ) {
@@ -873,7 +873,7 @@ private fun PrimarySafBackupCard(
                     colors =
                         ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         ),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     modifier =
@@ -984,7 +984,7 @@ private fun OptionalDriveSyncCard(
                         },
                     colors =
                         SwitchDefaults.colors(
-                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                            checkedThumbColor = MaterialTheme.colorScheme.onPrimaryContainer,
                             checkedTrackColor = MaterialTheme.colorScheme.primaryContainer,
                             uncheckedThumbColor = MaterialTheme.colorScheme.outline,
                             uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -1216,7 +1216,7 @@ private fun ScheduleAndEncryptionSection(
                     Modifier
                         .fillMaxWidth()
                         .testTag("restore_progress_indicator"),
-                color = MaterialTheme.colorScheme.primaryContainer,
+                color = MaterialTheme.colorScheme.primary,
                 trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             )
         }
@@ -1436,7 +1436,7 @@ private fun RestoreUnlockModalOverlay(
                             },
                         colors =
                             OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = MaterialTheme.colorScheme.primaryContainer,
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
                                 unfocusedBorderColor = MaterialTheme.colorScheme.outline,
                                 focusedContainerColor = MaterialTheme.colorScheme.surface,
                                 unfocusedContainerColor = MaterialTheme.colorScheme.surface,
@@ -1474,7 +1474,7 @@ private fun RestoreUnlockModalOverlay(
                             Modifier
                                 .fillMaxWidth()
                                 .testTag("unlock_progress_indicator"),
-                        color = MaterialTheme.colorScheme.primaryContainer,
+                        color = MaterialTheme.colorScheme.primary,
                         trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     )
                 }
@@ -1498,7 +1498,7 @@ private fun RestoreUnlockModalOverlay(
                         Text(
                             text = "Cancel",
                             style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primaryContainer,
+                            color = MaterialTheme.colorScheme.primary,
                         )
                     }
 
@@ -1518,7 +1518,7 @@ private fun RestoreUnlockModalOverlay(
                         colors =
                             ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                             ),
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                         modifier =
@@ -1569,7 +1569,7 @@ private fun UnlockModeSegmentButton(
                 style = MaterialTheme.typography.labelLarge,
                 color =
                     if (selected) {
-                        MaterialTheme.colorScheme.onPrimary
+                        MaterialTheme.colorScheme.onPrimaryContainer
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
