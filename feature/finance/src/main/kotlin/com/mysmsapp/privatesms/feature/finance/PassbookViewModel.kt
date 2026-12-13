@@ -374,6 +374,12 @@ class PassbookViewModel(
                     clearExistingDerived = true,
                 )
             }
+            latestPersistedSnapshot = PersistedLedgerSnapshot(
+                transactions = summary.allTransactions,
+                accounts = summary.accounts,
+                reminders = summary.syncedReminders,
+                overrides = overrides,
+            )
         }
         _uiState.update { current ->
             current.copy(
@@ -402,7 +408,9 @@ class PassbookViewModel(
             val nextOverrides = current.userOverrides + (transactionId to override)
             val repo = repository
             val nextSummary = if (repo != null) {
-                val snapshot = latestPersistedSnapshot
+                val snapshot = latestPersistedSnapshot?.takeIf {
+                    it.transactions.isNotEmpty() || current.summary.allTransactions.isEmpty()
+                }
                 engine.buildSummaryFromPersistedRows(
                     transactions = snapshot?.transactions ?: current.summary.allTransactions,
                     accounts = snapshot?.accounts ?: current.summary.accounts,
@@ -417,6 +425,14 @@ class PassbookViewModel(
                     userOverrides = nextOverrides,
                     referenceTimeEpochMillis = now,
                     monthLabelOverride = monthLabelOverrideFlow.value,
+                )
+            }
+            if (repo != null) {
+                latestPersistedSnapshot = PersistedLedgerSnapshot(
+                    transactions = nextSummary.allTransactions,
+                    accounts = nextSummary.accounts,
+                    reminders = nextSummary.syncedReminders,
+                    overrides = nextOverrides,
                 )
             }
             _uiState.update { state ->

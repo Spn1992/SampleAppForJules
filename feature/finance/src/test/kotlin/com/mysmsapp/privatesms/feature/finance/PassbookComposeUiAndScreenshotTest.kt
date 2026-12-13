@@ -53,7 +53,9 @@ import com.mysmsapp.privatesms.feature.reminders.RemindersScreen
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import com.mysmsapp.privatesms.intelligence.extractors.SamplePassbookCorpus
 import java.io.File
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -65,6 +67,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowLooper
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -193,6 +196,16 @@ class PassbookComposeUiAndScreenshotTest {
             newState = FinancialTransactionState.POSTED_EXPENSE,
             newMerchantName = "Paytm Groceries",
         )
+        runBlocking {
+            withTimeout(5_000L) {
+                while (
+                    !repository.getUserOverridesSnapshot().containsKey(txnId) ||
+                    repository.getTransactionsSnapshot().firstOrNull { it.id == txnId }?.userOverridden != true
+                ) {
+                    delay(10L)
+                }
+            }
+        }
         composeRule.waitForIdle()
 
         // Instantiate a brand-new PassbookViewModel against the same repository/database
@@ -201,12 +214,18 @@ class PassbookComposeUiAndScreenshotTest {
             epochMillis = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS,
             monthLabelOverride = "Nov 2026",
         )
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            val state = restartedViewModel.uiState.value
+            state.userOverrides.containsKey(txnId) && state.summary.monthLabel == "Nov 2026"
+        }
         composeRule.waitForIdle()
 
-        val persistedOverride = restartedViewModel.uiState.value.userOverrides[txnId]
+        val restartedState = restartedViewModel.uiState.value
+        val persistedOverride = restartedState.userOverrides[txnId]
         assertEquals(FinancialTransactionState.POSTED_EXPENSE, persistedOverride?.overriddenState)
         assertEquals("Paytm Groceries", persistedOverride?.overriddenMerchantName)
-        assertEquals(1_349_900L, restartedViewModel.uiState.value.summary.netSpendPaise)
+        assertEquals(1_349_900L, restartedState.summary.netSpendPaise)
     }
 
     @Test
