@@ -588,6 +588,14 @@ class ConversationMoveRuleScreenTest {
         }
         composeRule.waitForIdle()
 
+        assertDestinationChipsAccessibleAt200Percent()
+
+        val moveSheet200Png = File("/tmp/move_message_sheet_font200.png")
+        saveRootScreenshot(moveSheet200Png)
+        assertTrue(moveSheet200Png.exists() && moveSheet200Png.length() > 0)
+    }
+
+    private fun assertDestinationChipsAccessibleAt200Percent() {
         val chipTags = listOf(
             "dest_chip_TRANSACTIONS",
             "dest_chip_PROMOTIONS",
@@ -609,10 +617,45 @@ class ConversationMoveRuleScreenTest {
             node.assertMinTouchTarget48dp(tag)
         }
         composeRule.onNodeWithTag("dest_chip_TRANSACTIONS").performScrollTo()
+    }
 
-        val moveSheet200Png = File("/tmp/move_message_sheet_font200.png")
-        saveRootScreenshot(moveSheet200Png)
-        assertTrue(moveSheet200Png.exists() && moveSheet200Png.length() > 0)
+    @Test
+    fun `ConversationTopBar renders resolved contact name with raw phone number subtitle and initials`() {
+        val personalMessages = listOf(
+            IncomingSms(
+                messageId = "msg-contact-1",
+                sender = "+91 98201 44510",
+                body = "Hi! Are we still on for lunch today?",
+                timestampEpochMs = 1_764_920_040_000L,
+                formattedTime = "10:14 AM",
+            ),
+        )
+        val evaluated = runBlocking { repository.evaluateAndPersistBatch(personalMessages) }
+        val uiState = ConversationMoveUiState(
+            threadHeader = com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser.parse("+91 98201 44510"),
+            contactDisplayName = "Ananya Sharma",
+            contactPhotoUri = null,
+            messages = evaluated,
+            selectedMessageId = null,
+            activeSheetMode = ActiveSheetMode.NONE,
+        )
+
+        composeRule.setContent {
+            MySmsTheme {
+                Box(
+                    modifier = Modifier
+                        .width(390.dp)
+                        .height(844.dp),
+                ) {
+                    ConversationMoveRuleScreen(state = uiState)
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Ananya Sharma").assertIsDisplayed()
+        composeRule.onNodeWithText("+91 98201 44510").assertIsDisplayed()
+        composeRule.onNodeWithText("AS").assertIsDisplayed()
     }
 
     private fun SemanticsNodeInteraction.assertMinTouchTarget48dp(label: String): SemanticsNodeInteraction {

@@ -169,29 +169,7 @@ class PassbookComposeUiAndScreenshotTest {
         composeRule.onNodeWithTag("transaction_detail_sheet").assertIsDisplayed()
 
         // Verify 48.dp touch bounds, selected/role semantics, and zero overlap on all state_chip_* FilterChips
-        composeRule.onNodeWithTag("state_chip_INTERNAL_TRANSFER").assertIsSelected()
-        composeRule.onNodeWithTag("state_chip_POSTED_EXPENSE").assertIsNotSelected()
-        val stateChipBounds = FinancialTransactionState.entries.map { option ->
-            val tag = "state_chip_${option.name}"
-            val node = composeRule.onNodeWithTag(tag)
-            node.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Role))
-            val bounds = node.fetchSemanticsNode().touchBoundsInRoot
-            val widthDp = with(composeRule.density) { bounds.width.toDp() }
-            val heightDp = with(composeRule.density) { bounds.height.toDp() }
-            assertTrue("$tag touch width ($widthDp) must be >= 48.dp", widthDp >= 48.dp)
-            assertTrue("$tag touch height ($heightDp) must be >= 48.dp", heightDp >= 48.dp)
-            tag to bounds
-        }
-        for (i in stateChipBounds.indices) {
-            for (j in i + 1 until stateChipBounds.size) {
-                val (tagA, rectA) = stateChipBounds[i]
-                val (tagB, rectB) = stateChipBounds[j]
-                assertFalse(
-                    "State chips $tagA ($rectA) and $tagB ($rectB) must not overlap",
-                    rectA.overlaps(rectB),
-                )
-            }
-        }
+        assertStateChipsAccessibleAndNonOverlapping()
 
         // Capture Transaction Detail & 5-State Reclassification Sheet screenshot
         composeRule.saveScreenshot("/tmp/passbook_detail_reclassify.png")
@@ -469,6 +447,38 @@ class PassbookComposeUiAndScreenshotTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("transaction_detail_sheet").assertIsDisplayed()
 
+        assertStateChipsAccessibleAt200PercentFontScale()
+
+        composeRule.saveScreenshot("/tmp/passbook_detail_reclassify_font200.png")
+    }
+
+    private fun assertStateChipsAccessibleAndNonOverlapping() {
+        composeRule.onNodeWithTag("state_chip_INTERNAL_TRANSFER").assertIsSelected()
+        composeRule.onNodeWithTag("state_chip_POSTED_EXPENSE").assertIsNotSelected()
+        val stateChipBounds = FinancialTransactionState.entries.map { option ->
+            val tag = "state_chip_${option.name}"
+            val node = composeRule.onNodeWithTag(tag)
+            node.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Role))
+            val bounds = node.fetchSemanticsNode().touchBoundsInRoot
+            val widthDp = with(composeRule.density) { bounds.width.toDp() }
+            val heightDp = with(composeRule.density) { bounds.height.toDp() }
+            assertTrue("$tag touch width ($widthDp) must be >= 48.dp", widthDp >= 48.dp)
+            assertTrue("$tag touch height ($heightDp) must be >= 48.dp", heightDp >= 48.dp)
+            tag to bounds
+        }
+        for (i in stateChipBounds.indices) {
+            for (j in i + 1 until stateChipBounds.size) {
+                val (tagA, rectA) = stateChipBounds[i]
+                val (tagB, rectB) = stateChipBounds[j]
+                assertFalse(
+                    "State chips $tagA ($rectA) and $tagB ($rectB) must not overlap",
+                    rectA.overlaps(rectB),
+                )
+            }
+        }
+    }
+
+    private fun assertStateChipsAccessibleAt200PercentFontScale() {
         val unclippedChipBounds = FinancialTransactionState.entries.map { option ->
             val tag = "state_chip_${option.name}"
             tag to composeRule.onNodeWithTag(tag).getUnclippedBoundsInRoot()
@@ -495,8 +505,6 @@ class PassbookComposeUiAndScreenshotTest {
             assertTrue("$tag touch width ($widthDp) at 200% font scale must be >= 48.dp", widthDp >= 48.dp)
             assertTrue("$tag touch height ($heightDp) at 200% font scale must be >= 48.dp", heightDp >= 48.dp)
         }
-
-        composeRule.saveScreenshot("/tmp/passbook_detail_reclassify_font200.png")
     }
 
     private fun ComposeContentTestRule.saveScreenshot(targetPath: String) {
