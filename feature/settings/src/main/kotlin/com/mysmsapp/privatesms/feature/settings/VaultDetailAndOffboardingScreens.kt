@@ -200,7 +200,7 @@ fun DefaultSmsOffboardingScreen(
                                 Icon(
                                     imageVector = Icons.Outlined.Lock,
                                     contentDescription = null,
-                                    tint = extended.primaryContainerSolid,
+                                    tint = MaterialTheme.colorScheme.primary,
                                 )
                                 Text(
                                     text = stringResource(R.string.offboarding_vault_auth_banner_title),
@@ -233,7 +233,7 @@ fun DefaultSmsOffboardingScreen(
                                     shape = RoundedCornerShape(10.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = extended.primaryContainerSolid,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                        contentColor = extended.onPrimaryContainerSolid,
                                     ),
                                     modifier = Modifier
                                         .weight(1f)
@@ -389,7 +389,7 @@ fun DefaultSmsOffboardingScreen(
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = extended.primaryContainerSolid,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        contentColor = extended.onPrimaryContainerSolid,
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -540,7 +540,7 @@ fun PrivateVaultManagementScreen(
                         Icon(
                             imageVector = Icons.Filled.Lock,
                             contentDescription = null,
-                            tint = extended.primaryContainerSolid,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(26.dp),
                         )
                     }
@@ -584,7 +584,7 @@ fun PrivateVaultManagementScreen(
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = extended.primaryContainerSolid,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            contentColor = extended.onPrimaryContainerSolid,
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -620,7 +620,7 @@ fun PrivateVaultManagementScreen(
                                     stringResource(R.string.vault_detail_setup_pin_cta)
                                 },
                                 style = MaterialTheme.typography.labelLarge,
-                                color = extended.primaryContainerSolid,
+                                color = MaterialTheme.colorScheme.primary,
                             )
                         }
                     }
@@ -844,7 +844,7 @@ fun RecycleBinReviewScreen(
                             shape = RoundedCornerShape(percent = 50),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = extended.primaryContainerSolid,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                contentColor = extended.onPrimaryContainerSolid,
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
