@@ -331,13 +331,13 @@ class BackupRestoreUnlockAndOAuthTest {
 
             advanceUntilIdle()
 
-            // Printable recovery key remains hidden in UI state until authenticated, while the
-            // recovery notice is surfaced and the recovered key is available after authentication.
-            assertEquals("", viewModel.uiState.value.printableRecoveryKey)
             assertEquals(
                 BackupSettingsViewModel.CREDENTIAL_RECOVERY_NOTICE_TEXT,
                 viewModel.uiState.value.credentialRecoveryNotice,
             )
+            // Recovery key must remain gated until user authenticates.
+            assertEquals("", viewModel.uiState.value.printableRecoveryKey)
+
             viewModel.onRecoveryKeyAuthenticated()
             assertTrue(
                 "Fresh printable recovery key should be generated after recovery",
