@@ -64,6 +64,12 @@ data class BackupCredentialsSnapshot(
     val driveAccessToken: String? = null,
 )
 
+data class DriveOAuthTokenSnapshot(
+    val accessToken: String? = null,
+    val refreshToken: String? = null,
+    val expiresAtEpochMs: Long? = null,
+)
+
 interface BackupCredentialStore {
     val policy: BackupCredentialKeyPolicy
     fun getPassphraseChars(): CharArray?
@@ -72,18 +78,15 @@ interface BackupCredentialStore {
     fun setPrintableRecoveryKey(recoveryKey: String)
     fun getDriveAccessToken(): String?
     fun setDriveAccessToken(token: String?)
-    fun getDriveRefreshToken(): String? = null
-    fun setDriveRefreshToken(token: String?) {}
-    fun getDriveAccessTokenExpiresAtEpochMs(): Long? = null
-    fun setDriveAccessTokenExpiresAtEpochMs(expiresAtEpochMs: Long?) {}
+    fun getDriveOAuthTokens(): DriveOAuthTokenSnapshot = DriveOAuthTokenSnapshot(
+        accessToken = getDriveAccessToken(),
+    )
     fun setDriveOAuthTokens(
         accessToken: String?,
         refreshToken: String?,
         expiresAtEpochMs: Long?,
     ) {
         setDriveAccessToken(accessToken)
-        setDriveRefreshToken(refreshToken)
-        setDriveAccessTokenExpiresAtEpochMs(expiresAtEpochMs)
     }
     fun migrateIfAbsent(snapshot: BackupCredentialsSnapshot)
     fun consumeCredentialRecoverySignal(): Boolean = false
@@ -165,22 +168,13 @@ class KeystoreBackupCredentialStore(
         writePayload(current.copy(driveAccessToken = token))
     }
 
-    override fun getDriveRefreshToken(): String? = synchronized(lock) {
-        readPayload().driveRefreshToken
-    }
-
-    override fun setDriveRefreshToken(token: String?) = synchronized(lock) {
-        val current = readPayload()
-        writePayload(current.copy(driveRefreshToken = token))
-    }
-
-    override fun getDriveAccessTokenExpiresAtEpochMs(): Long? = synchronized(lock) {
-        readPayload().driveAccessTokenExpiresAtEpochMs
-    }
-
-    override fun setDriveAccessTokenExpiresAtEpochMs(expiresAtEpochMs: Long?) = synchronized(lock) {
-        val current = readPayload()
-        writePayload(current.copy(driveAccessTokenExpiresAtEpochMs = expiresAtEpochMs))
+    override fun getDriveOAuthTokens(): DriveOAuthTokenSnapshot = synchronized(lock) {
+        val payload = readPayload()
+        DriveOAuthTokenSnapshot(
+            accessToken = payload.driveAccessToken,
+            refreshToken = payload.driveRefreshToken,
+            expiresAtEpochMs = payload.driveAccessTokenExpiresAtEpochMs,
+        )
     }
 
     override fun setDriveOAuthTokens(

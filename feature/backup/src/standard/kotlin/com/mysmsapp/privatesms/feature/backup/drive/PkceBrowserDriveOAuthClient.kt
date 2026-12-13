@@ -28,6 +28,11 @@ private data class GoogleTokenResponse(
     @SerialName("error_description") val errorDescription: String? = null,
 )
 
+data class DriveOAuthEndpoints(
+    val authorizationEndpoint: String = PkceBrowserDriveOAuthClient.DEFAULT_AUTHORIZATION_ENDPOINT,
+    val tokenEndpoint: String = PkceBrowserDriveOAuthClient.DEFAULT_TOKEN_ENDPOINT,
+)
+
 /**
  * RFC 7636 PKCE browser OAuth 2.0 client for Google Drive in the `standard` flavor.
  *
@@ -38,8 +43,7 @@ class PkceBrowserDriveOAuthClient(
     private val logger: PrivacySafeLogger,
     private val clientId: String = BuildConfig.DRIVE_OAUTH_CLIENT_ID,
     private val redirectUri: String = DEFAULT_REDIRECT_URI,
-    private val authorizationEndpoint: String = DEFAULT_AUTHORIZATION_ENDPOINT,
-    private val tokenEndpoint: String = DEFAULT_TOKEN_ENDPOINT,
+    private val endpoints: DriveOAuthEndpoints = DriveOAuthEndpoints(),
     private val httpClient: OkHttpClient = OkHttpClient(),
     private val secureRandom: SecureRandom = SecureRandom(),
 ) : DriveOAuthClient {
@@ -54,7 +58,7 @@ class PkceBrowserDriveOAuthClient(
         val codeChallenge = computeS256CodeChallenge(codeVerifier)
         val state = generateUrlSafeRandom(STATE_BYTE_LENGTH)
 
-        val authUrl = authorizationEndpoint.toHttpUrl().newBuilder()
+        val authUrl = endpoints.authorizationEndpoint.toHttpUrl().newBuilder()
             .addQueryParameter("response_type", "code")
             .addQueryParameter("client_id", clientId)
             .addQueryParameter("redirect_uri", redirectUri)
@@ -135,7 +139,7 @@ class PkceBrowserDriveOAuthClient(
         eventPrefix: String,
     ): DriveOAuthResult {
         val request = Request.Builder()
-            .url(tokenEndpoint)
+            .url(endpoints.tokenEndpoint)
             .header("Accept", "application/json")
             .post(formBody)
             .build()
@@ -144,55 +148,10 @@ class PkceBrowserDriveOAuthClient(
             httpClient.newCall(request).execute().use { response ->
                 val rawBody = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    val errorType = DriveOAuthTokenTracker.classifyOAuthErrorPayload(
-                        httpStatus = response.code,
-                        responseBody = rawBody,
-                    )
-                    val parsedError = runCatching {
-                        json.decodeFromString<GoogleTokenResponse>(rawBody)
-                    }.getOrNull()
-                    logger.warn(
-                        event = "${eventPrefix}_failed",
-                        attributes = mapOf("statusCode" to response.code.toString()),
-                    )
-                    val message = parsedError?.errorDescription?.takeIf { it.isNotBlank() }
-                        ?: when (errorType) {
-                            DriveOAuthErrorType.INVALID_GRANT ->
-                                "Google Drive authorization expired or was revoked. Tap Reconnect to sign in again."
-                            DriveOAuthErrorType.CLIENT_USER_MISMATCH ->
-                                "Google Drive OAuth client configuration mismatch."
-                            DriveOAuthErrorType.NETWORK_UNAVAILABLE,
-                            DriveOAuthErrorType.NONE,
-                            -> "Google Drive authorization failed (HTTP ${response.code})."
-                        }
-                    return DriveOAuthResult.Failed(errorType = errorType, message = message)
+                    parseTokenFailure(response.code, rawBody, eventPrefix)
+                } else {
+                    parseTokenSuccess(rawBody, existingRefreshToken, nowEpochMs, eventPrefix)
                 }
-
-                val parsed = runCatching {
-                    json.decodeFromString<GoogleTokenResponse>(rawBody)
-                }.getOrNull()
-
-                val accessToken = parsed?.accessToken
-                if (accessToken.isNullOrBlank()) {
-                    logger.warn(event = "${eventPrefix}_missing_token")
-                    return DriveOAuthResult.Failed(
-                        errorType = DriveOAuthErrorType.INVALID_GRANT,
-                        message = "Google Drive authorization did not return an access token",
-                    )
-                }
-
-                val expiresAt = parsed.expiresInSeconds
-                    ?.takeIf { it > 0L }
-                    ?.let { nowEpochMs + it * 1000L }
-
-                logger.info(event = "${eventPrefix}_succeeded")
-                DriveOAuthResult.Authorized(
-                    token = DriveOAuthToken(
-                        accessToken = accessToken,
-                        refreshToken = parsed.refreshToken?.takeIf { it.isNotBlank() } ?: existingRefreshToken,
-                        expiresAtEpochMs = expiresAt,
-                    ),
-                )
             }
         } catch (_: IOException) {
             logger.warn(event = "${eventPrefix}_network_unavailable")
@@ -201,6 +160,68 @@ class PkceBrowserDriveOAuthClient(
                 message = "Network unavailable during Google Drive sign-in",
             )
         }
+    }
+
+    private fun parseTokenFailure(
+        statusCode: Int,
+        rawBody: String,
+        eventPrefix: String,
+    ): DriveOAuthResult.Failed {
+        val errorType = DriveOAuthTokenTracker.classifyOAuthErrorPayload(
+            httpStatus = statusCode,
+            responseBody = rawBody,
+        )
+        val parsedError = runCatching {
+            json.decodeFromString<GoogleTokenResponse>(rawBody)
+        }.getOrNull()
+        logger.warn(
+            event = "${eventPrefix}_failed",
+            attributes = mapOf("statusCode" to statusCode.toString()),
+        )
+        val message = parsedError?.errorDescription?.takeIf { it.isNotBlank() }
+            ?: when (errorType) {
+                DriveOAuthErrorType.INVALID_GRANT ->
+                    "Google Drive authorization expired or was revoked. Tap Reconnect to sign in again."
+                DriveOAuthErrorType.CLIENT_USER_MISMATCH ->
+                    "Google Drive OAuth client configuration mismatch."
+                DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+                DriveOAuthErrorType.NONE,
+                -> "Google Drive authorization failed (HTTP $statusCode)."
+            }
+        return DriveOAuthResult.Failed(errorType = errorType, message = message)
+    }
+
+    private fun parseTokenSuccess(
+        rawBody: String,
+        existingRefreshToken: String?,
+        nowEpochMs: Long,
+        eventPrefix: String,
+    ): DriveOAuthResult {
+        val parsed = runCatching {
+            json.decodeFromString<GoogleTokenResponse>(rawBody)
+        }.getOrNull()
+
+        val accessToken = parsed?.accessToken
+        if (accessToken.isNullOrBlank()) {
+            logger.warn(event = "${eventPrefix}_missing_token")
+            return DriveOAuthResult.Failed(
+                errorType = DriveOAuthErrorType.INVALID_GRANT,
+                message = "Google Drive authorization did not return an access token",
+            )
+        }
+
+        val expiresAt = parsed.expiresInSeconds
+            ?.takeIf { it > 0L }
+            ?.let { nowEpochMs + it * 1000L }
+
+        logger.info(event = "${eventPrefix}_succeeded")
+        return DriveOAuthResult.Authorized(
+            token = DriveOAuthToken(
+                accessToken = accessToken,
+                refreshToken = parsed.refreshToken?.takeIf { it.isNotBlank() } ?: existingRefreshToken,
+                expiresAtEpochMs = expiresAt,
+            ),
+        )
     }
 
     private fun generateUrlSafeRandom(byteLength: Int): String {

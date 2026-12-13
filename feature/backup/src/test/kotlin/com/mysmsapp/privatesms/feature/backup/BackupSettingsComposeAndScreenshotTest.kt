@@ -130,8 +130,10 @@ class BackupSettingsComposeAndScreenshotTest {
                 ),
             ),
             restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),
-            clockEpochMs = { day5Now },
-            isDriveSupportedOverride = true,
+            options = com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(
+                clockEpochMs = { day5Now },
+                isDriveSupportedOverride = true,
+            ),
         )
 
         composeRule.setContent {
@@ -265,7 +267,9 @@ class BackupSettingsComposeAndScreenshotTest {
             ),
             restoreManager = BackupRestoreManager(restoreStore, logger),
             archiveStreamOpener = BackupArchiveStreamOpener { ByteArrayInputStream(archiveBytes) },
-            ioDispatcher = Dispatchers.Unconfined,
+            options = com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(
+                ioDispatcher = Dispatchers.Unconfined,
+            ),
         )
 
         composeRule.setContent {

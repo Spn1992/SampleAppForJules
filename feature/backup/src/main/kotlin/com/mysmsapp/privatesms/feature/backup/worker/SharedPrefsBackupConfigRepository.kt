@@ -90,12 +90,12 @@ class SharedPrefsBackupConfigRepository(
 
     override fun getDriveRefreshToken(): String? = synchronized(secretLock) {
         migrateLegacySecretsIfNeeded()
-        credentialStore.getDriveRefreshToken()
+        credentialStore.getDriveOAuthTokens().refreshToken
     }
 
     override fun getDriveAccessTokenExpiresAtEpochMs(): Long? = synchronized(secretLock) {
         migrateLegacySecretsIfNeeded()
-        credentialStore.getDriveAccessTokenExpiresAtEpochMs()
+        credentialStore.getDriveOAuthTokens().expiresAtEpochMs
     }
 
     override fun updateDriveOAuthTokens(

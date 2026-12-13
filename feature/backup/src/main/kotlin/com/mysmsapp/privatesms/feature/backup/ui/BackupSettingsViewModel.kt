@@ -22,13 +22,9 @@ import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import dagger.hilt.android.lifecycle.HiltViewModel
-import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
-import java.util.Locale
 import javax.inject.Inject
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -53,10 +49,7 @@ class BackupSettingsViewModel(
     private val archiveStreamOpener: BackupArchiveStreamOpener = BackupArchiveStreamOpener {
         throw IOException("Backup archive stream opener is not configured")
     },
-    private val onScheduleUpdated: (BackupScheduleConfig) -> Unit = {},
-    private val clockEpochMs: () -> Long = { System.currentTimeMillis() },
-    private val isDriveSupportedOverride: Boolean? = null,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val options: BackupSettingsViewModelOptions = BackupSettingsViewModelOptions(),
 ) : ViewModel() {
 
     @Inject
@@ -73,11 +66,15 @@ class BackupSettingsViewModel(
         restoreManager = restoreManager,
         driveOAuthClient = driveOAuthClient,
         archiveStreamOpener = archiveStreamOpener,
-        onScheduleUpdated = { schedule: BackupScheduleConfig -> scheduleApplier.apply(schedule) },
-        clockEpochMs = { System.currentTimeMillis() },
-        isDriveSupportedOverride = null,
-        ioDispatcher = Dispatchers.IO,
+        options = BackupSettingsViewModelOptions(
+            onScheduleUpdated = { schedule: BackupScheduleConfig -> scheduleApplier.apply(schedule) },
+        ),
     )
+
+    private val onScheduleUpdated get() = options.onScheduleUpdated
+    private val clockEpochMs get() = options.clockEpochMs
+    private val isDriveSupportedOverride get() = options.isDriveSupportedOverride
+    private val ioDispatcher get() = options.ioDispatcher
 
     private val _uiState = MutableStateFlow(buildInitialState())
     val uiState: StateFlow<BackupSettingsUiState> = _uiState.asStateFlow()
@@ -173,26 +170,10 @@ class BackupSettingsViewModel(
             try {
                 val report = orchestrator.runBackupNow(clockEpochMs())
                 refreshState()
-                val msgLabel = if (report.messageCount == 1) {
-                    "1 message"
-                } else {
-                    "${report.messageCount} messages"
-                }
-                val baseMessage = "Encrypted .psmsbak backup verified ($msgLabel)"
-                val statusText = when {
-                    report.driveMirrored -> "$baseMessage · Mirrored to Google Drive"
-                    report.driveError == DriveOAuthErrorType.INVALID_GRANT ->
-                        "$baseMessage · Google Drive needs reconnection (token expired or revoked)"
-                    report.driveError == DriveOAuthErrorType.CLIENT_USER_MISMATCH ->
-                        "$baseMessage · Google Drive OAuth client mismatch — reconnect required"
-                    report.driveError == DriveOAuthErrorType.NETWORK_UNAVAILABLE ->
-                        "$baseMessage · Google Drive mirror deferred (network unavailable)"
-                    else -> baseMessage
-                }
                 _uiState.update {
                     it.copy(
                         isBackingUp = false,
-                        statusMessage = statusText,
+                        statusMessage = formatBackupExecutionStatus(report),
                     )
                 }
             } catch (e: SecurityException) {
@@ -235,13 +216,7 @@ class BackupSettingsViewModel(
         viewModelScope.launch {
             val currentStatus = configRepository.getDriveSyncStatus()
             val hasUsableToken = withContext(ioDispatcher) {
-                val accessToken = configRepository.getDriveAccessToken()
-                val refreshToken = configRepository.getDriveRefreshToken()
-                val expiresAt = configRepository.getDriveAccessTokenExpiresAtEpochMs()
-                val now = clockEpochMs()
-                val accessValid = !accessToken.isNullOrBlank() &&
-                    (expiresAt == null || expiresAt > now + TOKEN_EXPIRY_SKEW_MS)
-                accessValid || !refreshToken.isNullOrBlank()
+                hasUsableDriveToken(configRepository, clockEpochMs(), TOKEN_EXPIRY_SKEW_MS)
             }
             val hasBlockingAuthError = currentStatus.lastErrorType == DriveOAuthErrorType.INVALID_GRANT ||
                 currentStatus.lastErrorType == DriveOAuthErrorType.CLIENT_USER_MISMATCH
@@ -361,89 +336,32 @@ class BackupSettingsViewModel(
                     handleDriveOAuthResult(result)
                 }
             }
-            is DriveOAuthRedirectResult.Cancelled -> {
-                refreshState()
-                _uiState.update {
-                    it.copy(
-                        isAuthorizingDrive = false,
-                        pendingDriveOAuthUrl = null,
-                        statusMessage = parsed.reason,
-                    )
-                }
-            }
+            is DriveOAuthRedirectResult.Cancelled -> finishDriveOAuthFlow(parsed.reason)
             is DriveOAuthRedirectResult.Failed -> {
-                val current = configRepository.getDriveSyncStatus()
-                if (current.enabled) {
-                    configRepository.updateDriveSyncStatus(
-                        current.copy(lastErrorType = parsed.errorType),
-                    )
-                }
-                refreshState()
-                _uiState.update {
-                    it.copy(
-                        isAuthorizingDrive = false,
-                        pendingDriveOAuthUrl = null,
-                        statusMessage = parsed.message,
-                    )
-                }
+                recordDriveOAuthErrorIfEnabled(configRepository, parsed.errorType)
+                finishDriveOAuthFlow(parsed.message)
             }
         }
     }
 
     private suspend fun handleDriveOAuthResult(result: DriveOAuthResult) {
-        when (result) {
-            is DriveOAuthResult.Authorized -> {
-                val now = clockEpochMs()
-                withContext(ioDispatcher) {
-                    val existingRefreshToken = configRepository.getDriveRefreshToken()
-                    configRepository.updateDriveOAuthTokens(
-                        accessToken = result.token.accessToken,
-                        refreshToken = result.token.refreshToken ?: existingRefreshToken,
-                        expiresAtEpochMs = result.token.expiresAtEpochMs,
-                    )
-                }
-                val current = configRepository.getDriveSyncStatus()
-                val updated = current.copy(
-                    enabled = true,
-                    tokenIssuedAtEpochMs = now,
-                    lastErrorType = DriveOAuthErrorType.NONE,
-                )
-                configRepository.updateDriveSyncStatus(updated)
-                refreshState()
-                _uiState.update {
-                    it.copy(
-                        isAuthorizingDrive = false,
-                        pendingDriveOAuthUrl = null,
-                        statusMessage = "Google Drive connected",
-                    )
-                }
-            }
-            is DriveOAuthResult.Cancelled -> {
-                refreshState()
-                _uiState.update {
-                    it.copy(
-                        isAuthorizingDrive = false,
-                        pendingDriveOAuthUrl = null,
-                        statusMessage = result.reason,
-                    )
-                }
-            }
-            is DriveOAuthResult.Failed -> {
-                val current = configRepository.getDriveSyncStatus()
-                if (current.enabled) {
-                    configRepository.updateDriveSyncStatus(
-                        current.copy(lastErrorType = result.errorType),
-                    )
-                }
-                refreshState()
-                _uiState.update {
-                    it.copy(
-                        isAuthorizingDrive = false,
-                        pendingDriveOAuthUrl = null,
-                        statusMessage = result.message,
-                    )
-                }
-            }
+        val statusMessage = persistDriveOAuthOutcome(
+            result = result,
+            configRepository = configRepository,
+            clockEpochMs = clockEpochMs,
+            ioDispatcher = ioDispatcher,
+        )
+        finishDriveOAuthFlow(statusMessage)
+    }
+
+    private fun finishDriveOAuthFlow(statusMessage: String) {
+        refreshState()
+        _uiState.update {
+            it.copy(
+                isAuthorizingDrive = false,
+                pendingDriveOAuthUrl = null,
+                statusMessage = statusMessage,
+            )
         }
     }
 
@@ -624,7 +542,7 @@ class BackupSettingsViewModel(
     fun onUnlockAndRestore(credential: BackupUnlockCredential) {
         val pendingUnlock = _uiState.value.pendingRestoreUnlock
         if (pendingUnlock == null || _uiState.value.isRestoring) {
-            zeroizeCredential(credential)
+            zeroizeBackupCredential(credential)
             return
         }
 
@@ -633,7 +551,7 @@ class BackupSettingsViewModel(
             is BackupUnlockCredential.RecoveryKey -> credential.formattedKey.isBlank()
         }
         if (isEmpty) {
-            zeroizeCredential(credential)
+            zeroizeBackupCredential(credential)
             _uiState.update {
                 it.copy(
                     pendingRestoreUnlock = pendingUnlock.copy(
@@ -661,81 +579,22 @@ class BackupSettingsViewModel(
         pendingUnlock: PendingRestoreUnlock,
         credential: BackupUnlockCredential,
     ) {
-        var keepCredentialForConflict = false
-        try {
-            val openStream: () -> InputStream = when {
-                pendingUnlock.archiveBytes != null -> {
-                    val bytes = pendingUnlock.archiveBytes
-                    { ByteArrayInputStream(bytes) }
+        runStreamingRestore(
+            archiveUriString = pendingUnlock.archiveUriString,
+            archiveBytes = pendingUnlock.archiveBytes,
+            credential = credential,
+            policy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
+            onFailure = { error ->
+                val message = error.message ?: "Archive verification failed"
+                _uiState.update {
+                    it.copy(
+                        isRestoring = false,
+                        pendingRestoreUnlock = pendingUnlock.copy(errorMessage = message),
+                        statusMessage = message,
+                    )
                 }
-                pendingUnlock.archiveUriString != null -> {
-                    val uri = pendingUnlock.archiveUriString
-                    { archiveStreamOpener.openInputStream(uri) }
-                }
-                else -> throw IOException("No archive source available")
-            }
-
-            val outcome = withContext(ioDispatcher) {
-                restoreManager.restoreFromStream(
-                    openArchiveStream = openStream,
-                    credential = credential,
-                    conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
-                )
-            }
-
-            when (outcome) {
-                is RestoreOutcome.Completed -> {
-                    _uiState.update {
-                        it.copy(
-                            isRestoring = false,
-                            pendingRestoreUnlock = null,
-                            pendingRestoreConfirmation = null,
-                            lastRestoreSummary = outcome.summary,
-                            statusMessage = "Restored ${outcome.summary.messagesInserted} messages (${outcome.summary.duplicatesSkipped} duplicates skipped)",
-                        )
-                    }
-                }
-                is RestoreOutcome.ConfirmationRequired -> {
-                    keepCredentialForConflict = true
-                    _uiState.update {
-                        it.copy(
-                            isRestoring = false,
-                            pendingRestoreUnlock = null,
-                            pendingRestoreConfirmation = PendingRestoreConfirmation(
-                                archiveUriString = pendingUnlock.archiveUriString,
-                                archiveBytes = pendingUnlock.archiveBytes,
-                                conflictingMessageCount = outcome.conflictingMessageCount,
-                                totalArchiveMessages = outcome.totalArchiveMessages,
-                                credential = credential,
-                            ),
-                        )
-                    }
-                }
-                is RestoreOutcome.RoleRequired -> {
-                    _uiState.update {
-                        it.copy(
-                            isRestoring = false,
-                            pendingRestoreUnlock = null,
-                            pendingRestoreConfirmation = null,
-                            statusMessage = outcome.reason,
-                        )
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            val message = e.message ?: "Archive verification failed"
-            _uiState.update {
-                it.copy(
-                    isRestoring = false,
-                    pendingRestoreUnlock = pendingUnlock.copy(errorMessage = message),
-                    statusMessage = message,
-                )
-            }
-        } finally {
-            if (!keepCredentialForConflict) {
-                zeroizeCredential(credential)
-            }
-        }
+            },
+        )
     }
 
     fun onResolveRestoreConflict(overwriteExisting: Boolean) {
@@ -755,114 +614,66 @@ class BackupSettingsViewModel(
         }
 
         viewModelScope.launch {
-            var keepCredentialForConflict = false
-            try {
-                val openStream: () -> InputStream = when {
-                    pending.archiveBytes != null -> {
-                        val bytes = pending.archiveBytes
-                        { ByteArrayInputStream(bytes) }
-                    }
-                    pending.archiveUriString != null -> {
-                        val uri = pending.archiveUriString
-                        { archiveStreamOpener.openInputStream(uri) }
-                    }
-                    else -> throw IOException("No archive source available")
-                }
+            runStreamingRestore(
+                archiveUriString = pending.archiveUriString,
+                archiveBytes = pending.archiveBytes,
+                credential = pending.credential,
+                policy = policy,
+                onFailure = { error ->
+                    val message = error.message ?: "Restore failed"
+                    _uiState.update { it.copy(isRestoring = false, statusMessage = message) }
+                },
+            )
+        }
+    }
 
-                val outcome = withContext(ioDispatcher) {
-                    restoreManager.restoreFromStream(
-                        openArchiveStream = openStream,
-                        credential = pending.credential,
-                        conflictPolicy = policy,
-                    )
-                }
-                when (outcome) {
-                    is RestoreOutcome.Completed -> {
-                        _uiState.update {
-                            it.copy(
-                                isRestoring = false,
-                                pendingRestoreConfirmation = null,
-                                lastRestoreSummary = outcome.summary,
-                                statusMessage = "Restored ${outcome.summary.messagesInserted} messages (${outcome.summary.duplicatesSkipped} duplicates skipped)",
-                            )
-                        }
-                    }
-                    is RestoreOutcome.RoleRequired -> {
-                        _uiState.update {
-                            it.copy(
-                                isRestoring = false,
-                                pendingRestoreConfirmation = null,
-                                statusMessage = outcome.reason,
-                            )
-                        }
-                    }
-                    is RestoreOutcome.ConfirmationRequired -> {
-                        keepCredentialForConflict = true
-                        _uiState.update {
-                            it.copy(
-                                isRestoring = false,
-                                pendingRestoreConfirmation = PendingRestoreConfirmation(
-                                    archiveUriString = pending.archiveUriString,
-                                    archiveBytes = pending.archiveBytes,
-                                    conflictingMessageCount = outcome.conflictingMessageCount,
-                                    totalArchiveMessages = outcome.totalArchiveMessages,
-                                    credential = pending.credential,
-                                ),
-                            )
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isRestoring = false,
-                        statusMessage = e.message ?: "Restore failed",
-                    )
-                }
-            } finally {
-                if (!keepCredentialForConflict) {
-                    zeroizeCredential(pending.credential)
-                }
+    private suspend fun runStreamingRestore(
+        archiveUriString: String?,
+        archiveBytes: ByteArray?,
+        credential: BackupUnlockCredential,
+        policy: ConflictResolutionPolicy,
+        onFailure: (Exception) -> Unit,
+    ) {
+        var keepCredentialForConflict = false
+        try {
+            val openStream = buildArchiveStreamOpener(archiveBytes, archiveUriString, archiveStreamOpener)
+            val outcome = withContext(ioDispatcher) {
+                restoreManager.restoreFromStream(
+                    openArchiveStream = openStream,
+                    credential = credential,
+                    conflictPolicy = policy,
+                )
+            }
+            _uiState.update { current ->
+                val (updated, keep) = applyRestoreOutcomeState(
+                    current = current,
+                    archiveUriString = archiveUriString,
+                    archiveBytes = archiveBytes,
+                    credential = credential,
+                    outcome = outcome,
+                )
+                keepCredentialForConflict = keep
+                updated
+            }
+        } catch (e: Exception) {
+            onFailure(e)
+        } finally {
+            if (!keepCredentialForConflict) {
+                zeroizeBackupCredential(credential)
             }
         }
     }
 
     fun onCancelPendingRestore() {
         val pending = _uiState.value.pendingRestoreConfirmation
-        zeroizeCredential(pending?.credential)
+        zeroizeBackupCredential(pending?.credential)
         _uiState.update { it.copy(pendingRestoreConfirmation = null) }
     }
 
     override fun onCleared() {
         pendingOAuthRequest = null
-        zeroizeCredential(_uiState.value.pendingRestoreConfirmation?.credential)
+        zeroizeBackupCredential(_uiState.value.pendingRestoreConfirmation?.credential)
         super.onCleared()
-    }
-
-    private fun zeroizeCredential(credential: BackupUnlockCredential?) {
-        if (credential is BackupUnlockCredential.Passphrase) {
-            SecretMemory.zeroize(credential.value)
-        }
-    }
-
-    private fun formatSafMetadata(saf: SafFolderConfig?): String {
-        if (saf == null) {
-            return "Select a folder via SAF (Local, Syncthing, Nextcloud, or Drive)"
-        }
-        if (!saf.hasPersistedReadWritePermission) {
-            return "Folder access expired · Tap Change folder to re-authorize"
-        }
-        val sizeBytes = saf.lastArchiveSizeBytes
-        if (saf.lastVerifiedEpochMs == null || sizeBytes == null) {
-            return "Ready · Encrypted .psmsbak archives rotate automatically"
-        }
-        val sizeMb = sizeBytes.toDouble() / (1024.0 * 1024.0)
-        val formattedSize = if (sizeMb >= 0.1) {
-            String.format(Locale.US, "%.1f MB", sizeMb)
-        } else {
-            String.format(Locale.US, "%.1f KB", sizeBytes.toDouble() / 1024.0)
-        }
-        return "Last verified · $formattedSize (.psmsbak)"
     }
 
     companion object {

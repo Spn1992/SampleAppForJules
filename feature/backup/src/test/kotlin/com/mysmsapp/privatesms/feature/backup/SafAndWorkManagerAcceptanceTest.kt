@@ -132,9 +132,10 @@ class SafAndWorkManagerAcceptanceTest {
             ),
             passphrase = passphrase,
             recoveryKey = recoveryKey,
-            networkAvailable = false,
-            wifiConnected = false,
-        )
+        ).apply {
+            networkAvailable = false
+            wifiConnected = false
+        }
 
         val failingIfCalledDriveClient = object : DriveSyncClient {
             override val isSupportedInFlavor: Boolean = true
@@ -256,8 +257,9 @@ class SafAndWorkManagerAcceptanceTest {
             ),
             passphrase = passphrase,
             recoveryKey = recoveryKey,
-            messages = listOf(msg1, msg2),
-        )
+        ).apply {
+            messages = listOf(msg1, msg2)
+        }
         val phone1Orchestrator = BackupOrchestrator(
             configRepository = phone1Repo,
             safStorage = safStorage,
@@ -378,9 +380,10 @@ class SafAndWorkManagerAcceptanceTest {
             ),
             driveSyncStatus = baseStatus,
             driveAccessToken = "expired-testing-token",
-            networkAvailable = true,
-            wifiConnected = true,
-        )
+        ).apply {
+            networkAvailable = true
+            wifiConnected = true
+        }
 
         val revokedDriveClient = object : DriveSyncClient {
             override val isSupportedInFlavor: Boolean = true
@@ -429,19 +432,19 @@ internal open class FakeBackupConfigRepository(
     private var passphrase: CharArray = "test-passphrase-123".toCharArray(),
     private val recoveryKey: String = RecoveryKey.generate().printableCode,
     private var driveAccessToken: String? = "valid-oauth-token",
-    private var driveRefreshToken: String? = null,
-    private var driveAccessTokenExpiresAtEpochMs: Long? = null,
-    var credentialRecoveryNotice: Boolean = false,
-    var networkAvailable: Boolean = false,
-    var wifiConnected: Boolean = false,
+) : BackupConfigRepository {
+    private var driveRefreshToken: String? = null
+    private var driveAccessTokenExpiresAtEpochMs: Long? = null
+    var credentialRecoveryNotice: Boolean = false
+    var networkAvailable: Boolean = false
+    var wifiConnected: Boolean = false
     var messages: List<SmsMessageRecord> = listOf(
         SmsMessageRecord(
             address = "VM-HDFCBK-T",
             timestampEpochMs = 1_764_900_000_000L,
             body = "Synthetic transaction record",
         ),
-    ),
-) : BackupConfigRepository {
+    )
     override fun getSafFolderConfig(): SafFolderConfig? = safFolderConfig
     override fun updateSafFolderConfig(config: SafFolderConfig?) {
         safFolderConfig = config
