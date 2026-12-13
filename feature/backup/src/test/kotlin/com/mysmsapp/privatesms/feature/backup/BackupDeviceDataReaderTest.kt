@@ -147,7 +147,7 @@ class BackupDeviceDataReaderTest {
     }
 
     @Test
-    fun roomMappers_handleEdgeCasesAccurately() {
+    fun senderRuleAndReminderMappers_handleEdgeCasesAccurately() {
         val ruleEntity = ScopedMoveRuleEntity(
             ruleId = "rule-edge",
             normalizedSender = "HDFCBK",
@@ -201,16 +201,16 @@ class BackupDeviceDataReaderTest {
             createdAtEpochMillis = 1_765_000_000_000L,
             updatedAtEpochMillis = 1_765_000_000_000L,
         )
-        val bundledReminder = ReminderWithSchedules(
-            reminder = reminderEntity,
-            schedules = listOf(scheduleEntity),
-        ).toReminderRecord()
+        val bundledReminder = ReminderWithSchedules(reminderEntity, listOf(scheduleEntity)).toReminderRecord()
         assertEquals(1, bundledReminder.schedules.size)
         assertEquals("sched-1", bundledReminder.schedules[0].scheduleId)
         assertEquals(1_765_196_400_000L, bundledReminder.schedules[0].triggerEpochMillis)
         assertEquals(1_765_196_401_000L, bundledReminder.schedules[0].firedAtEpochMillis)
         assertEquals(1_765_197_000_000L, bundledReminder.schedules[0].snoozedUntilMillis)
+    }
 
+    @Test
+    fun financeMapper_fallbackMerchantAndMandateFields_mapAccurately() {
         val fallbackFinance = FinancialTransactionEntity(
             id = "tx-1",
             sourceSmsId = "sms-1",
@@ -256,7 +256,10 @@ class BackupDeviceDataReaderTest {
         assertEquals(1_765_300_000_000L, fallbackFinance.scheduledDebitEpochMillis)
         assertEquals("9999", fallbackFinance.counterpartyLast4)
         assertTrue(fallbackFinance.userOverridden)
+    }
 
+    @Test
+    fun financeMapper_blankMerchantCredit_mapsAccurately() {
         val blankMerchantCredit = FinancialTransactionEntity(
             id = "tx-2",
             sourceSmsId = "sms-2",
@@ -307,7 +310,6 @@ class BackupDeviceDataReaderTest {
             date = 1_765_000_555_000L,
             type = Telephony.Sms.MESSAGE_TYPE_INBOX,
         )
-
         val store = PersistentSmsRestoreStore(
             context = application,
             databaseProvider = Provider { database },
@@ -326,20 +328,15 @@ class BackupDeviceDataReaderTest {
                 labels = listOf("BANKING", "ALERT"),
             )
 
-            // KEEP_EXISTING preserves the existing row without overwriting.
-            val preservedStats = store.mergeSmsBatch(
-                batch = listOf(conflictingIncoming),
-                conflictPolicy = ConflictResolutionPolicy.KEEP_EXISTING,
-            )
+            val preservedStats = store.mergeSmsBatch(listOf(conflictingIncoming), ConflictResolutionPolicy.KEEP_EXISTING)
             assertEquals(0, preservedStats.inserted)
             assertEquals(0, preservedStats.conflictsOverwritten)
             assertEquals(1, preservedStats.conflictsPreserved)
             assertEquals("Original body at conflicting slot", smsProvider.allRows().single().body)
 
-            // OVERWRITE_CONFIRMED overwrites in place, updates the session index, and persists metadata.
             val overwriteStats = store.mergeSmsBatch(
-                batch = listOf(conflictingIncoming),
-                conflictPolicy = ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
+                listOf(conflictingIncoming),
+                ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
             )
             assertEquals(0, overwriteStats.inserted)
             assertEquals(1, overwriteStats.conflictsOverwritten)
@@ -347,17 +344,14 @@ class BackupDeviceDataReaderTest {
             assertEquals(1, smsProvider.rowCount())
             assertEquals("Overwritten body from backup", smsProvider.allRows().single().body)
 
-            val savedAudit = runBlocking {
-                database.classificationAuditDao().getByMessageId(existingId.toString())
-            }
+            val savedAudit = runBlocking { database.classificationAuditDao().getByMessageId(existingId.toString()) }
             assertNotNull("Expected classification metadata linked to overwritten row", savedAudit)
             assertEquals(SmsCategory.TRANSACTIONS.name, savedAudit!!.category)
             assertEquals("ALERT,BANKING", savedAudit.labelsCsv)
 
-            // Re-merging the same overwritten record within the session is skipped as a duplicate.
             val duplicateStats = store.mergeSmsBatch(
-                batch = listOf(conflictingIncoming),
-                conflictPolicy = ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
+                listOf(conflictingIncoming),
+                ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
             )
             assertEquals(0, duplicateStats.inserted)
             assertEquals(0, duplicateStats.conflictsOverwritten)
@@ -400,9 +394,7 @@ class FallbackTelephonySmsProvider : ContentProvider() {
         when (mode) {
             Mode.THROW_SECURITY_EXCEPTION -> throw SecurityException("READ_SMS denied")
             Mode.THROW_IAE_ON_PROJECTION -> {
-                if (projection != null) {
-                    throw IllegalArgumentException("Unsupported column in projection")
-                }
+                require(projection == null) { "Unsupported column in projection" }
             }
         }
         val cols = arrayOf(
