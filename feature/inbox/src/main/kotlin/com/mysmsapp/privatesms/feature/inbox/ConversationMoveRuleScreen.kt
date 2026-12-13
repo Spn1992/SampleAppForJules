@@ -328,45 +328,14 @@ fun ConversationMoveRuleScreen(
                     items = messageListState.entries,
                     key = { it.item.sms.messageId },
                 ) { entry ->
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        val dateSeparatorLabel = entry.dateSeparatorLabel
-                        if (dateSeparatorLabel != null) {
-                            ConversationDateSeparator(
-                                label = dateSeparatorLabel,
-                                modifier = Modifier.padding(
-                                    top = if (entry.isFirstMessage) 2.dp else 16.dp,
-                                    bottom = 10.dp,
-                                ),
-                            )
-                        } else if (entry.topGapDp > 0) {
-                            Spacer(modifier = Modifier.height(entry.topGapDp.dp))
-                        }
-
-                        val outboundMeta = entry.outboundMeta
-                        val mmsMeta = state.mmsMetaByMessageId[entry.item.sms.messageId]
-                        if (outboundMeta != null) {
-                            OutboundSmsBubble(
-                                item = entry.item,
-                                meta = outboundMeta,
-                                mmsMeta = mmsMeta,
-                                isFirstInGroup = entry.isFirstInGroup,
-                                onRetryClick = { onRetryFailedMessage(outboundMeta.providerUri) },
-                            )
-                        } else {
-                            val isHighlighted = state.activeSheetMode != ActiveSheetMode.NONE &&
-                                entry.item.sms.messageId == selectedItem?.sms?.messageId
-                            IncomingSmsBubble(
-                                item = entry.item,
-                                mmsMeta = mmsMeta,
-                                isHighlighted = isHighlighted,
-                                isFirstInGroup = entry.isFirstInGroup,
-                                onClick = { onSelectMessage(entry.item.sms.messageId) },
-                                onRetryMmsDownload = {
-                                    if (mmsMeta != null) onRetryMmsDownload(mmsMeta.mmsId)
-                                },
-                            )
-                        }
-                    }
+                    ConversationMessageListItem(
+                        entry = entry,
+                        state = state,
+                        selectedItem = selectedItem,
+                        onSelectMessage = onSelectMessage,
+                        onRetryFailedMessage = onRetryFailedMessage,
+                        onRetryMmsDownload = onRetryMmsDownload,
+                    )
                 }
             }
 
@@ -1621,6 +1590,56 @@ private fun formatAttachmentSizeText(sizeBytes: Long): String? = when {
 }
 
 @Composable
+private fun ConversationMessageListItem(
+    entry: ConversationMessageEntry,
+    state: ConversationMoveUiState,
+    selectedItem: EvaluatedSmsMessage?,
+    onSelectMessage: (String) -> Unit,
+    onRetryFailedMessage: (String) -> Unit,
+    onRetryMmsDownload: (Long) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        val dateSeparatorLabel = entry.dateSeparatorLabel
+        if (dateSeparatorLabel != null) {
+            ConversationDateSeparator(
+                label = dateSeparatorLabel,
+                modifier = Modifier.padding(
+                    top = if (entry.isFirstMessage) 2.dp else 16.dp,
+                    bottom = 10.dp,
+                ),
+            )
+        } else if (entry.topGapDp > 0) {
+            Spacer(modifier = Modifier.height(entry.topGapDp.dp))
+        }
+
+        val outboundMeta = entry.outboundMeta
+        val mmsMeta = state.mmsMetaByMessageId[entry.item.sms.messageId]
+        if (outboundMeta != null) {
+            OutboundSmsBubble(
+                item = entry.item,
+                meta = outboundMeta,
+                mmsMeta = mmsMeta,
+                isFirstInGroup = entry.isFirstInGroup,
+                onRetryClick = { onRetryFailedMessage(outboundMeta.providerUri) },
+            )
+        } else {
+            val isHighlighted = state.activeSheetMode != ActiveSheetMode.NONE &&
+                entry.item.sms.messageId == selectedItem?.sms?.messageId
+            IncomingSmsBubble(
+                item = entry.item,
+                mmsMeta = mmsMeta,
+                isHighlighted = isHighlighted,
+                isFirstInGroup = entry.isFirstInGroup,
+                onClick = { onSelectMessage(entry.item.sms.messageId) },
+                onRetryMmsDownload = {
+                    if (mmsMeta != null) onRetryMmsDownload(mmsMeta.mmsId)
+                },
+            )
+        }
+    }
+}
+
+@Composable
 private fun ConversationReplyBar(
     draft: String,
     pendingAttachments: List<DraftMmsAttachment>,
@@ -1639,7 +1658,6 @@ private fun ConversationReplyBar(
     onRequestSimPermissionRationale: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    var simMenuExpanded by remember { mutableStateOf(false) }
     var attachMenuExpanded by remember { mutableStateOf(false) }
     val isMms = pendingAttachments.isNotEmpty()
     val segmentMetrics = remember(draft) { SmsSegmentCounter.calculate(draft) }
@@ -1690,56 +1708,13 @@ private fun ConversationReplyBar(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box {
-                        Surface(
-                            color = colors.secondaryContainer,
-                            shape = CircleShape,
-                            border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.35f)),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("conversation_sim_chip")
-                                .clickable {
-                                    when {
-                                        !hasReadPhoneStatePermission -> onRequestSimPermissionRationale()
-                                        availableSims.size > 1 -> simMenuExpanded = true
-                                    }
-                                },
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.SimCard,
-                                    contentDescription = "Active SIM",
-                                    tint = colors.primary,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Text(
-                                    text = selectedSimLabel,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colors.primary,
-                                )
-                            }
-                        }
-
-                        DropdownMenu(
-                            expanded = simMenuExpanded,
-                            onDismissRequest = { simMenuExpanded = false },
-                        ) {
-                            for (sim in availableSims) {
-                                DropdownMenuItem(
-                                    text = { Text(sim.chipLabel) },
-                                    onClick = {
-                                        simMenuExpanded = false
-                                        onSelectSim(sim.subscriptionId)
-                                    },
-                                    modifier = Modifier.heightIn(min = 48.dp),
-                                )
-                            }
-                        }
-                    }
+                    ConversationReplySimChip(
+                        selectedSimLabel = selectedSimLabel,
+                        availableSims = availableSims,
+                        hasReadPhoneStatePermission = hasReadPhoneStatePermission,
+                        onSelectSim = onSelectSim,
+                        onRequestSimPermissionRationale = onRequestSimPermissionRationale,
+                    )
 
                     Text(
                         text = statusText,
@@ -1751,100 +1726,10 @@ private fun ConversationReplyBar(
 
                 // Middle Strip: Removable draft attachment thumbnails / file chips
                 if (pendingAttachments.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(vertical = 2.dp)
-                            .testTag("conversation_attachment_strip"),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        pendingAttachments.forEachIndexed { index, attachment ->
-                            if (attachment.isImage) {
-                                Box(modifier = Modifier.size(56.dp)) {
-                                    LocalMmsImageThumbnail(
-                                        uriString = attachment.uri,
-                                        contentDescription = attachment.displayName,
-                                        maxDimensionPx = 192,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .clip(RoundedCornerShape(12.dp)),
-                                    )
-                                    IconButton(
-                                        onClick = { onRemoveAttachment(attachment.uri) },
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .offset(x = 12.dp, y = (-12).dp)
-                                            .size(48.dp)
-                                            .testTag("remove_attachment_$index"),
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(22.dp)
-                                                .clip(CircleShape)
-                                                .background(colors.inverseSurface.copy(alpha = 0.85f)),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Close,
-                                                contentDescription = "Remove ${attachment.displayName}",
-                                                tint = colors.inverseOnSurface,
-                                                modifier = Modifier.size(14.dp),
-                                            )
-                                        }
-                                    }
-                                }
-                            } else {
-                                val chipIcon = when {
-                                    attachment.isVCard -> Icons.Outlined.ContactPage
-                                    attachment.isAudio -> Icons.Outlined.AudioFile
-                                    attachment.isVideo -> Icons.Outlined.Videocam
-                                    else -> Icons.Outlined.Description
-                                }
-                                Surface(
-                                    color = colors.surfaceContainerLow,
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.7f)),
-                                    modifier = Modifier.heightIn(min = 56.dp),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(start = 12.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Icon(
-                                            imageVector = chipIcon,
-                                            contentDescription = null,
-                                            tint = colors.primary,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                        Text(
-                                            text = attachment.displayName,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = colors.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.widthIn(max = 132.dp),
-                                        )
-                                        IconButton(
-                                            onClick = { onRemoveAttachment(attachment.uri) },
-                                            modifier = Modifier
-                                                .size(48.dp)
-                                                .testTag("remove_attachment_$index"),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Close,
-                                                contentDescription = "Remove ${attachment.displayName}",
-                                                tint = colors.onSurfaceVariant,
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    ConversationReplyAttachmentStrip(
+                        pendingAttachments = pendingAttachments,
+                        onRemoveAttachment = onRemoveAttachment,
+                    )
                 }
 
                 // Input Row: Attach icon button + multi-line SMS/MMS input + circular Send button
@@ -1963,6 +1848,171 @@ private fun ConversationReplyBar(
                                 contentDescription = if (isMms) "Send MMS" else "Send SMS",
                                 tint = if (canSend) colors.onPrimaryContainer else colors.onSurfaceVariant,
                                 modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConversationReplySimChip(
+    selectedSimLabel: String,
+    availableSims: List<ActiveSimSlot>,
+    hasReadPhoneStatePermission: Boolean,
+    onSelectSim: (Int) -> Unit,
+    onRequestSimPermissionRationale: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    var simMenuExpanded by remember { mutableStateOf(false) }
+
+    Box {
+        Surface(
+            color = colors.secondaryContainer,
+            shape = CircleShape,
+            border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.35f)),
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("conversation_sim_chip")
+                .clickable {
+                    when {
+                        !hasReadPhoneStatePermission -> onRequestSimPermissionRationale()
+                        availableSims.size > 1 -> simMenuExpanded = true
+                    }
+                },
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.SimCard,
+                    contentDescription = "Active SIM",
+                    tint = colors.primary,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = selectedSimLabel,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.primary,
+                )
+            }
+        }
+
+        DropdownMenu(
+            expanded = simMenuExpanded,
+            onDismissRequest = { simMenuExpanded = false },
+        ) {
+            for (sim in availableSims) {
+                DropdownMenuItem(
+                    text = { Text(sim.chipLabel) },
+                    onClick = {
+                        simMenuExpanded = false
+                        onSelectSim(sim.subscriptionId)
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConversationReplyAttachmentStrip(
+    pendingAttachments: List<DraftMmsAttachment>,
+    onRemoveAttachment: (String) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(vertical = 2.dp)
+            .testTag("conversation_attachment_strip"),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        pendingAttachments.forEachIndexed { index, attachment ->
+            if (attachment.isImage) {
+                Box(modifier = Modifier.size(56.dp)) {
+                    LocalMmsImageThumbnail(
+                        uriString = attachment.uri,
+                        contentDescription = attachment.displayName,
+                        maxDimensionPx = 192,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(12.dp)),
+                    )
+                    IconButton(
+                        onClick = { onRemoveAttachment(attachment.uri) },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 12.dp, y = (-12).dp)
+                            .size(48.dp)
+                            .testTag("remove_attachment_$index"),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(colors.inverseSurface.copy(alpha = 0.85f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Remove ${attachment.displayName}",
+                                tint = colors.inverseOnSurface,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
+                }
+            } else {
+                val chipIcon = when {
+                    attachment.isVCard -> Icons.Outlined.ContactPage
+                    attachment.isAudio -> Icons.Outlined.AudioFile
+                    attachment.isVideo -> Icons.Outlined.Videocam
+                    else -> Icons.Outlined.Description
+                }
+                Surface(
+                    color = colors.surfaceContainerLow,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.7f)),
+                    modifier = Modifier.heightIn(min = 56.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 12.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = chipIcon,
+                            contentDescription = null,
+                            tint = colors.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = attachment.displayName,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 132.dp),
+                        )
+                        IconButton(
+                            onClick = { onRemoveAttachment(attachment.uri) },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("remove_attachment_$index"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Remove ${attachment.displayName}",
+                                tint = colors.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }

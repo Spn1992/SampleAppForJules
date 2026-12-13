@@ -94,123 +94,7 @@ class MmsConversationViewModelAndUiTest {
     @Test
     fun `LiveConversationViewModel dispatches MMS reply via MmsTransportCoordinator and retries failed download`() {
         val fakeCoordinator = RecordingMmsTransportCoordinator()
-        val fakeLoader = object : MmsAttachmentUriLoader {
-            override fun inspectUri(uri: Uri): DraftMmsAttachment = DraftMmsAttachment(
-                uri = uri.toString(),
-                contentType = "image/jpeg",
-                displayName = "lunch_photo.jpg",
-                sizeBytes = 64_000L,
-            )
-
-            override fun readAttachmentInput(uri: Uri): MmsAttachmentInput = MmsAttachmentInput(
-                contentType = "image/jpeg",
-                bytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte()),
-                filename = "lunch_photo.jpg",
-            )
-        }
-        val fakeThreadRepo = object : TelephonyThreadRepository {
-            override suspend fun resolveThreadId(address: String): Long = 42L
-            override suspend fun markThreadAsRead(threadId: Long, fallbackAddress: String?): Int = 1
-            override suspend fun loadMessagesForThread(threadId: Long, fallbackAddress: String?): List<ThreadSmsRecord> = listOf(
-                ThreadSmsRecord(
-                    providerId = 77L,
-                    threadId = 42L,
-                    address = "+919876543210",
-                    body = "",
-                    timestampEpochMs = 1_730_000_200_000L,
-                    smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
-                    subId = 1,
-                    isRead = true,
-                    isMms = true,
-                    mmsDownloadState = MmsDownloadState.RETRYABLE_FAILURE,
-                    mmsContentLocation = "http://mms.carrier.local/dl/77",
-                    mmsTransactionId = "TXN-77",
-                    mmsMessageSizeBytes = 319_488L,
-                ),
-            )
-        }
-        val simProvider = object : ActiveSimProvider {
-            override fun hasReadPhoneStatePermission(): Boolean = true
-            override fun getActiveSims(): List<ActiveSimSlot> = listOf(
-                ActiveSimSlot(subscriptionId = 1, simSlotIndex = 0, carrierName = "Airtel", displayName = "Airtel", isDefaultSms = true),
-            )
-            override fun getDefaultSmsSubscriptionId(): Int = 1
-        }
-        val noOpGateway = object : SmsTransportGateway {
-            override fun sendTextSms(
-                subId: Int,
-                destinationAddress: String,
-                body: String,
-                sentIntent: android.app.PendingIntent?,
-            ) {
-                // No-op in test
-            }
-
-            override fun downloadMultimediaMessage(
-                subId: Int,
-                contentLocation: String,
-                destinationContentUri: Uri,
-                downloadedIntent: android.app.PendingIntent?,
-            ) {
-                // No-op in test
-            }
-        }
-        val noOpNotifications = object : com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher {
-            override fun ensureChannelsRegistered() {
-                // No-op
-            }
-            override fun notifyIncomingSms(
-                messageUri: Uri?,
-                sender: String,
-                body: String,
-                subId: Int,
-                threadId: Long?,
-            ) {
-                // No-op
-            }
-            override fun notifyIncomingMms(
-                mmsUri: Uri?,
-                sender: String?,
-                subject: String?,
-                retryableDownloadPending: Boolean,
-                subId: Int,
-                threadId: Long?,
-            ) {
-                // No-op
-            }
-            override fun notifyFailedMessage(messageUri: Uri?, recipient: String) {
-                // No-op
-            }
-        }
-        val noOpSorter = object : com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter {
-            override val sortingState: kotlinx.coroutines.flow.StateFlow<com.mysmsapp.privatesms.core.model.InboxSortingState> =
-                MutableStateFlow(com.mysmsapp.privatesms.core.model.InboxSortingState.UpToDate(0))
-            override fun syncAuthorizationState() {
-                // No-op
-            }
-            override fun startInitialSortIfAuthorized() {
-                // No-op
-            }
-        }
-        val carrierConfigResolver = object : MmsCarrierConfigResolver {
-            override fun resolveForSubscription(subscriptionId: Int): MmsCarrierConfig =
-                MmsCarrierConfig(
-                    subscriptionId = subscriptionId,
-                    maxMessageSizeBytes = 307_200, // 300 KiB
-                )
-        }
-        val vm = LiveConversationViewModel(
-            scopedInboxRepository = scopedInboxRepository,
-            offlinePassbookRepository = offlinePassbookRepository,
-            telephonyThreadRepository = fakeThreadRepo,
-            outboundSmsCustodyHandler = OutboundSmsCustodyHandler(context, noOpGateway, noOpNotifications, noOpSorter),
-            activeSimProvider = simProvider,
-            mmsTransportCoordinator = fakeCoordinator,
-            mmsAttachmentUriLoader = fakeLoader,
-            mmsCarrierConfigResolver = carrierConfigResolver,
-            mmsAttachmentPreparer = MmsAttachmentPreparer(),
-            ioDispatcher = Dispatchers.Unconfined,
-        )
+        val vm = createMmsReplyTestViewModel(fakeCoordinator)
 
         vm.bindConversation(senderAddress = "+919876543210", threadId = 42L)
         composeRule.waitUntil(timeoutMillis = 3_000L) {
@@ -421,6 +305,111 @@ class MmsConversationViewModelAndUiTest {
 
     @Test
     fun `ConversationMoveRuleScreen renders video poster tile, audio player pill, and MmsUiErrorState card`() {
+        val mappedError = MmsErrorMapper.mapSmsManagerError(android.telephony.SmsManager.MMS_ERROR_DATA_DISABLED)
+        val state = buildRichMediaConversationState(mappedError)
+
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationMoveRuleScreen(state = state)
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("mms_video_part_201", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("mms_audio_part_202", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("mms_audio_toggle_202", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithText(mappedError.title).assertIsDisplayed()
+        composeRule.onNodeWithText(mappedError.userMessage).assertIsDisplayed()
+    }
+
+    private fun createMmsReplyTestViewModel(
+        fakeCoordinator: RecordingMmsTransportCoordinator,
+    ): LiveConversationViewModel {
+        val fakeLoader = object : MmsAttachmentUriLoader {
+            override fun inspectUri(uri: Uri): DraftMmsAttachment = DraftMmsAttachment(
+                uri = uri.toString(),
+                contentType = "image/jpeg",
+                displayName = "lunch_photo.jpg",
+                sizeBytes = 64_000L,
+            )
+
+            override fun readAttachmentInput(uri: Uri): MmsAttachmentInput = MmsAttachmentInput(
+                contentType = "image/jpeg",
+                bytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte()),
+                filename = "lunch_photo.jpg",
+            )
+        }
+        val fakeThreadRepo = object : TelephonyThreadRepository {
+            override suspend fun resolveThreadId(address: String): Long = 42L
+            override suspend fun markThreadAsRead(threadId: Long, fallbackAddress: String?): Int = 1
+            override suspend fun loadMessagesForThread(threadId: Long, fallbackAddress: String?): List<ThreadSmsRecord> = listOf(
+                ThreadSmsRecord(
+                    providerId = 77L,
+                    threadId = 42L,
+                    address = "+919876543210",
+                    body = "",
+                    timestampEpochMs = 1_730_000_200_000L,
+                    smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                    subId = 1,
+                    isRead = true,
+                    isMms = true,
+                    mmsDownloadState = MmsDownloadState.RETRYABLE_FAILURE,
+                    mmsContentLocation = "http://mms.carrier.local/dl/77",
+                    mmsTransactionId = "TXN-77",
+                    mmsMessageSizeBytes = 319_488L,
+                ),
+            )
+        }
+        val simProvider = object : ActiveSimProvider {
+            override fun hasReadPhoneStatePermission(): Boolean = true
+            override fun getActiveSims(): List<ActiveSimSlot> = listOf(
+                ActiveSimSlot(subscriptionId = 1, simSlotIndex = 0, carrierName = "Airtel", displayName = "Airtel", isDefaultSms = true),
+            )
+            override fun getDefaultSmsSubscriptionId(): Int = 1
+        }
+        val carrierConfigResolver = object : MmsCarrierConfigResolver {
+            override fun resolveForSubscription(subscriptionId: Int): MmsCarrierConfig =
+                MmsCarrierConfig(subscriptionId = subscriptionId, maxMessageSizeBytes = 307_200)
+        }
+        return LiveConversationViewModel(
+            scopedInboxRepository = scopedInboxRepository,
+            offlinePassbookRepository = offlinePassbookRepository,
+            telephonyThreadRepository = fakeThreadRepo,
+            outboundSmsCustodyHandler = createNoOpOutboundSmsHandler(),
+            activeSimProvider = simProvider,
+            mmsTransportCoordinator = fakeCoordinator,
+            mmsAttachmentUriLoader = fakeLoader,
+            mmsCarrierConfigResolver = carrierConfigResolver,
+            mmsAttachmentPreparer = MmsAttachmentPreparer(),
+            ioDispatcher = Dispatchers.Unconfined,
+        )
+    }
+
+    private fun createNoOpOutboundSmsHandler(): OutboundSmsCustodyHandler {
+        val noOpGateway = object : SmsTransportGateway {
+            override fun sendTextSms(subId: Int, destinationAddress: String, body: String, sentIntent: android.app.PendingIntent?) = Unit
+            override fun downloadMultimediaMessage(subId: Int, contentLocation: String, destinationContentUri: Uri, downloadedIntent: android.app.PendingIntent?) = Unit
+        }
+        val noOpNotifications = object : com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher {
+            override fun ensureChannelsRegistered() = Unit
+            override fun notifyIncomingSms(messageUri: Uri?, sender: String, body: String, subId: Int, threadId: Long?) = Unit
+            override fun notifyIncomingMms(mmsUri: Uri?, sender: String?, subject: String?, retryableDownloadPending: Boolean, subId: Int, threadId: Long?) = Unit
+            override fun notifyFailedMessage(messageUri: Uri?, recipient: String) = Unit
+        }
+        val noOpSorter = object : com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter {
+            override val sortingState: kotlinx.coroutines.flow.StateFlow<com.mysmsapp.privatesms.core.model.InboxSortingState> =
+                MutableStateFlow(com.mysmsapp.privatesms.core.model.InboxSortingState.UpToDate(0))
+            override fun syncAuthorizationState() = Unit
+            override fun startInitialSortIfAuthorized() = Unit
+        }
+        return OutboundSmsCustodyHandler(context, noOpGateway, noOpNotifications, noOpSorter)
+    }
+
+    private fun buildRichMediaConversationState(
+        mappedError: com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState,
+    ): ConversationMoveUiState {
         val evaluatedMessages = runBlocking {
             scopedInboxRepository.evaluateAndPersistBatch(
                 listOf(
@@ -441,8 +430,7 @@ class MmsConversationViewModelAndUiTest {
                 ),
             )
         }
-        val mappedError = MmsErrorMapper.mapSmsManagerError(android.telephony.SmsManager.MMS_ERROR_DATA_DISABLED)
-        val state = ConversationMoveUiState(
+        return ConversationMoveUiState(
             threadHeader = TraiHeaderParser.parse("Aarav"),
             dateLabel = "Today",
             messages = evaluatedMessages,
@@ -478,21 +466,6 @@ class MmsConversationViewModelAndUiTest {
             ),
             isSmsRoleHeld = true,
         )
-
-        composeRule.setContent {
-            MySmsTheme {
-                ConversationMoveRuleScreen(state = state)
-            }
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("mms_video_part_201", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("mms_audio_part_202", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("mms_audio_toggle_202", useUnmergedTree = true)
-            .assertIsDisplayed()
-            .assertHeightIsAtLeast(48.dp)
-        composeRule.onNodeWithText(mappedError.title).assertIsDisplayed()
-        composeRule.onNodeWithText(mappedError.userMessage).assertIsDisplayed()
     }
 
     private fun createSamplePng(file: File, width: Int, height: Int, color: Int): File {
