@@ -61,6 +61,14 @@ object OtpCodeExtractor {
         option = RegexOption.IGNORE_CASE,
     )
 
+    private val excludedTokenSuffixes = setOf(
+        "mins", "min", "hrs", "hr", "sec", "secs", "days", "rs", "inr", "am", "pm",
+    )
+
+    private val dateContextKeywords = setOf(
+        "valid", "expir", "date", " on ", "till", "until",
+    )
+
     fun isOtpMessage(body: String): Boolean = extractOtpCode(body) != null
 
     fun extractOtpCode(body: String): String? {
@@ -68,60 +76,62 @@ object OtpCodeExtractor {
         val keywordMatches = otpKeywordRegex.findAll(body).toList()
         if (keywordMatches.isEmpty()) return null
 
-        val candidates = mutableListOf<ScoredCandidate>()
-        for (match in candidateTokenRegex.findAll(body)) {
-            val codeGroup = match.groups[1] ?: continue
-            val token = codeGroup.value
-            val start = codeGroup.range.first
-            val endExclusive = codeGroup.range.last + 1
-
-            if (!isValidOtpToken(token)) continue
-            if (isExcludedByContext(body, match.range.first, start, endExclusive, token)) continue
-
-            val beforeSlice = body.substring((match.range.first - 24).coerceAtLeast(0), match.range.first)
-            val isNumeric = token.all { it.isDigit() }
-            val hasStrongLeadIn = strongOtpLeadInRegex.containsMatchIn(beforeSlice)
-            val minKeywordDistance = keywordMatches.minOf { kw ->
-                when {
-                    start >= kw.range.last -> start - kw.range.last
-                    kw.range.first >= endExclusive -> kw.range.first - endExclusive
-                    else -> 0
-                }
-            }
-            val score = (if (hasStrongLeadIn) 1000 else 0) +
-                (if (isNumeric && token.length in 4..6) 100 else if (isNumeric) 50 else 20) -
-                minKeywordDistance
-
-            candidates += ScoredCandidate(code = token, score = score, index = start)
-        }
+        val candidates = candidateTokenRegex.findAll(body).mapNotNull { match ->
+            scoreMatchIfValid(body, match, keywordMatches)
+        }.toList()
 
         return candidates
             .maxWithOrNull(compareBy<ScoredCandidate> { it.score }.thenByDescending { -it.index })
             ?.code
     }
 
+    private fun scoreMatchIfValid(
+        body: String,
+        match: MatchResult,
+        keywordMatches: List<MatchResult>,
+    ): ScoredCandidate? {
+        val codeGroup = match.groups[1] ?: return null
+        val token = codeGroup.value
+        val start = codeGroup.range.first
+        val endExclusive = codeGroup.range.last + 1
+
+        if (!isValidOtpToken(token)) return null
+        if (isExcludedByContext(body, match.range.first, start, endExclusive, token)) return null
+
+        val beforeSlice = body.substring((match.range.first - 24).coerceAtLeast(0), match.range.first)
+        val isNumeric = token.all { it.isDigit() }
+        val hasStrongLeadIn = strongOtpLeadInRegex.containsMatchIn(beforeSlice)
+        val minKeywordDistance = keywordMatches.minOf { kw ->
+            distanceToRange(start, endExclusive, kw.range)
+        }
+        val lengthBonus = when {
+            isNumeric && token.length in 4..6 -> 100
+            isNumeric -> 50
+            else -> 20
+        }
+        val score = (if (hasStrongLeadIn) 1000 else 0) + lengthBonus - minKeywordDistance
+        return ScoredCandidate(code = token, score = score, index = start)
+    }
+
+    private fun distanceToRange(start: Int, endExclusive: Int, range: IntRange): Int = when {
+        start >= range.last -> start - range.last
+        range.first >= endExclusive -> range.first - endExclusive
+        else -> 0
+    }
+
     private fun isValidOtpToken(token: String): Boolean {
         if (token.length !in 4..8) return false
         val digitCount = token.count { it.isDigit() }
         if (digitCount == 0) return false
-        // Reject tokens that are mostly lowercase English words with a trailing digit (e.g. "pass1")
-        // unless they are purely numeric or have uppercase/mixed alphanumeric OTP structure.
-        if (digitCount < token.length) {
-            val letterCount = token.count { it.isLetter() }
-            if (letterCount == 0) return false
-            // Require at least 2 digits for alphanumeric OTPs to avoid words like "2FA" (too short anyway) or "3rd"
-            if (digitCount < 2) return false
-            // Reject common duration/amount-like suffixes such as "10mins", "24hrs", "100rs", "2026yr"
-            val lower = token.lowercase()
-            if (lower.endsWith("mins") || lower.endsWith("min") || lower.endsWith("hrs") ||
-                lower.endsWith("hr") || lower.endsWith("sec") || lower.endsWith("secs") ||
-                lower.endsWith("days") || lower.endsWith("rs") || lower.endsWith("inr") ||
-                lower.endsWith("am") || lower.endsWith("pm")
-            ) {
-                return false
-            }
-        }
-        return true
+        if (digitCount == token.length) return true
+        return isValidAlphanumericOtpToken(token, digitCount)
+    }
+
+    private fun isValidAlphanumericOtpToken(token: String, digitCount: Int): Boolean {
+        // Require letters and at least 2 digits for alphanumeric OTPs to avoid words like "pass1" or "3rd"
+        if (digitCount < 2 || token.none { it.isLetter() }) return false
+        val lower = token.lowercase()
+        return excludedTokenSuffixes.none { lower.endsWith(it) }
     }
 
     private fun isExcludedByContext(
@@ -134,38 +144,38 @@ object OtpCodeExtractor {
         val beforeWindow = body.substring((fullMatchStart - 32).coerceAtLeast(0), fullMatchStart)
         val afterWindow = body.substring(codeEndExclusive, (codeEndExclusive + 16).coerceAtMost(body.length))
 
-        if (currencyPrefixRegex.containsMatchIn(beforeWindow)) return true
-        if (currencySuffixRegex.containsMatchIn(afterWindow)) return true
-        if (nonOtpPrefixRegex.containsMatchIn(beforeWindow)) return true
-        if (phoneContextBeforeRegex.containsMatchIn(beforeWindow)) return true
-        if (phoneContextAfterRegex.containsMatchIn(afterWindow)) return true
-        if (dateTimeBeforeRegex.containsMatchIn(beforeWindow)) return true
-        if (dateTimeAfterRegex.containsMatchIn(afterWindow)) return true
+        return matchesExcludedContextRegex(beforeWindow, afterWindow) ||
+            isCalendarYearInDateContext(token, beforeWindow) ||
+            isMaskedAccountAdjacent(body, fullMatchStart, codeStart)
+    }
 
-        // Reject standalone 4-digit calendar years (1900..2099) when preceded by date-related words
-        if (token.length == 4 && token.all { it.isDigit() }) {
-            val numericYear = token.toIntOrNull()
-            if (numericYear != null && numericYear in 1900..2099) {
-                val lowerBefore = beforeWindow.lowercase()
-                if (lowerBefore.contains("valid") || lowerBefore.contains("expir") ||
-                    lowerBefore.contains("date") || lowerBefore.contains(" on ") ||
-                    lowerBefore.contains("till") || lowerBefore.contains("until")
-                ) {
-                    return true
-                }
-            }
-        }
+    private fun matchesExcludedContextRegex(beforeWindow: String, afterWindow: String): Boolean {
+        val beforeExcluded = currencyPrefixRegex.containsMatchIn(beforeWindow) ||
+            nonOtpPrefixRegex.containsMatchIn(beforeWindow) ||
+            phoneContextBeforeRegex.containsMatchIn(beforeWindow) ||
+            dateTimeBeforeRegex.containsMatchIn(beforeWindow)
+        if (beforeExcluded) return true
+        return currencySuffixRegex.containsMatchIn(afterWindow) ||
+            phoneContextAfterRegex.containsMatchIn(afterWindow) ||
+            dateTimeAfterRegex.containsMatchIn(afterWindow)
+    }
 
-        // Reject masked account/card tokens directly adjacent to X or * (e.g. "XX4321" or "**4321")
-        if (codeStart > 0) {
-            val prevChar = body[codeStart - 1]
-            if (prevChar == '*' || prevChar == 'X' || prevChar == 'x') {
-                // Only reject if not a single-letter OTP prefix like "G-482916"
-                if (fullMatchStart == codeStart) return true
-            }
-        }
+    private fun isCalendarYearInDateContext(token: String, beforeWindow: String): Boolean {
+        if (token.length != 4 || !token.all { it.isDigit() }) return false
+        val numericYear = token.toIntOrNull() ?: return false
+        if (numericYear !in 1900..2099) return false
+        val lowerBefore = beforeWindow.lowercase()
+        return dateContextKeywords.any { lowerBefore.contains(it) }
+    }
 
-        return false
+    private fun isMaskedAccountAdjacent(
+        body: String,
+        fullMatchStart: Int,
+        codeStart: Int,
+    ): Boolean {
+        if (codeStart <= 0 || fullMatchStart != codeStart) return false
+        val prevChar = body[codeStart - 1]
+        return prevChar == '*' || prevChar == 'X' || prevChar == 'x'
     }
 
     private data class ScoredCandidate(

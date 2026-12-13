@@ -1363,21 +1363,21 @@ class MainActivity : FragmentActivity() {
         target?.removeExtra(NotificationActionContract.EXTRA_CONVERSATION_THREAD_ID)
         target?.removeExtra(NotificationActionContract.EXTRA_MESSAGE_URI)
     }
+}
 
-    private fun extractRouteDeepLinkFromActivityIntent(source: Intent?): String? {
-        val rawRoute = source?.getStringExtra(NotificationActionContract.EXTRA_DEEP_LINK_ROUTE)
-            ?.trim()
-            .orEmpty()
-        return when (rawRoute) {
-            NotificationActionContract.ROUTE_REMINDERS -> AppRoutes.REMINDERS
-            NotificationActionContract.ROUTE_SCHEDULER -> AppRoutes.SCHEDULER
-            else -> null
-        }
+private fun extractRouteDeepLinkFromActivityIntent(source: Intent?): String? {
+    val rawRoute = source?.getStringExtra(NotificationActionContract.EXTRA_DEEP_LINK_ROUTE)
+        ?.trim()
+        .orEmpty()
+    return when (rawRoute) {
+        NotificationActionContract.ROUTE_REMINDERS -> AppRoutes.REMINDERS
+        NotificationActionContract.ROUTE_SCHEDULER -> AppRoutes.SCHEDULER
+        else -> null
     }
+}
 
-    private fun clearRouteDeepLinkExtras(target: Intent?) {
-        target?.removeExtra(NotificationActionContract.EXTRA_DEEP_LINK_ROUTE)
-    }
+private fun clearRouteDeepLinkExtras(target: Intent?) {
+    target?.removeExtra(NotificationActionContract.EXTRA_DEEP_LINK_ROUTE)
 }
 
 internal enum class PassbookAuthMode {

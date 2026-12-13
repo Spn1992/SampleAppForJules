@@ -131,6 +131,15 @@ private object NotificationActionDependencyResolver {
     }
 }
 
+data class NotificationActionTestOverrides(
+    val vaultTrashStateMachine: VaultTrashStateMachine? = null,
+    val vaultTrashDao: VaultTrashDao? = null,
+    val telephonySyncReconciler: TelephonySyncReconciler? = null,
+    val scopedMoveRuleDao: ScopedMoveRuleDao? = null,
+    val scheduleCoordinator: DirectBootScheduleCoordinator? = null,
+    val scheduleNotificationHelper: ScheduleNotificationHelper? = null,
+)
+
 /**
  * Non-exported notification quick-action receiver handling inline Reply (`RemoteInput`),
  * Mark as read, Copy OTP, Copy & Delete (via 30-day Recycle Bin), Block sender, and
@@ -140,12 +149,7 @@ class NotificationActionReceiver(
     private val outboundSmsHandlerOverride: OutboundSmsCustodyHandler? = null,
     private val threadRepositoryOverride: TelephonyThreadRepository? = null,
     private val notificationDispatcherOverride: SmsNotificationDispatcher? = null,
-    private val vaultTrashStateMachineOverride: VaultTrashStateMachine? = null,
-    private val vaultTrashDaoOverride: VaultTrashDao? = null,
-    private val telephonySyncReconcilerOverride: TelephonySyncReconciler? = null,
-    private val scopedMoveRuleDaoOverride: ScopedMoveRuleDao? = null,
-    private val scheduleCoordinatorOverride: DirectBootScheduleCoordinator? = null,
-    private val scheduleNotificationHelperOverride: ScheduleNotificationHelper? = null,
+    private val extraOverrides: NotificationActionTestOverrides = NotificationActionTestOverrides(),
     private val asyncDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : BroadcastReceiver() {
 
@@ -153,12 +157,7 @@ class NotificationActionReceiver(
         outboundSmsHandlerOverride = null,
         threadRepositoryOverride = null,
         notificationDispatcherOverride = null,
-        vaultTrashStateMachineOverride = null,
-        vaultTrashDaoOverride = null,
-        telephonySyncReconcilerOverride = null,
-        scopedMoveRuleDaoOverride = null,
-        scheduleCoordinatorOverride = null,
-        scheduleNotificationHelperOverride = null,
+        extraOverrides = NotificationActionTestOverrides(),
         asyncDispatcher = Dispatchers.IO,
     )
 
@@ -317,34 +316,19 @@ class NotificationActionReceiver(
         val messageUri = intent.getStringExtra(NotificationActionContract.EXTRA_MESSAGE_URI)?.trim()
         val notificationId = intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1)
 
-        val needsResolution = threadRepositoryOverride == null ||
-            notificationDispatcherOverride == null ||
-            vaultTrashStateMachineOverride == null ||
-            vaultTrashDaoOverride == null
-        val resolved = if (needsResolution) NotificationActionDependencyResolver.resolve(context) else null
+        val resolved = resolveIfMissingForTrash(context)
         val threadRepo = threadRepositoryOverride ?: resolved?.threadRepository
         val dispatcher = notificationDispatcherOverride ?: resolved!!.notificationDispatcher
-        val stateMachine = vaultTrashStateMachineOverride ?: resolved?.vaultTrashStateMachine
-        val dao = vaultTrashDaoOverride ?: resolved?.vaultTrashDao
-        val reconciler = telephonySyncReconcilerOverride ?: resolved?.telephonySyncReconciler
         val pendingResult = goAsync()
 
         lastAsyncJob = receiverScope.launch {
             try {
-                if (stateMachine != null && dao != null) {
-                    runCatching { reconciler?.reconcileWithProvider() }
-                    val targetMetaId = resolveMessageMetaIdForTrash(
-                        dao = dao,
-                        messageUri = messageUri,
-                        threadId = threadId,
-                        sender = sender,
-                    )
-                    if (targetMetaId != null) {
-                        runCatching {
-                            stateMachine.moveToTrash(listOf(targetMetaId))
-                        }
-                    }
-                }
+                moveOtpMessageToTrash(
+                    resolved = resolved,
+                    messageUri = messageUri,
+                    threadId = threadId,
+                    sender = sender,
+                )
                 runCatching {
                     threadRepo?.markThreadAsRead(
                         threadId = threadId,
@@ -360,17 +344,47 @@ class NotificationActionReceiver(
         }
     }
 
+    private fun resolveIfMissingForTrash(context: Context): ResolvedNotificationActionDependencies? {
+        val allProvided = threadRepositoryOverride != null &&
+            notificationDispatcherOverride != null &&
+            extraOverrides.vaultTrashStateMachine != null &&
+            extraOverrides.vaultTrashDao != null
+        return if (allProvided) null else NotificationActionDependencyResolver.resolve(context)
+    }
+
+    private suspend fun moveOtpMessageToTrash(
+        resolved: ResolvedNotificationActionDependencies?,
+        messageUri: String?,
+        threadId: Long,
+        sender: String,
+    ) {
+        val stateMachine = extraOverrides.vaultTrashStateMachine ?: resolved?.vaultTrashStateMachine
+        val dao = extraOverrides.vaultTrashDao ?: resolved?.vaultTrashDao
+        val reconciler = extraOverrides.telephonySyncReconciler ?: resolved?.telephonySyncReconciler
+        if (stateMachine == null || dao == null) return
+        runCatching { reconciler?.reconcileWithProvider() }
+        val targetMetaId = resolveMessageMetaIdForTrash(
+            dao = dao,
+            messageUri = messageUri,
+            threadId = threadId,
+            sender = sender,
+        ) ?: return
+        runCatching {
+            stateMachine.moveToTrash(listOf(targetMetaId))
+        }
+    }
+
     private fun handleBlockSender(context: Context, intent: Intent) {
         val sender = intent.getStringExtra(NotificationActionContract.EXTRA_SENDER)?.trim().orEmpty()
         val threadId = intent.getLongExtra(NotificationActionContract.EXTRA_THREAD_ID, -1L)
         val notificationId = intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1)
         if (sender.isEmpty()) return
 
-        val needsResolution = scopedMoveRuleDaoOverride == null ||
+        val needsResolution = extraOverrides.scopedMoveRuleDao == null ||
             threadRepositoryOverride == null ||
             notificationDispatcherOverride == null
         val resolved = if (needsResolution) NotificationActionDependencyResolver.resolve(context) else null
-        val ruleDao = scopedMoveRuleDaoOverride ?: resolved?.scopedMoveRuleDao
+        val ruleDao = extraOverrides.scopedMoveRuleDao ?: resolved?.scopedMoveRuleDao
         val threadRepo = threadRepositoryOverride ?: resolved?.threadRepository
         val dispatcher = notificationDispatcherOverride ?: resolved!!.notificationDispatcher
         val pendingResult = goAsync()
@@ -419,11 +433,11 @@ class NotificationActionReceiver(
         val notificationId = intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1)
         if (scheduleId.isEmpty()) return
 
-        val needsResolution = scheduleCoordinatorOverride == null ||
-            scheduleNotificationHelperOverride == null
+        val needsResolution = extraOverrides.scheduleCoordinator == null ||
+            extraOverrides.scheduleNotificationHelper == null
         val resolved = if (needsResolution) NotificationActionDependencyResolver.resolve(context) else null
-        val coordinator = scheduleCoordinatorOverride ?: resolved?.scheduleCoordinator
-        val helper = scheduleNotificationHelperOverride ?: resolved?.scheduleNotificationHelper
+        val coordinator = extraOverrides.scheduleCoordinator ?: resolved?.scheduleCoordinator
+        val helper = extraOverrides.scheduleNotificationHelper ?: resolved?.scheduleNotificationHelper
         val pendingResult = goAsync()
 
         lastAsyncJob = receiverScope.launch {
@@ -445,11 +459,11 @@ class NotificationActionReceiver(
         val notificationId = intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1)
         if (scheduleId.isEmpty()) return
 
-        val needsResolution = scheduleCoordinatorOverride == null ||
-            scheduleNotificationHelperOverride == null
+        val needsResolution = extraOverrides.scheduleCoordinator == null ||
+            extraOverrides.scheduleNotificationHelper == null
         val resolved = if (needsResolution) NotificationActionDependencyResolver.resolve(context) else null
-        val coordinator = scheduleCoordinatorOverride ?: resolved?.scheduleCoordinator
-        val helper = scheduleNotificationHelperOverride ?: resolved?.scheduleNotificationHelper
+        val coordinator = extraOverrides.scheduleCoordinator ?: resolved?.scheduleCoordinator
+        val helper = extraOverrides.scheduleNotificationHelper ?: resolved?.scheduleNotificationHelper
         val pendingResult = goAsync()
 
         lastAsyncJob = receiverScope.launch {
@@ -463,49 +477,47 @@ class NotificationActionReceiver(
             }
         }
     }
-
-    private suspend fun resolveMessageMetaIdForTrash(
-        dao: VaultTrashDao,
-        messageUri: String?,
-        threadId: Long,
-        sender: String,
-    ): Long? {
-        if (!messageUri.isNullOrBlank()) {
-            val parsedId = runCatching { ContentUris.parseId(Uri.parse(messageUri)) }
-                .getOrNull()
-                ?.takeIf { it > 0L }
-            if (parsedId != null) {
-                val protocol = if (messageUri.contains("/mms", ignoreCase = true)) {
-                    MessageProtocol.MMS
-                } else {
-                    MessageProtocol.SMS
-                }
-                val exact = dao.findByProviderMessage(protocol, parsedId)
-                if (exact != null && exact.storageState == MessageStorageState.PROVIDER_BACKED) {
-                    return exact.messageMetaId
-                }
-            }
-        }
-        val activeMessages = dao.getMessagesByState(MessageStorageState.PROVIDER_BACKED)
-        val byThreadOrSender = activeMessages.firstOrNull { meta ->
-            (threadId > 0L && meta.threadId == threadId) ||
-                (sender.isNotBlank() && meta.address.equals(sender, ignoreCase = true))
-        }
-        return byThreadOrSender?.messageMetaId
-    }
-
-    private fun copySensitiveCodeToClipboard(context: Context, code: String) {
-        val clipboardManager = context.getSystemService(ClipboardManager::class.java) ?: return
-        val clip = ClipData.newPlainText(OTP_CLIP_LABEL, code)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            clip.description.extras = PersistableBundle().apply {
-                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-            }
-        }
-        clipboardManager.setPrimaryClip(clip)
-    }
-
-    companion object {
-        private const val OTP_CLIP_LABEL = "Verification code"
-    }
 }
+
+private suspend fun resolveMessageMetaIdForTrash(
+    dao: VaultTrashDao,
+    messageUri: String?,
+    threadId: Long,
+    sender: String,
+): Long? {
+    if (!messageUri.isNullOrBlank()) {
+        val parsedId = runCatching { ContentUris.parseId(Uri.parse(messageUri)) }
+            .getOrNull()
+            ?.takeIf { it > 0L }
+        if (parsedId != null) {
+            val protocol = if (messageUri.contains("/mms", ignoreCase = true)) {
+                MessageProtocol.MMS
+            } else {
+                MessageProtocol.SMS
+            }
+            val exact = dao.findByProviderMessage(protocol, parsedId)
+            if (exact != null && exact.storageState == MessageStorageState.PROVIDER_BACKED) {
+                return exact.messageMetaId
+            }
+        }
+    }
+    val activeMessages = dao.getMessagesByState(MessageStorageState.PROVIDER_BACKED)
+    val byThreadOrSender = activeMessages.firstOrNull { meta ->
+        (threadId > 0L && meta.threadId == threadId) ||
+            (sender.isNotBlank() && meta.address.equals(sender, ignoreCase = true))
+    }
+    return byThreadOrSender?.messageMetaId
+}
+
+private fun copySensitiveCodeToClipboard(context: Context, code: String) {
+    val clipboardManager = context.getSystemService(ClipboardManager::class.java) ?: return
+    val clip = ClipData.newPlainText(OTP_CLIP_LABEL, code)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        clip.description.extras = PersistableBundle().apply {
+            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+        }
+    }
+    clipboardManager.setPrimaryClip(clip)
+}
+
+private const val OTP_CLIP_LABEL = "Verification code"

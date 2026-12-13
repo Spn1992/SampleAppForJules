@@ -160,8 +160,24 @@ class ScheduleNotificationHelper @Inject constructor(
                     route = NotificationActionContract.ROUTE_REMINDERS,
                 )?.let { setContentIntent(it) }
             }
-            .addAction(buildReminderSnoozeAction(notificationId, scheduleId))
-            .addAction(buildReminderMarkDoneAction(notificationId, scheduleId))
+            .addAction(
+                buildReminderAction(
+                    notificationId = notificationId,
+                    scheduleId = scheduleId,
+                    action = NotificationActionContract.ACTION_REMINDER_SNOOZE,
+                    salt = ACTION_SALT_REMINDER_SNOOZE,
+                    title = "Snooze",
+                ),
+            )
+            .addAction(
+                buildReminderAction(
+                    notificationId = notificationId,
+                    scheduleId = scheduleId,
+                    action = NotificationActionContract.ACTION_REMINDER_MARK_DONE,
+                    salt = ACTION_SALT_REMINDER_MARK_DONE,
+                    title = "Mark done",
+                ),
+            )
             .build()
 
         manager.notify(notificationId, privateNotification)
@@ -246,11 +262,14 @@ class ScheduleNotificationHelper @Inject constructor(
         )
     }
 
-    private fun buildReminderSnoozeAction(
+    private fun buildReminderAction(
         notificationId: Int,
         scheduleId: String,
+        action: String,
+        salt: Int,
+        title: String,
     ): NotificationCompat.Action {
-        val snoozeIntent = Intent(NotificationActionContract.ACTION_REMINDER_SNOOZE).apply {
+        val actionIntent = Intent(action).apply {
             component = ComponentName(
                 context.packageName,
                 NotificationActionContract.ACTION_RECEIVER_CLASS_NAME,
@@ -258,50 +277,21 @@ class ScheduleNotificationHelper @Inject constructor(
             putExtra(NotificationActionContract.EXTRA_REMINDER_SCHEDULE_ID, scheduleId)
             putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, notificationId)
         }
-        val snoozePendingIntent = PendingIntent.getBroadcast(
+        val pendingIntent = PendingIntent.getBroadcast(
             context,
-            requestCodeForAction(notificationId, ACTION_SALT_REMINDER_SNOOZE),
-            snoozeIntent,
+            scheduleRequestCodeForAction(notificationId, salt),
+            actionIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        return NotificationCompat.Action.Builder(
-            android.R.drawable.ic_lock_idle_alarm,
-            "Snooze",
-            snoozePendingIntent,
-        )
-            .setShowsUserInterface(false)
-            .build()
-    }
-
-    private fun buildReminderMarkDoneAction(
-        notificationId: Int,
-        scheduleId: String,
-    ): NotificationCompat.Action {
-        val markDoneIntent = Intent(NotificationActionContract.ACTION_REMINDER_MARK_DONE).apply {
-            component = ComponentName(
-                context.packageName,
-                NotificationActionContract.ACTION_RECEIVER_CLASS_NAME,
-            )
-            putExtra(NotificationActionContract.EXTRA_REMINDER_SCHEDULE_ID, scheduleId)
-            putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, notificationId)
+        val iconRes = if (action == NotificationActionContract.ACTION_REMINDER_SNOOZE) {
+            android.R.drawable.ic_lock_idle_alarm
+        } else {
+            android.R.drawable.ic_menu_agenda
         }
-        val markDonePendingIntent = PendingIntent.getBroadcast(
-            context,
-            requestCodeForAction(notificationId, ACTION_SALT_REMINDER_MARK_DONE),
-            markDoneIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        return NotificationCompat.Action.Builder(
-            android.R.drawable.ic_menu_agenda,
-            "Mark done",
-            markDonePendingIntent,
-        )
+        return NotificationCompat.Action.Builder(iconRes, title, pendingIntent)
             .setShowsUserInterface(false)
             .build()
     }
-
-    private fun requestCodeForAction(notificationId: Int, salt: Int): Int =
-        ((notificationId * 31) + salt) and 0x7FFFFFFF
 
     private fun canPostNotifications(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -314,19 +304,6 @@ class ScheduleNotificationHelper @Inject constructor(
         }
     }
 
-    private fun channelDisplayName(channelId: String): String = when (channelId) {
-        "messages_personal" -> "Personal Messages"
-        "messages_transactions" -> "Transactions"
-        "messages_otp" -> "OTP Alerts"
-        "messages_promotions" -> "Promotions"
-        CHANNEL_REMINDERS -> "Reminders"
-        CHANNEL_BILLS -> "Bill Reminders"
-        CHANNEL_SCHEDULED_MESSAGES -> "Scheduled Messages"
-        CHANNEL_FAILED_MESSAGES -> "Failed & Needs Attention Messages"
-        "backup_status" -> "Backup Status"
-        else -> channelId
-    }
-
     companion object {
         const val CHANNEL_REMINDERS = "reminders"
         const val CHANNEL_BILLS = "bills"
@@ -335,4 +312,20 @@ class ScheduleNotificationHelper @Inject constructor(
         private const val ACTION_SALT_REMINDER_SNOOZE = 11
         private const val ACTION_SALT_REMINDER_MARK_DONE = 12
     }
+}
+
+private fun scheduleRequestCodeForAction(notificationId: Int, salt: Int): Int =
+    ((notificationId * 31) + salt) and 0x7FFFFFFF
+
+private fun channelDisplayName(channelId: String): String = when (channelId) {
+    "messages_personal" -> "Personal Messages"
+    "messages_transactions" -> "Transactions"
+    "messages_otp" -> "OTP Alerts"
+    "messages_promotions" -> "Promotions"
+    ScheduleNotificationHelper.CHANNEL_REMINDERS -> "Reminders"
+    ScheduleNotificationHelper.CHANNEL_BILLS -> "Bill Reminders"
+    ScheduleNotificationHelper.CHANNEL_SCHEDULED_MESSAGES -> "Scheduled Messages"
+    ScheduleNotificationHelper.CHANNEL_FAILED_MESSAGES -> "Failed & Needs Attention Messages"
+    "backup_status" -> "Backup Status"
+    else -> channelId
 }
