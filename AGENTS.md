@@ -64,6 +64,10 @@ All changes in this repository must follow these rules:
   ./gradlew --dependency-verification=strict test --max-workers=2
   ./gradlew --dependency-verification=strict lintRelease lintStandardRelease lintOfflineRelease detekt :app:licensee generateReleaseCycloneDxSbom --max-workers=2
   ```
+- Run Detekt static analysis across all Kotlin sources (do not regenerate `config/detekt/baseline.xml` to hide new issues):
+  ```bash
+  ./gradlew detekt
+  ```
 - Verify CI helper scripts (security scanner SHA-256 installer and restricted-settings orchestration):
   ```bash
   ./scripts/ci/install_security_scanners.sh --self-test
