@@ -389,6 +389,7 @@ class BackupRestoreUnlockAndOAuthTest {
         }
     }
 
+    @Suppress("LongMethod")
     @Test
     @Suppress("LongMethod")
     fun corruptedCredentialFiles_recoverInKeystoreStoreAndViewModelWithoutCrashing() = runTest {

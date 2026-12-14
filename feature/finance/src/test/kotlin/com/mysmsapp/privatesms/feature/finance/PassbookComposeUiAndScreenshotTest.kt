@@ -627,6 +627,51 @@ class PassbookComposeUiAndScreenshotTest {
     }
 
     @Test
+    fun `Passbook screen, section, and detail sheet titles expose Heading semantics`() {
+        val viewModel = createSeededViewModel()
+
+        composeRule.setContent {
+            MySmsTheme {
+                val uiState by viewModel.uiState.collectAsState()
+                PassbookScreen(
+                    state = uiState,
+                    onToggleHideBalances = viewModel::toggleHideBalances,
+                    onHeaderLockClick = {
+                        viewModel.setFinanceLockEnabled(enabled = true, unlockCurrentSession = false)
+                    },
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = viewModel::selectTransaction,
+                    onApplyOverride = viewModel::applyTransactionOverride,
+                    onOpenSourceSms = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Passbook")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule.onNodeWithText("Offline · As per SMS alerts")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
+        composeRule.onNodeWithText("Upcoming AutoPay · 24h RBI Notice")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule.onNodeWithText("Settled Activity")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+
+        val firstTxnId = viewModel.uiState.value.summary.settledActivity.first().id
+        composeRule.runOnIdle { viewModel.selectTransaction(firstTxnId) }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Transaction & Ledger State")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+    }
+
+    @Test
     fun `state chips keep 48dp touch bounds and zero overlap at 200 percent font scale`() {
         val viewModel = createSeededViewModel()
 

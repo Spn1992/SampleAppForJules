@@ -544,4 +544,68 @@ class PrivateSmsDatabaseMigrationTest {
             context.deleteDatabase(v4DbName)
         }
     }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `MIGRATION_5_6 adds starred_messages table without losing existing v5 rows`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val v5DbName = "migration_v5_to_v6_test.db"
+        context.deleteDatabase(v5DbName)
+        val dbFile = context.getDatabasePath(v5DbName)
+        dbFile.parentFile?.mkdirs()
+
+        val factory = FrameworkSQLiteOpenHelperFactory()
+        val helper = factory.create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(v5DbName)
+                .callback(
+                    object : SupportSQLiteOpenHelper.Callback(5) {
+                        override fun onCreate(db: SupportSQLiteDatabase) {
+                            DatabaseMigrations.MIGRATION_1_2.migrate(db)
+                            DatabaseMigrations.MIGRATION_2_3.migrate(db)
+                            DatabaseMigrations.MIGRATION_3_4.migrate(db)
+                            DatabaseMigrations.MIGRATION_4_5.migrate(db)
+                            db.execSQL(
+                                """
+                                INSERT INTO `app_metadata` (`metadata_key`, `metadata_value`, `created_at_epoch_millis`, `updated_at_epoch_millis`)
+                                VALUES ('v5_seed', 'preserved_across_v6', 1765000000000, 1765000000000)
+                                """.trimIndent(),
+                            )
+                        }
+
+                        override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                    },
+                )
+                .build(),
+        )
+        helper.writableDatabase.close()
+        helper.close()
+
+        val migratedDb = Room.databaseBuilder(context, PrivateSmsDatabase::class.java, v5DbName)
+            .addMigrations(*DatabaseMigrations.allMigrations)
+            .allowMainThreadQueries()
+            .setQueryExecutor(Runnable::run)
+            .setTransactionExecutor(Runnable::run)
+            .build()
+        try {
+            val seed = migratedDb.appMetadataDao().getByKey("v5_seed")
+            assertNotNull(seed)
+            assertEquals("preserved_across_v6", seed?.metadataValue)
+
+            migratedDb.starredMessageDao().star(
+                StarredMessageEntity(
+                    messageId = "sms:101",
+                    starredAtEpochMillis = 1_765_099_000_000L,
+                ),
+            )
+            assertTrue(migratedDb.starredMessageDao().isStarred("sms:101"))
+            assertEquals(listOf("sms:101"), migratedDb.starredMessageDao().getStarredMessageIds())
+
+            migratedDb.starredMessageDao().unstar("sms:101")
+            assertFalse(migratedDb.starredMessageDao().isStarred("sms:101"))
+        } finally {
+            migratedDb.close()
+            context.deleteDatabase(v5DbName)
+        }
+    }
 }

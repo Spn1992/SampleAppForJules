@@ -43,6 +43,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
+import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 
@@ -130,38 +132,21 @@ internal fun VaultTopBar(
         color = MaterialTheme.colorScheme.surface,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(
+        ScreenTopBar(
+            title = title,
+            titleStyle = MaterialTheme.typography.headlineMedium,
+            titleColor = MaterialTheme.colorScheme.onSurface,
+            onNavigateBack = onNavigateBack,
+            backIcon = Icons.AutoMirrored.Outlined.ArrowBack,
+            backContentDescription = stringResource(R.string.vault_bin_nav_back),
+            backButtonTestTag = "nav_back_button",
+            leadingSpacing = 4.dp,
+            trailingActions = trailingAction?.let { action -> { action() } },
             modifier = Modifier
-                .fillMaxWidth()
                 .statusBarsPadding()
                 .heightIn(min = 64.dp)
                 .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(
-                onClick = onNavigateBack,
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("nav_back_button"),
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                    contentDescription = stringResource(R.string.vault_bin_nav_back),
-                    tint = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 4.dp),
-            )
-            if (trailingAction != null) {
-                trailingAction()
-            }
-        }
+        )
     }
 }
 
@@ -384,8 +369,8 @@ private fun DefaultSmsOffboardingCard(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = stringResource(R.string.offboarding_card_title),
+                SectionHeader(
+                    title = stringResource(R.string.offboarding_card_title),
                     style = MaterialTheme.typography.headlineSmall,
                     color = extended.onSecondaryFixed,
                 )
@@ -459,8 +444,8 @@ private fun InventoryCardHeader(
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = title,
+            SectionHeader(
+                title = title,
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
