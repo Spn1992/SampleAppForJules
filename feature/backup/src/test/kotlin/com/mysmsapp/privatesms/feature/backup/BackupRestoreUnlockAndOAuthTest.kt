@@ -283,22 +283,8 @@ class BackupRestoreUnlockAndOAuthTest {
         Dispatchers.setMain(mainDispatcher)
         try {
             val application = ApplicationProvider.getApplicationContext<Application>()
-            val noBackupDir = tempFolder.newFolder("corrupted_no_backup")
             val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
-
-            // Seed valid credentials then corrupt both encrypted files.
-            val initialStore = KeystoreBackupCredentialStore(
-                noBackupDir = noBackupDir,
-                wrappingKeyProvider = { wrappingKey },
-            )
-            initialStore.setPassphraseChars("old-passphrase".toCharArray())
-            initialStore.setPrintableRecoveryKey("OLD1-OLD2-OLD3-OLD4")
-            initialStore.setDriveAccessToken("ya29.old_token")
-
-            File(noBackupDir, KeystoreBackupCredentialStore.WRAPPED_KEYSET_FILE_NAME)
-                .writeBytes("corrupted-keyset".toByteArray(StandardCharsets.UTF_8))
-            File(noBackupDir, KeystoreBackupCredentialStore.ENCRYPTED_SECRETS_FILE_NAME)
-                .writeBytes("corrupted-secrets".toByteArray(StandardCharsets.UTF_8))
+            val noBackupDir = createCorruptedNoBackupDir(wrappingKey)
 
             val recoveredStore = KeystoreBackupCredentialStore(
                 noBackupDir = noBackupDir,
@@ -349,6 +335,22 @@ class BackupRestoreUnlockAndOAuthTest {
         } finally {
             Dispatchers.resetMain()
         }
+    }
+
+    private fun createCorruptedNoBackupDir(wrappingKey: javax.crypto.SecretKey): File {
+        val noBackupDir = tempFolder.newFolder("corrupted_no_backup")
+        val initialStore = KeystoreBackupCredentialStore(
+            noBackupDir = noBackupDir,
+            wrappingKeyProvider = { wrappingKey },
+        )
+        initialStore.setPassphraseChars("old-passphrase".toCharArray())
+        initialStore.setPrintableRecoveryKey("OLD1-OLD2-OLD3-OLD4")
+        initialStore.setDriveAccessToken("ya29.old_token")
+        File(noBackupDir, KeystoreBackupCredentialStore.WRAPPED_KEYSET_FILE_NAME)
+            .writeBytes("corrupted-keyset".toByteArray(StandardCharsets.UTF_8))
+        File(noBackupDir, KeystoreBackupCredentialStore.ENCRYPTED_SECRETS_FILE_NAME)
+            .writeBytes("corrupted-secrets".toByteArray(StandardCharsets.UTF_8))
+        return noBackupDir
     }
 
     private fun createEncryptedArchive(

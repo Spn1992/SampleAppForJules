@@ -6,8 +6,10 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStoreFile
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
@@ -16,9 +18,12 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.launch
 
 /**
@@ -86,15 +91,31 @@ class DataStoreOnboardingStateStore(
 
     init {
         scope.launch {
-            dataStore.data.collect { prefs ->
-                val resolved = if (prefs[KEY_ONBOARDING_COMPLETED] == true) {
-                    OnboardingCompletionState.Completed
-                } else {
-                    OnboardingCompletionState.Incomplete
+            dataStore.data
+                .retryWhen { cause, attempt ->
+                    if (cause is IOException && attempt < MAX_READ_RETRIES) {
+                        delay(READ_RETRY_DELAY_MS)
+                        true
+                    } else {
+                        false
+                    }
                 }
-                stateAtomic.set(resolved)
-                _completionState.value = resolved
-            }
+                .catch { cause ->
+                    if (cause is IOException) {
+                        emit(emptyPreferences())
+                    } else {
+                        throw cause
+                    }
+                }
+                .collect { prefs ->
+                    val resolved = if (prefs[KEY_ONBOARDING_COMPLETED] == true) {
+                        OnboardingCompletionState.Completed
+                    } else {
+                        OnboardingCompletionState.Incomplete
+                    }
+                    stateAtomic.set(resolved)
+                    _completionState.value = resolved
+                }
         }
     }
 
@@ -118,5 +139,7 @@ class DataStoreOnboardingStateStore(
 
     private companion object {
         val KEY_ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
+        const val MAX_READ_RETRIES = 3L
+        const val READ_RETRY_DELAY_MS = 25L
     }
 }

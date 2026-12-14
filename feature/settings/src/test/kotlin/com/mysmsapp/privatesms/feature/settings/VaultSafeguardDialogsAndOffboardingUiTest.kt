@@ -79,17 +79,19 @@ class VaultSafeguardDialogsAndOffboardingUiTest {
         val crypto = TinkStreamingAttachmentCrypto(tempFolder.newFolder("offboard_empty_sel_files"), EphemeralAesGcmKeyWrapper())
         val stateMachine = VaultTrashStateMachine(dao, provider, crypto)
         val reconciler = TelephonySyncReconciler(dao, provider, stateMachine)
-        val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
-        authSession.unlockWithBiometricSuccess()
-        authSession.configureVaultPin("135790".toCharArray())
-        authSession.lockSession()
+        val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+            unlockWithBiometricSuccess()
+            configureVaultPin("135790".toCharArray())
+            lockSession()
+        }
         val fakeBiometric = FakeVaultBiometricAuthenticator(nextResult = VaultBiometricAuthResult.Cancelled)
         val roleController = DefaultSmsRoleController(context)
 
-        kotlinx.coroutines.runBlocking {
+        val vaultMeta = kotlinx.coroutines.runBlocking {
             reconciler.reconcileWithProvider()
             val vId = dao.findByProviderMessage(MessageProtocol.SMS, vaultSmsId)!!.messageMetaId
             stateMachine.lockToVault(listOf(vId))
+            dao.getMessagesByState(MessageStorageState.VAULT_OWNED).single()
         }
 
         var pickerLaunched = false
@@ -110,18 +112,11 @@ class VaultSafeguardDialogsAndOffboardingUiTest {
             }
         }
         composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("restore_or_backup_before_switching_button")
-            .performScrollTo()
-            .performClick()
+        composeRule.onNodeWithTag("restore_or_backup_before_switching_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 
         // Selecting a locked vaulted thread must still prompt biometric unlock
-        val vaultMeta = kotlinx.coroutines.runBlocking {
-            dao.getMessagesByState(MessageStorageState.VAULT_OWNED).single()
-        }
-        composeRule.onNodeWithTag("offboarding_thread_row_VAULT_OWNED_${vaultMeta.threadId}")
-            .performClick()
+        composeRule.onNodeWithTag("offboarding_thread_row_VAULT_OWNED_${vaultMeta.threadId}").performClick()
         composeRule.waitForIdle()
         assertEquals(1, fakeBiometric.invocationCount)
         assertFalse(pickerLaunched)
@@ -133,11 +128,7 @@ class VaultSafeguardDialogsAndOffboardingUiTest {
         composeRule.waitForIdle()
 
         assertTrue("SMS app picker must launch immediately when keeping vaulted chats encrypted", pickerLaunched)
-        assertEquals(
-            "Biometric prompt must not be invoked again for empty selection",
-            1,
-            fakeBiometric.invocationCount,
-        )
+        assertEquals("Biometric prompt must not be invoked again for empty selection", 1, fakeBiometric.invocationCount)
         assertEquals("Vaulted chat must remain out of TelephonyProvider", 0, provider.smsRows.size)
     }
 
