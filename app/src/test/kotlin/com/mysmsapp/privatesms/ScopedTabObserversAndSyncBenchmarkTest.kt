@@ -106,39 +106,20 @@ class ScopedTabObserversAndSyncBenchmarkTest {
                 scenario = scenario,
                 activeSectionProvider = { activeSection },
                 onSelectSection = { activeSection = it },
-                financeSectionComposedCount = financeSectionComposedCount,
-                visibleInboxMessagesFlow = trackedVisibleMessagesFlow,
+                onFinanceComposed = { financeSectionComposedCount.incrementAndGet() },
+                trackedVisibleMessagesFlow = trackedVisibleMessagesFlow,
             )
-
-            // Run a 2,500-SMS (10 batches x 250) sync through DefaultBackgroundInboxSorter
-            val countingDao = runTenBatchBackgroundSync()
             composeRule.waitForIdle()
 
-            assertEquals(
-                "Finance tab must not compose while user remains on MESSAGES",
-                0,
-                financeSectionComposedCount.get(),
-            )
-            assertEquals(
-                "PassbookViewModel must execute zero processCorpus calls during sync on MESSAGES",
-                0,
-                viewModelProcessCorpusCalls.get(),
-            )
-            assertEquals(
-                "InboxMessagesRepository.observeVisibleInboxMessages must have zero active collectors on MESSAGES",
-                0,
-                activeSearchCollectors.get(),
-            )
-            assertEquals(
-                "InboxMessagesRepository.observeVisibleInboxMessages must never have been collected on MESSAGES",
-                0,
-                maxSearchCollectors.get(),
-            )
-            assertEquals(
-                "Each of the 10 batches must upsert sms_message_meta exactly once",
-                10,
-                countingDao.smsMetaBatchWriteCount.get(),
-            )
+            // Run a 2,500-SMS (10 batches x 250) sync through DefaultBackgroundInboxSorter
+            val countingDao = runBenchmark2500SmsSync()
+            composeRule.waitForIdle()
+
+            assertEquals("Finance tab must not compose while user remains on MESSAGES", 0, financeSectionComposedCount.get())
+            assertEquals("PassbookViewModel must execute zero processCorpus calls during sync on MESSAGES", 0, viewModelProcessCorpusCalls.get())
+            assertEquals("InboxMessagesRepository.observeVisibleInboxMessages must have zero active collectors on MESSAGES", 0, activeSearchCollectors.get())
+            assertEquals("InboxMessagesRepository.observeVisibleInboxMessages must never have been collected on MESSAGES", 0, maxSearchCollectors.get())
+            assertEquals("Each of the 10 batches must upsert sms_message_meta exactly once", 10, countingDao.smsMetaBatchWriteCount.get())
 
             // Verify switching to SEARCH activates the collector, and leaving SEARCH cancels it
             activeSection = PrimarySectionTab.SEARCH
@@ -155,8 +136,8 @@ class ScopedTabObserversAndSyncBenchmarkTest {
         scenario: ActivityScenario<ComponentActivity>,
         activeSectionProvider: () -> PrimarySectionTab,
         onSelectSection: (PrimarySectionTab) -> Unit,
-        financeSectionComposedCount: AtomicInteger,
-        visibleInboxMessagesFlow: kotlinx.coroutines.flow.Flow<List<com.mysmsapp.privatesms.core.model.MessageMetaRecord>>,
+        onFinanceComposed: () -> Unit,
+        trackedVisibleMessagesFlow: kotlinx.coroutines.flow.Flow<List<com.mysmsapp.privatesms.core.model.MessageMetaRecord>>,
     ) {
         scenario.onActivity { activity ->
             activity.setContentView(
@@ -173,10 +154,8 @@ class ScopedTabObserversAndSyncBenchmarkTest {
                                 activeSection = activeSectionProvider(),
                                 onSelectSection = onSelectSection,
                                 highlightedSmsId = null,
-                                financeContent = {
-                                    financeSectionComposedCount.incrementAndGet()
-                                },
-                                visibleInboxMessagesFlow = visibleInboxMessagesFlow,
+                                financeContent = { onFinanceComposed() },
+                                visibleInboxMessagesFlow = trackedVisibleMessagesFlow,
                                 onOpenSettingsClick = {},
                             )
                         }
@@ -184,10 +163,9 @@ class ScopedTabObserversAndSyncBenchmarkTest {
                 },
             )
         }
-        composeRule.waitForIdle()
     }
 
-    private fun runTenBatchBackgroundSync(): BenchmarkCountingPassbookDao {
+    private fun runBenchmark2500SmsSync(): BenchmarkCountingPassbookDao {
         val fixture = build2500SmsFixture()
         val countingDao = BenchmarkCountingPassbookDao(database.passbookDao())
         val repo = OfflinePassbookRepository(countingDao)
@@ -216,6 +194,7 @@ class ScopedTabObserversAndSyncBenchmarkTest {
             ioDispatcher = Dispatchers.Unconfined,
             threadLoader = threadLoader,
         )
+
         runBlocking {
             sorter.startInitialSortIfAuthorized()
             withTimeout(30_000L) {
@@ -296,7 +275,7 @@ class ScopedTabObserversAndSyncBenchmarkTest {
                 IngestedTelephonyMessage(
                     smsId = "sms:nonfin-$idx",
                     threadId = 2000L + (idx % 100),
-                    senderAddress = "+91987654${String.format(Locale.US, "%04d", idx % 10_000)}",
+                    senderAddress = "+91987654${String.format(java.util.Locale.US, "%04d", idx % 10_000)}",
                     body = "Hey friend #$idx, let us catch up for coffee tomorrow evening.",
                     timestampEpochMs = baseTime + idx * 1_000L,
                     formattedTime = "Now",

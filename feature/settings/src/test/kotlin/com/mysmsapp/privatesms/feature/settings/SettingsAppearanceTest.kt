@@ -68,7 +68,31 @@ class SettingsAppearanceTest {
                 ),
             )
             val viewModel = createViewModel(dispatcher = dispatcher, themeStore = themeStore)
-            setSettingsContent(viewModel)
+
+            composeRule.activityRule.scenario.onActivity { it.actionBar?.hide() }
+            composeRule.setContent {
+                val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+                MySmsTheme(
+                    themePreference = uiState.themePreference,
+                    dynamicColor = uiState.dynamicColor,
+                ) {
+                    SettingsScreen(
+                        uiState = uiState,
+                        onBackClick = {},
+                        onRestoreDefaultSmsClick = {},
+                        onOpenAppInfoClick = {},
+                        onRetryRolePromptClick = {},
+                        onToggleOemGuide = {},
+                        onSelectOemSkin = {},
+                        onOpenVaultAndRecycleBinClick = {},
+                        onOpenBackupClick = {},
+                        onOpenAppLockClick = {},
+                        onSelectThemePreference = viewModel::onSelectThemePreference,
+                        onToggleDynamicColor = viewModel::onToggleDynamicColor,
+                    )
+                }
+            }
+            composeRule.waitForIdle()
 
             // Verify card and initial Dark state
             composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_APPEARANCE_CARD).assertIsDisplayed()
@@ -79,16 +103,13 @@ class SettingsAppearanceTest {
                 .assertIsDisplayed()
                 .assertIsOff()
 
+            // Verify >= 48dp touch targets for every theme segment and switch
             assertAppearanceTouchTargets()
 
             captureScreenshot("/tmp/settings_dark.png")
 
             // Switch to AMOLED and toggle Dynamic colour
-            composeRule.onNodeWithTag(SettingsTestTags.themeOption(ThemePreference.AMOLED)).performClick()
-            composeRule.waitForIdle()
-            assertEquals(ThemePreference.AMOLED, themeStore.themeState.value.themePreference)
-            composeRule.onNodeWithTag(SettingsTestTags.themeOption(ThemePreference.AMOLED)).assertIsSelected()
-
+            selectAndAssertTheme(themeStore, ThemePreference.AMOLED)
             captureScreenshot("/tmp/settings_amoled.png")
 
             // Toggle Dynamic colour on
@@ -99,45 +120,41 @@ class SettingsAppearanceTest {
 
             // Switch to Light mode and capture
             composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_DYNAMIC_COLOR_SWITCH).performClick()
-            composeRule.onNodeWithTag(SettingsTestTags.themeOption(ThemePreference.LIGHT)).performClick()
-            composeRule.waitForIdle()
-            assertEquals(ThemePreference.LIGHT, themeStore.themeState.value.themePreference)
-            composeRule.onNodeWithTag(SettingsTestTags.themeOption(ThemePreference.LIGHT)).assertIsSelected()
-
+            selectAndAssertTheme(themeStore, ThemePreference.LIGHT)
             captureScreenshot("/tmp/settings_light.png")
 
             // Switch back to System
-            composeRule.onNodeWithTag(SettingsTestTags.themeOption(ThemePreference.SYSTEM)).performClick()
-            composeRule.waitForIdle()
-            assertEquals(ThemePreference.SYSTEM, themeStore.themeState.value.themePreference)
-            composeRule.onNodeWithTag(SettingsTestTags.themeOption(ThemePreference.SYSTEM)).assertIsSelected()
+            selectAndAssertTheme(themeStore, ThemePreference.SYSTEM)
         }
 
-    private fun setSettingsContent(viewModel: SettingsViewModel) {
-        composeRule.activityRule.scenario.onActivity { it.actionBar?.hide() }
-        composeRule.setContent {
-            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-            MySmsTheme(
-                themePreference = uiState.themePreference,
-                dynamicColor = uiState.dynamicColor,
-            ) {
-                SettingsScreen(
-                    uiState = uiState,
-                    onBackClick = {},
-                    onRestoreDefaultSmsClick = {},
-                    onOpenAppInfoClick = {},
-                    onRetryRolePromptClick = {},
-                    onToggleOemGuide = {},
-                    onSelectOemSkin = {},
-                    onOpenVaultAndRecycleBinClick = {},
-                    onOpenBackupClick = {},
-                    onOpenAppLockClick = {},
-                    onSelectThemePreference = viewModel::onSelectThemePreference,
-                    onToggleDynamicColor = viewModel::onToggleDynamicColor,
-                )
-            }
-        }
+    private fun selectAndAssertTheme(
+        themeStore: InMemoryThemePreferenceStore,
+        option: ThemePreference,
+    ) {
+        composeRule.onNodeWithTag(SettingsTestTags.themeOption(option)).performClick()
         composeRule.waitForIdle()
+        assertEquals(option, themeStore.themeState.value.themePreference)
+        composeRule.onNodeWithTag(SettingsTestTags.themeOption(option)).assertIsSelected()
+    }
+
+    private fun assertAppearanceTouchTargets() {
+        ThemePreference.entries.forEach { option ->
+            composeRule.onNodeWithTag(SettingsTestTags.themeOption(option))
+                .assertHeightIsAtLeast(48.dp)
+                .assertWidthIsAtLeast(48.dp)
+        }
+        val switchNode = composeRule
+            .onNodeWithTag(SettingsTestTags.SETTINGS_DYNAMIC_COLOR_SWITCH)
+            .fetchSemanticsNode()
+        val minTouchPx = with(composeRule.density) { 48.dp.toPx() }
+        assertTrue(
+            "Expected switch touch height >= 48dp, got ${switchNode.touchBoundsInRoot.height}px (min ${minTouchPx}px)",
+            switchNode.touchBoundsInRoot.height >= minTouchPx - 1f,
+        )
+        assertTrue(
+            "Expected switch touch width >= 48dp, got ${switchNode.touchBoundsInRoot.width}px (min ${minTouchPx}px)",
+            switchNode.touchBoundsInRoot.width >= minTouchPx - 1f,
+        )
     }
 
     private fun captureScreenshot(path: String) {
@@ -183,26 +200,6 @@ class SettingsAppearanceTest {
             smsRoleController = roleController,
             backgroundInboxSorter = sorter,
             themePreferenceStore = themeStore,
-        )
-    }
-
-    private fun assertAppearanceTouchTargets() {
-        ThemePreference.entries.forEach { option ->
-            composeRule.onNodeWithTag(SettingsTestTags.themeOption(option))
-                .assertHeightIsAtLeast(48.dp)
-                .assertWidthIsAtLeast(48.dp)
-        }
-        val switchNode = composeRule
-            .onNodeWithTag(SettingsTestTags.SETTINGS_DYNAMIC_COLOR_SWITCH)
-            .fetchSemanticsNode()
-        val minTouchPx = with(composeRule.density) { 48.dp.toPx() }
-        assertTrue(
-            "Expected switch touch height >= 48dp, got ${switchNode.touchBoundsInRoot.height}px (min ${minTouchPx}px)",
-            switchNode.touchBoundsInRoot.height >= minTouchPx - 1f,
-        )
-        assertTrue(
-            "Expected switch touch width >= 48dp, got ${switchNode.touchBoundsInRoot.width}px (min ${minTouchPx}px)",
-            switchNode.touchBoundsInRoot.width >= minTouchPx - 1f,
         )
     }
 

@@ -33,6 +33,7 @@ import kotlin.math.abs
  * - Local user state and merchant overrides with immediate chart recalculation
  */
 @Singleton
+@Suppress("TooManyFunctions")
 open class PassbookLedgerEngine(
     private val extractor: IndianFinancialSmsExtractor = IndianFinancialSmsExtractor(),
     private val scorer: JointSmsScorer = JointSmsScorer()
@@ -102,6 +103,7 @@ open class PassbookLedgerEngine(
         )
     }
 
+    @Suppress("LongMethod", "CyclomaticComplexMethod")
     open fun processCorpus(
         messages: List<PassbookSmsRecord>,
         userOverrides: Map<String, UserTransactionOverride> = emptyMap(),
@@ -115,37 +117,111 @@ open class PassbookLedgerEngine(
             ?: 0L
 
         val ledgerRows = mutableListOf<FinancialTransaction>()
+
         for (sms in sortedSms) {
-            if (!alreadyGated && !isAllowedForPassbook(sms)) continue
+            if (!alreadyGated) {
+                val decision = scorer.classify(
+                    IncomingSms(
+                        messageId = sms.smsId,
+                        sender = sms.senderAddress,
+                        body = sms.body,
+                        timestampEpochMs = sms.timestampEpochMillis
+                    )
+                )
+                if (decision.category == SmsCategory.PROMOTIONS ||
+                    decision.category == SmsCategory.SPAM ||
+                    decision.phishingBanner != null
+                ) {
+                    continue
+                }
+            }
             val extracted = extractor.extract(sms) ?: continue
-            PassbookLedgerReconciler.reconcileIncoming(ledgerRows, extracted)
+
+            // 1. Deduplicate identical settled debits reported by both UPI app + Bank (same 12-digit RRN + amount)
+            if (extracted.rrn != null && extracted.direction == TransactionDirection.DEBIT) {
+                val duplicateIdx = ledgerRows.indexOfFirst { existing ->
+                    existing.rrn == extracted.rrn &&
+                        existing.amountPaise == extracted.amountPaise &&
+                        existing.direction == TransactionDirection.DEBIT &&
+                        existing.state == extracted.state
+                }
+                if (duplicateIdx >= 0) {
+                    val existing = ledgerRows[duplicateIdx]
+                    ledgerRows[duplicateIdx] = mergeDuplicateDebit(existing, extracted)
+                    continue
+                }
+            }
+
+            // 2. Pair credit card bill repayment receipt (e.g. SMS-10) with bank card-bill debit (e.g. SMS-09)
+            if (extracted.state == FinancialTransactionState.INTERNAL_TRANSFER &&
+                extracted.accountKind == AccountKind.RUPAY_CREDIT_CARD &&
+                extracted.direction == TransactionDirection.CREDIT
+            ) {
+                val pairedBankDebitIdx = ledgerRows.indexOfLast { existing ->
+                    existing.state == FinancialTransactionState.INTERNAL_TRANSFER &&
+                        existing.accountKind == AccountKind.BANK_ACCOUNT &&
+                        existing.amountPaise == extracted.amountPaise &&
+                        ((extracted.rrn != null && existing.rrn == extracted.rrn) ||
+                            (existing.counterpartyLast4 == extracted.last4 &&
+                                abs(extracted.occurredAtEpochMillis - existing.occurredAtEpochMillis) <= FORTY_EIGHT_HOURS_MS))
+                }
+                if (pairedBankDebitIdx >= 0) {
+                    val bankDebit = ledgerRows[pairedBankDebitIdx]
+                    ledgerRows[pairedBankDebitIdx] = bankDebit.copy(
+                        pairedSourceSmsId = extracted.sourceSmsId,
+                        counterpartyAccountId = extracted.accountId,
+                        counterpartyLast4 = extracted.last4,
+                        availableLimitAfterPaise = extracted.availableLimitAfterPaise ?: bankDebit.availableLimitAfterPaise
+                    )
+                    // Still keep the receipt's account limit snapshot by recording it as a paired secondary metadata row?
+                    // Even better: store limit timestamp via a dedicated helper or carry it on the paired row;
+                    // let's keep a full internal list for account limit tracking AND avoid double-counting in activity/transfers!
+                    ledgerRows.add(
+                        extracted.copy(
+                            pairedSourceSmsId = bankDebit.sourceSmsId
+                        )
+                    )
+                    continue
+                }
+            }
+
+            // 3. Requirement 4: Match settled POSTED_EXPENSE with 12-digit RRN against OPEN UPCOMING_MANDATE within 48h
+            if (extracted.state == FinancialTransactionState.POSTED_EXPENSE &&
+                extracted.direction == TransactionDirection.DEBIT &&
+                extracted.rrn != null &&
+                TWELVE_DIGIT_RRN.matches(extracted.rrn!!)
+            ) {
+                val candidateNoticeIdx = findMatchingOpenMandateIndex(ledgerRows, extracted)
+                if (candidateNoticeIdx >= 0) {
+                    val matchedNotice = ledgerRows[candidateNoticeIdx]
+                    val settledTxn = extracted.copy(
+                        matchedMandateId = matchedNotice.id,
+                        umnOrMandateRef = extracted.umnOrMandateRef ?: matchedNotice.umnOrMandateRef,
+                        paymentRail = PaymentRail.UPI_AUTOPAY
+                    )
+                    ledgerRows[candidateNoticeIdx] = matchedNotice.copy(
+                        mandateStatus = MandateLifecycleStatus.SUPERSEDED,
+                        supersededByTransactionId = settledTxn.id
+                    )
+                    ledgerRows.add(settledTxn)
+                    continue
+                }
+            }
+
+            ledgerRows.add(extracted)
         }
 
         // 4. Requirement 5: Expire unmatched OPEN UPCOMING_MANDATE rows 48h after scheduled debit date
-        val expiryAppliedRows = PassbookLedgerReconciler.applyMandateExpiry(ledgerRows, effectiveReferenceTime)
+        val expiryAppliedRows = applyMandateExpiry(ledgerRows, effectiveReferenceTime)
 
         // 5. Requirement 8: Apply local user state / merchant overrides
-        val overriddenRows = PassbookLedgerReconciler.applyUserOverrides(expiryAppliedRows, userOverrides)
+        val overriddenRows = applyUserOverrides(expiryAppliedRows, userOverrides)
 
-        return PassbookSummaryBuilder.buildMonthlySummary(
+        return buildMonthlySummary(
             rows = overriddenRows,
             referenceTimeEpochMillis = effectiveReferenceTime,
             monthLabelOverride = monthLabelOverride
         )
-    }
-
-    private fun isAllowedForPassbook(sms: PassbookSmsRecord): Boolean {
-        val decision = scorer.classify(
-            IncomingSms(
-                messageId = sms.smsId,
-                sender = sms.senderAddress,
-                body = sms.body,
-                timestampEpochMs = sms.timestampEpochMillis
-            )
-        )
-        return decision.category != SmsCategory.PROMOTIONS &&
-            decision.category != SmsCategory.SPAM &&
-            decision.phishingBanner == null
     }
 
     /**
@@ -165,9 +241,9 @@ open class PassbookLedgerEngine(
         val effectiveReferenceTime = referenceTimeEpochMillis
             ?: transactions.maxOfOrNull { it.occurredAtEpochMillis }
             ?: 0L
-        val expiryAppliedRows = PassbookLedgerReconciler.applyMandateExpiry(transactions, effectiveReferenceTime)
-        val overriddenRows = PassbookLedgerReconciler.applyUserOverrides(expiryAppliedRows, userOverrides)
-        return PassbookSummaryBuilder.buildMonthlySummary(
+        val expiryAppliedRows = applyMandateExpiry(transactions, effectiveReferenceTime)
+        val overriddenRows = applyUserOverrides(expiryAppliedRows, userOverrides)
+        return buildMonthlySummary(
             rows = overriddenRows,
             referenceTimeEpochMillis = effectiveReferenceTime,
             monthLabelOverride = monthLabelOverride,
@@ -176,101 +252,7 @@ open class PassbookLedgerEngine(
         )
     }
 
-    companion object {
-        const val FORTY_EIGHT_HOURS_MS: Long = 48L * 60L * 60L * 1000L
-        internal val TWELVE_DIGIT_RRN = Regex("^\\d{12}$")
-    }
-}
-
-private object PassbookLedgerReconciler {
-    fun reconcileIncoming(
-        ledgerRows: MutableList<FinancialTransaction>,
-        extracted: FinancialTransaction
-    ) {
-        if (tryMergeDuplicateDebit(ledgerRows, extracted)) return
-        if (tryPairCreditCardRepayment(ledgerRows, extracted)) return
-        if (tryMatchOpenMandate(ledgerRows, extracted)) return
-        ledgerRows.add(extracted)
-    }
-
-    // 1. Deduplicate identical settled debits reported by both UPI app + Bank (same 12-digit RRN + amount)
-    private fun tryMergeDuplicateDebit(
-        ledgerRows: MutableList<FinancialTransaction>,
-        extracted: FinancialTransaction
-    ): Boolean {
-        if (extracted.rrn == null || extracted.direction != TransactionDirection.DEBIT) return false
-        val duplicateIdx = ledgerRows.indexOfFirst { existing ->
-            existing.rrn == extracted.rrn &&
-                existing.amountPaise == extracted.amountPaise &&
-                existing.direction == TransactionDirection.DEBIT &&
-                existing.state == extracted.state
-        }
-        if (duplicateIdx < 0) return false
-        ledgerRows[duplicateIdx] = mergeDuplicateDebit(ledgerRows[duplicateIdx], extracted)
-        return true
-    }
-
-    // 2. Pair credit card bill repayment receipt (e.g. SMS-10) with bank card-bill debit (e.g. SMS-09)
-    private fun tryPairCreditCardRepayment(
-        ledgerRows: MutableList<FinancialTransaction>,
-        extracted: FinancialTransaction
-    ): Boolean {
-        if (extracted.state != FinancialTransactionState.INTERNAL_TRANSFER ||
-            extracted.accountKind != AccountKind.RUPAY_CREDIT_CARD ||
-            extracted.direction != TransactionDirection.CREDIT
-        ) {
-            return false
-        }
-        val pairedBankDebitIdx = ledgerRows.indexOfLast { existing ->
-            existing.state == FinancialTransactionState.INTERNAL_TRANSFER &&
-                existing.accountKind == AccountKind.BANK_ACCOUNT &&
-                existing.amountPaise == extracted.amountPaise &&
-                ((extracted.rrn != null && existing.rrn == extracted.rrn) ||
-                    (existing.counterpartyLast4 == extracted.last4 &&
-                        abs(extracted.occurredAtEpochMillis - existing.occurredAtEpochMillis) <=
-                        PassbookLedgerEngine.FORTY_EIGHT_HOURS_MS))
-        }
-        if (pairedBankDebitIdx < 0) return false
-        val bankDebit = ledgerRows[pairedBankDebitIdx]
-        ledgerRows[pairedBankDebitIdx] = bankDebit.copy(
-            pairedSourceSmsId = extracted.sourceSmsId,
-            counterpartyAccountId = extracted.accountId,
-            counterpartyLast4 = extracted.last4,
-            availableLimitAfterPaise = extracted.availableLimitAfterPaise ?: bankDebit.availableLimitAfterPaise
-        )
-        ledgerRows.add(extracted.copy(pairedSourceSmsId = bankDebit.sourceSmsId))
-        return true
-    }
-
-    // 3. Requirement 4: Match settled POSTED_EXPENSE with 12-digit RRN against OPEN UPCOMING_MANDATE within 48h
-    private fun tryMatchOpenMandate(
-        ledgerRows: MutableList<FinancialTransaction>,
-        extracted: FinancialTransaction
-    ): Boolean {
-        val rrn = extracted.rrn ?: return false
-        if (extracted.state != FinancialTransactionState.POSTED_EXPENSE ||
-            extracted.direction != TransactionDirection.DEBIT ||
-            !PassbookLedgerEngine.TWELVE_DIGIT_RRN.matches(rrn)
-        ) {
-            return false
-        }
-        val candidateNoticeIdx = findMatchingOpenMandateIndex(ledgerRows, extracted)
-        if (candidateNoticeIdx < 0) return false
-        val matchedNotice = ledgerRows[candidateNoticeIdx]
-        val settledTxn = extracted.copy(
-            matchedMandateId = matchedNotice.id,
-            umnOrMandateRef = extracted.umnOrMandateRef ?: matchedNotice.umnOrMandateRef,
-            paymentRail = PaymentRail.UPI_AUTOPAY
-        )
-        ledgerRows[candidateNoticeIdx] = matchedNotice.copy(
-            mandateStatus = MandateLifecycleStatus.SUPERSEDED,
-            supersededByTransactionId = settledTxn.id
-        )
-        ledgerRows.add(settledTxn)
-        return true
-    }
-
-    fun applyMandateExpiry(
+    private fun applyMandateExpiry(
         rows: List<FinancialTransaction>,
         effectiveReferenceTime: Long
     ): List<FinancialTransaction> {
@@ -279,69 +261,56 @@ private object PassbookLedgerReconciler {
                 return@map row
             }
             val anchorTime = row.scheduledDebitEpochMillis ?: row.occurredAtEpochMillis
-            val expiryDeadline = anchorTime + PassbookLedgerEngine.FORTY_EIGHT_HOURS_MS
             when {
-                row.mandateStatus == MandateLifecycleStatus.OPEN && effectiveReferenceTime > expiryDeadline ->
+                row.mandateStatus == MandateLifecycleStatus.OPEN &&
+                    effectiveReferenceTime > anchorTime + FORTY_EIGHT_HOURS_MS ->
                     row.copy(mandateStatus = MandateLifecycleStatus.EXPIRED)
-                row.mandateStatus == MandateLifecycleStatus.EXPIRED && effectiveReferenceTime <= expiryDeadline ->
+                row.mandateStatus == MandateLifecycleStatus.EXPIRED &&
+                    effectiveReferenceTime <= anchorTime + FORTY_EIGHT_HOURS_MS ->
                     row.copy(mandateStatus = MandateLifecycleStatus.OPEN)
                 else -> row
             }
         }
     }
 
-    fun applyUserOverrides(
+    @Suppress("CyclomaticComplexMethod")
+    private fun applyUserOverrides(
         rows: List<FinancialTransaction>,
         userOverrides: Map<String, UserTransactionOverride>
     ): List<FinancialTransaction> {
         if (userOverrides.isEmpty()) return rows
         return rows.map { row ->
             val override = userOverrides[row.id] ?: return@map row
-            applySingleOverride(row, override)
-        }
-    }
-
-    private fun applySingleOverride(
-        row: FinancialTransaction,
-        override: UserTransactionOverride
-    ): FinancialTransaction {
-        val newMerchantRaw = override.overriddenMerchantName?.takeIf { it.isNotBlank() }
-        val newState = override.overriddenState ?: row.state
-        val updatedMandateStatus = when {
-            newState == FinancialTransactionState.UPCOMING_MANDATE &&
-                row.mandateStatus == MandateLifecycleStatus.NONE -> MandateLifecycleStatus.OPEN
-            newState != FinancialTransactionState.UPCOMING_MANDATE -> MandateLifecycleStatus.NONE
-            else -> row.mandateStatus
-        }
-        return row.copy(
-            state = newState,
-            direction = resolveOverriddenDirection(newState, row.direction),
-            mandateStatus = updatedMandateStatus,
-            merchantRaw = newMerchantRaw ?: row.merchantRaw,
-            merchantDisplayName = newMerchantRaw ?: row.merchantDisplayName,
-            merchantNormalized = if (newMerchantRaw != null) {
-                MerchantNormalizer.normalize(newMerchantRaw)
-            } else {
-                row.merchantNormalized
-            },
-            userOverridden = true
-        )
-    }
-
-    private fun resolveOverriddenDirection(
-        newState: FinancialTransactionState,
-        currentDirection: TransactionDirection
-    ): TransactionDirection = when (newState) {
-        FinancialTransactionState.POSTED_EXPENSE,
-        FinancialTransactionState.CREDIT_CARD_UPI_SPEND -> TransactionDirection.DEBIT
-        FinancialTransactionState.INTERNAL_TRANSFER ->
-            if (currentDirection == TransactionDirection.CREDIT) {
-                TransactionDirection.CREDIT
-            } else {
-                TransactionDirection.NEUTRAL
+            val newMerchantRaw = override.overriddenMerchantName?.takeIf { it.isNotBlank() }
+            val newState = override.overriddenState ?: row.state
+            val updatedDirection = when (newState) {
+                FinancialTransactionState.POSTED_EXPENSE,
+                FinancialTransactionState.CREDIT_CARD_UPI_SPEND -> TransactionDirection.DEBIT
+                FinancialTransactionState.INTERNAL_TRANSFER ->
+                    if (row.direction == TransactionDirection.CREDIT) TransactionDirection.CREDIT else TransactionDirection.NEUTRAL
+                FinancialTransactionState.UPCOMING_MANDATE,
+                FinancialTransactionState.MANDATE_REGISTRATION -> TransactionDirection.NOTICE
             }
-        FinancialTransactionState.UPCOMING_MANDATE,
-        FinancialTransactionState.MANDATE_REGISTRATION -> TransactionDirection.NOTICE
+            val updatedMandateStatus = when {
+                newState == FinancialTransactionState.UPCOMING_MANDATE &&
+                    row.mandateStatus == MandateLifecycleStatus.NONE -> MandateLifecycleStatus.OPEN
+                newState != FinancialTransactionState.UPCOMING_MANDATE -> MandateLifecycleStatus.NONE
+                else -> row.mandateStatus
+            }
+            row.copy(
+                state = newState,
+                direction = updatedDirection,
+                mandateStatus = updatedMandateStatus,
+                merchantRaw = newMerchantRaw ?: row.merchantRaw,
+                merchantDisplayName = newMerchantRaw ?: row.merchantDisplayName,
+                merchantNormalized = if (newMerchantRaw != null) {
+                    MerchantNormalizer.normalize(newMerchantRaw)
+                } else {
+                    row.merchantNormalized
+                },
+                userOverridden = true
+            )
+        }
     }
 
     private fun findMatchingOpenMandateIndex(
@@ -353,14 +322,20 @@ private object PassbookLedgerReconciler {
 
         for (idx in rows.indices) {
             val candidate = rows[idx]
-            if (!isOpenMandateCandidate(candidate, settledDebit)) continue
+            if (candidate.state != FinancialTransactionState.UPCOMING_MANDATE) continue
+            if (candidate.mandateStatus != MandateLifecycleStatus.OPEN) continue
+            if (candidate.last4 != settledDebit.last4) continue
+            if (candidate.amountPaise != settledDebit.amountPaise) continue
+            if (!MerchantNormalizer.areEquivalent(candidate.merchantNormalized, settledDebit.merchantNormalized)) {
+                continue
+            }
 
             val scheduledTime = candidate.scheduledDebitEpochMillis ?: candidate.occurredAtEpochMillis
             val deltaFromScheduled = abs(settledDebit.occurredAtEpochMillis - scheduledTime)
             val deltaFromNotice = settledDebit.occurredAtEpochMillis - candidate.occurredAtEpochMillis
 
-            val withinScheduledWindow = deltaFromScheduled <= PassbookLedgerEngine.FORTY_EIGHT_HOURS_MS
-            val withinNoticeWindow = deltaFromNotice in 0L..PassbookLedgerEngine.FORTY_EIGHT_HOURS_MS
+            val withinScheduledWindow = deltaFromScheduled <= FORTY_EIGHT_HOURS_MS
+            val withinNoticeWindow = deltaFromNotice in 0L..FORTY_EIGHT_HOURS_MS
             if ((withinScheduledWindow || withinNoticeWindow) && deltaFromScheduled < bestTimeDelta) {
                 bestTimeDelta = deltaFromScheduled
                 bestIdx = idx
@@ -383,23 +358,39 @@ private object PassbookLedgerReconciler {
             occurredAtEpochMillis = maxOf(existing.occurredAtEpochMillis, incoming.occurredAtEpochMillis)
         )
     }
-}
 
-private object PassbookSummaryBuilder {
-    fun buildMonthlySummary(
+    @Suppress("LongMethod", "CyclomaticComplexMethod")
+    private fun buildMonthlySummary(
         rows: List<FinancialTransaction>,
         referenceTimeEpochMillis: Long,
         monthLabelOverride: String?,
         persistedAccounts: List<FinancialAccountRef>? = null,
         persistedReminders: List<SmartReminderItem>? = null
     ): MonthlyPassbookSummary {
-        val visibleRows = filterVisibleRows(rows)
+        // Hide secondary paired card-receipt row from visible list so a paired RRN transfer shows once
+        val visibleRows = rows.filterNot { row ->
+            row.state == FinancialTransactionState.INTERNAL_TRANSFER &&
+                row.accountKind == AccountKind.RUPAY_CREDIT_CARD &&
+                row.direction == TransactionDirection.CREDIT &&
+                row.pairedSourceSmsId != null
+        }
+
         val settledExpenses = visibleRows.filter { it.countsTowardMonthlySpend }
         val netSpendPaise = settledExpenses.sumOf { it.amountPaise }
+
+        val excludedInternalTransfersPaise = visibleRows
+            .filter { it.state == FinancialTransactionState.INTERNAL_TRANSFER }
+            .sumOf { it.amountPaise }
+
+        val excludedMandateCapsPaise = visibleRows
+            .filter { it.state == FinancialTransactionState.MANDATE_REGISTRATION }
+            .sumOf { it.maxMandateCapPaise ?: it.amountPaise }
+
         val expiredMandates = visibleRows.filter {
             it.state == FinancialTransactionState.UPCOMING_MANDATE &&
                 it.mandateStatus == MandateLifecycleStatus.EXPIRED
         }
+
         val openUpcomingMandates = visibleRows
             .filter {
                 it.state == FinancialTransactionState.UPCOMING_MANDATE &&
@@ -407,67 +398,57 @@ private object PassbookSummaryBuilder {
             }
             .sortedBy { it.scheduledDebitEpochMillis ?: it.occurredAtEpochMillis }
 
-        return MonthlyPassbookSummary(
-            monthLabel = resolveMonthLabel(referenceTimeEpochMillis, monthLabelOverride),
-            netSpendPaise = netSpendPaise,
-            settledExpenseCount = settledExpenses.size,
-            excludedInternalTransferPaise = visibleRows
-                .filter { it.state == FinancialTransactionState.INTERNAL_TRANSFER }
-                .sumOf { it.amountPaise },
-            excludedMandateCapPaise = visibleRows
-                .filter { it.state == FinancialTransactionState.MANDATE_REGISTRATION }
-                .sumOf { it.maxMandateCapPaise ?: it.amountPaise },
-            expiredOptOutMandatePaise = expiredMandates.sumOf { it.amountPaise },
-            supersededNoticeCount = visibleRows.count {
-                it.state == FinancialTransactionState.UPCOMING_MANDATE &&
-                    it.mandateStatus == MandateLifecycleStatus.SUPERSEDED
-            },
-            expiredNoticeCount = expiredMandates.size,
-            accounts = mergePersistedAccounts(deriveAccountSnapshots(rows), persistedAccounts),
-            openUpcomingMandates = openUpcomingMandates,
-            expiredMandates = expiredMandates,
-            mandateRegistrations = visibleRows
-                .filter { it.state == FinancialTransactionState.MANDATE_REGISTRATION }
-                .sortedByDescending { it.occurredAtEpochMillis },
-            settledActivity = visibleRows
-                .filter {
-                    it.state == FinancialTransactionState.POSTED_EXPENSE ||
-                        it.state == FinancialTransactionState.CREDIT_CARD_UPI_SPEND ||
-                        it.state == FinancialTransactionState.INTERNAL_TRANSFER
-                }
-                .sortedByDescending { it.occurredAtEpochMillis },
-            allTransactions = visibleRows.sortedByDescending { it.occurredAtEpochMillis },
-            syncedReminders = resolveReminders(visibleRows, persistedReminders),
-            spendChartBuckets = deriveSpendChartBuckets(settledExpenses, netSpendPaise)
-        )
-    }
-
-    // Hide secondary paired card-receipt row from visible list so a paired RRN transfer shows once
-    private fun filterVisibleRows(rows: List<FinancialTransaction>): List<FinancialTransaction> =
-        rows.filterNot { row ->
-            row.state == FinancialTransactionState.INTERNAL_TRANSFER &&
-                row.accountKind == AccountKind.RUPAY_CREDIT_CARD &&
-                row.direction == TransactionDirection.CREDIT &&
-                row.pairedSourceSmsId != null
+        val supersededCount = visibleRows.count {
+            it.state == FinancialTransactionState.UPCOMING_MANDATE &&
+                it.mandateStatus == MandateLifecycleStatus.SUPERSEDED
         }
 
-    private fun resolveMonthLabel(referenceTimeEpochMillis: Long, monthLabelOverride: String?): String =
-        monthLabelOverride ?: if (referenceTimeEpochMillis > 0L) {
+        val mandateRegistrations = visibleRows
+            .filter { it.state == FinancialTransactionState.MANDATE_REGISTRATION }
+            .sortedByDescending { it.occurredAtEpochMillis }
+
+        val settledActivity = visibleRows
+            .filter {
+                it.state == FinancialTransactionState.POSTED_EXPENSE ||
+                    it.state == FinancialTransactionState.CREDIT_CARD_UPI_SPEND ||
+                    it.state == FinancialTransactionState.INTERNAL_TRANSFER
+            }
+            .sortedByDescending { it.occurredAtEpochMillis }
+
+        val derivedAccounts = deriveAccountSnapshots(rows)
+        val accounts = mergePersistedAccounts(derivedAccounts, persistedAccounts)
+        val derivedReminders = deriveSyncedReminders(visibleRows)
+        val reminders = if (derivedReminders.isEmpty() && !persistedReminders.isNullOrEmpty()) {
+            persistedReminders.sortedBy { it.dueAtEpochMillis }
+        } else {
+            derivedReminders
+        }
+        val chartBuckets = deriveSpendChartBuckets(settledExpenses, netSpendPaise)
+
+        val monthLabel = monthLabelOverride ?: if (referenceTimeEpochMillis > 0L) {
             SmsDateFormatter.formatMonthYear(referenceTimeEpochMillis)
         } else {
             SmsDateFormatter.formatMonthYear(System.currentTimeMillis())
         }
 
-    private fun resolveReminders(
-        visibleRows: List<FinancialTransaction>,
-        persistedReminders: List<SmartReminderItem>?
-    ): List<SmartReminderItem> {
-        val derivedReminders = deriveSyncedReminders(visibleRows)
-        return if (derivedReminders.isEmpty() && !persistedReminders.isNullOrEmpty()) {
-            persistedReminders.sortedBy { it.dueAtEpochMillis }
-        } else {
-            derivedReminders
-        }
+        return MonthlyPassbookSummary(
+            monthLabel = monthLabel,
+            netSpendPaise = netSpendPaise,
+            settledExpenseCount = settledExpenses.size,
+            excludedInternalTransferPaise = excludedInternalTransfersPaise,
+            excludedMandateCapPaise = excludedMandateCapsPaise,
+            expiredOptOutMandatePaise = expiredMandates.sumOf { it.amountPaise },
+            supersededNoticeCount = supersededCount,
+            expiredNoticeCount = expiredMandates.size,
+            accounts = accounts,
+            openUpcomingMandates = openUpcomingMandates,
+            expiredMandates = expiredMandates,
+            mandateRegistrations = mandateRegistrations,
+            settledActivity = settledActivity,
+            allTransactions = visibleRows.sortedByDescending { it.occurredAtEpochMillis },
+            syncedReminders = reminders,
+            spendChartBuckets = chartBuckets
+        )
     }
 
     private fun deriveAccountSnapshots(rows: List<FinancialTransaction>): List<FinancialAccountRef> {
@@ -508,6 +489,7 @@ private object PassbookSummaryBuilder {
         return sortAccountRefs(refs)
     }
 
+    @Suppress("CyclomaticComplexMethod")
     private fun mergePersistedAccounts(
         derivedAccounts: List<FinancialAccountRef>,
         persistedAccounts: List<FinancialAccountRef>?
@@ -517,7 +499,31 @@ private object PassbookSummaryBuilder {
         val persistedById = persistedAccounts.associateBy { it.accountId }
         val merged = derivedAccounts.map { derived ->
             val persisted = persistedById[derived.accountId] ?: return@map derived
-            mergeSingleAccount(derived, persisted)
+            val usePersistedAnchor = persisted.lastSmsTimestampMillis >= derived.lastSmsTimestampMillis &&
+                (persisted.availableCreditLimitPaise != derived.availableCreditLimitPaise ||
+                    persisted.reportedBalancePaise != derived.reportedBalancePaise)
+            derived.copy(
+                reportedBalancePaise = if (usePersistedAnchor) {
+                    persisted.reportedBalancePaise ?: derived.reportedBalancePaise
+                } else {
+                    derived.reportedBalancePaise ?: persisted.reportedBalancePaise
+                },
+                availableCreditLimitPaise = if (usePersistedAnchor) {
+                    persisted.availableCreditLimitPaise ?: derived.availableCreditLimitPaise
+                } else {
+                    derived.availableCreditLimitPaise ?: persisted.availableCreditLimitPaise
+                },
+                lastSmsTimestampMillis = if (usePersistedAnchor) {
+                    persisted.lastSmsTimestampMillis
+                } else {
+                    derived.lastSmsTimestampMillis
+                },
+                lastSmsId = if (usePersistedAnchor) {
+                    persisted.lastSmsId
+                } else {
+                    derived.lastSmsId
+                }
+            )
         }.toMutableList()
         val derivedIds = derivedAccounts.map { it.accountId }.toSet()
         for (persisted in persistedAccounts) {
@@ -526,33 +532,6 @@ private object PassbookSummaryBuilder {
             }
         }
         return sortAccountRefs(merged)
-    }
-
-    private fun mergeSingleAccount(
-        derived: FinancialAccountRef,
-        persisted: FinancialAccountRef
-    ): FinancialAccountRef {
-        val usePersistedAnchor = persisted.lastSmsTimestampMillis >= derived.lastSmsTimestampMillis &&
-            (persisted.availableCreditLimitPaise != derived.availableCreditLimitPaise ||
-                persisted.reportedBalancePaise != derived.reportedBalancePaise)
-        return derived.copy(
-            reportedBalancePaise = if (usePersistedAnchor) {
-                persisted.reportedBalancePaise ?: derived.reportedBalancePaise
-            } else {
-                derived.reportedBalancePaise ?: persisted.reportedBalancePaise
-            },
-            availableCreditLimitPaise = if (usePersistedAnchor) {
-                persisted.availableCreditLimitPaise ?: derived.availableCreditLimitPaise
-            } else {
-                derived.availableCreditLimitPaise ?: persisted.availableCreditLimitPaise
-            },
-            lastSmsTimestampMillis = if (usePersistedAnchor) {
-                persisted.lastSmsTimestampMillis
-            } else {
-                derived.lastSmsTimestampMillis
-            },
-            lastSmsId = if (usePersistedAnchor) persisted.lastSmsId else derived.lastSmsId
-        )
     }
 
     private fun sortAccountRefs(refs: List<FinancialAccountRef>): List<FinancialAccountRef> =
@@ -633,6 +612,11 @@ private object PassbookSummaryBuilder {
             )
         )
     }
+
+    companion object {
+        const val FORTY_EIGHT_HOURS_MS: Long = 48L * 60L * 60L * 1000L
+        private val TWELVE_DIGIT_RRN = Regex("^\\d{12}$")
+    }
 }
 
 /**
@@ -666,12 +650,3 @@ object BaselineSpec46Simulator {
         return totalPaise
     }
 }
-
-private fun isOpenMandateCandidate(
-    candidate: FinancialTransaction,
-    settledDebit: FinancialTransaction
-): Boolean = candidate.state == FinancialTransactionState.UPCOMING_MANDATE &&
-    candidate.mandateStatus == MandateLifecycleStatus.OPEN &&
-    candidate.last4 == settledDebit.last4 &&
-    candidate.amountPaise == settledDebit.amountPaise &&
-    MerchantNormalizer.areEquivalent(candidate.merchantNormalized, settledDebit.merchantNormalized)

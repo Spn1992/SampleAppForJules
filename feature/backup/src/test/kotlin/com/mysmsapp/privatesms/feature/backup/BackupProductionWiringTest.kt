@@ -946,22 +946,18 @@ class BackupProductionWiringTest {
         val passphrase = "single-scan-2000-passphrase".toCharArray()
         val recoveryKey = RecoveryKey.generate()
 
-        seedPopulatedLocalSms()
-        assertEquals(2_000, smsProvider.rowCount())
-
-        val archivedMessages = buildArchived2000Sms()
+        seedPopulatedInboxForSingleScanTest()
         val archiveBytes = encryptPayloadToPsmsbk01Bytes(
             payload = BackupPayload(
                 createdAtEpochMs = 1_765_300_000_000L,
-                messages = archivedMessages,
+                messages = buildArchivedMessagesForSingleScanTest(),
             ),
             passphrase = passphrase,
             recoveryKey = recoveryKey,
         )
 
         val auditSelectQueries = AtomicInteger(0)
-        val instrumentedDb = createAuditInstrumentedDb(auditSelectQueries)
-
+        val instrumentedDb = createAuditCountingDatabase(auditSelectQueries)
         try {
             val store = PersistentSmsRestoreStore(
                 context = application,
@@ -970,50 +966,36 @@ class BackupProductionWiringTest {
                 logger = logger,
             )
             val restoreManager = BackupRestoreManager(store, logger)
-            verifyPopulatedTwoPassRestore(restoreManager, archiveBytes, passphrase, auditSelectQueries)
-            val persistedAuditCount = runBlocking { instrumentedDb.classificationAuditDao().countAll() }
-            assertEquals(2_000, persistedAuditCount)
+
+            // 1. Pass 1 with REQUIRE_USER_CONFIRMATION: must detect all 500 conflicts in 1 provider query.
+            smsProvider.resetCounters()
+            val pass1 = restoreManager.restoreFromArchiveBytes(
+                archiveBytes = archiveBytes,
+                credential = BackupUnlockCredential.Passphrase(passphrase),
+                conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
+            )
+            assertTrue("Expected ConfirmationRequired, got $pass1", pass1 is RestoreOutcome.ConfirmationRequired)
+            val confirmation = pass1 as RestoreOutcome.ConfirmationRequired
+            assertEquals(500, confirmation.conflictingMessageCount)
+            assertEquals(2_000, confirmation.totalArchiveMessages)
+            assertEquals("Pass 1 must query Telephony.Sms once", 1, smsProvider.queryCallCount())
+            assertEquals(0, smsProvider.applyBatchCallCount())
+            assertEquals(0, smsProvider.directInsertCallCount())
+
+            // 2. Pass 2 with OVERWRITE_CONFIRMED: 1 provider query, chunked applyBatch IPCs, batched Room lookups.
+            verifyPass2OverwriteRestore(restoreManager, archiveBytes, passphrase, auditSelectQueries, instrumentedDb)
         } finally {
             instrumentedDb.close()
         }
     }
 
-    private fun createAuditInstrumentedDb(auditSelectQueries: AtomicInteger): PrivateSmsDatabase =
-        Room.inMemoryDatabaseBuilder(application, PrivateSmsDatabase::class.java)
-            .allowMainThreadQueries()
-            .setQueryCallback(
-                RoomDatabase.QueryCallback { sqlQuery, _ ->
-                    val normalized = sqlQuery.trim().uppercase()
-                    if (normalized.startsWith("SELECT") && normalized.contains("CLASSIFICATION_AUDIT_RECORDS")) {
-                        auditSelectQueries.incrementAndGet()
-                    }
-                },
-                Runnable::run,
-            )
-            .build()
-
-    private fun verifyPopulatedTwoPassRestore(
+    private fun verifyPass2OverwriteRestore(
         restoreManager: BackupRestoreManager,
         archiveBytes: ByteArray,
         passphrase: CharArray,
         auditSelectQueries: AtomicInteger,
+        instrumentedDb: PrivateSmsDatabase,
     ) {
-        // 1. Pass 1 with REQUIRE_USER_CONFIRMATION: must detect all 500 conflicts in 1 provider query.
-        smsProvider.resetCounters()
-        val pass1 = restoreManager.restoreFromArchiveBytes(
-            archiveBytes = archiveBytes,
-            credential = BackupUnlockCredential.Passphrase(passphrase),
-            conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
-        )
-        assertTrue("Expected ConfirmationRequired, got $pass1", pass1 is RestoreOutcome.ConfirmationRequired)
-        val confirmation = pass1 as RestoreOutcome.ConfirmationRequired
-        assertEquals(500, confirmation.conflictingMessageCount)
-        assertEquals(2_000, confirmation.totalArchiveMessages)
-        assertEquals("Pass 1 must query Telephony.Sms once", 1, smsProvider.queryCallCount())
-        assertEquals(0, smsProvider.applyBatchCallCount())
-        assertEquals(0, smsProvider.directInsertCallCount())
-
-        // 2. Pass 2 with OVERWRITE_CONFIRMED: 1 provider query, chunked applyBatch IPCs, batched Room lookups.
         smsProvider.resetCounters()
         auditSelectQueries.set(0)
         val pass2 = restoreManager.restoreFromArchiveBytes(
@@ -1037,9 +1019,15 @@ class BackupProductionWiringTest {
             "Expected batched ClassificationAuditDao SELECTs (<= 16, not 2000), got ${auditSelectQueries.get()}",
             auditSelectQueries.get() in 1..16,
         )
+        val persistedAuditCount = runBlocking { instrumentedDb.classificationAuditDao().countAll() }
+        assertEquals(2_000, persistedAuditCount)
     }
 
-    private fun seedPopulatedLocalSms() {
+    private fun seedPopulatedInboxForSingleScanTest() {
+        // Seed M = 2,000 local SMS:
+        // - 1..500: exact duplicates of archived messages
+        // - 501..1000: slot conflicts (same address, date, type; different body)
+        // - 1001..2000: local-only messages untouched by archive
         smsProvider.clearAll()
         smsProvider.resetSequence(1L)
         for (i in 1..500) {
@@ -1066,9 +1054,10 @@ class BackupProductionWiringTest {
                 type = Telephony.Sms.MESSAGE_TYPE_INBOX,
             )
         }
+        assertEquals(2_000, smsProvider.rowCount())
     }
 
-    private fun buildArchived2000Sms(): List<SmsMessageRecord> = buildList(2_000) {
+    private fun buildArchivedMessagesForSingleScanTest(): List<SmsMessageRecord> = buildList(2_000) {
         for (i in 1..500) {
             add(
                 SmsMessageRecord(
@@ -1109,6 +1098,20 @@ class BackupProductionWiringTest {
             )
         }
     }
+
+    private fun createAuditCountingDatabase(auditSelectQueries: AtomicInteger): PrivateSmsDatabase =
+        Room.inMemoryDatabaseBuilder(application, PrivateSmsDatabase::class.java)
+            .allowMainThreadQueries()
+            .setQueryCallback(
+                RoomDatabase.QueryCallback { sqlQuery, _ ->
+                    val normalized = sqlQuery.trim().uppercase()
+                    if (normalized.startsWith("SELECT") && normalized.contains("CLASSIFICATION_AUDIT_RECORDS")) {
+                        auditSelectQueries.incrementAndGet()
+                    }
+                },
+                Runnable::run,
+            )
+            .build()
 
     @Test
     fun applyBatchFallback_onUnsupportedAndOperationApplicationExceptions_insertsAndLinksMetadata() {

@@ -232,12 +232,7 @@ class SidecarBlobStreamingAcceptanceTest {
 
         val totalArchiveSms = 100_000
         val seededDuplicateCount = 10_000
-        writePopulatedSmsArchive(
-            destinationStore = artifactStore,
-            passphrase = passphrase,
-            recoveryKey = recoveryKey,
-            totalArchiveSms = totalArchiveSms,
-        )
+        writePopulatedSmsArchive(artifactStore, passphrase, recoveryKey, totalArchiveSms)
 
         // Populated store indexed by compact fingerprint -> providerId and slotKey only (zero retained body strings).
         val populatedStore = PopulatedIndexedStreamingRestoreStore(seededDuplicateCount)
@@ -260,13 +255,13 @@ class SidecarBlobStreamingAcceptanceTest {
     }
 
     private fun writePopulatedSmsArchive(
-        destinationStore: BackupArtifactStore,
+        artifactStore: BackupArtifactStore,
         passphrase: CharArray,
         recoveryKey: RecoveryKey,
         totalArchiveSms: Int,
     ) {
         StreamingBackupEngine().createAndVerifyBackup(
-            destinationStore = destinationStore,
+            destinationStore = artifactStore,
             passphrase = passphrase.copyOf(),
             recoveryKey = recoveryKey,
             argon2Config = fastArgon2,
@@ -286,7 +281,7 @@ class SidecarBlobStreamingAcceptanceTest {
                 writer.writeRecord(
                     NdjsonArchiveRecord.Sms(
                         SmsMessageRecord(
-                            address = "+9198765${String.format(Locale.US, "%05d", i % 10_000)}",
+                            address = "+9198765${String.format(java.util.Locale.US, "%05d", i % 10_000)}",
                             timestampEpochMs = 1_760_000_000_000L + i * 1_000L,
                             body = "Populated restore SMS #$i with realistic payload text for heap test",
                             isIncoming = (i % 2 == 0),
@@ -688,7 +683,7 @@ class SidecarBlobStreamingAcceptanceTest {
                     val fps = HashMap<String, Long>(cap)
                     val slots = HashSet<String>(cap)
                     for (i in 0 until initialLocalCount) {
-                        val address = "+9198765${String.format(Locale.US, "%05d", i % 10_000)}"
+                        val address = "+9198765${String.format(java.util.Locale.US, "%05d", i % 10_000)}"
                         val ts = 1_760_000_000_000L + i * 1_000L
                         val body = "Populated restore SMS #$i with realistic payload text for heap test"
                         val type = if (i % 2 == 0) 1 else 2

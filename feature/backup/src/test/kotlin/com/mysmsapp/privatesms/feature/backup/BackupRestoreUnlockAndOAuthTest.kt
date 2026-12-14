@@ -306,7 +306,7 @@ class BackupRestoreUnlockAndOAuthTest {
                 restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),
                 ioDispatcher = ioDispatcher,
             )
-            // Before IO finishes, printableRecoveryKey is not loaded synchronously on main.
+            // Printable recovery key must not be exposed in UI state before authentication.
             assertEquals("", viewModel.uiState.value.printableRecoveryKey)
 
             advanceUntilIdle()
