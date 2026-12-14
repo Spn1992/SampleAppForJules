@@ -35,6 +35,8 @@ import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -52,7 +54,7 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = RobolectricDeviceQualifiers.Pixel7)
-class VaultPinGateAndRecoveryComposeUiTest {
+class VaultPinGateAndRecoveryUiTest {
 
     private val tempFolder = TemporaryFolder()
     private lateinit var db: PrivateSmsDatabase
@@ -84,14 +86,15 @@ class VaultPinGateAndRecoveryComposeUiTest {
 
     @Test
     fun defaultSmsOffboardingSetupPinWhileLocked_gatesCreateSheetBehindBiometricVerification() {
-        val stateMachine = seedLockedVaultSms(
-            folderName = "offboard_pin_gate_files",
-            address = "+919866600000",
-            body = "Private message without PIN",
-        )
         val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
         val fakeBiometric = FakeVaultBiometricAuthenticator(nextResult = VaultBiometricAuthResult.Cancelled)
-        setVaultRouteContent(stateMachine, authSession, fakeBiometric)
+        setUpLockedVaultRoute(
+            folderName = "offboard_pin_gate_files",
+            sender = "+919866600000",
+            body = "Private message without PIN",
+            authSession = authSession,
+            fakeBiometric = fakeBiometric,
+        )
 
         composeRule.onNodeWithTag("restore_or_backup_before_switching_button")
             .performScrollTo()
@@ -115,7 +118,7 @@ class VaultPinGateAndRecoveryComposeUiTest {
         assertTrue(authSession.isUnlocked.value)
         composeRule.onNodeWithText("Create Vault PIN").assertIsDisplayed()
 
-        enterAndConfirmPin(listOf('4', '3', '2', '1'))
+        enterAndConfirmPin("4321")
         composeRule.waitUntil(timeoutMillis = 5_000) { authSession.isPinConfigured.value }
         composeRule.waitForIdle()
 
@@ -125,26 +128,30 @@ class VaultPinGateAndRecoveryComposeUiTest {
 
     @Test
     fun pinStorageReadError_failsClosedDisplaysRecoveryPromptAndRecoversAfterBiometric() {
-        val stateMachine = seedLockedVaultSms(
-            folderName = "corrupt_pin_files",
-            address = "+919822233333",
-            body = "Corrupted PIN store protected secret",
-        )
         var failRead = true
         val backingStore = InMemoryVaultPinStore()
         val failingStore = object : VaultPinStore {
             override val policy: VaultPinKeyPolicy = backingStore.policy
             override fun read(): VaultPinRecord {
-                if (failRead) throw IllegalStateException("Keystore read error")
+                if (failRead) throw IOException("Keystore read error")
                 return backingStore.read()
             }
 
             override fun write(record: VaultPinRecord) = backingStore.write(record)
             override fun clear() = backingStore.clear()
         }
-        val authSession = VaultAuthSessionManager(pinStore = failingStore, pbkdf2Iterations = 10_000)
+        val authSession = VaultAuthSessionManager(
+            pinStore = failingStore,
+            pbkdf2Iterations = 10_000,
+        )
         val fakeBiometric = FakeVaultBiometricAuthenticator(nextResult = VaultBiometricAuthResult.Cancelled)
-        setVaultRouteContent(stateMachine, authSession, fakeBiometric)
+        setUpLockedVaultRoute(
+            folderName = "corrupt_pin_files",
+            sender = "+919822233333",
+            body = "Corrupted PIN store protected secret",
+            authSession = authSession,
+            fakeBiometric = fakeBiometric,
+        )
 
         composeRule.onNodeWithTag("manage_vault_button").performClick()
         composeRule.waitForIdle()
@@ -174,7 +181,7 @@ class VaultPinGateAndRecoveryComposeUiTest {
         assertTrue(authSession.isUnlocked.value)
         composeRule.onNodeWithText("Create Vault PIN").assertIsDisplayed()
 
-        enterAndConfirmPin(listOf('7', '8', '9', '0'))
+        enterAndConfirmPin("7890")
         composeRule.waitUntil(timeoutMillis = 5_000) { !authSession.hasPinStorageReadError.value }
         composeRule.waitForIdle()
 
@@ -182,38 +189,34 @@ class VaultPinGateAndRecoveryComposeUiTest {
         assertTrue(authSession.unlockWithPin("7890".toCharArray()))
     }
 
-    private fun seedLockedVaultSms(
+    private fun setUpLockedVaultRoute(
         folderName: String,
-        address: String,
+        sender: String,
         body: String,
-    ): VaultTrashStateMachine {
-        val provider = UiTestTelephonyProvider()
-        val vaultSmsId = provider.seedSms(address, body)
-        val dao = db.vaultTrashDao()
-        val crypto = TinkStreamingAttachmentCrypto(tempFolder.newFolder(folderName), EphemeralAesGcmKeyWrapper())
-        val stateMachine = VaultTrashStateMachine(dao, provider, crypto)
-        val reconciler = TelephonySyncReconciler(dao, provider, stateMachine)
-        kotlinx.coroutines.runBlocking {
-            reconciler.reconcileWithProvider()
-            val vId = dao.findByProviderMessage(MessageProtocol.SMS, vaultSmsId)!!.messageMetaId
-            stateMachine.lockToVault(listOf(vId))
-        }
-        return stateMachine
-    }
-
-    private fun setVaultRouteContent(
-        stateMachine: VaultTrashStateMachine,
         authSession: VaultAuthSessionManager,
         fakeBiometric: FakeVaultBiometricAuthenticator,
     ) {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        val provider = UiTestTelephonyProvider()
+        val vaultSmsId = provider.seedSms(sender, body)
+        val dao = db.vaultTrashDao()
+        val crypto = TinkStreamingAttachmentCrypto(tempFolder.newFolder(folderName), EphemeralAesGcmKeyWrapper())
+        val stateMachine = VaultTrashStateMachine(dao, provider, crypto)
+        val reconciler = TelephonySyncReconciler(dao, provider, stateMachine)
         val roleController = DefaultSmsRoleController(context)
+
+        runBlocking {
+            reconciler.reconcileWithProvider()
+            val vId = dao.findByProviderMessage(MessageProtocol.SMS, vaultSmsId)!!.messageMetaId
+            stateMachine.lockToVault(listOf(vId))
+        }
+
         composeRule.setContent {
             MySmsTheme(darkTheme = false) {
                 Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                     VaultAndRecycleBinStatefulRoute(
                         stateMachine = stateMachine,
-                        dao = db.vaultTrashDao(),
+                        dao = dao,
                         authSessionManager = authSession,
                         roleController = roleController,
                         biometricAuthenticator = fakeBiometric,
@@ -227,15 +230,13 @@ class VaultPinGateAndRecoveryComposeUiTest {
         composeRule.waitForIdle()
     }
 
-    private fun enterAndConfirmPin(digits: List<Char>) {
-        digits.forEach { digit ->
-            composeRule.onNodeWithTag("vault_pin_key_$digit").performScrollTo().performClick()
+    private fun enterAndConfirmPin(pin: String) {
+        repeat(2) {
+            pin.forEach { digit ->
+                composeRule.onNodeWithTag("vault_pin_key_$digit").performScrollTo().performClick()
+            }
+            composeRule.onNodeWithTag("vault_pin_submit_btn").performScrollTo().performClick()
+            composeRule.waitForIdle()
         }
-        composeRule.onNodeWithTag("vault_pin_submit_btn").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        digits.forEach { digit ->
-            composeRule.onNodeWithTag("vault_pin_key_$digit").performScrollTo().performClick()
-        }
-        composeRule.onNodeWithTag("vault_pin_submit_btn").performScrollTo().performClick()
     }
 }

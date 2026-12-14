@@ -396,9 +396,7 @@ class BackupRestoreUnlockAndOAuthTest {
         Dispatchers.setMain(mainDispatcher)
         try {
             val application = ApplicationProvider.getApplicationContext<Application>()
-            val recoveredStore = seedAndCorruptCredentialStore(tempFolder.newFolder("corrupted_no_backup"))
-            val prefs = application.getSharedPreferences("corrupted_recovery_prefs", Context.MODE_PRIVATE)
-            val repo = SharedPrefsBackupConfigRepository(application, prefs, recoveredStore)
+            val repo = createCorruptedCredentialRepository(application)
             val logger = PrivacySafeLogger()
             val safDir = tempFolder.newFolder("recovery_saf")
 
@@ -438,8 +436,13 @@ class BackupRestoreUnlockAndOAuthTest {
         }
     }
 
-    private fun seedAndCorruptCredentialStore(noBackupDir: File): KeystoreBackupCredentialStore {
+    private fun createCorruptedCredentialRepository(
+        application: Application,
+    ): SharedPrefsBackupConfigRepository {
+        val noBackupDir = tempFolder.newFolder("corrupted_no_backup")
         val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+
+        // Seed valid credentials then corrupt both encrypted files.
         val initialStore = KeystoreBackupCredentialStore(
             noBackupDir = noBackupDir,
             wrappingKeyProvider = { wrappingKey },
@@ -453,9 +456,15 @@ class BackupRestoreUnlockAndOAuthTest {
         File(noBackupDir, KeystoreBackupCredentialStore.ENCRYPTED_SECRETS_FILE_NAME)
             .writeBytes("corrupted-secrets".toByteArray(StandardCharsets.UTF_8))
 
-        return KeystoreBackupCredentialStore(
+        val recoveredStore = KeystoreBackupCredentialStore(
             noBackupDir = noBackupDir,
             wrappingKeyProvider = { wrappingKey },
+        )
+        val prefs = application.getSharedPreferences("corrupted_recovery_prefs", Context.MODE_PRIVATE)
+        return SharedPrefsBackupConfigRepository(
+            context = application,
+            prefs = prefs,
+            credentialStore = recoveredStore,
         )
     }
 

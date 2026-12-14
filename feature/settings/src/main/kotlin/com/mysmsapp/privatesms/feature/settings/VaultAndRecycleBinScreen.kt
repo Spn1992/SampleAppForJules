@@ -41,6 +41,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 
@@ -60,7 +62,6 @@ fun VaultAndRecycleBinScreen(
     onCheckDefaultSmsStatusClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val extended = LocalPrivateSmsExtendedColors.current
     Scaffold(
         modifier = modifier
             .fillMaxSize()
@@ -87,20 +88,11 @@ fun VaultAndRecycleBinScreen(
                 AssuranceBannerCard()
 
                 if (!statusMessage.isNullOrBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = extended.primaryFixed.copy(alpha = 0.35f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("vault_status_banner"),
-                    ) {
-                        Text(
-                            text = statusMessage,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = extended.onPrimaryFixed,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        )
-                    }
+                    AccessibleStatusBanner(
+                        message = statusMessage,
+                        severity = AccessibleStatusBannerSeverity.Info,
+                        modifier = Modifier.testTag("vault_status_banner"),
+                    )
                 }
 
                 PrivateVaultInventoryCard(

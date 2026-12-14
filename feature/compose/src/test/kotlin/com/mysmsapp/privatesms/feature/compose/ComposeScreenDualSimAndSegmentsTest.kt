@@ -12,6 +12,10 @@ import android.graphics.Canvas
 import android.net.Uri
 import android.provider.Telephony
 import android.view.View
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -309,82 +313,82 @@ class ComposeScreenDualSimAndSegmentsTest {
         assertTrue(viewModel.uiState.value.showScheduleSheet)
     }
 
+    private fun createDraftComposeViewModel(
+        db: PrivateSmsDatabase,
+        savedProviderDrafts: MutableMap<String, String>,
+    ): ComposeViewModel {
+        val fakeThreadRepo = object : TelephonyThreadRepository {
+            override suspend fun loadMessagesForThread(
+                threadId: Long,
+                fallbackAddress: String?,
+            ): List<ThreadSmsRecord> = emptyList()
+
+            override suspend fun resolveThreadId(address: String): Long? = null
+
+            override suspend fun markThreadAsRead(threadId: Long, fallbackAddress: String?): Int = 0
+
+            override suspend fun saveDraft(threadId: Long, address: String, body: String): Boolean {
+                savedProviderDrafts[address] = body
+                return true
+            }
+
+            override suspend fun clearDraft(threadId: Long, fallbackAddress: String?): Int {
+                if (fallbackAddress != null) savedProviderDrafts.remove(fallbackAddress)
+                return 1
+            }
+        }
+        val roleController = object : SmsRoleController {
+            override val packageName: String = context.packageName
+            override val sdkInt: Int = 34
+            override fun isSmsRoleAvailable(): Boolean = true
+            override fun isSmsRoleHeld(): Boolean = true
+            override fun isNotificationsPermissionGranted(): Boolean = true
+            override fun createRequestSmsRoleIntent(): android.content.Intent = android.content.Intent()
+            override fun createAppInfoSettingsIntent(): android.content.Intent = android.content.Intent()
+        }
+        val outboundHandler = OutboundSmsCustodyHandler(
+            context = context,
+            smsTransportGateway = object : SmsTransportGateway {
+                override fun sendTextSms(subId: Int, destinationAddress: String, body: String, sentIntent: PendingIntent?) = Unit
+                override fun downloadMultimediaMessage(subId: Int, contentLocation: String, destinationContentUri: Uri, downloadedIntent: PendingIntent?) = Unit
+            },
+            notificationDispatcher = object : SmsNotificationDispatcher {
+                override fun ensureChannelsRegistered() = Unit
+                override fun notifyIncomingSms(messageUri: Uri?, sender: String, body: String, subId: Int, threadId: Long?) = Unit
+                override fun notifyIncomingMms(mmsUri: Uri?, sender: String?, subject: String?, retryableDownloadPending: Boolean, subId: Int, threadId: Long?) = Unit
+                override fun notifyFailedMessage(messageUri: Uri?, recipient: String) = Unit
+            },
+            backgroundInboxSorter = object : BackgroundInboxSorter {
+                override val sortingState: StateFlow<InboxSortingState> = MutableStateFlow(InboxSortingState.UpToDate(0))
+                override fun syncAuthorizationState() = Unit
+                override fun startInitialSortIfAuthorized() = Unit
+            },
+        )
+        return ComposeViewModel(
+            savedStateHandle = SavedStateHandle(),
+            smsRoleController = roleController,
+            outboundSmsCustodyHandler = outboundHandler,
+            appMetadataDao = db.appMetadataDao(),
+            telephonyThreadRepository = fakeThreadRepo,
+            ioDispatcher = Dispatchers.Unconfined,
+        )
+    }
+
     @Test
     fun `ComposeViewModel persists draft without recipient, restores on re-entry, and clears on send`() {
         val db = PrivateSmsDatabase.buildInMemoryForTest(context)
         try {
             val savedProviderDrafts = mutableMapOf<String, String>()
-            val fakeThreadRepo = object : TelephonyThreadRepository {
-                override suspend fun loadMessagesForThread(
-                    threadId: Long,
-                    fallbackAddress: String?,
-                ): List<ThreadSmsRecord> = emptyList()
-
-                override suspend fun resolveThreadId(address: String): Long? = null
-
-                override suspend fun markThreadAsRead(threadId: Long, fallbackAddress: String?): Int = 0
-
-                override suspend fun saveDraft(threadId: Long, address: String, body: String): Boolean {
-                    savedProviderDrafts[address] = body
-                    return true
-                }
-
-                override suspend fun clearDraft(threadId: Long, fallbackAddress: String?): Int {
-                    if (fallbackAddress != null) savedProviderDrafts.remove(fallbackAddress)
-                    return 1
-                }
-            }
-            val roleController = object : SmsRoleController {
-                override val packageName: String = context.packageName
-                override val sdkInt: Int = 34
-                override fun isSmsRoleAvailable(): Boolean = true
-                override fun isSmsRoleHeld(): Boolean = true
-                override fun isNotificationsPermissionGranted(): Boolean = true
-                override fun createRequestSmsRoleIntent(): android.content.Intent = android.content.Intent()
-                override fun createAppInfoSettingsIntent(): android.content.Intent = android.content.Intent()
-            }
-            val outboundHandler = OutboundSmsCustodyHandler(
-                context = context,
-                smsTransportGateway = object : SmsTransportGateway {
-                    override fun sendTextSms(subId: Int, destinationAddress: String, body: String, sentIntent: PendingIntent?) = Unit
-                    override fun downloadMultimediaMessage(subId: Int, contentLocation: String, destinationContentUri: Uri, downloadedIntent: PendingIntent?) = Unit
-                },
-                notificationDispatcher = object : SmsNotificationDispatcher {
-                    override fun ensureChannelsRegistered() = Unit
-                    override fun notifyIncomingSms(messageUri: Uri?, sender: String, body: String, subId: Int, threadId: Long?) = Unit
-                    override fun notifyIncomingMms(mmsUri: Uri?, sender: String?, subject: String?, retryableDownloadPending: Boolean, subId: Int, threadId: Long?) = Unit
-                    override fun notifyFailedMessage(messageUri: Uri?, recipient: String) = Unit
-                },
-                backgroundInboxSorter = object : BackgroundInboxSorter {
-                    override val sortingState: StateFlow<InboxSortingState> = MutableStateFlow(InboxSortingState.UpToDate(0))
-                    override fun syncAuthorizationState() = Unit
-                    override fun startInitialSortIfAuthorized() = Unit
-                },
-            )
 
             // 1. Type body without any recipient yet and flush on pause
-            val vm1 = ComposeViewModel(
-                savedStateHandle = SavedStateHandle(),
-                smsRoleController = roleController,
-                outboundSmsCustodyHandler = outboundHandler,
-                appMetadataDao = db.appMetadataDao(),
-                telephonyThreadRepository = fakeThreadRepo,
-                ioDispatcher = Dispatchers.Unconfined,
-            )
+            val vm1 = createDraftComposeViewModel(db, savedProviderDrafts)
             vm1.onBodyChanged("Remember to pick up groceries")
             vm1.persistDraftImmediately()
             assertTrue(vm1.uiState.value.isDraftSaved)
             assertTrue(savedProviderDrafts.isEmpty())
 
             // 2. Fresh ViewModel restores unsent draft from AppMetadataDao
-            val vm2 = ComposeViewModel(
-                savedStateHandle = SavedStateHandle(),
-                smsRoleController = roleController,
-                outboundSmsCustodyHandler = outboundHandler,
-                appMetadataDao = db.appMetadataDao(),
-                telephonyThreadRepository = fakeThreadRepo,
-                ioDispatcher = Dispatchers.Unconfined,
-            )
+            val vm2 = createDraftComposeViewModel(db, savedProviderDrafts)
             assertEquals("Remember to pick up groceries", vm2.uiState.value.body)
             assertTrue(vm2.uiState.value.isDraftSaved)
 
@@ -397,19 +401,40 @@ class ComposeScreenDualSimAndSegmentsTest {
             assertTrue(vm2.uiState.value.sentSuccessfully)
             assertTrue(savedProviderDrafts.isEmpty())
 
-            val vm3 = ComposeViewModel(
-                savedStateHandle = SavedStateHandle(),
-                smsRoleController = roleController,
-                outboundSmsCustodyHandler = outboundHandler,
-                appMetadataDao = db.appMetadataDao(),
-                telephonyThreadRepository = fakeThreadRepo,
-                ioDispatcher = Dispatchers.Unconfined,
-            )
+            val vm3 = createDraftComposeViewModel(db, savedProviderDrafts)
             assertEquals("", vm3.uiState.value.body)
             assertEquals("", vm3.uiState.value.recipients)
         } finally {
             db.close()
         }
+    }
+
+    @Test
+    fun `ComposeScreen role warning banner exposes polite live region when default SMS role is not held`() {
+        composeRule.setContent {
+            MySmsTheme {
+                ComposeScreen(
+                    uiState = ComposeUiState(
+                        isSmsRoleHeld = false,
+                        recipients = "+919820144120",
+                        body = "Draft text",
+                    ),
+                    onBackClick = {},
+                    onRecipientsChanged = {},
+                    onBodyChanged = {},
+                    onSelectSim = {},
+                    onRequestSimPermissionRationale = {},
+                    onAttachClick = {},
+                    onRemoveAttachment = {},
+                    onSendClick = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(ComposeTestTags.ROLE_WARNING_BANNER)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }
 
     @Test

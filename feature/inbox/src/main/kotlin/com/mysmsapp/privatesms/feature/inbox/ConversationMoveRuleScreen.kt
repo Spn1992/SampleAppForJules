@@ -99,6 +99,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -830,42 +832,14 @@ fun PromotionalPhishingWarningBanner(
     banner: PhishingBanner,
     modifier: Modifier = Modifier
 ) {
-    val colors = MaterialTheme.colorScheme
-    Surface(
-        color = colors.errorContainer,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, colors.error.copy(alpha = 0.5f)),
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("phishing_warning_banner")
-    ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.Top
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.WarningAmber,
-                contentDescription = "Phishing warning",
-                tint = colors.error,
-                modifier = Modifier
-                    .size(22.dp)
-                    .padding(top = 1.dp)
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    text = banner.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = colors.onErrorContainer
-                )
-                Text(
-                    text = banner.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onErrorContainer
-                )
-            }
-        }
-    }
+    AccessibleStatusBanner(
+        title = banner.title,
+        message = banner.description,
+        severity = AccessibleStatusBannerSeverity.SecurityAlert,
+        leadingIcon = Icons.Outlined.WarningAmber,
+        leadingIconContentDescription = "Phishing warning",
+        modifier = modifier.testTag("phishing_warning_banner"),
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -889,110 +863,19 @@ private fun IncomingSmsBubble(
         bottomStart = 18.dp,
     )
 
-    if (mmsMeta != null &&
+    val isPendingOrFailedMms = mmsMeta != null &&
         (mmsMeta.downloadState == MmsDownloadState.RETRYABLE_FAILURE ||
             mmsMeta.downloadState == MmsDownloadState.DOWNLOADING)
-    ) {
-        val isDownloading = mmsMeta.downloadState == MmsDownloadState.DOWNLOADING
-        val errorState = mmsMeta.errorState
-        val canRetry = !isDownloading && (errorState?.canRetry ?: true)
-        val sizeText = formatAttachmentSizeText(mmsMeta.messageSizeBytes)
-        val simText = if (mmsMeta.subscriptionId >= 0) "SIM ${mmsMeta.subscriptionId}" else "your SIM"
-        val cardTitle = when {
-            isDownloading -> "Downloading MMS…"
-            errorState != null -> errorState.title
-            else -> "MMS download incomplete"
-        }
-        val cardDescription = when {
-            isDownloading -> if (sizeText != null) {
-                "Retrieving $sizeText attachment over mobile data…"
-            } else {
-                "Retrieving attachment over mobile data…"
-            }
-            errorState != null -> errorState.userMessage
-            sizeText != null -> "Enable Mobile Data on $simText to retrieve this $sizeText attachment"
-            else -> "Enable Mobile Data on $simText to retrieve this MMS attachment"
-        }
-        val buttonLabel = when {
-            isDownloading -> "Downloading…"
-            errorState != null -> "Retry"
-            else -> "Retry"
-        }
-
-        Surface(
-            color = colors.errorContainer,
+    if (isPendingOrFailedMms) {
+        IncomingMmsDownloadStatusCard(
+            mmsMeta = mmsMeta,
             shape = shape,
-            border = BorderStroke(1.dp, colors.error.copy(alpha = 0.25f)),
-            modifier = Modifier
-                .widthIn(max = 315.dp)
-                .testTag("mms_download_failed_bubble_${mmsMeta.mmsId}")
-                .semantics { liveRegion = LiveRegionMode.Polite },
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.WarningAmber,
-                        contentDescription = cardTitle,
-                        tint = colors.error,
-                        modifier = Modifier
-                            .size(22.dp)
-                            .padding(top = 1.dp),
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(
-                            text = cardTitle,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.onErrorContainer,
-                        )
-                        Text(
-                            text = cardDescription,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.onErrorContainer.copy(alpha = 0.92f),
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    OutlinedButton(
-                        onClick = onRetryMmsDownload,
-                        enabled = canRetry,
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, colors.error.copy(alpha = 0.45f)),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = colors.surfaceContainerLowest.copy(alpha = 0.85f),
-                            contentColor = colors.error,
-                            disabledContentColor = colors.onErrorContainer.copy(alpha = 0.7f),
-                        ),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .widthIn(min = 84.dp)
-                            .testTag("retry_mms_download_${mmsMeta.mmsId}"),
-                    ) {
-                        Text(
-                            text = buttonLabel,
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        )
-                    }
-                }
-            }
-        }
+            onRetryMmsDownload = onRetryMmsDownload,
+        )
         return
     }
 
-    val bgColor = if (isHighlighted) {
-        colors.secondaryContainer
-    } else {
-        colors.surfaceContainerHigh
-    }
+    val bgColor = if (isHighlighted) colors.secondaryContainer else colors.surfaceContainerHigh
     val textColor = if (isHighlighted) colors.onSecondaryContainer else colors.onSurface
     val metaColor = if (isHighlighted) {
         colors.onSecondaryContainer.copy(alpha = 0.80f)
@@ -1034,10 +917,7 @@ private fun IncomingSmsBubble(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (hasMmsParts) {
-                    MmsPartsBlock(
-                        parts = mmsMeta.parts,
-                        isOutbound = false,
-                    )
+                    MmsPartsBlock(parts = mmsMeta.parts, isOutbound = false)
                 }
 
                 if (item.sms.body.isNotBlank()) {
@@ -1048,90 +928,19 @@ private fun IncomingSmsBubble(
                     )
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = if (isHighlighted && !isOtpMessage) {
-                        Arrangement.End
-                    } else {
-                        Arrangement.SpaceBetween
+                IncomingBubbleFooter(
+                    item = item,
+                    isHighlighted = isHighlighted,
+                    isStarred = isStarred,
+                    isOtpMessage = isOtpMessage,
+                    extractedOtpCode = extractedOtpCode,
+                    otpCopied = otpCopied,
+                    metaColor = metaColor,
+                    onCopyOtpClick = { code ->
+                        otpCopied = true
+                        onCopyOtp(code)
                     },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (isOtpMessage && extractedOtpCode != null) {
-                        Surface(
-                            color = colors.secondaryContainer,
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .clickable {
-                                    otpCopied = true
-                                    onCopyOtp(extractedOtpCode)
-                                }
-                                .testTag("copy_otp_chip_${item.sms.messageId}")
-                                .semantics { liveRegion = LiveRegionMode.Polite },
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.ContentCopy,
-                                    contentDescription = null,
-                                    tint = colors.primary,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Text(
-                                    text = if (otpCopied) "Copied $extractedOtpCode" else "Copy $extractedOtpCode",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colors.primary,
-                                )
-                            }
-                        }
-                        if (item.sms.formattedTime.isNotBlank() || isStarred) {
-                            Spacer(modifier = Modifier.width(12.dp))
-                        }
-                    } else if (!isHighlighted) {
-                        Surface(
-                            color = colors.surfaceContainerLowest.copy(alpha = 0.85f),
-                            shape = CircleShape,
-                            border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.6f)),
-                        ) {
-                            Text(
-                                text = item.decision.category.displayName,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            )
-                        }
-                        if (item.sms.formattedTime.isNotBlank() || isStarred) {
-                            Spacer(modifier = Modifier.width(12.dp))
-                        }
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        if (isStarred) {
-                            Icon(
-                                imageVector = Icons.Filled.Star,
-                                contentDescription = "Starred message",
-                                tint = colors.primary,
-                                modifier = Modifier
-                                    .size(15.dp)
-                                    .testTag("starred_indicator_${item.sms.messageId}"),
-                            )
-                        }
-                        if (item.sms.formattedTime.isNotBlank()) {
-                            Text(
-                                text = item.sms.formattedTime,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = metaColor,
-                            )
-                        }
-                    }
-                }
+                )
             }
         }
     }
@@ -1160,11 +969,8 @@ private fun OutboundSmsBubble(
     val bgColor = if (isFailed) colors.errorContainer else colors.primaryContainer
     val bodyColor = if (isFailed) colors.onErrorContainer else colors.onPrimaryContainer
     val metaColor = colors.onPrimaryContainer.copy(alpha = 0.78f)
-    val borderStroke = when {
-        isHighlighted -> BorderStroke(2.dp, colors.primary)
-        isFailed -> BorderStroke(1.dp, colors.error)
-        else -> null
-    }
+    val borderStroke = outboundBubbleBorder(isHighlighted, isFailed, colors)
+    val columnWidthModifier = outboundBubbleWidthModifier(isFailed, hasMmsParts = mmsMeta != null && mmsMeta.parts.isNotEmpty())
 
     Box(
         modifier = Modifier.fillMaxWidth(),
@@ -1184,22 +990,11 @@ private fun OutboundSmsBubble(
         ) {
             val hasMmsParts = mmsMeta != null && mmsMeta.parts.isNotEmpty()
             Column(
-                modifier = Modifier
-                    .then(
-                        when {
-                            isFailed -> Modifier
-                            hasMmsParts -> Modifier.fillMaxWidth()
-                            else -> Modifier.width(IntrinsicSize.Max)
-                        },
-                    )
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                modifier = columnWidthModifier.padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (hasMmsParts) {
-                    MmsPartsBlock(
-                        parts = mmsMeta.parts,
-                        isOutbound = true,
-                    )
+                    MmsPartsBlock(parts = mmsMeta.parts, isOutbound = true)
                 }
 
                 if (item.sms.body.isNotBlank()) {
@@ -1211,100 +1006,19 @@ private fun OutboundSmsBubble(
                 }
 
                 if (isFailed) {
-                    val mmsError = mmsMeta?.errorState
-                    if (mmsError != null) {
-                        Text(
-                            text = mmsError.userMessage,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onErrorContainer,
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.ErrorOutline,
-                                contentDescription = "Failed to send",
-                                tint = colors.error,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            val failedLabel = buildString {
-                                append(mmsError?.title ?: "Failed to send")
-                                if (!meta.simLabel.isNullOrBlank()) {
-                                    append(" · ")
-                                    append(meta.simLabel)
-                                }
-                            }
-                            Text(
-                                text = failedLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.onErrorContainer,
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(8.dp))
-
-                        OutlinedButton(
-                            onClick = onRetryClick,
-                            enabled = mmsError?.canRetry ?: true,
-                            shape = CircleShape,
-                            border = BorderStroke(1.dp, colors.error),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = colors.surfaceContainerLowest.copy(alpha = 0.85f),
-                                contentColor = colors.error,
-                            ),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .widthIn(min = 64.dp)
-                                .testTag("retry_sms_${item.sms.messageId}"),
-                        ) {
-                            Text(
-                                text = "Retry",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            )
-                        }
-                    }
+                    OutboundFailedFooter(
+                        messageId = item.sms.messageId,
+                        meta = meta,
+                        mmsMeta = mmsMeta,
+                        onRetryClick = onRetryClick,
+                    )
                 } else {
-                    val statusWord = when (meta.status) {
-                        OutboundMessageStatus.SENDING -> "Sending…"
-                        OutboundMessageStatus.SENT -> "Sent"
-                        OutboundMessageStatus.FAILED -> "Failed to send"
-                    }
-                    val metaParts = buildList {
-                        if (item.sms.formattedTime.isNotBlank()) add(item.sms.formattedTime)
-                        if (!meta.simLabel.isNullOrBlank()) add(meta.simLabel)
-                        add(statusWord)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (isStarred) {
-                            Icon(
-                                imageVector = Icons.Filled.Star,
-                                contentDescription = "Starred message",
-                                tint = colors.onPrimaryContainer,
-                                modifier = Modifier
-                                    .padding(end = 4.dp)
-                                    .size(14.dp)
-                                    .testTag("starred_indicator_${item.sms.messageId}"),
-                            )
-                        }
-                        Text(
-                            text = metaParts.joinToString(separator = " · "),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = metaColor,
-                        )
-                    }
+                    OutboundSentFooter(
+                        item = item,
+                        meta = meta,
+                        isStarred = isStarred,
+                        metaColor = metaColor,
+                    )
                 }
             }
         }
@@ -1805,7 +1519,7 @@ private fun decodeSampledLocalImage(
     }.getOrNull()
 }
 
-private fun formatAttachmentSizeText(sizeBytes: Long): String? = when {
+internal fun formatAttachmentSizeText(sizeBytes: Long): String? = when {
     sizeBytes >= 1024L -> "${sizeBytes / 1024L} KB"
     sizeBytes > 0L -> "$sizeBytes B"
     else -> null

@@ -20,10 +20,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
     debugApi(libs.androidx.compose.ui.tooling)
 
-    testImplementation(libs.junit4)
-    testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.ext.junit)
+    testImplementation(libs.robolectric)
     testImplementation(libs.androidx.compose.ui.test.junit4)
-    testImplementation(libs.kotlinx.coroutines.test)
 }

@@ -371,160 +371,28 @@ class AndroidTelephonyThreadRepository(
         )
     }
 
+    private val draftStore = TelephonyDraftStore(
+        context = context,
+        accessGuard = accessGuard,
+        ioDispatcher = ioDispatcher,
+        normalizeAddress = ::normalizeAddressForMatch,
+    )
+
     override suspend fun loadDraftForThread(
         threadId: Long,
         fallbackAddress: String?,
-    ): String? = withContext(ioDispatcher) {
-        if (!accessGuard.canReadHistoricalTelephony()) {
-            return@withContext null
-        }
-        val normalizedFallback = fallbackAddress?.trim().orEmpty()
-        if (threadId <= 0L && normalizedFallback.isEmpty()) {
-            return@withContext null
-        }
-
-        val (selection, selectionArgs) = if (threadId > 0L) {
-            "${Telephony.Sms.THREAD_ID} = ? AND ${Telephony.Sms.TYPE} = ?" to arrayOf(
-                threadId.toString(),
-                Telephony.Sms.MESSAGE_TYPE_DRAFT.toString(),
-            )
-        } else {
-            "${Telephony.Sms.ADDRESS} = ? AND ${Telephony.Sms.TYPE} = ?" to arrayOf(
-                normalizedFallback,
-                Telephony.Sms.MESSAGE_TYPE_DRAFT.toString(),
-            )
-        }
-
-        runCatching {
-            context.contentResolver.query(
-                Telephony.Sms.CONTENT_URI,
-                arrayOf(
-                    Telephony.Sms.THREAD_ID,
-                    Telephony.Sms.ADDRESS,
-                    Telephony.Sms.BODY,
-                    Telephony.Sms.TYPE,
-                ),
-                selection,
-                selectionArgs,
-                "${Telephony.Sms.DATE} DESC",
-            )?.use { cursor ->
-                extractMatchingDraftBody(cursor, threadId, normalizedFallback)
-            }
-        }.getOrNull()
-    }
-
-    private fun extractMatchingDraftBody(
-        cursor: Cursor,
-        threadId: Long,
-        normalizedFallback: String,
-    ): String? {
-        val threadIdx = cursor.getColumnIndex(Telephony.Sms.THREAD_ID)
-        val addrIdx = cursor.getColumnIndex(Telephony.Sms.ADDRESS)
-        val bodyIdx = cursor.getColumnIndex(Telephony.Sms.BODY)
-        val typeIdx = cursor.getColumnIndex(Telephony.Sms.TYPE)
-        while (cursor.moveToNext()) {
-            val rowType = if (typeIdx >= 0 && !cursor.isNull(typeIdx)) cursor.getInt(typeIdx) else -1
-            if (rowType != Telephony.Sms.MESSAGE_TYPE_DRAFT) continue
-            val rowThreadId = if (threadIdx >= 0 && !cursor.isNull(threadIdx)) cursor.getLong(threadIdx) else 0L
-            val rowAddress = if (addrIdx >= 0 && !cursor.isNull(addrIdx)) cursor.getString(addrIdx).orEmpty().trim() else ""
-            if (!matchesDraftTarget(rowThreadId, rowAddress, threadId, normalizedFallback)) continue
-            val body = if (bodyIdx >= 0 && !cursor.isNull(bodyIdx)) cursor.getString(bodyIdx).orEmpty() else ""
-            if (body.isNotBlank()) return body
-        }
-        return null
-    }
-
-    private fun matchesDraftTarget(
-        rowThreadId: Long,
-        rowAddress: String,
-        targetThreadId: Long,
-        normalizedFallback: String,
-    ): Boolean {
-        if (targetThreadId > 0L) return rowThreadId == targetThreadId
-        return rowAddress.equals(normalizedFallback, ignoreCase = true) ||
-            (normalizedFallback.isNotEmpty() &&
-                normalizeAddressForMatch(rowAddress) == normalizeAddressForMatch(normalizedFallback))
-    }
+    ): String? = draftStore.loadDraftForThread(threadId, fallbackAddress)
 
     override suspend fun saveDraft(
         threadId: Long,
         address: String,
         body: String,
-    ): Boolean = withContext(ioDispatcher) {
-        if (!accessGuard.canAcceptInboundCustody()) {
-            return@withContext false
-        }
-        val normalizedAddress = address.trim()
-        if (threadId <= 0L && normalizedAddress.isEmpty()) {
-            return@withContext false
-        }
-        if (body.isBlank()) {
-            clearDraft(threadId = threadId, fallbackAddress = normalizedAddress)
-            return@withContext true
-        }
-
-        clearDraftInternal(threadId = threadId, normalizedFallback = normalizedAddress)
-        val effectiveThreadId = if (threadId > 0L) {
-            threadId
-        } else {
-            runCatching {
-                Telephony.Threads.getOrCreateThreadId(context, normalizedAddress)
-            }.getOrNull()?.takeIf { it > 0L } ?: 0L
-        }
-
-        val values = ContentValues().apply {
-            if (effectiveThreadId > 0L) {
-                put(Telephony.Sms.THREAD_ID, effectiveThreadId)
-            }
-            if (normalizedAddress.isNotEmpty()) {
-                put(Telephony.Sms.ADDRESS, normalizedAddress)
-            }
-            put(Telephony.Sms.BODY, body)
-            put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_DRAFT)
-            put(Telephony.Sms.DATE, System.currentTimeMillis())
-            put(Telephony.Sms.READ, 1)
-            put(Telephony.Sms.SEEN, 1)
-        }
-        runCatching {
-            context.contentResolver.insert(Telephony.Sms.Draft.CONTENT_URI, values)
-                ?: context.contentResolver.insert(Telephony.Sms.CONTENT_URI, values)
-        }.getOrNull() != null
-    }
+    ): Boolean = draftStore.saveDraft(threadId, address, body)
 
     override suspend fun clearDraft(
         threadId: Long,
         fallbackAddress: String?,
-    ): Int = withContext(ioDispatcher) {
-        if (!accessGuard.canAcceptInboundCustody()) {
-            return@withContext 0
-        }
-        clearDraftInternal(
-            threadId = threadId,
-            normalizedFallback = fallbackAddress?.trim().orEmpty(),
-        )
-    }
-
-    private fun clearDraftInternal(threadId: Long, normalizedFallback: String): Int {
-        if (threadId <= 0L && normalizedFallback.isEmpty()) return 0
-        val (selection, selectionArgs) = if (threadId > 0L) {
-            "${Telephony.Sms.THREAD_ID} = ? AND ${Telephony.Sms.TYPE} = ?" to arrayOf(
-                threadId.toString(),
-                Telephony.Sms.MESSAGE_TYPE_DRAFT.toString(),
-            )
-        } else {
-            "${Telephony.Sms.ADDRESS} = ? AND ${Telephony.Sms.TYPE} = ?" to arrayOf(
-                normalizedFallback,
-                Telephony.Sms.MESSAGE_TYPE_DRAFT.toString(),
-            )
-        }
-        return runCatching {
-            context.contentResolver.delete(
-                Telephony.Sms.CONTENT_URI,
-                selection,
-                selectionArgs,
-            )
-        }.getOrDefault(0)
-    }
+    ): Int = draftStore.clearDraft(threadId, fallbackAddress)
 
     private fun querySmsRowsByAddressWithFallback(address: String): List<ThreadSmsRecord> {
         val exact = querySmsRows(

@@ -6,7 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -91,20 +90,22 @@ fun DefaultSmsOffboardingScreen(
 ) {
     // Always enforce FLAG_SECURE on offboarding screen so vaulted metadata cannot be captured
     FlagSecureScreenEffect(enabled = true)
-    val vaultAuthRequired = OffboardingSelectionHelpers.isVaultAuthRequired(inventory, isVaultUnlocked)
+    val vaultAuthRequired = OffboardingSelectionRules.requiresVaultAuth(inventory, isVaultUnlocked)
 
     var selectedIndices by rememberSaveable(inventory.hiddenThreads.size, isVaultUnlocked) {
-        mutableStateOf(OffboardingSelectionHelpers.selectableIndices(inventory.hiddenThreads, isVaultUnlocked))
+        mutableStateOf(
+            OffboardingSelectionRules.selectableHiddenThreadIndices(inventory.hiddenThreads, isVaultUnlocked),
+        )
     }
     var blockedRestoreNotice by rememberSaveable(isVaultUnlocked) { mutableStateOf<String?>(null) }
 
-    val selectedKeys = OffboardingSelectionHelpers.selectedKeys(
+    val selectedKeys = OffboardingSelectionRules.resolveSelectedHiddenThreadKeys(
         hiddenThreads = inventory.hiddenThreads,
         selectedIndices = selectedIndices,
         isVaultUnlocked = isVaultUnlocked,
     )
     val blockedNoticeText = stringResource(R.string.offboarding_vault_restore_blocked)
-    val pinSheetMode = OffboardingSelectionHelpers.resolvePinSheetMode(
+    val pinSheetMode = OffboardingSelectionRules.resolvePinSheetMode(
         vaultAuthRequired = vaultAuthRequired,
         isVaultUnlocked = isVaultUnlocked,
         showPinSheet = showPinSheet,
@@ -135,7 +136,7 @@ fun DefaultSmsOffboardingScreen(
                 modifier = Modifier.weight(1f, fill = false),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                OffboardingHiddenCountsCard(inventory = inventory)
+                OffboardingInventorySummaryCard(inventory = inventory)
 
                 if (vaultAuthRequired) {
                     OffboardingVaultAuthGateCard(
@@ -150,7 +151,7 @@ fun DefaultSmsOffboardingScreen(
 
                 if (pinSheetMode != null) {
                     VaultPinSheet(
-                        isPinConfigured = pinSheetMode,
+                        isPinConfigured = pinSheetMode == OffboardingPinSheetMode.ENTER_EXISTING,
                         remainingThrottleSeconds = remainingThrottleSeconds,
                         errorMessage = authFeedbackMessage,
                         isBusy = isVerifyingPin,
@@ -165,12 +166,13 @@ fun DefaultSmsOffboardingScreen(
                     OffboardingHiddenThreadsSection(
                         inventory = inventory,
                         vaultAuthRequired = vaultAuthRequired,
+                        isVaultUnlocked = isVaultUnlocked,
                         selectedIndices = selectedIndices,
                         onSelectAll = {
                             if (vaultAuthRequired) {
                                 blockedRestoreNotice = blockedNoticeText
                             }
-                            selectedIndices = OffboardingSelectionHelpers.selectableIndices(
+                            selectedIndices = OffboardingSelectionRules.selectableHiddenThreadIndices(
                                 inventory.hiddenThreads,
                                 isVaultUnlocked,
                             )
@@ -181,7 +183,11 @@ fun DefaultSmsOffboardingScreen(
                                 blockedRestoreNotice = blockedNoticeText
                                 onRequestBiometricUnlock()
                             } else {
-                                selectedIndices = OffboardingSelectionHelpers.toggleIndex(selectedIndices, idx, checked)
+                                selectedIndices = OffboardingSelectionRules.toggleIndexSelection(
+                                    selectedIndices,
+                                    idx,
+                                    checked,
+                                )
                             }
                         },
                         modifier = Modifier.weight(1f, fill = false),
@@ -189,399 +195,18 @@ fun DefaultSmsOffboardingScreen(
                 }
             }
 
-            OffboardingBottomActions(
+            OffboardingFooterActions(
                 selectedCount = selectedKeys.size,
                 onSaveEncryptedBackupClick = onSaveEncryptedBackupClick,
                 onConfirmRestoreAndSwitch = {
-                    onRestoreSelectedAndLaunchSystemPicker(selectedKeys)
+                    if (vaultAuthRequired && selectedKeys.isEmpty()) {
+                        blockedRestoreNotice = blockedNoticeText
+                        onRequestBiometricUnlock()
+                    } else {
+                        onRestoreSelectedAndLaunchSystemPicker(selectedKeys)
+                    }
                 },
             )
-        }
-    }
-}
-
-private object OffboardingSelectionHelpers {
-    fun requiresVaultAuth(thread: HiddenThreadSummary): Boolean =
-        thread.storageState == MessageStorageState.VAULT_OWNED || thread.hasVaultOrigin
-
-    fun isVaultAuthRequired(inventory: VaultTrashInventory, isVaultUnlocked: Boolean): Boolean {
-        val hasVaultThreads = inventory.vaultConversationCount > 0 ||
-            inventory.hiddenThreads.any { requiresVaultAuth(it) }
-        return hasVaultThreads && !isVaultUnlocked
-    }
-
-    fun selectableIndices(
-        hiddenThreads: List<HiddenThreadSummary>,
-        isVaultUnlocked: Boolean,
-    ): List<Int> = hiddenThreads.indices.filter { idx ->
-        !requiresVaultAuth(hiddenThreads[idx]) || isVaultUnlocked
-    }
-
-    fun selectedKeys(
-        hiddenThreads: List<HiddenThreadSummary>,
-        selectedIndices: List<Int>,
-        isVaultUnlocked: Boolean,
-    ): Set<HiddenThreadSelectionKey> = selectedIndices
-        .mapNotNull { idx -> hiddenThreads.getOrNull(idx) }
-        .filter { !requiresVaultAuth(it) || isVaultUnlocked }
-        .map { HiddenThreadSelectionKey(it.threadId, it.storageState) }
-        .toSet()
-
-    fun toggleIndex(selectedIndices: List<Int>, idx: Int, checked: Boolean): List<Int> =
-        if (checked) selectedIndices - idx else selectedIndices + idx
-
-    /**
-     * Returns `true` for Enter PIN mode, `false` for Create PIN mode, or `null` when hidden.
-     */
-    fun resolvePinSheetMode(
-        vaultAuthRequired: Boolean,
-        isVaultUnlocked: Boolean,
-        showPinSheet: Boolean,
-        isPinConfigured: Boolean,
-        hasPinStorageReadError: Boolean,
-    ): Boolean? {
-        if (!showPinSheet) return null
-        val canEnterExistingPin = isPinConfigured && !hasPinStorageReadError
-        return when {
-            vaultAuthRequired && canEnterExistingPin -> true
-            isVaultUnlocked && !canEnterExistingPin -> false
-            else -> null
-        }
-    }
-}
-
-@Composable
-private fun OffboardingHiddenCountsCard(inventory: VaultTrashInventory) {
-    val extended = LocalPrivateSmsExtendedColors.current
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = extended.secondaryFixed.copy(alpha = 0.45f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.20f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("offboarding_hidden_counts_card"),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            val vaultThreadsLabel = if (inventory.vaultConversationCount == 1) {
-                "1 Private Vault thread"
-            } else {
-                "${inventory.vaultConversationCount} Private Vault threads"
-            }
-            val mmsPhotosLabel = if (inventory.vaultMmsPhotoCount == 1) {
-                "1 MMS photo"
-            } else {
-                "${inventory.vaultMmsPhotoCount} MMS photos"
-            }
-            val binMsgsLabel = if (inventory.recycleBinMessageCount == 1) {
-                "1 Recycle Bin message"
-            } else {
-                "${inventory.recycleBinMessageCount} Recycle Bin messages"
-            }
-            Text(
-                text = "Hidden inventory: $vaultThreadsLabel ($mmsPhotosLabel) · $binMsgsLabel",
-                style = MaterialTheme.typography.labelLarge,
-                color = extended.onSecondaryFixed,
-            )
-            Text(
-                text = stringResource(R.string.offboarding_flow_subtitle),
-                style = MaterialTheme.typography.bodySmall,
-                color = extended.onSecondaryFixedVariant,
-            )
-        }
-    }
-}
-
-@Composable
-private fun OffboardingVaultAuthGateCard(
-    isPinConfigured: Boolean,
-    hasPinStorageReadError: Boolean,
-    blockedRestoreNotice: String?,
-    authFeedbackMessage: String?,
-    onRequestBiometricUnlock: () -> Unit,
-    onOpenPinSheet: () -> Unit,
-) {
-    val extended = LocalPrivateSmsExtendedColors.current
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = extended.surfaceLowest,
-        border = BorderStroke(1.dp, extended.cardBorder),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("offboarding_vault_auth_gate"),
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Lock,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                )
-                Text(
-                    text = stringResource(R.string.offboarding_vault_auth_banner_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-            Text(
-                text = stringResource(R.string.offboarding_vault_auth_banner_body),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            val storageErrorNotice = if (hasPinStorageReadError) {
-                stringResource(R.string.vault_pin_storage_read_error)
-            } else {
-                null
-            }
-            val activeFeedback = blockedRestoreNotice ?: authFeedbackMessage ?: storageErrorNotice
-            if (!activeFeedback.isNullOrBlank()) {
-                Text(
-                    text = activeFeedback,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier
-                        .semantics { liveRegion = LiveRegionMode.Polite }
-                        .testTag("offboarding_auth_feedback"),
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Button(
-                    onClick = onRequestBiometricUnlock,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = extended.primaryContainerSolid,
-                        contentColor = extended.onPrimaryContainerSolid,
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("offboarding_unlock_biometric_btn"),
-                ) {
-                    Text(text = stringResource(R.string.vault_detail_unlock_cta))
-                }
-                OutlinedButton(
-                    onClick = onOpenPinSheet,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, extended.cardBorder),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("offboarding_unlock_pin_btn"),
-                ) {
-                    Text(
-                        text = if (isPinConfigured && !hasPinStorageReadError) {
-                            stringResource(R.string.vault_detail_use_pin_cta)
-                        } else {
-                            stringResource(R.string.vault_detail_setup_pin_cta)
-                        },
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun OffboardingHiddenThreadsSection(
-    inventory: VaultTrashInventory,
-    vaultAuthRequired: Boolean,
-    selectedIndices: List<Int>,
-    onSelectAll: () -> Unit,
-    onClearSelection: () -> Unit,
-    onToggleRow: (Int, Boolean, Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val extended = LocalPrivateSmsExtendedColors.current
-    if (!inventory.hasHiddenItems) {
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = extended.surfaceLowest,
-            border = BorderStroke(1.dp, extended.cardBorder),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(
-                text = stringResource(R.string.offboarding_no_hidden_items),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(16.dp),
-            )
-        }
-        return
-    }
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        TextButton(
-            onClick = onSelectAll,
-            modifier = Modifier
-                .heightIn(min = 48.dp)
-                .testTag("offboarding_select_all_btn"),
-        ) {
-            Text(text = stringResource(R.string.offboarding_select_all))
-        }
-        TextButton(
-            onClick = onClearSelection,
-            modifier = Modifier
-                .heightIn(min = 48.dp)
-                .testTag("offboarding_clear_selection_btn"),
-        ) {
-            Text(text = stringResource(R.string.offboarding_clear_selection))
-        }
-    }
-
-    LazyColumn(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        items(
-            count = inventory.hiddenThreads.size,
-            key = { idx ->
-                val item = inventory.hiddenThreads[idx]
-                "${item.storageState.name}_${item.threadId}"
-            },
-        ) { idx ->
-            val thread = inventory.hiddenThreads[idx]
-            val isLockedVaultRow = vaultAuthRequired && OffboardingSelectionHelpers.requiresVaultAuth(thread)
-            val checked = !isLockedVaultRow && idx in selectedIndices
-            OffboardingHiddenThreadRow(
-                thread = thread,
-                isLockedVaultRow = isLockedVaultRow,
-                checked = checked,
-                onToggle = { onToggleRow(idx, isLockedVaultRow, checked) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun OffboardingBottomActions(
-    selectedCount: Int,
-    onSaveEncryptedBackupClick: () -> Unit,
-    onConfirmRestoreAndSwitch: () -> Unit,
-) {
-    val extended = LocalPrivateSmsExtendedColors.current
-    Column(
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.padding(top = 12.dp),
-    ) {
-        OutlinedButton(
-            onClick = onSaveEncryptedBackupClick,
-            shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, extended.cardBorder),
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .testTag("offboarding_backup_first_btn"),
-        ) {
-            Text(text = stringResource(R.string.offboarding_backup_first_cta))
-        }
-
-        Button(
-            onClick = onConfirmRestoreAndSwitch,
-            shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = extended.primaryContainerSolid,
-                contentColor = extended.onPrimaryContainerSolid,
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .testTag("offboarding_confirm_restore_and_switch_btn"),
-        ) {
-            val label = if (selectedCount > 0) {
-                stringResource(R.string.offboarding_restore_and_switch_cta, selectedCount)
-            } else {
-                stringResource(R.string.offboarding_switch_without_restore_cta)
-            }
-            Text(text = label, style = MaterialTheme.typography.labelLarge)
-        }
-    }
-}
-
-@Composable
-private fun OffboardingHiddenThreadRow(
-    thread: HiddenThreadSummary,
-    isLockedVaultRow: Boolean,
-    checked: Boolean,
-    onToggle: () -> Unit,
-) {
-    val extended = LocalPrivateSmsExtendedColors.current
-    val badgeText = if (thread.storageState == MessageStorageState.VAULT_OWNED) {
-        "Private Vault"
-    } else {
-        "Recycle Bin"
-    }
-    val visibleTitle = if (isLockedVaultRow) {
-        stringResource(R.string.offboarding_locked_vault_thread_title)
-    } else {
-        thread.displayTitle
-    }
-    val msgLabel = if (thread.messageCount == 1) "1 message" else "${thread.messageCount} messages"
-    val attLabel = if (thread.mmsAttachmentCount == 1) "1 attachment" else "${thread.mmsAttachmentCount} attachments"
-    val subtitle = "$badgeText · $msgLabel · $attLabel"
-    val rowTag = "offboarding_thread_row_${thread.storageState.name}_${thread.threadId}"
-
-    if (!isLockedVaultRow) {
-        ToggleableChecklistRow(
-            title = visibleTitle,
-            subtitle = subtitle,
-            checked = checked,
-            onCheckedChange = { onToggle() },
-            containerColor = extended.surfaceLowest,
-            borderColor = if (checked) MaterialTheme.colorScheme.primary else extended.cardBorder,
-            modifier = Modifier.testTag(rowTag),
-        )
-        return
-    }
-
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = extended.surfaceLowest,
-        border = BorderStroke(
-            width = 1.dp,
-            color = extended.cardBorder,
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onToggle)
-            .testTag(rowTag),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Lock,
-                contentDescription = stringResource(R.string.offboarding_locked_vault_thread_title),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(12.dp),
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = visibleTitle,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
         }
     }
 }
@@ -628,9 +253,8 @@ fun PrivateVaultManagementScreen(
             )
         },
     ) { innerPadding ->
-        when {
-            !isUnlocked -> LockedPrivateVaultContent(
-                innerPadding = innerPadding,
+        if (!isUnlocked) {
+            LockedPrivateVaultContent(
                 isPinConfigured = isPinConfigured,
                 hasPinStorageReadError = hasPinStorageReadError,
                 showPinSheet = showPinSheet,
@@ -638,13 +262,17 @@ fun PrivateVaultManagementScreen(
                 authFeedbackMessage = authFeedbackMessage,
                 isVerifyingPin = isVerifyingPin,
                 onRequestBiometricUnlock = onRequestBiometricUnlock,
-                onRequestDeviceLockRecovery = onRequestDeviceLockRecovery,
                 onOpenPinSheet = onOpenPinSheet,
                 onClosePinSheet = onClosePinSheet,
+                onRequestDeviceLockRecovery = onRequestDeviceLockRecovery,
                 onSubmitPinForUnlock = onSubmitPinForUnlock,
                 onConfigureNewPin = onConfigureNewPin,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
             )
-            showPinSheet -> Column(
+        } else if (showPinSheet) {
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
@@ -664,7 +292,8 @@ fun PrivateVaultManagementScreen(
                     onConfigureNewPin = onConfigureNewPin,
                 )
             }
-            else -> LazyColumn(
+        } else {
+            LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
@@ -743,7 +372,6 @@ fun PrivateVaultManagementScreen(
 
 @Composable
 private fun LockedPrivateVaultContent(
-    innerPadding: PaddingValues,
     isPinConfigured: Boolean,
     hasPinStorageReadError: Boolean,
     showPinSheet: Boolean,
@@ -751,18 +379,16 @@ private fun LockedPrivateVaultContent(
     authFeedbackMessage: String?,
     isVerifyingPin: Boolean,
     onRequestBiometricUnlock: () -> Unit,
-    onRequestDeviceLockRecovery: () -> Unit,
     onOpenPinSheet: () -> Unit,
     onClosePinSheet: () -> Unit,
+    onRequestDeviceLockRecovery: () -> Unit,
     onSubmitPinForUnlock: (CharArray) -> Unit,
     onConfigureNewPin: (CharArray) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val extended = LocalPrivateSmsExtendedColors.current
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(innerPadding)
-            .verticalScroll(rememberScrollState()),
+        modifier = modifier.verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.SpaceBetween,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -1073,8 +699,7 @@ fun RecycleBinReviewScreen(
             }
 
             val hasLockedVaultItems = hiddenVaultCount > 0 && !isVaultUnlocked
-            val canShowLockedVaultPinSheet = hasLockedVaultItems && showPinSheet && isPinConfigured
-            if (canShowLockedVaultPinSheet) {
+            if (hasLockedVaultItems && showPinSheet && isPinConfigured) {
                 VaultPinSheet(
                     isPinConfigured = true,
                     remainingThrottleSeconds = remainingThrottleSeconds,
