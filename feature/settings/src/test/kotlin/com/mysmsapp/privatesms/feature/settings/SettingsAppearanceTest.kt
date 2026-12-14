@@ -59,7 +59,6 @@ class SettingsAppearanceTest {
     @Suppress("LongMethod")
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    @Suppress("LongMethod")
     fun `appearance card switches theme modes, toggles dynamic colour, and meets 48dp touch targets`() =
         runTest {
             val dispatcher = UnconfinedTestDispatcher(testScheduler)

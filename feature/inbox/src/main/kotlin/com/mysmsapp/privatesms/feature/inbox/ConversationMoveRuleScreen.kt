@@ -114,6 +114,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -890,6 +891,38 @@ private fun ConversationTopBar(
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .testTag("conversation_menu_lock_to_vault"),
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Block sender") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Block,
+                                        contentDescription = null,
+                                    )
+                                },
+                                onClick = {
+                                    overflowExpanded = false
+                                    onBlockSender()
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("conversation_menu_block_sender"),
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Report spam to 1909") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Report,
+                                        contentDescription = null,
+                                    )
+                                },
+                                onClick = {
+                                    overflowExpanded = false
+                                    onReportSpam1909()
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("conversation_menu_report_1909"),
                             )
                             DropdownMenuItem(
                                 text = { Text("Move to Trash") },

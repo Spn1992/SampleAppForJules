@@ -69,7 +69,6 @@ import com.mysmsapp.privatesms.core.telephony.HiddenThreadSelectionKey
  */
 @Suppress("CyclomaticComplexMethod")
 @Composable
-@Suppress("CyclomaticComplexMethod")
 fun DefaultSmsOffboardingScreen(
     inventory: VaultTrashInventory,
     onNavigateBack: () -> Unit,
@@ -215,7 +214,6 @@ fun DefaultSmsOffboardingScreen(
  */
 @Suppress("CyclomaticComplexMethod")
 @Composable
-@Suppress("CyclomaticComplexMethod")
 fun PrivateVaultManagementScreen(
     isUnlocked: Boolean,
     vaultMessages: List<MessageMetaRecord>,
