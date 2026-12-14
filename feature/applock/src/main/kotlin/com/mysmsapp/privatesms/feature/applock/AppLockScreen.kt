@@ -102,14 +102,12 @@ fun AppLockRoute(
     authSessionManager: VaultAuthSessionManager,
     biometricAuthenticator: VaultBiometricAuthenticator = remember { AndroidXVaultBiometricAuthenticator() },
     onBackClick: () -> Unit,
-    hasExistingVaultItems: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsState()
-    val isFinanceLockEnabled by authSessionManager.isFinanceLockEnabled.collectAsState()
     val isVaultUnlocked by authSessionManager.isUnlocked.collectAsState()
     val isPinConfigured by authSessionManager.isPinConfigured.collectAsState()
     val throttledUntilMillis by authSessionManager.throttledUntilMillis.collectAsState()
@@ -194,16 +192,10 @@ fun AppLockRoute(
     }
 
     fun authenticateToConfigurePin() {
-        val hasProtectedSurface = hasExistingVaultItems || isFinanceLockEnabled || isAppLockEnabled
         val activity = context.findHostActivity()
         if (activity == null) {
-            if (!hasProtectedSurface) {
-                pinError = null
-                activePinPurpose = AppLockPinSheetPurpose.CONFIGURE_PIN
-            } else {
-                feedbackMessage =
-                    "Biometric or device credential verification is required before setting a Vault PIN."
-            }
+            feedbackMessage =
+                "Biometric or device credential verification is required before setting a Vault PIN."
             return
         }
         biometricAuthenticator.authenticate(
@@ -224,15 +216,10 @@ fun AppLockRoute(
                     }
 
                     VaultBiometricAuthResult.Unavailable -> {
-                        if (!hasProtectedSurface) {
-                            pinError = null
-                            activePinPurpose = AppLockPinSheetPurpose.CONFIGURE_PIN
-                        } else {
-                            feedbackMessage =
-                                "Biometric or device credential verification is required before setting a Vault PIN."
-                            if (activePinPurpose == AppLockPinSheetPurpose.CONFIGURE_PIN) {
-                                pinError = feedbackMessage
-                            }
+                        feedbackMessage =
+                            "Biometric or device credential verification is required before setting a Vault PIN."
+                        if (activePinPurpose == AppLockPinSheetPurpose.CONFIGURE_PIN) {
+                            pinError = feedbackMessage
                         }
                     }
 
@@ -281,30 +268,11 @@ fun AppLockRoute(
                 }
             },
             onSetupPinClick = {
-                val hasProtectedSurface = hasExistingVaultItems || isFinanceLockEnabled || isAppLockEnabled
-                val biometricAvailable = biometricAuthenticator.checkAvailability(
-                    context = context,
-                    allowDeviceCredentialFallback = true,
-                ) == VaultBiometricAvailability.AVAILABLE
-                when {
-                    isVaultUnlocked -> {
-                        pinError = null
-                        activePinPurpose = AppLockPinSheetPurpose.CONFIGURE_PIN
-                    }
-
-                    biometricAvailable -> {
-                        authenticateToConfigurePin()
-                    }
-
-                    hasProtectedSurface -> {
-                        feedbackMessage =
-                            "Biometric or device credential verification is required before setting a Vault PIN."
-                    }
-
-                    else -> {
-                        pinError = null
-                        activePinPurpose = AppLockPinSheetPurpose.CONFIGURE_PIN
-                    }
+                pinError = null
+                if (isVaultUnlocked) {
+                    activePinPurpose = AppLockPinSheetPurpose.CONFIGURE_PIN
+                } else {
+                    authenticateToConfigurePin()
                 }
             },
         )
@@ -388,10 +356,7 @@ fun AppLockRoute(
                                 try {
                                     val configured = withContext(Dispatchers.Default) {
                                         runCatching {
-                                            authSessionManager.configureVaultPin(
-                                                pin = pin,
-                                                hasExistingVaultItems = hasExistingVaultItems,
-                                            )
+                                            authSessionManager.configureVaultPin(pin = pin)
                                         }
                                     }
                                     if (configured.isSuccess) {

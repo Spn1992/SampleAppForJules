@@ -75,6 +75,7 @@ fun DefaultSmsOffboardingScreen(
     onRestoreSelectedAndLaunchSystemPicker: (Set<HiddenThreadSelectionKey>) -> Unit,
     isVaultUnlocked: Boolean = !inventory.isVaultBiometricLocked,
     isPinConfigured: Boolean = false,
+    hasPinStorageReadError: Boolean = false,
     showPinSheet: Boolean = false,
     remainingThrottleSeconds: Long = 0L,
     authFeedbackMessage: String? = null,
@@ -212,7 +213,12 @@ fun DefaultSmsOffboardingScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            val activeFeedback = blockedRestoreNotice ?: authFeedbackMessage
+                            val storageErrorNotice = if (hasPinStorageReadError) {
+                                stringResource(R.string.vault_pin_storage_read_error)
+                            } else {
+                                null
+                            }
+                            val activeFeedback = blockedRestoreNotice ?: authFeedbackMessage ?: storageErrorNotice
                             if (!activeFeedback.isNullOrBlank()) {
                                 Text(
                                     text = activeFeedback,
@@ -250,7 +256,7 @@ fun DefaultSmsOffboardingScreen(
                                         .testTag("offboarding_unlock_pin_btn"),
                                 ) {
                                     Text(
-                                        text = if (isPinConfigured) {
+                                        text = if (isPinConfigured && !hasPinStorageReadError) {
                                             stringResource(R.string.vault_detail_use_pin_cta)
                                         } else {
                                             stringResource(R.string.vault_detail_setup_pin_cta)
@@ -262,9 +268,11 @@ fun DefaultSmsOffboardingScreen(
                     }
                 }
 
-                if (vaultAuthRequired && showPinSheet) {
+                val canShowLockedEnterPinSheet = vaultAuthRequired && showPinSheet && isPinConfigured && !hasPinStorageReadError
+                val canShowUnlockedCreatePinSheet = isVaultUnlocked && showPinSheet && (!isPinConfigured || hasPinStorageReadError)
+                if (canShowLockedEnterPinSheet || canShowUnlockedCreatePinSheet) {
                     VaultPinSheet(
-                        isPinConfigured = isPinConfigured,
+                        isPinConfigured = canShowLockedEnterPinSheet,
                         remainingThrottleSeconds = remainingThrottleSeconds,
                         errorMessage = authFeedbackMessage,
                         isBusy = isVerifyingPin,
@@ -273,6 +281,7 @@ fun DefaultSmsOffboardingScreen(
                         onRequestDeviceLockRecovery = onRequestDeviceLockRecovery,
                         onSubmitPinForUnlock = onSubmitPinForUnlock,
                         onConfigureNewPin = onConfigureNewPin,
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
                     )
                 } else if (!inventory.hasHiddenItems) {
                     Surface(
@@ -487,6 +496,7 @@ fun PrivateVaultManagementScreen(
     onUnvaultMessageToInbox: (Long) -> Unit,
     onMoveVaultMessageToTrash: (Long) -> Unit,
     isPinConfigured: Boolean = false,
+    hasPinStorageReadError: Boolean = false,
     showPinSheet: Boolean = false,
     remainingThrottleSeconds: Long = 0L,
     authFeedbackMessage: String? = null,
@@ -558,7 +568,13 @@ fun PrivateVaultManagementScreen(
                         textAlign = TextAlign.Center,
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
-                    if (!authFeedbackMessage.isNullOrBlank() && !showPinSheet) {
+                    val effectiveLockedFeedback = authFeedbackMessage ?: if (hasPinStorageReadError) {
+                        stringResource(R.string.vault_pin_storage_read_error)
+                    } else {
+                        null
+                    }
+                    val canShowLockedEnterPinSheet = showPinSheet && isPinConfigured && !hasPinStorageReadError
+                    if (!effectiveLockedFeedback.isNullOrBlank() && !canShowLockedEnterPinSheet) {
                         Spacer(modifier = Modifier.height(12.dp))
                         Surface(
                             shape = RoundedCornerShape(10.dp),
@@ -569,7 +585,7 @@ fun PrivateVaultManagementScreen(
                                 .testTag("vault_auth_feedback_banner"),
                         ) {
                             Text(
-                                text = authFeedbackMessage,
+                                text = effectiveLockedFeedback,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                                 textAlign = TextAlign.Center,
@@ -601,7 +617,7 @@ fun PrivateVaultManagementScreen(
                             style = MaterialTheme.typography.labelLarge,
                         )
                     }
-                    if (!showPinSheet) {
+                    if (!canShowLockedEnterPinSheet) {
                         Spacer(modifier = Modifier.height(10.dp))
                         OutlinedButton(
                             onClick = onOpenPinSheet,
@@ -613,7 +629,7 @@ fun PrivateVaultManagementScreen(
                                 .testTag("open_vault_pin_sheet_btn"),
                         ) {
                             Text(
-                                text = if (isPinConfigured) {
+                                text = if (isPinConfigured && !hasPinStorageReadError) {
                                     stringResource(R.string.vault_detail_use_pin_cta)
                                 } else {
                                     stringResource(R.string.vault_detail_setup_pin_cta)
@@ -625,9 +641,9 @@ fun PrivateVaultManagementScreen(
                     }
                 }
 
-                if (showPinSheet) {
+                if (showPinSheet && isPinConfigured && !hasPinStorageReadError) {
                     VaultPinSheet(
-                        isPinConfigured = isPinConfigured,
+                        isPinConfigured = true,
                         remainingThrottleSeconds = remainingThrottleSeconds,
                         errorMessage = authFeedbackMessage,
                         isBusy = isVerifyingPin,
@@ -639,6 +655,27 @@ fun PrivateVaultManagementScreen(
                     )
                 }
             }
+        } else if (showPinSheet) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.Bottom,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                VaultPinSheet(
+                    isPinConfigured = false,
+                    remainingThrottleSeconds = remainingThrottleSeconds,
+                    errorMessage = authFeedbackMessage,
+                    isBusy = isVerifyingPin,
+                    onClose = onClosePinSheet,
+                    onRequestBiometricUnlock = onRequestBiometricUnlock,
+                    onRequestDeviceLockRecovery = onRequestDeviceLockRecovery,
+                    onSubmitPinForUnlock = onSubmitPinForUnlock,
+                    onConfigureNewPin = onConfigureNewPin,
+                )
+            }
         } else {
             LazyColumn(
                 modifier = Modifier
@@ -647,6 +684,25 @@ fun PrivateVaultManagementScreen(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                if (!isPinConfigured || hasPinStorageReadError) {
+                    item(key = "unlocked_pin_setup_header") {
+                        OutlinedButton(
+                            onClick = onOpenPinSheet,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, extended.cardBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("unlocked_setup_vault_pin_btn"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.vault_detail_setup_pin_cta),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = extended.primaryContainerSolid,
+                            )
+                        }
+                    }
+                }
                 items(vaultMessages, key = { it.messageMetaId }) { item ->
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -880,9 +936,9 @@ fun RecycleBinReviewScreen(
                 }
             }
 
-            if (hiddenVaultCount > 0 && !isVaultUnlocked && showPinSheet) {
+            if (hiddenVaultCount > 0 && !isVaultUnlocked && showPinSheet && isPinConfigured) {
                 VaultPinSheet(
-                    isPinConfigured = isPinConfigured,
+                    isPinConfigured = true,
                     remainingThrottleSeconds = remainingThrottleSeconds,
                     errorMessage = authFeedbackMessage,
                     isBusy = isVerifyingPin,
