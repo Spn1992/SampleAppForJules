@@ -988,21 +988,9 @@ class MainActivity : FragmentActivity() {
                         }
 
                         composable(AppRoutes.APP_LOCK) {
-                            val hasExistingVaultItems by produceState(initialValue = true) {
-                                value = withContext(Dispatchers.IO) {
-                                    runCatching {
-                                        val dao = privateSmsDatabase.get().vaultTrashDao()
-                                        dao.getMessagesByState(MessageStorageState.VAULT_OWNED).isNotEmpty() ||
-                                            dao.getMessagesByState(MessageStorageState.TRASH_OWNED).any {
-                                                it.originBeforeTrash == MessageStorageState.VAULT_OWNED
-                                            }
-                                    }.getOrDefault(true)
-                                }
-                            }
                             AppLockRoute(
                                 authSessionManager = authSessionManager,
                                 biometricAuthenticator = vaultBiometricAuthenticator,
-                                hasExistingVaultItems = hasExistingVaultItems,
                                 onBackClick = { navController.popBackStack() },
                             )
                         }
@@ -1138,17 +1126,8 @@ class MainActivity : FragmentActivity() {
                                     preLockScope.launch {
                                         try {
                                             val configured = withContext(Dispatchers.Default) {
-                                                val dao = privateSmsDatabase.get().vaultTrashDao()
-                                                val hasLegacyVaultItems =
-                                                    dao.getMessagesByState(MessageStorageState.VAULT_OWNED).isNotEmpty() ||
-                                                        dao.getMessagesByState(MessageStorageState.TRASH_OWNED).any {
-                                                            it.originBeforeTrash == MessageStorageState.VAULT_OWNED
-                                                        }
                                                 runCatching {
-                                                    vaultAuthSessionManager.get().configureVaultPin(
-                                                        pin = pin,
-                                                        hasExistingVaultItems = hasLegacyVaultItems,
-                                                    )
+                                                    vaultAuthSessionManager.get().configureVaultPin(pin = pin)
                                                 }
                                             }
                                             if (configured.isSuccess) {
