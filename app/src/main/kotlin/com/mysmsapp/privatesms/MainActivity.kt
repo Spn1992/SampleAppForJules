@@ -122,6 +122,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.MySmsBottomNavBar
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheet
+import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheetStrings
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreferenceStore
@@ -137,6 +138,7 @@ import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
+import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
@@ -301,6 +303,9 @@ class MainActivity : FragmentActivity() {
 
     @Inject
     lateinit var vaultAuthSessionManager: Lazy<VaultAuthSessionManager>
+
+    @Inject
+    lateinit var financeAuthSessionManager: Lazy<FinanceAuthSessionManager>
 
     @Inject
     lateinit var defaultSmsRoleController: Lazy<DefaultSmsRoleController>
@@ -612,7 +617,17 @@ class MainActivity : FragmentActivity() {
                                 statusBannerMessage = inboxStatusBanner,
                                 onDismissStatusBanner = { inboxStatusBanner = null },
                                 activeSection = activeSection,
-                                onSelectSection = { activeSection = it },
+                                onSelectSection = { nextSection ->
+                                    if (activeSection == PrimarySectionTab.FINANCE &&
+                                        nextSection != PrimarySectionTab.FINANCE
+                                    ) {
+                                        val financeAuth = financeAuthSessionManager.get()
+                                        if (financeAuth.isFinanceLockEnabled.value) {
+                                            financeAuth.lockSession()
+                                        }
+                                    }
+                                    activeSection = nextSection
+                                },
                                 highlightedSmsId = highlightedSmsId,
                                 onHighlightSms = { highlightedSmsId = it },
                                 visibleInboxMessagesFlow = visibleInboxMessagesFlow,
@@ -625,7 +640,7 @@ class MainActivity : FragmentActivity() {
                                 financeContent = {
                                     FinancePassbookSection(
                                         activity = this@MainActivity,
-                                        authSessionManager = authSessionManager,
+                                        financeAuthSessionManager = financeAuthSessionManager.get(),
                                         vaultBiometricAuthenticator = vaultBiometricAuthenticator,
                                         onOpenSourceSms = { smsId ->
                                             highlightedSmsId = smsId
@@ -1099,6 +1114,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         vaultAuthSessionManager.get().lockSession()
+        financeAuthSessionManager.get().lockSession()
         super.onStop()
     }
 
@@ -1201,65 +1217,6 @@ class MainActivity : FragmentActivity() {
     }
 }
 
-internal enum class PassbookAuthMode {
-    UNLOCK,
-    DISABLE_LOCK,
-}
-
-internal data class PassbookBiometricOutcome(
-    val biometricSucceeded: Boolean = false,
-    val openPinSheetMode: PassbookAuthMode? = null,
-    val pinError: String? = null,
-    val authFeedback: String? = null,
-)
-
-internal fun resolvePassbookBiometricOutcome(
-    mode: PassbookAuthMode,
-    result: VaultBiometricAuthResult,
-    isPinConfigured: Boolean,
-): PassbookBiometricOutcome = when (result) {
-    VaultBiometricAuthResult.Succeeded -> PassbookBiometricOutcome(biometricSucceeded = true)
-
-    VaultBiometricAuthResult.Cancelled -> {
-        if (mode == PassbookAuthMode.DISABLE_LOCK && isPinConfigured) {
-            PassbookBiometricOutcome(
-                openPinSheetMode = mode,
-                pinError = "Biometric verification cancelled. Enter your Vault PIN to disable Passbook lock.",
-            )
-        } else {
-            PassbookBiometricOutcome(
-                authFeedback = "Biometric verification cancelled. Try again or use your Vault PIN.",
-            )
-        }
-    }
-
-    VaultBiometricAuthResult.Unavailable -> {
-        if (isPinConfigured) {
-            PassbookBiometricOutcome(
-                openPinSheetMode = mode,
-                pinError = "Biometrics unavailable. Enter your Vault PIN.",
-            )
-        } else {
-            PassbookBiometricOutcome(
-                authFeedback = "Biometrics unavailable on this device.",
-            )
-        }
-    }
-
-    is VaultBiometricAuthResult.Failed -> {
-        if (mode == PassbookAuthMode.DISABLE_LOCK && isPinConfigured) {
-            PassbookBiometricOutcome(
-                openPinSheetMode = mode,
-                pinError = "Biometric verification failed. Enter your Vault PIN to disable Passbook lock.",
-            )
-        } else {
-            PassbookBiometricOutcome(
-                authFeedback = "Biometric verification failed. Try again or use your Vault PIN.",
-            )
-        }
-    }
-}
-
 private sealed interface PendingVaultLockAction {
     data class Threads(
         val threads: List<InboxThreadSummary>,
@@ -1321,202 +1278,6 @@ private fun emptyVaultTrashInventory(): VaultTrashInventory = VaultTrashInventor
     recycleBinLeadItemTitle = null,
     hiddenThreads = emptyList(),
 )
-
-@Composable
-@Suppress("CyclomaticComplexMethod")
-private fun FinancePassbookSection(
-    activity: FragmentActivity,
-    authSessionManager: VaultAuthSessionManager,
-    vaultBiometricAuthenticator: VaultBiometricAuthenticator,
-    onOpenSourceSms: (String) -> Unit,
-    passbookViewModel: PassbookViewModel = hiltViewModel(),
-) {
-    val passbookState by passbookViewModel.uiState.collectAsStateWithLifecycle()
-    val isPinConfigured by authSessionManager.isPinConfigured.collectAsStateWithLifecycle()
-    val throttledUntilMillis by authSessionManager.throttledUntilMillis.collectAsStateWithLifecycle()
-    var passbookAuthMode by remember { mutableStateOf<PassbookAuthMode?>(null) }
-    var passbookAuthFeedback by remember { mutableStateOf<String?>(null) }
-    var passbookPinError by remember { mutableStateOf<String?>(null) }
-    var isVerifyingPassbookPin by remember { mutableStateOf(false) }
-    var passbookThrottleSeconds by remember { mutableLongStateOf(0L) }
-    val authScope = rememberCoroutineScope()
-    val lifecycleOwner = LocalLifecycleOwner.current
-
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
-                passbookAuthMode = null
-                passbookPinError = null
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-        }
-    }
-
-    LaunchedEffect(throttledUntilMillis, authSessionManager) {
-        while (true) {
-            val remainingMs = authSessionManager.remainingThrottleMillis()
-            passbookThrottleSeconds = if (remainingMs > 0L) {
-                ceil(remainingMs / 1000.0).toLong()
-            } else {
-                0L
-            }
-            if (remainingMs <= 0L) break
-            delay(250L)
-        }
-    }
-
-    fun launchPassbookBiometric(mode: PassbookAuthMode) {
-        val title = when (mode) {
-            PassbookAuthMode.UNLOCK -> "Unlock Finance Passbook"
-            PassbookAuthMode.DISABLE_LOCK -> "Disable Finance Passbook Lock"
-        }
-        val subtitle = when (mode) {
-            PassbookAuthMode.UNLOCK -> "Verify your identity to view balances and transactions"
-            PassbookAuthMode.DISABLE_LOCK -> "Verify your identity to turn off Passbook lock"
-        }
-        vaultBiometricAuthenticator.authenticate(
-            activity = activity,
-            request = VaultBiometricPromptRequest(
-                title = title,
-                subtitle = subtitle,
-                negativeButtonText = if (isPinConfigured) "Use Vault PIN" else "Cancel",
-                allowDeviceCredentialFallback = true,
-            ),
-            onResult = { result ->
-                val outcome = resolvePassbookBiometricOutcome(
-                    mode = mode,
-                    result = result,
-                    isPinConfigured = isPinConfigured,
-                )
-                if (outcome.biometricSucceeded) {
-                    authSessionManager.unlockWithBiometricSuccess()
-                    if (mode == PassbookAuthMode.DISABLE_LOCK) {
-                        passbookViewModel.disableFinanceLockAfterAuth()
-                    }
-                    passbookAuthMode = null
-                    passbookAuthFeedback = null
-                    passbookPinError = null
-                } else {
-                    if (outcome.openPinSheetMode != null) {
-                        passbookAuthMode = outcome.openPinSheetMode
-                    }
-                    if (outcome.pinError != null) {
-                        passbookPinError = outcome.pinError
-                    }
-                    if (outcome.authFeedback != null) {
-                        passbookAuthFeedback = outcome.authFeedback
-                    }
-                }
-            },
-        )
-    }
-
-    Box(modifier = Modifier.fillMaxSize()) {
-        PassbookScreen(
-            state = passbookState,
-            onToggleHideBalances = passbookViewModel::toggleHideBalances,
-            onHeaderLockClick = {
-                when {
-                    passbookState.isFinanceLocked -> launchPassbookBiometric(PassbookAuthMode.UNLOCK)
-                    passbookState.isFinanceLockEnabled -> launchPassbookBiometric(PassbookAuthMode.DISABLE_LOCK)
-                    else -> {
-                        passbookAuthFeedback = null
-                        passbookViewModel.enableFinanceLock()
-                    }
-                }
-            },
-            onUnlockWithBiometrics = { launchPassbookBiometric(PassbookAuthMode.UNLOCK) },
-            onUnlockWithPin = {
-                if (isPinConfigured) {
-                    passbookPinError = null
-                    passbookAuthMode = PassbookAuthMode.UNLOCK
-                } else {
-                    passbookAuthFeedback =
-                        "No Vault PIN configured yet. Use Biometrics or set a Vault PIN in Settings."
-                }
-            },
-            onSelectTransaction = passbookViewModel::selectTransaction,
-            onApplyOverride = passbookViewModel::applyTransactionOverride,
-            onOpenSourceSms = onOpenSourceSms,
-            authFeedbackMessage = passbookAuthFeedback,
-        )
-
-        val activePassbookAuthMode = passbookAuthMode
-        if (activePassbookAuthMode != null) {
-            FlagSecureScreenEffect(enabled = true)
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.45f))
-                    .pointerInput(Unit) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                event.changes.forEach { it.consume() }
-                            }
-                        }
-                    }
-                    .testTag("passbook_vault_pin_gate_overlay"),
-                contentAlignment = Alignment.BottomCenter,
-            ) {
-                SharedVaultPinSheet(
-                    isPinConfigured = true,
-                    remainingThrottleSeconds = passbookThrottleSeconds,
-                    errorMessage = passbookPinError,
-                    isBusy = isVerifyingPassbookPin,
-                    onClose = {
-                        passbookAuthMode = null
-                        passbookPinError = null
-                    },
-                    onRequestBiometricUnlock = {
-                        launchPassbookBiometric(activePassbookAuthMode)
-                    },
-                    onRequestDeviceLockRecovery = {
-                        launchPassbookBiometric(activePassbookAuthMode)
-                    },
-                    onSubmitPinForUnlock = { pin ->
-                        if (isVerifyingPassbookPin) {
-                            SecretMemory.zeroize(pin)
-                        } else {
-                            isVerifyingPassbookPin = true
-                            authScope.launch {
-                                try {
-                                    val matched = withContext(Dispatchers.Default) {
-                                        authSessionManager.unlockWithPin(pin)
-                                    }
-                                    if (matched) {
-                                        if (activePassbookAuthMode == PassbookAuthMode.DISABLE_LOCK) {
-                                            passbookViewModel.disableFinanceLockAfterAuth()
-                                        }
-                                        passbookAuthMode = null
-                                        passbookPinError = null
-                                        passbookAuthFeedback = null
-                                    } else {
-                                        val remMs = authSessionManager.remainingThrottleMillis()
-                                        passbookThrottleSeconds = if (remMs > 0L) {
-                                            ceil(remMs / 1000.0).toLong()
-                                        } else {
-                                            0L
-                                        }
-                                        passbookPinError = "Incorrect Vault PIN. Try again."
-                                    }
-                                } finally {
-                                    SecretMemory.zeroize(pin)
-                                    isVerifyingPassbookPin = false
-                                }
-                            }
-                        }
-                    },
-                    onConfigureNewPin = { pin -> SecretMemory.zeroize(pin) },
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                )
-            }
-        }
-    }
-}
 
 @Composable
 private fun HighlightedAllMessagesSection(
