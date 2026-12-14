@@ -54,71 +54,47 @@ import kotlinx.coroutines.withContext
  * inbound SMS and MMS rows as `READ = 1` on open, supports in-thread SMS/MMS replies with dual-SIM
  * selection and local attachments, and retries failed outbound messages and inbound MMS downloads.
  */
-class ConversationMmsDependencies private constructor() {
-    var transportCoordinator: MmsTransportCoordinator? = null
-        private set
-    var attachmentUriLoader: MmsAttachmentUriLoader? = null
-        private set
-
-    @Inject
-    constructor(
-        transportCoordinator: MmsTransportCoordinator,
-        attachmentUriLoader: MmsAttachmentUriLoader,
-    ) : this() {
-        this.transportCoordinator = transportCoordinator
-        this.attachmentUriLoader = attachmentUriLoader
-    }
-
-    companion object {
-        fun create(
-            transportCoordinator: MmsTransportCoordinator? = null,
-            attachmentUriLoader: MmsAttachmentUriLoader? = null,
-        ): ConversationMmsDependencies = ConversationMmsDependencies().apply {
-            this.transportCoordinator = transportCoordinator
-            this.attachmentUriLoader = attachmentUriLoader
-        }
-    }
-}
-
-class ConversationRuntimeDependencies(
-    val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
-    val smsRoleController: SmsRoleController? = null,
-    val backgroundInboxSorter: BackgroundInboxSorter? = null,
-    val contactsResolver: ContactsResolver = EmptyContactsResolver,
-    val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-) {
-    @Inject
-    constructor(
-        activeSimProvider: ActiveSimProvider,
-        smsRoleController: SmsRoleController,
-        backgroundInboxSorter: BackgroundInboxSorter,
-        contactsResolver: ContactsResolver,
-    ) : this(
-        activeSimProvider = activeSimProvider,
-        smsRoleController = smsRoleController,
-        backgroundInboxSorter = backgroundInboxSorter,
-        contactsResolver = contactsResolver,
-        ioDispatcher = Dispatchers.IO,
-    )
-}
-
 @HiltViewModel
-class LiveConversationViewModel @Inject constructor(
+@Suppress("LongParameterList")
+class LiveConversationViewModel(
     private val scopedInboxRepository: ScopedInboxRepository,
     private val offlinePassbookRepository: OfflinePassbookRepository,
     private val telephonyThreadRepository: TelephonyThreadRepository,
     private val outboundSmsCustodyHandler: OutboundSmsCustodyHandler,
-    private val mmsDependencies: ConversationMmsDependencies = ConversationMmsDependencies.create(),
-    private val runtimeDependencies: ConversationRuntimeDependencies = ConversationRuntimeDependencies(),
+    private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
+    private val smsRoleController: SmsRoleController? = null,
+    private val backgroundInboxSorter: BackgroundInboxSorter? = null,
+    private val mmsTransportCoordinator: MmsTransportCoordinator? = null,
+    private val mmsAttachmentUriLoader: MmsAttachmentUriLoader? = null,
+    private val contactsResolver: ContactsResolver = EmptyContactsResolver,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
-    private val activeSimProvider: ActiveSimProvider get() = runtimeDependencies.activeSimProvider
-    private val smsRoleController: SmsRoleController? get() = runtimeDependencies.smsRoleController
-    private val backgroundInboxSorter: BackgroundInboxSorter? get() = runtimeDependencies.backgroundInboxSorter
-    private val contactsResolver: ContactsResolver get() = runtimeDependencies.contactsResolver
-    private val ioDispatcher: CoroutineDispatcher get() = runtimeDependencies.ioDispatcher
-    private val mmsTransportCoordinator: MmsTransportCoordinator? get() = mmsDependencies.transportCoordinator
-    private val mmsAttachmentUriLoader: MmsAttachmentUriLoader? get() = mmsDependencies.attachmentUriLoader
+    @Inject
+    constructor(
+        scopedInboxRepository: ScopedInboxRepository,
+        offlinePassbookRepository: OfflinePassbookRepository,
+        telephonyThreadRepository: TelephonyThreadRepository,
+        outboundSmsCustodyHandler: OutboundSmsCustodyHandler,
+        activeSimProvider: ActiveSimProvider,
+        smsRoleController: SmsRoleController,
+        backgroundInboxSorter: BackgroundInboxSorter,
+        mmsTransportCoordinator: MmsTransportCoordinator,
+        mmsAttachmentUriLoader: MmsAttachmentUriLoader,
+        contactsResolver: ContactsResolver,
+    ) : this(
+        scopedInboxRepository = scopedInboxRepository,
+        offlinePassbookRepository = offlinePassbookRepository,
+        telephonyThreadRepository = telephonyThreadRepository,
+        outboundSmsCustodyHandler = outboundSmsCustodyHandler,
+        activeSimProvider = activeSimProvider,
+        smsRoleController = smsRoleController,
+        backgroundInboxSorter = backgroundInboxSorter,
+        mmsTransportCoordinator = mmsTransportCoordinator,
+        mmsAttachmentUriLoader = mmsAttachmentUriLoader,
+        contactsResolver = contactsResolver,
+        ioDispatcher = Dispatchers.IO,
+    )
 
     private var observeJob: Job? = null
     private var smsChangesJob: Job? = null
@@ -145,6 +121,7 @@ class LiveConversationViewModel @Inject constructor(
         )
     }
 
+    @Suppress("CyclomaticComplexMethod", "LongMethod")
     fun bindConversation(senderAddress: String, threadId: Long = -1L) {
         val normalized = senderAddress.trim()
         if (boundSenderAddress == normalized && boundThreadId == threadId && observeJob?.isActive == true) {
@@ -215,42 +192,38 @@ class LiveConversationViewModel @Inject constructor(
 
             // Fallback to SQLCipher passbook cache when TelephonyProvider has no rows (e.g. demo/offline preview)
             if (!loadedFromTelephony && normalized.isNotEmpty()) {
-                observePassbookFallback(normalized)
-            }
-        }
-    }
-
-    private suspend fun observePassbookFallback(normalized: String) {
-        offlinePassbookRepository.observeMessagesBySender(normalized).collect { records ->
-            if (records.isEmpty()) return@collect
-            val evaluated = withContext(ioDispatcher) {
-                val incoming = records.map { rec ->
-                    IncomingSms(
-                        messageId = rec.smsId,
-                        sender = rec.senderAddress,
-                        body = rec.body,
-                        timestampEpochMs = rec.timestampEpochMillis,
-                        formattedTime = SmsDateFormatter.formatDayMonth(rec.timestampEpochMillis),
-                    )
+                offlinePassbookRepository.observeMessagesBySender(normalized).collect { records ->
+                    if (records.isEmpty()) return@collect
+                    val evaluated = withContext(ioDispatcher) {
+                        val incoming = records.map { rec ->
+                            IncomingSms(
+                                messageId = rec.smsId,
+                                sender = rec.senderAddress,
+                                body = rec.body,
+                                timestampEpochMs = rec.timestampEpochMillis,
+                                formattedTime = SmsDateFormatter.formatDayMonth(rec.timestampEpochMillis),
+                            )
+                        }
+                        currentIncomingMessages = incoming
+                        scopedInboxRepository.evaluateAndPersistBatch(incoming)
+                    }
+                    val latestDateLabel = records.lastOrNull()?.let {
+                        SmsDateFormatter.formatDayMonth(it.timestampEpochMillis)
+                    } ?: "Today"
+                    _uiState.update { current ->
+                        val selected = evaluated.firstOrNull { it.sms.messageId == current.selectedMessageId }
+                            ?: evaluated.lastOrNull()
+                        current.copy(
+                            threadHeader = TraiHeaderParser.parse(normalized),
+                            dateLabel = latestDateLabel,
+                            messages = evaluated,
+                            outboundMetaByMessageId = emptyMap(),
+                            mmsMetaByMessageId = emptyMap(),
+                            selectedMessageId = selected?.sms?.messageId,
+                            selectedDestination = selected?.decision?.category ?: current.selectedDestination,
+                        )
+                    }
                 }
-                currentIncomingMessages = incoming
-                scopedInboxRepository.evaluateAndPersistBatch(incoming)
-            }
-            val latestDateLabel = records.lastOrNull()?.let {
-                SmsDateFormatter.formatDayMonth(it.timestampEpochMillis)
-            } ?: "Today"
-            _uiState.update { current ->
-                val selected = evaluated.firstOrNull { it.sms.messageId == current.selectedMessageId }
-                    ?: evaluated.lastOrNull()
-                current.copy(
-                    threadHeader = TraiHeaderParser.parse(normalized),
-                    dateLabel = latestDateLabel,
-                    messages = evaluated,
-                    outboundMetaByMessageId = emptyMap(),
-                    mmsMetaByMessageId = emptyMap(),
-                    selectedMessageId = selected?.sms?.messageId,
-                    selectedDestination = selected?.decision?.category ?: current.selectedDestination,
-                )
             }
         }
     }

@@ -192,14 +192,10 @@ class MmsConversationViewModelAndUiTest {
             offlinePassbookRepository = offlinePassbookRepository,
             telephonyThreadRepository = fakeThreadRepo,
             outboundSmsCustodyHandler = OutboundSmsCustodyHandler(context, noOpGateway, noOpNotifications, noOpSorter),
-            mmsDependencies = ConversationMmsDependencies.create(
-                transportCoordinator = fakeCoordinator,
-                attachmentUriLoader = fakeLoader,
-            ),
-            runtimeDependencies = ConversationRuntimeDependencies(
-                activeSimProvider = simProvider,
-                ioDispatcher = Dispatchers.Unconfined,
-            ),
+            activeSimProvider = simProvider,
+            mmsTransportCoordinator = fakeCoordinator,
+            mmsAttachmentUriLoader = fakeLoader,
+            ioDispatcher = Dispatchers.Unconfined,
         )
 
         vm.bindConversation(senderAddress = "+919876543210", threadId = 42L)

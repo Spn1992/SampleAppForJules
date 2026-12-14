@@ -227,14 +227,10 @@ class ComposeMmsAttachmentTest {
             savedStateHandle = SavedStateHandle(),
             smsRoleController = roleController,
             outboundSmsCustodyHandler = OutboundSmsCustodyHandler(context, gateway, notifications, sorter),
-            mmsDependencies = ComposeMmsDependencies.create(
-                transportCoordinator = coordinator,
-                attachmentUriLoader = loader,
-            ),
-            runtimeDependencies = ComposeRuntimeDependencies(
-                activeSimProvider = simProvider,
-                ioDispatcher = Dispatchers.Unconfined,
-            ),
+            activeSimProvider = simProvider,
+            mmsTransportCoordinator = coordinator,
+            mmsAttachmentUriLoader = loader,
+            ioDispatcher = Dispatchers.Unconfined,
         )
     }
 

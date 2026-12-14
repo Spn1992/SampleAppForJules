@@ -69,11 +69,9 @@ class BatchedTelephonyInboxSorterTest {
             val loader = ContentResolverTelephonyInboxThreadLoader(
                 context = context,
                 accessGuard = guard,
+                ioDispatcher = StandardTestDispatcher(testScheduler),
                 batchIngestor = ingestor,
-                syncConfig = ThreadLoaderSyncConfig(
-                    ioDispatcher = StandardTestDispatcher(testScheduler),
-                    batchSize = 5,
-                ),
+                batchSize = 5,
             )
 
             // Guardrail: zero reads before onboarding completes / ROLE_SMS held
