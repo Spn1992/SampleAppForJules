@@ -3,12 +3,17 @@ package com.mysmsapp.privatesms.core.telephony.mms
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.telephony.SubscriptionManager
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfig
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.ByteArrayOutputStream
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.math.max
 
 /**
  * UI-friendly draft attachment selected by the user from the local device media/document picker.
@@ -19,8 +24,131 @@ data class DraftMmsAttachment(
     val displayName: String,
     val sizeBytes: Long = 0L,
 ) {
+    private val normalizedMime: String
+        get() = contentType.lowercase(Locale.ROOT)
+
     val isImage: Boolean
-        get() = contentType.lowercase(Locale.ROOT).startsWith("image/")
+        get() = normalizedMime.startsWith("image/")
+
+    val isVideo: Boolean
+        get() = normalizedMime.startsWith("video/")
+
+    val isAudio: Boolean
+        get() = normalizedMime.startsWith("audio/")
+
+    val isVCard: Boolean
+        get() = normalizedMime.contains("vcard")
+}
+
+/**
+ * Live carrier MMS payload budget derived from [MmsCarrierConfig.maxMessageSizeBytes] and
+ * [MmsAttachmentPreparer.prepareAttachments].
+ */
+data class MmsDraftBudgetState(
+    val estimatedAttachmentsBytes: Int,
+    val estimatedTotalBytes: Int,
+    val maxMessageSizeBytes: Int = MmsCarrierConfig.DEFAULT_MAX_MESSAGE_SIZE_BYTES,
+) {
+    val isOverBudget: Boolean
+        get() = estimatedTotalBytes > maxMessageSizeBytes
+
+    fun withTextBody(textBody: String): MmsDraftBudgetState {
+        val textBytes = textBody.toByteArray(Charsets.UTF_8).size
+        return copy(estimatedTotalBytes = estimatedAttachmentsBytes + textBytes)
+    }
+
+    fun formatBudgetLabel(): String =
+        "${formatKiB(estimatedTotalBytes)} / ${formatKiB(maxMessageSizeBytes)} · MMS"
+
+    companion object {
+        fun fromFallbackSizes(
+            attachments: List<DraftMmsAttachment>,
+            textBody: String = "",
+            maxMessageSizeBytes: Int = MmsCarrierConfig.DEFAULT_MAX_MESSAGE_SIZE_BYTES,
+        ): MmsDraftBudgetState {
+            val attachmentBytes = attachments.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+                .coerceAtMost(Int.MAX_VALUE.toLong())
+                .toInt()
+            val textBytes = textBody.toByteArray(Charsets.UTF_8).size
+            return MmsDraftBudgetState(
+                estimatedAttachmentsBytes = attachmentBytes,
+                estimatedTotalBytes = attachmentBytes + textBytes,
+                maxMessageSizeBytes = max(1, maxMessageSizeBytes),
+            )
+        }
+
+        fun formatKiB(bytes: Int): String {
+            if (bytes <= 0) return "0 KB"
+            val kib = ((bytes + 1023) / 1024).coerceAtLeast(1)
+            return "$kib KB"
+        }
+    }
+}
+
+/**
+ * Estimates post-compression MMS draft size against the active SIM's [MmsCarrierConfig] by
+ * running [MmsAttachmentPreparer.prepareAttachments]. Must be called off the main thread.
+ */
+@Singleton
+class MmsDraftBudgetEstimator @Inject constructor(
+    private val attachmentPreparer: MmsAttachmentPreparer,
+    private val carrierConfigResolver: MmsCarrierConfigResolver,
+    private val attachmentUriLoader: MmsAttachmentUriLoader,
+) {
+    fun estimateBudget(
+        attachments: List<DraftMmsAttachment>,
+        textBody: String,
+        subscriptionId: Int,
+    ): MmsDraftBudgetState {
+        val effectiveSubId = if (subscriptionId >= 0) {
+            subscriptionId
+        } else {
+            SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+        }
+        val carrierConfig = runCatching {
+            carrierConfigResolver.resolveForSubscription(effectiveSubId)
+        }.getOrElse {
+            MmsCarrierConfig(subscriptionId = effectiveSubId)
+        }
+        if (attachments.isEmpty()) {
+            val textBytes = textBody.toByteArray(Charsets.UTF_8).size
+            return MmsDraftBudgetState(
+                estimatedAttachmentsBytes = 0,
+                estimatedTotalBytes = textBytes,
+                maxMessageSizeBytes = carrierConfig.maxMessageSizeBytes,
+            )
+        }
+
+        val loadedInputs = ArrayList<MmsAttachmentInput>(attachments.size)
+        var fallbackUnreadableBytes = 0L
+        for (draft in attachments) {
+            val uri = runCatching { Uri.parse(draft.uri) }.getOrNull()
+            val input = uri?.let { runCatching { attachmentUriLoader.readAttachmentInput(it) }.getOrNull() }
+            if (input != null) {
+                loadedInputs += input
+            } else {
+                fallbackUnreadableBytes += draft.sizeBytes.coerceAtLeast(0L)
+            }
+        }
+
+        val preparedBytes = if (loadedInputs.isNotEmpty()) {
+            attachmentPreparer
+                .prepareAttachments(loadedInputs, carrierConfig)
+                .sumOf { it.bytes.size.toLong() }
+        } else {
+            0L
+        }
+        val totalAttachmentBytes = (preparedBytes + fallbackUnreadableBytes)
+            .coerceAtMost(Int.MAX_VALUE.toLong())
+            .toInt()
+        val textBytes = textBody.toByteArray(Charsets.UTF_8).size
+
+        return MmsDraftBudgetState(
+            estimatedAttachmentsBytes = totalAttachmentBytes,
+            estimatedTotalBytes = totalAttachmentBytes + textBytes,
+            maxMessageSizeBytes = carrierConfig.maxMessageSizeBytes,
+        )
+    }
 }
 
 /**

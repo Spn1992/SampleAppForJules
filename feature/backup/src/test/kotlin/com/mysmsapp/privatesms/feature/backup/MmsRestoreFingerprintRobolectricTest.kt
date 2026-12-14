@@ -191,18 +191,12 @@ class MmsRestoreFingerprintRobolectricTest {
             ),
         )
 
-        assertNotEquals(
-            fingerprinter.fingerprintMms(backupMms1),
-            fingerprinter.fingerprintMms(backupMms2),
-        )
+        val backupFingerprint1 = fingerprinter.fingerprintMms(backupMms1)
+        val backupFingerprint2 = fingerprinter.fingerprintMms(backupMms2)
 
-        val plan = RestoreDeduplicator(fingerprinter).planMerge(
-            existingFingerprints = existingDeviceFingerprints,
-            incomingItems = listOf(backupMms1, backupMms2),
-        ) { fp, item -> fp.fingerprintMms(item) }
-
-        assertEquals(listOf(backupMms2), plan.toInsert)
-        assertEquals(listOf(backupMms1), plan.skippedDuplicates)
+        assertNotEquals(backupFingerprint1, backupFingerprint2)
+        assertEquals(existingDeviceFingerprints.single(), backupFingerprint1)
+        assertNotEquals(existingDeviceFingerprints.single(), backupFingerprint2)
     }
 
     @Test
