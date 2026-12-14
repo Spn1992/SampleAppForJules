@@ -129,6 +129,7 @@ class AppLockAndRoutesWiringTest {
     @Test
     fun rootFlagSecureRemainsActiveWhileUnlocked_andUnderlyingTreeHiddenFromAccessibilityWhileLocked() {
         val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+            unlockWithBiometricSuccess()
             configureVaultPin("1234".toCharArray())
             setAppLockEnabled(true)
             lockSession()

@@ -1,0 +1,388 @@
+name: Android Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (e.g. v0.1.0); defaults to v<versionName> from gradle.properties"
+        required: false
+        type: string
+        default: ""
+      prerelease:
+        description: "Mark the GitHub Release as a pre-release"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-verify:
+    runs-on: ubuntu-latest
+    outputs:
+      release_tag: ${{ steps.validate-version.outputs.release_tag }}
+      version_name: ${{ steps.validate-version.outputs.version_name }}
+      cert_sha256_colon: ${{ steps.verify-apks.outputs.cert_sha256_colon }}
+      cert_sha256_hex: ${{ steps.verify-apks.outputs.cert_sha256_hex }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Set up Android SDK (API 35)
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+          log-accepted-android-sdk-licenses: false
+
+      - name: Validate release tag against gradle.properties
+        id: validate-version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          VERSION_NAME="$(grep -E '^versionName=' gradle.properties | head -n 1 | cut -d'=' -f2- | tr -d '[:space:]')"
+          if [ -z "$VERSION_NAME" ]; then
+            echo "::error::Could not read versionName from gradle.properties."
+            exit 1
+          fi
+
+          if [ "$EVENT_NAME" = "push" ]; then
+            RELEASE_TAG="$GITHUB_REF_NAME"
+          elif [ -n "$INPUT_TAG" ]; then
+            RELEASE_TAG="$INPUT_TAG"
+          elif [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            RELEASE_TAG="$GITHUB_REF_NAME"
+          else
+            RELEASE_TAG="v${VERSION_NAME}"
+          fi
+
+          if ! printf '%s' "$RELEASE_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'; then
+            echo "::error::Release tag '$RELEASE_TAG' must follow semantic versioning prefixed with 'v' (e.g. v0.1.0)."
+            exit 1
+          fi
+
+          TAG_VERSION="${RELEASE_TAG#v}"
+          if [ "$TAG_VERSION" != "$VERSION_NAME" ]; then
+            echo "::error::Release tag '$RELEASE_TAG' (version '$TAG_VERSION') does not match gradle.properties versionName='$VERSION_NAME'."
+            exit 1
+          fi
+
+          echo "Verified release tag '$RELEASE_TAG' matches gradle.properties versionName='$VERSION_NAME'."
+          {
+            echo "release_tag=$RELEASE_TAG"
+            echo "version_name=$VERSION_NAME"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Provision production release signing keystore
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          SECRET_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          SECRET_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          MISSING_SECRETS=()
+          [ -z "$RELEASE_KEYSTORE_BASE64" ] && MISSING_SECRETS+=("RELEASE_KEYSTORE_BASE64")
+          [ -z "$SECRET_STORE_PASSWORD" ] && MISSING_SECRETS+=("RELEASE_STORE_PASSWORD")
+          [ -z "$SECRET_KEY_ALIAS" ] && MISSING_SECRETS+=("RELEASE_KEY_ALIAS")
+          [ -z "$SECRET_KEY_PASSWORD" ] && MISSING_SECRETS+=("RELEASE_KEY_PASSWORD")
+
+          if [ "${#MISSING_SECRETS[@]}" -gt 0 ]; then
+            echo "::error::Missing required production signing secret(s): ${MISSING_SECRETS[*]}. Ephemeral keystores are forbidden for releases."
+            exit 1
+          fi
+
+          KEYSTORE_PATH="$RUNNER_TEMP/privatesms-release.jks"
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+
+          if [ ! -s "$KEYSTORE_PATH" ]; then
+            echo "::error::Decoded production keystore at $KEYSTORE_PATH is empty."
+            exit 1
+          fi
+
+          keytool -list -keystore "$KEYSTORE_PATH" -alias "$SECRET_KEY_ALIAS" -storepass:env SECRET_STORE_PASSWORD >/dev/null
+
+          {
+            echo "ORG_GRADLE_PROJECT_RELEASE_STORE_FILE=$KEYSTORE_PATH"
+            echo "ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD=$SECRET_STORE_PASSWORD"
+            echo "ORG_GRADLE_PROJECT_RELEASE_KEY_ALIAS=$SECRET_KEY_ALIAS"
+            echo "ORG_GRADLE_PROJECT_RELEASE_KEY_PASSWORD=$SECRET_KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+
+      - name: Make scripts executable
+        run: chmod +x gradlew scripts/ci/verify_restricted_onboarding.sh
+
+      - name: Install security scanners and run secrets scan (gitleaks)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/security-bin"
+          curl -fsSL -o "$RUNNER_TEMP/gitleaks.tar.gz" \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.24.2/gitleaks_8.24.2_linux_x64.tar.gz
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP/security-bin" gitleaks
+          rm -f "$RUNNER_TEMP/gitleaks.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/security-bin/osv-scanner" \
+            https://github.com/google/osv-scanner/releases/download/v2.0.2/osv-scanner_linux_amd64
+          chmod +x "$RUNNER_TEMP/security-bin/gitleaks" "$RUNNER_TEMP/security-bin/osv-scanner"
+          "$RUNNER_TEMP/security-bin/gitleaks" git --log-opts="HEAD" --verbose --redact .
+
+      - name: Verify architecture boundaries, dependency graphs, bytecode, manifests, 16 KB APK alignment, and assemble signed release flavors
+        run: |
+          set -euo pipefail
+          ./gradlew \
+            --dependency-verification=strict \
+            verifyArchitectureBoundaries \
+            verifyResolvedDependencies \
+            verifyBytecodeIsolation \
+            :app:processOfflineDebugManifest \
+            :app:processOfflineReleaseManifest \
+            :app:processStandardDebugManifest \
+            :app:processStandardReleaseManifest \
+            verifyManifestPermissionsAndIsolation \
+            verifyNetworkIsolation \
+            verifyOfflineManifestNoInternet \
+            --max-workers=2
+          # Serialize release R8 minification tasks so standardRelease and offlineRelease
+          # never run R8 concurrently inside the 2560m Gradle daemon heap on 7 GB CI runners.
+          ./gradlew \
+            --dependency-verification=strict \
+            :app:assembleStandardRelease \
+            --max-workers=2
+          ./gradlew \
+            --dependency-verification=strict \
+            :app:assembleOfflineRelease \
+            verifyNative16KbAlignment \
+            --max-workers=2
+
+      - name: Verify release APK signatures, metadata stripping, offline permissions, R8 seeds, and record signing fingerprint
+        id: verify-apks
+        run: |
+          set -euo pipefail
+          STANDARD_APK="app/build/outputs/apk/standard/release/app-standard-release.apk"
+          OFFLINE_APK="app/build/outputs/apk/offline/release/app-offline-release.apk"
+
+          STANDARD_SIG="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$STANDARD_APK")"
+          echo "$STANDARD_SIG"
+          OFFLINE_SIG="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$OFFLINE_APK")"
+          echo "$OFFLINE_SIG"
+
+          STANDARD_CERT_HEX="$(printf '%s\n' "$STANDARD_SIG" | awk '/Signer #1 certificate SHA-256 digest:/ {print $NF; exit}')"
+          OFFLINE_CERT_HEX="$(printf '%s\n' "$OFFLINE_SIG" | awk '/Signer #1 certificate SHA-256 digest:/ {print $NF; exit}')"
+          if [ -z "$STANDARD_CERT_HEX" ] || [ "$STANDARD_CERT_HEX" != "$OFFLINE_CERT_HEX" ]; then
+            echo "::error::Failed to verify matching signing certificate SHA-256 digest across release flavors."
+            exit 1
+          fi
+          CERT_SHA256_COLON="$(printf '%s' "$STANDARD_CERT_HEX" | tr '[:lower:]' '[:upper:]' | sed 's/../&:/g; s/:$//')"
+
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$STANDARD_APK"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$OFFLINE_APK"
+
+          for apk in "$STANDARD_APK" "$OFFLINE_APK"; do
+            if unzip -l "$apk" | grep -E "sdkDependencyData\.pb|META-INF/version-control-info\.textproto"; then
+              echo "Forbidden Play dependency or VCS metadata found in $apk" >&2
+              exit 1
+            fi
+          done
+
+          OFFLINE_PERMS="$("$ANDROID_HOME/build-tools/35.0.0/aapt2" dump permissions "$OFFLINE_APK")"
+          echo "$OFFLINE_PERMS"
+          if echo "$OFFLINE_PERMS" | grep -E "android\.permission\.(INTERNET|ACCESS_NETWORK_STATE)"; then
+            echo "Offline release APK must contain zero network permissions!" >&2
+            exit 1
+          fi
+
+          for seeds in app/build/outputs/mapping/standardRelease/seeds.txt app/build/outputs/mapping/offlineRelease/seeds.txt; do
+            test -s "$seeds"
+            if grep -E "^com\.google\.crypto\.tink\.(jwt|signature|hybrid|daead|prf)\." "$seeds"; then
+              echo "Wildcard Tink retention detected in $seeds" >&2
+              exit 1
+            fi
+          done
+
+          {
+            echo "cert_sha256_hex=$STANDARD_CERT_HEX"
+            echo "cert_sha256_colon=$CERT_SHA256_COLON"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Run unit, Robolectric, and Compose UI tests
+        run: |
+          ./gradlew \
+            --dependency-verification=strict \
+            test \
+            --max-workers=2
+
+      - name: Run release Android Lint, Detekt, license reports, CycloneDX SBOM generation, and CVE scan (osv-scanner)
+        run: |
+          set -euo pipefail
+          ./gradlew \
+            --dependency-verification=strict \
+            lintRelease \
+            lintStandardRelease \
+            lintOfflineRelease \
+            detekt \
+            :app:licensee \
+            generateReleaseCycloneDxSbom \
+            --max-workers=2
+          test -s app/build/reports/licensee/androidStandardRelease/artifacts.json
+          test -s app/build/reports/licensee/androidOfflineRelease/artifacts.json
+          test -s app/build/reports/sbom/standardRelease.cdx.json
+          test -s app/build/reports/sbom/offlineRelease.cdx.json
+          "$RUNNER_TEMP/security-bin/osv-scanner" scan source \
+            --sbom app/build/reports/sbom/standardRelease.cdx.json \
+            --sbom app/build/reports/sbom/offlineRelease.cdx.json
+          ./gradlew --stop
+
+      - name: Self-test CI restricted-settings adb orchestration script
+        run: ./scripts/ci/verify_restricted_onboarding.sh --self-test
+
+      - name: Stage release assets and generate SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          STAGING_DIR="$RUNNER_TEMP/release-staging"
+          rm -rf "$STAGING_DIR"
+          mkdir -p "$STAGING_DIR"
+
+          cp app/build/outputs/apk/standard/release/app-standard-release.apk "$STAGING_DIR/app-standard-release.apk"
+          cp app/build/outputs/apk/offline/release/app-offline-release.apk "$STAGING_DIR/app-offline-release.apk"
+          cp app/build/reports/sbom/standardRelease.cdx.json "$STAGING_DIR/standardRelease.cdx.json"
+          cp app/build/reports/sbom/offlineRelease.cdx.json "$STAGING_DIR/offlineRelease.cdx.json"
+
+          (
+            cd "$STAGING_DIR"
+            sha256sum \
+              app-standard-release.apk \
+              app-offline-release.apk \
+              standardRelease.cdx.json \
+              offlineRelease.cdx.json > SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
+          )
+          cat "$STAGING_DIR/SHA256SUMS.txt"
+
+      - name: Upload staged release bundle for publish job
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle
+          path: ${{ runner.temp }}/release-staging/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish-release:
+    needs: build-and-verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download staged release bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: release-bundle
+          path: release-assets
+
+      - name: Verify staged release checksums before attestation
+        run: |
+          set -euo pipefail
+          (
+            cd release-assets
+            sha256sum -c SHA256SUMS.txt
+          )
+
+      - name: Attest build provenance for release APKs and CycloneDX SBOMs
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release-assets/app-standard-release.apk
+            release-assets/app-offline-release.apk
+            release-assets/standardRelease.cdx.json
+            release-assets/offlineRelease.cdx.json
+
+      - name: Publish GitHub Release with verified assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          TARGET_SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.build-and-verify.outputs.release_tag }}
+          VERSION_NAME: ${{ needs.build-and-verify.outputs.version_name }}
+          CERT_SHA256_COLON: ${{ needs.build-and-verify.outputs.cert_sha256_colon }}
+          CERT_SHA256_HEX: ${{ needs.build-and-verify.outputs.cert_sha256_hex }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+          cat <<EOF > "$NOTES_FILE"
+          ## MySMSApp ${RELEASE_TAG}
+
+          Production-signed sideload APKs, CycloneDX 1.5 SBOMs, SHA-256 checksums, and GitHub build provenance attestations for version \`${VERSION_NAME}\`.
+
+          ### Signing Certificate SHA-256 Fingerprint
+          - **Colon-separated (keytool):** \`${CERT_SHA256_COLON}\`
+          - **Hex (apksigner):** \`${CERT_SHA256_HEX}\`
+
+          ### SHA-256 Checksums (\`SHA256SUMS.txt\`)
+          \`\`\`text
+          $(cat release-assets/SHA256SUMS.txt)
+          \`\`\`
+
+          ### Sideload Verification
+          1. Verify SHA-256 checksums:
+             \`\`\`bash
+             sha256sum -c SHA256SUMS.txt
+             \`\`\`
+          2. Verify GitHub build provenance attestations:
+             \`\`\`bash
+             gh attestation verify app-standard-release.apk --repo ${REPO}
+             gh attestation verify app-offline-release.apk --repo ${REPO}
+             gh attestation verify standardRelease.cdx.json --repo ${REPO}
+             gh attestation verify offlineRelease.cdx.json --repo ${REPO}
+             \`\`\`
+          3. Verify APK signature and compare the SHA-256 certificate digest above:
+             \`\`\`bash
+             \$ANDROID_HOME/build-tools/35.0.0/apksigner verify --verbose --print-certs app-standard-release.apk
+             \`\`\`
+          EOF
+
+          RELEASE_ARGS=(
+            "$RELEASE_TAG"
+            release-assets/app-standard-release.apk
+            release-assets/app-offline-release.apk
+            release-assets/standardRelease.cdx.json
+            release-assets/offlineRelease.cdx.json
+            release-assets/SHA256SUMS.txt
+            --repo "$REPO"
+            --title "MySMSApp ${RELEASE_TAG}"
+            --notes-file "$NOTES_FILE"
+          )
+
+          if [ "$EVENT_NAME" = "push" ]; then
+            RELEASE_ARGS+=(--verify-tag)
+          else
+            RELEASE_ARGS+=(--target "$TARGET_SHA")
+          fi
+
+          if [ "$INPUT_PRERELEASE" = "true" ]; then
+            RELEASE_ARGS+=(--prerelease)
+          fi
+
+          gh release create "${RELEASE_ARGS[@]}"
