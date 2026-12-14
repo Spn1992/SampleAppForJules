@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.telephony.SubscriptionManager
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -28,28 +29,24 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.AudioFile
+import androidx.compose.material.icons.outlined.ContactPage
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.SimCard
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,7 +56,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -88,7 +84,8 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
-import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
@@ -96,11 +93,14 @@ import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
-import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
+import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetEstimator
+import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
 import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
@@ -144,6 +144,8 @@ object ComposeTestTags {
     const val SIM_PERMISSION_DIALOG = "compose_sim_permission_dialog"
     const val ATTACH_BUTTON = "compose_attach_button"
     const val ATTACHMENT_STRIP = "compose_attachment_strip"
+    const val ATTACH_MENU_MEDIA = "compose_attach_menu_media"
+    const val ATTACH_MENU_FILES = "compose_attach_menu_files"
     const val PICK_CONTACT_BUTTON = "compose_pick_contact_button"
     const val CONTACT_SUGGESTIONS_CARD = "compose_contact_suggestions_card"
     const val OPEN_SYSTEM_CONTACTS_BUTTON = "compose_open_system_contacts_button"
@@ -217,6 +219,7 @@ data class ComposeUiState(
     val recipients: String = "",
     val body: String = "",
     val pendingAttachments: List<DraftMmsAttachment> = emptyList(),
+    val mmsBudget: MmsDraftBudgetState? = null,
     val isSmsRoleHeld: Boolean = true,
     val isSending: Boolean = false,
     val statusMessage: String? = null,
@@ -242,6 +245,7 @@ data class ComposeUiState(
                 .split(',', ';')
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
+                .distinct()
 
     val isMmsMode: Boolean
         get() = pendingAttachments.isNotEmpty() || parsedRecipients.size > 1
@@ -254,7 +258,7 @@ data class ComposeUiState(
                 (body.isNotBlank() || pendingAttachments.isNotEmpty())
 
     val canSchedule: Boolean
-        get() = isSmsRoleHeld && !isSending && recipients.isNotBlank() && body.isNotBlank()
+        get() = isSmsRoleHeld && !isSending && parsedRecipients.isNotEmpty() && body.isNotBlank()
 
     val isEditingScheduledSms: Boolean
         get() = !editingScheduleUuid.isNullOrBlank()
@@ -276,6 +280,7 @@ data class ComposeUiState(
  * [ScheduledSmsRadioDispatcher] strictly on explicit tap of [onConfirmScheduleClicked].
  */
 @HiltViewModel
+@Suppress("LongParameterList")
 class ComposeViewModel(
     savedStateHandle: SavedStateHandle,
     private val smsRoleController: SmsRoleController,
@@ -283,12 +288,15 @@ class ComposeViewModel(
     private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
     private val mmsTransportCoordinator: MmsTransportCoordinator? = null,
     private val mmsAttachmentUriLoader: MmsAttachmentUriLoader? = null,
+    private val mmsCarrierConfigResolver: MmsCarrierConfigResolver? = null,
+    private val mmsAttachmentPreparer: MmsAttachmentPreparer = MmsAttachmentPreparer(),
     private val scheduledSmsRadioDispatcher: ScheduledSmsRadioDispatcher? = null,
     private val scheduledMessageLedgerDao: ScheduledMessageLedgerDao? = null,
     private val contactsResolver: ContactsResolver = EmptyContactsResolver,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
     @Inject
+    @Suppress("LongParameterList")
     constructor(
         savedStateHandle: SavedStateHandle,
         smsRoleController: SmsRoleController,
@@ -296,6 +304,8 @@ class ComposeViewModel(
         activeSimProvider: ActiveSimProvider,
         mmsTransportCoordinator: MmsTransportCoordinator,
         mmsAttachmentUriLoader: MmsAttachmentUriLoader,
+        mmsCarrierConfigResolver: MmsCarrierConfigResolver,
+        mmsAttachmentPreparer: MmsAttachmentPreparer,
         scheduledSmsRadioDispatcher: ScheduledSmsRadioDispatcher,
         scheduledMessageLedgerDao: ScheduledMessageLedgerDao,
         contactsResolver: ContactsResolver,
@@ -306,6 +316,8 @@ class ComposeViewModel(
         activeSimProvider = activeSimProvider,
         mmsTransportCoordinator = mmsTransportCoordinator,
         mmsAttachmentUriLoader = mmsAttachmentUriLoader,
+        mmsCarrierConfigResolver = mmsCarrierConfigResolver,
+        mmsAttachmentPreparer = mmsAttachmentPreparer,
         scheduledSmsRadioDispatcher = scheduledSmsRadioDispatcher,
         scheduledMessageLedgerDao = scheduledMessageLedgerDao,
         contactsResolver = contactsResolver,
@@ -417,6 +429,7 @@ class ComposeViewModel(
 
     fun onSelectSim(subscriptionId: Int) {
         _uiState.update { it.copy(selectedSubscriptionId = subscriptionId) }
+        recalculateMmsBudget()
     }
 
     fun onRequestSimPermissionRationale() {
@@ -610,7 +623,13 @@ class ComposeViewModel(
     }
 
     fun onBodyChanged(next: String) {
-        _uiState.update { it.copy(body = next, statusMessage = null) }
+        _uiState.update { current ->
+            current.copy(
+                body = next,
+                mmsBudget = current.mmsBudget?.withTextBody(next),
+                statusMessage = null,
+            )
+        }
     }
 
     fun onAddAttachment(uri: Uri) {
@@ -628,25 +647,67 @@ class ComposeViewModel(
                                 .ifBlank { "attachment" },
                     )
                 }
+            var updatedAttachments: List<DraftMmsAttachment>? = null
             _uiState.update { current ->
                 if (current.pendingAttachments.any { it.uri == attachment.uri }) {
                     current
                 } else {
+                    val nextList = current.pendingAttachments + attachment
+                    updatedAttachments = nextList
                     current.copy(
-                        pendingAttachments = current.pendingAttachments + attachment,
+                        pendingAttachments = nextList,
                         statusMessage = null,
                     )
                 }
+            }
+            if (updatedAttachments != null) {
+                recalculateMmsBudget()
             }
         }
     }
 
     fun onRemoveAttachment(uriString: String) {
         _uiState.update { current ->
+            val remaining = current.pendingAttachments.filterNot { it.uri == uriString }
             current.copy(
-                pendingAttachments = current.pendingAttachments.filterNot { it.uri == uriString },
+                pendingAttachments = remaining,
+                mmsBudget = if (remaining.isEmpty()) null else current.mmsBudget,
                 statusMessage = null,
             )
+        }
+        if (_uiState.value.pendingAttachments.isNotEmpty()) {
+            recalculateMmsBudget()
+        }
+    }
+
+    private fun recalculateMmsBudget() {
+        val snapshot = _uiState.value
+        val attachments = snapshot.pendingAttachments
+        if (attachments.isEmpty()) {
+            _uiState.update { it.copy(mmsBudget = null) }
+            return
+        }
+        val body = snapshot.body
+        val subId = snapshot.selectedSubscriptionId
+        viewModelScope.launch {
+            val budget =
+                withContext(ioDispatcher) {
+                    ComposeViewModelHelpers.estimateComposeMmsBudget(
+                        attachments = attachments,
+                        body = body,
+                        subId = subId,
+                        carrierConfigResolver = mmsCarrierConfigResolver,
+                        attachmentUriLoader = mmsAttachmentUriLoader,
+                        attachmentPreparer = mmsAttachmentPreparer,
+                    )
+                }
+            _uiState.update { current ->
+                if (current.pendingAttachments == attachments) {
+                    current.copy(mmsBudget = budget.withTextBody(current.body))
+                } else {
+                    current
+                }
+            }
         }
     }
 
@@ -721,11 +782,7 @@ class ComposeViewModel(
             }
             return
         }
-        val recipientList =
-            snapshot.recipients
-                .split(',', ';')
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
+        val recipientList = snapshot.parsedRecipients
         if (recipientList.isEmpty() || snapshot.body.isBlank() || snapshot.isSending) {
             return
         }
@@ -756,51 +813,49 @@ class ComposeViewModel(
             val outcome =
                 runCatching {
                     withContext(ioDispatcher) {
-                        recipientList.forEachIndexed { index, recipient ->
-                            val targetUuid =
-                                if (index == 0 && !snapshot.editingScheduleUuid.isNullOrBlank()) {
-                                    snapshot.editingScheduleUuid
-                                } else {
-                                    UUID.randomUUID().toString()
-                                }
-                            dispatcher.scheduleMessage(
-                                scheduleUuid = targetUuid,
-                                conversationId = 0L,
-                                recipientAddress = recipient,
-                                recipientDisplayName = recipient,
-                                bodyText = snapshot.body,
-                                subId = effectiveSubId,
-                                simLabel = simLabel,
-                                scheduledForEpochMillis = scheduledEpochMillis,
-                                nowEpochMillis = nowEpochMillis,
-                            )
-                        }
+                        ComposeViewModelHelpers.scheduleRecipientsInLedger(
+                            dispatcher = dispatcher,
+                            recipientList = recipientList,
+                            snapshot = snapshot,
+                            effectiveSubId = effectiveSubId,
+                            simLabel = simLabel,
+                            scheduledEpochMillis = scheduledEpochMillis,
+                            nowEpochMillis = nowEpochMillis,
+                        )
                     }
                 }
-            if (outcome.isSuccess) {
-                val formatted = SchedulePresetCalculator.formatScheduleTime(scheduledEpochMillis)
-                val confirmation =
-                    if (snapshot.isEditingScheduledSms) {
-                        "Updated scheduled SMS for $formatted."
-                    } else {
-                        "Scheduled SMS for $formatted."
-                    }
-                _uiState.update {
-                    it.copy(
-                        isSending = false,
-                        scheduledSuccessfully = true,
-                        scheduledConfirmationMessage = confirmation,
-                        statusMessage = confirmation,
-                    )
+            applyScheduleOutcome(outcome.isSuccess, scheduledEpochMillis, snapshot.isEditingScheduledSms)
+        }
+    }
+
+    private fun applyScheduleOutcome(
+        succeeded: Boolean,
+        scheduledEpochMillis: Long,
+        isEditing: Boolean,
+    ) {
+        if (succeeded) {
+            val formatted = SchedulePresetCalculator.formatScheduleTime(scheduledEpochMillis)
+            val confirmation =
+                if (isEditing) {
+                    "Updated scheduled SMS for $formatted."
+                } else {
+                    "Scheduled SMS for $formatted."
                 }
-            } else {
-                _uiState.update {
-                    it.copy(
-                        isSending = false,
-                        scheduledSuccessfully = false,
-                        statusMessage = "Unable to schedule SMS. Please try again.",
-                    )
-                }
+            _uiState.update {
+                it.copy(
+                    isSending = false,
+                    scheduledSuccessfully = true,
+                    scheduledConfirmationMessage = confirmation,
+                    statusMessage = confirmation,
+                )
+            }
+        } else {
+            _uiState.update {
+                it.copy(
+                    isSending = false,
+                    scheduledSuccessfully = false,
+                    statusMessage = "Unable to schedule SMS. Please try again.",
+                )
             }
         }
     }
@@ -873,68 +928,136 @@ class ComposeViewModel(
         viewModelScope.launch {
             val result =
                 withContext(ioDispatcher) {
-                    val inputs =
-                        if (snapshot.pendingAttachments.isNotEmpty()) {
-                            val loader = mmsAttachmentUriLoader
-                            snapshot.pendingAttachments.mapNotNull { att ->
-                                runCatching { Uri.parse(att.uri) }.getOrNull()?.let { uri ->
-                                    loader?.readAttachmentInput(uri)
-                                }
-                            }
-                        } else {
-                            emptyList()
-                        }
-                    if (snapshot.pendingAttachments.isNotEmpty() && inputs.isEmpty()) {
-                        return@withContext null
-                    }
-                    val effectiveSubId =
-                        if (snapshot.selectedSubscriptionId >= 0) {
-                            snapshot.selectedSubscriptionId
-                        } else {
-                            SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
-                        }
-                    coordinator.sendMultimediaMessage(
-                        OutboundMmsRequest(
-                            recipients = recipientList,
-                            textBody = snapshot.body.takeIf { it.isNotBlank() },
-                            attachments = inputs,
-                            subscriptionId = effectiveSubId,
-                        ),
-                    )
+                    ComposeViewModelHelpers.dispatchComposeMms(coordinator, mmsAttachmentUriLoader, snapshot, recipientList)
                 }
-
-            when (result) {
-                null -> {
-                    _uiState.update {
-                        it.copy(
-                            isSending = false,
-                            sentSuccessfully = false,
-                            statusMessage = "Could not read selected attachment. Please pick the file again.",
-                        )
-                    }
-                }
-                is MmsSubmissionResult.InFlight -> {
-                    _uiState.update {
-                        it.copy(
-                            isSending = false,
-                            sentSuccessfully = true,
-                            pendingAttachments = emptyList(),
-                            statusMessage = "MMS queued in outbox for sending.",
-                        )
-                    }
-                }
-                is MmsSubmissionResult.Rejected -> {
-                    _uiState.update {
-                        it.copy(
-                            isSending = false,
-                            sentSuccessfully = false,
-                            statusMessage = result.error.userMessage,
-                        )
-                    }
-                }
-            }
+            _uiState.update { ComposeViewModelHelpers.applyMmsSubmissionResult(it, result) }
         }
     }
+}
+
+private object ComposeViewModelHelpers {
+    @Suppress("LongParameterList")
+    fun estimateComposeMmsBudget(
+        attachments: List<DraftMmsAttachment>,
+        body: String,
+        subId: Int,
+        carrierConfigResolver: MmsCarrierConfigResolver?,
+        attachmentUriLoader: MmsAttachmentUriLoader?,
+        attachmentPreparer: MmsAttachmentPreparer,
+    ): MmsDraftBudgetState {
+        if (carrierConfigResolver != null && attachmentUriLoader != null) {
+            return MmsDraftBudgetEstimator(
+                attachmentPreparer = attachmentPreparer,
+                carrierConfigResolver = carrierConfigResolver,
+                attachmentUriLoader = attachmentUriLoader,
+            ).estimateBudget(
+                attachments = attachments,
+                textBody = body,
+                subscriptionId = subId,
+            )
+        }
+        val maxBytes =
+            carrierConfigResolver?.let { r ->
+                val effectiveSubId = if (subId >= 0) subId else SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+                runCatching { r.resolveForSubscription(effectiveSubId).maxMessageSizeBytes }.getOrNull()
+            } ?: com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfig.DEFAULT_MAX_MESSAGE_SIZE_BYTES
+        return MmsDraftBudgetState.fromFallbackSizes(
+            attachments = attachments,
+            textBody = body,
+            maxMessageSizeBytes = maxBytes,
+        )
+    }
+
+    @Suppress("LongParameterList")
+    suspend fun scheduleRecipientsInLedger(
+        dispatcher: ScheduledSmsRadioDispatcher,
+        recipientList: List<String>,
+        snapshot: ComposeUiState,
+        effectiveSubId: Int?,
+        simLabel: String?,
+        scheduledEpochMillis: Long,
+        nowEpochMillis: Long,
+    ) {
+        recipientList.forEachIndexed { index, recipient ->
+            val targetUuid =
+                if (index == 0 && !snapshot.editingScheduleUuid.isNullOrBlank()) {
+                    snapshot.editingScheduleUuid
+                } else {
+                    UUID.randomUUID().toString()
+                }
+            dispatcher.scheduleMessage(
+                scheduleUuid = targetUuid,
+                conversationId = 0L,
+                recipientAddress = recipient,
+                recipientDisplayName = recipient,
+                bodyText = snapshot.body,
+                subId = effectiveSubId,
+                simLabel = simLabel,
+                scheduledForEpochMillis = scheduledEpochMillis,
+                nowEpochMillis = nowEpochMillis,
+            )
+        }
+    }
+
+    suspend fun dispatchComposeMms(
+        coordinator: MmsTransportCoordinator,
+        loader: MmsAttachmentUriLoader?,
+        snapshot: ComposeUiState,
+        recipientList: List<String>,
+    ): MmsSubmissionResult? {
+        val inputs =
+            if (snapshot.pendingAttachments.isNotEmpty()) {
+                snapshot.pendingAttachments.mapNotNull { att ->
+                    runCatching { Uri.parse(att.uri) }.getOrNull()?.let { uri -> loader?.readAttachmentInput(uri) }
+                }
+            } else {
+                emptyList()
+            }
+        if (snapshot.pendingAttachments.isNotEmpty() && inputs.isEmpty()) {
+            return null
+        }
+        val effectiveSubId =
+            if (snapshot.selectedSubscriptionId >= 0) {
+                snapshot.selectedSubscriptionId
+            } else {
+                SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+            }
+        return coordinator.sendMultimediaMessage(
+            OutboundMmsRequest(
+                recipients = recipientList,
+                textBody = snapshot.body.takeIf { it.isNotBlank() },
+                attachments = inputs,
+                subscriptionId = effectiveSubId,
+            ),
+        )
+    }
+
+    fun applyMmsSubmissionResult(
+        current: ComposeUiState,
+        result: MmsSubmissionResult?,
+    ): ComposeUiState =
+        when (result) {
+            null ->
+                current.copy(
+                    isSending = false,
+                    sentSuccessfully = false,
+                    statusMessage = "Could not read selected attachment. Please pick the file again.",
+                )
+            is MmsSubmissionResult.InFlight ->
+                current.copy(
+                    isSending = false,
+                    sentSuccessfully = true,
+                    pendingAttachments = emptyList(),
+                    mmsBudget = null,
+                    statusMessage = "MMS queued in outbox for sending.",
+                )
+            is MmsSubmissionResult.Rejected ->
+                current.copy(
+                    isSending = false,
+                    sentSuccessfully = false,
+                    statusMessage = result.error.userMessage,
+                )
+        }
 }
 
 @Composable
@@ -1006,7 +1129,16 @@ fun ComposeRoute(
             }
         }
 
-    val mediaPickerLauncher =
+    val visualMediaPickerLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.PickVisualMedia(),
+        ) { uri ->
+            if (uri != null) {
+                viewModel.onAddAttachment(uri)
+            }
+        }
+
+    val documentPickerLauncher =
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.OpenDocument(),
         ) { uri ->
@@ -1015,24 +1147,20 @@ fun ComposeRoute(
             }
         }
 
+    val launchContactPicker: () -> Unit = {
+        if (uiState.hasReadContactsPermission) {
+            pickContactLauncher.launch(null)
+        } else {
+            viewModel.onRequestContactsPermissionRationale()
+        }
+    }
+
     ComposeScreen(
         uiState = uiState,
         onRecipientsChanged = viewModel::onRecipientsChanged,
         onBodyChanged = viewModel::onBodyChanged,
-        onPickContactClick = {
-            if (uiState.hasReadContactsPermission) {
-                pickContactLauncher.launch(null)
-            } else {
-                viewModel.onRequestContactsPermissionRationale()
-            }
-        },
-        onOpenSystemContactsClick = {
-            if (uiState.hasReadContactsPermission) {
-                pickContactLauncher.launch(null)
-            } else {
-                viewModel.onRequestContactsPermissionRationale()
-            }
-        },
+        onPickContactClick = launchContactPicker,
+        onOpenSystemContactsClick = launchContactPicker,
         onSelectContactSuggestion = viewModel::onSelectContactSuggestion,
         onConfirmContactsPermissionRequest = {
             viewModel.dismissContactsPermissionRationale()
@@ -1045,9 +1173,14 @@ fun ComposeRoute(
         },
         onSelectMultiNumberContact = viewModel::onSelectMultiNumberContact,
         onDismissMultiNumberContactDialog = viewModel::dismissMultiNumberContactDialog,
-        onAttachClick = {
-            mediaPickerLauncher.launch(
-                arrayOf("image/*", "video/*", "audio/*", "text/x-vcard", "application/pdf"),
+        onAttachVisualMediaClick = {
+            visualMediaPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
+            )
+        },
+        onAttachDocumentClick = {
+            documentPickerLauncher.launch(
+                arrayOf("audio/*", "text/x-vcard", "text/vcard", "application/pdf"),
             )
         },
         onRemoveAttachment = viewModel::onRemoveAttachment,
@@ -1069,6 +1202,7 @@ fun ComposeRoute(
 }
 
 @Composable
+@Suppress("CyclomaticComplexMethod")
 fun ComposeScreen(
     uiState: ComposeUiState,
     onRecipientsChanged: (String) -> Unit,
@@ -1083,6 +1217,8 @@ fun ComposeScreen(
     onSelectMultiNumberContact: (ContactSummary) -> Unit = {},
     onDismissMultiNumberContactDialog: () -> Unit = {},
     onAttachClick: () -> Unit = {},
+    onAttachVisualMediaClick: (() -> Unit)? = null,
+    onAttachDocumentClick: (() -> Unit)? = null,
     onRemoveAttachment: (String) -> Unit = {},
     onSelectSim: (Int) -> Unit = {},
     onRequestSimPermissionRationale: () -> Unit = {},
@@ -1095,144 +1231,25 @@ fun ComposeScreen(
     onConfirmScheduleClick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    var simMenuExpanded by remember { mutableStateOf(false) }
-
-    if (uiState.showSimPermissionRationale) {
-        AlertDialog(
-            onDismissRequest = onDismissSimPermissionRationale,
-            modifier = Modifier.testTag(ComposeTestTags.SIM_PERMISSION_DIALOG),
-            title = { Text("Choose which SIM sends your SMS") },
-            text = {
-                Text(
-                    "Allow phone state access so MySMSApp can list your active SIM cards. " +
-                        "If you decline, messages still send using your default SIM.",
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = onConfirmSimPermissionRequest) {
-                    Text("Allow")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = onDismissSimPermissionRationale) {
-                    Text("Use default SIM")
-                }
-            },
-        )
-    }
-    if (uiState.showContactsPermissionRationale) {
-        AlertDialog(
-            onDismissRequest = onDismissContactsPermissionRationale,
-            modifier = Modifier.testTag(ComposeTestTags.CONTACTS_PERMISSION_DIALOG),
-            title = { Text("Access contacts to find recipients") },
-            text = {
-                Text(
-                    "Allow contacts access so MySMSApp can suggest saved contacts as you type and " +
-                        "resolve names and photos in your inbox. You can still enter phone numbers manually if you decline.",
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = onConfirmContactsPermissionRequest) {
-                    Text("Allow")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = onDismissContactsPermissionRationale) {
-                    Text("Not now")
-                }
-            },
-        )
-    }
-
-    if (uiState.multiNumberContactChoices.isNotEmpty()) {
-        val contactName = uiState.multiNumberContactChoices.first().displayName
-        AlertDialog(
-            onDismissRequest = onDismissMultiNumberContactDialog,
-            modifier = Modifier.testTag(ComposeTestTags.MULTI_NUMBER_PICKER_DIALOG),
-            title = { Text(contactName.ifBlank { "Choose phone number" }) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    uiState.multiNumberContactChoices.forEachIndexed { index, choice ->
-                        Surface(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .clickable { onSelectMultiNumberContact(choice) }
-                                    .testTag("compose_multi_number_option_$index"),
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text(
-                                    text = choice.phoneNumber,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                choice.phoneTypeLabel?.takeIf { it.isNotBlank() }?.let { typeLabel ->
-                                    Text(
-                                        text = typeLabel,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = onDismissMultiNumberContactDialog) {
-                    Text("Cancel")
-                }
-            },
-        )
-    }
+    ComposeScreenDialogs(
+        uiState = uiState,
+        onConfirmSimPermissionRequest = onConfirmSimPermissionRequest,
+        onDismissSimPermissionRationale = onDismissSimPermissionRationale,
+        onConfirmContactsPermissionRequest = onConfirmContactsPermissionRequest,
+        onDismissContactsPermissionRationale = onDismissContactsPermissionRationale,
+        onSelectMultiNumberContact = onSelectMultiNumberContact,
+        onDismissMultiNumberContactDialog = onDismissMultiNumberContactDialog,
+    )
 
     Box(modifier = modifier.fillMaxSize()) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = MaterialTheme.colorScheme.surface,
             topBar = {
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        IconButton(
-                            onClick = onBackClick,
-                            modifier =
-                                Modifier
-                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                    .testTag(ComposeTestTags.BACK_BUTTON),
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                        Text(
-                            text = if (uiState.isEditingScheduledSms) "Edit scheduled SMS" else "New message",
-                            modifier = Modifier.semantics { heading() },
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                    OfflinePrivateBadge()
-                }
+                ComposeTopBar(
+                    isEditingScheduledSms = uiState.isEditingScheduledSms,
+                    onBackClick = onBackClick,
+                )
             },
         ) { innerPadding ->
             Column(
@@ -1247,21 +1264,11 @@ fun ComposeScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 if (!uiState.isSmsRoleHeld) {
-                    Surface(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .testTag(ComposeTestTags.ROLE_WARNING_BANNER),
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.errorContainer,
-                    ) {
-                        Text(
-                            text = "Default SMS access is required before sending. Review your draft below; nothing is sent automatically.",
-                            modifier = Modifier.padding(14.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
-                    }
+                    AccessibleStatusBanner(
+                        message = "Default SMS access is required before sending. Review your draft below; nothing is sent automatically.",
+                        severity = AccessibleStatusBannerSeverity.Warning,
+                        modifier = Modifier.testTag(ComposeTestTags.ROLE_WARNING_BANNER),
+                    )
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1322,105 +1329,14 @@ fun ComposeScreen(
                     )
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box {
-                            Surface(
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                shape = CircleShape,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier =
-                                    Modifier
-                                        .testTag(ComposeTestTags.SIM_CHIP)
-                                        .clickable {
-                                            when {
-                                                !uiState.hasReadPhoneStatePermission -> onRequestSimPermissionRationale()
-                                                uiState.availableSims.size > 1 -> simMenuExpanded = true
-                                            }
-                                        },
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.SimCard,
-                                        contentDescription = "Active SIM",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Text(
-                                        text = uiState.selectedSimChipLabel,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                            }
-
-                            DropdownMenu(
-                                expanded = simMenuExpanded,
-                                onDismissRequest = { simMenuExpanded = false },
-                            ) {
-                                for (sim in uiState.availableSims) {
-                                    DropdownMenuItem(
-                                        text = { Text(sim.chipLabel) },
-                                        onClick = {
-                                            simMenuExpanded = false
-                                            onSelectSim(sim.subscriptionId)
-                                        },
-                                    )
-                                }
-                            }
-                        }
-
-                        OutlinedButton(
-                            onClick = onAttachClick,
-                            modifier =
-                                Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag(ComposeTestTags.ATTACH_BUTTON),
-                            shape = CircleShape,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.AttachFile,
-                                contentDescription = "Attach media",
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.size(4.dp))
-                            Text("Attach", style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-
-                    val statusCounterText =
-                        if (uiState.isMmsMode) {
-                            val count = uiState.pendingAttachments.size
-                            when {
-                                count == 1 -> "MMS · 1 attachment"
-                                count > 1 -> "MMS · $count attachments"
-                                else -> "Group MMS"
-                            }
-                        } else {
-                            val segmentMetrics =
-                                remember(uiState.body) {
-                                    SmsSegmentCounter.calculate(uiState.body)
-                                }
-                            segmentMetrics.formatSummary()
-                        }
-                    Text(
-                        text = statusCounterText,
-                        modifier = Modifier.testTag(ComposeTestTags.SEGMENT_COUNTER),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                ComposeControlsAndCounterRow(
+                    uiState = uiState,
+                    onSelectSim = onSelectSim,
+                    onRequestSimPermissionRationale = onRequestSimPermissionRationale,
+                    onAttachClick = onAttachClick,
+                    onAttachVisualMediaClick = onAttachVisualMediaClick,
+                    onAttachDocumentClick = onAttachDocumentClick,
+                )
 
                 uiState.statusMessage?.let { message ->
                     Surface(
@@ -1902,69 +1818,98 @@ private fun ComposeAttachmentStrip(
             Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(top = 6.dp, bottom = 2.dp)
+                .padding(top = 4.dp, bottom = 2.dp)
                 .testTag(ComposeTestTags.ATTACHMENT_STRIP),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         attachments.forEachIndexed { index, attachment ->
-            Box(modifier = Modifier.padding(top = 6.dp, end = 6.dp)) {
-                if (attachment.isImage) {
+            if (attachment.isImage) {
+                Box(
+                    modifier = Modifier.size(56.dp),
+                ) {
                     ComposeLocalThumbnail(
                         uriString = attachment.uri,
                         contentDescription = attachment.displayName,
                         modifier =
                             Modifier
-                                .size(56.dp)
-                                .clip(RoundedCornerShape(10.dp)),
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(12.dp)),
                     )
-                } else {
-                    Surface(
-                        color = colors.surfaceContainerLow,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, colors.outlineVariant),
-                        modifier = Modifier.heightIn(min = 56.dp),
+                    IconButton(
+                        onClick = { onRemoveAttachment(attachment.uri) },
+                        modifier =
+                            Modifier
+                                .align(Alignment.TopEnd)
+                                .offset(x = 12.dp, y = (-12).dp)
+                                .size(48.dp)
+                                .testTag("compose_remove_attachment_$index"),
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        Box(
+                            modifier =
+                                Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.inverseSurface.copy(alpha = 0.85f)),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Description,
-                                contentDescription = null,
-                                tint = colors.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = attachment.displayName,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Remove ${attachment.displayName}",
+                                tint = colors.inverseOnSurface,
+                                modifier = Modifier.size(14.dp),
                             )
                         }
                     }
                 }
-
-                Box(
-                    modifier =
-                        Modifier
-                            .align(Alignment.TopEnd)
-                            .offset(x = 8.dp, y = (-8).dp)
-                            .size(24.dp)
-                            .clip(CircleShape)
-                            .background(colors.inverseSurface)
-                            .clickable { onRemoveAttachment(attachment.uri) }
-                            .testTag("compose_remove_attachment_$index"),
-                    contentAlignment = Alignment.Center,
+            } else {
+                val chipIcon =
+                    when {
+                        attachment.isVCard -> Icons.Outlined.ContactPage
+                        attachment.isAudio -> Icons.Outlined.AudioFile
+                        attachment.isVideo -> Icons.Outlined.Videocam
+                        else -> Icons.Outlined.Description
+                    }
+                Surface(
+                    color = colors.surfaceContainerLow,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.7f)),
+                    modifier = Modifier.heightIn(min = 56.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Remove attachment",
-                        tint = colors.inverseOnSurface,
-                        modifier = Modifier.size(14.dp),
-                    )
+                    Row(
+                        modifier = Modifier.padding(start = 12.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = chipIcon,
+                            contentDescription = null,
+                            tint = colors.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = attachment.displayName,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.sizeIn(maxWidth = 140.dp),
+                        )
+                        IconButton(
+                            onClick = { onRemoveAttachment(attachment.uri) },
+                            modifier =
+                                Modifier
+                                    .size(48.dp)
+                                    .testTag("compose_remove_attachment_$index"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Remove ${attachment.displayName}",
+                                tint = colors.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
                 }
             }
         }

@@ -208,11 +208,7 @@ class StandardDriveSyncTest {
                 )
 
             // Upload blob: 1. root folder found, 2. blobs subfolder not found, 3. create blobs subfolder, 4. upload blob
-            server.enqueue(
-                MockResponse()
-                    .setResponseCode(200)
-                    .setBody("""{"files": [{"id": "root_1", "name": "PrivateSMS Backups"}]}"""),
-            )
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": [{"id": "root_1", "name": "PrivateSMS Backups"}]}"""))
             server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": []}"""))
             server.enqueue(MockResponse().setResponseCode(200).setBody("""{"id": "blobs_1", "name": "blobs"}"""))
             server.enqueue(MockResponse().setResponseCode(200).setBody("""{"id": "blob_file_1", "name": "$sha256.psmsblob"}"""))
@@ -237,16 +233,10 @@ class StandardDriveSyncTest {
             assertTrue(!uploadedBody.contains("secret-mms-photo-bytes"))
 
             // Download blob & decrypt
-            server.enqueue(
-                MockResponse()
-                    .setResponseCode(200)
-                    .setBody("""{"files": [{"id": "root_1", "name": "PrivateSMS Backups"}]}"""),
-            )
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": [{"id": "root_1", "name": "PrivateSMS Backups"}]}"""))
             server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": [{"id": "blobs_1", "name": "blobs"}]}"""))
             server.enqueue(
-                MockResponse()
-                    .setResponseCode(200)
-                    .setBody("""{"files": [{"id": "blob_file_1", "name": "$sha256.psmsblob"}]}"""),
+                MockResponse().setResponseCode(200).setBody("""{"files": [{"id": "blob_file_1", "name": "$sha256.psmsblob"}]}"""),
             )
             server.enqueue(MockResponse().setResponseCode(200).setBody(okio.Buffer().write(encryptedBlobBytes)))
 
@@ -263,11 +253,7 @@ class StandardDriveSyncTest {
             assertArrayEquals(rawAttachment, decryptedOut.toByteArray())
 
             // Prune unreferenced blobs: keep sha256, delete staleSha
-            server.enqueue(
-                MockResponse()
-                    .setResponseCode(200)
-                    .setBody("""{"files": [{"id": "root_1", "name": "PrivateSMS Backups"}]}"""),
-            )
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": [{"id": "root_1", "name": "PrivateSMS Backups"}]}"""))
             server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": [{"id": "blobs_1", "name": "blobs"}]}"""))
             server.enqueue(
                 MockResponse().setResponseCode(200).setBody(
@@ -335,5 +321,103 @@ class StandardDriveSyncTest {
                     keepLastN = 5,
                 ) as DriveUploadOutcome.Failure
             assertEquals(DriveOAuthErrorType.CLIENT_USER_MISMATCH, mismatchOutcome.errorType)
+        }
+
+    private fun createTestPkceOAuthClient(): com.mysmsapp.privatesms.feature.backup.drive.PkceBrowserDriveOAuthClient =
+        com.mysmsapp.privatesms.feature.backup.drive.PkceBrowserDriveOAuthClient(
+            logger = PrivacySafeLogger(),
+            clientId = "1234567890-testclient.apps.googleusercontent.com",
+            redirectUri = "com.mysmsapp.privatesms:/oauth2redirect",
+            endpoints =
+                com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthEndpoints(
+                    tokenEndpoint = server.url("/token").toString(),
+                ),
+        )
+
+    @Test
+    fun pkceBrowserDriveOAuthClient_buildsMinimalScopeS256Url_andValidatesRedirectState() {
+        val oauthClient = createTestPkceOAuthClient()
+
+        val request = oauthClient.createAuthorizationRequest(DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
+        assertTrue(request.authorizationUrl.contains("code_challenge_method=S256"))
+        assertTrue(request.authorizationUrl.contains("response_type=code"))
+        assertTrue(request.authorizationUrl.contains("drive.file"))
+        assertTrue(!request.authorizationUrl.contains("auth%2Fdrive&"))
+
+        val mismatch =
+            oauthClient.parseRedirectUri(
+                redirectUriString = "com.mysmsapp.privatesms:/oauth2redirect?code=abc&state=wrong",
+                expectedState = request.state,
+            )
+        assertTrue(mismatch is com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectResult.Failed)
+
+        val cancelled =
+            oauthClient.parseRedirectUri(
+                redirectUriString = "com.mysmsapp.privatesms:/oauth2redirect?error=access_denied&state=${request.state}",
+                expectedState = request.state,
+            )
+        assertTrue(cancelled is com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectResult.Cancelled)
+
+        val parsed =
+            oauthClient.parseRedirectUri(
+                redirectUriString = "com.mysmsapp.privatesms:/oauth2redirect?code=valid_code_123&state=${request.state}",
+                expectedState = request.state,
+            ) as com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectResult.AuthorizationCode
+        assertEquals("valid_code_123", parsed.code)
+    }
+
+    @Test
+    fun pkceBrowserDriveOAuthClient_exchangesCode_andRefreshesOrClassifiesRevokedTokens() =
+        runTest {
+            val fixedNow = 1_765_000_000_000L
+            val oauthClient = createTestPkceOAuthClient()
+            val request = oauthClient.createAuthorizationRequest(DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
+
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """{"access_token": "ya29.pkce_access", "refresh_token": "1//pkce_refresh", "expires_in": 3600}""",
+                ),
+            )
+            val exchanged =
+                oauthClient.exchangeAuthorizationCode(
+                    code = "valid_code_123",
+                    codeVerifier = request.codeVerifier,
+                    redirectUri = request.redirectUri,
+                    nowEpochMs = fixedNow,
+                ) as com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthResult.Authorized
+            assertEquals("ya29.pkce_access", exchanged.token.accessToken)
+            assertEquals("1//pkce_refresh", exchanged.token.refreshToken)
+            assertEquals(fixedNow + 3_600_000L, exchanged.token.expiresAtEpochMs)
+
+            val exchangeBody = server.takeRequest().body.readUtf8()
+            assertTrue(exchangeBody.contains("grant_type=authorization_code"))
+            assertTrue(exchangeBody.contains("code=valid_code_123"))
+            assertTrue(exchangeBody.contains("code_verifier="))
+
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """{"access_token": "ya29.pkce_refreshed", "expires_in": 1800}""",
+                ),
+            )
+            val refreshed =
+                oauthClient.refreshAccessToken(
+                    refreshToken = "1//pkce_refresh",
+                    nowEpochMs = fixedNow,
+                ) as com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthResult.Authorized
+            assertEquals("ya29.pkce_refreshed", refreshed.token.accessToken)
+            assertEquals("1//pkce_refresh", refreshed.token.refreshToken)
+            assertEquals(fixedNow + 1_800_000L, refreshed.token.expiresAtEpochMs)
+
+            server.enqueue(
+                MockResponse().setResponseCode(400).setBody(
+                    """{"error": "invalid_grant", "error_description": "Token has been expired or revoked."}""",
+                ),
+            )
+            val failedRefresh =
+                oauthClient.refreshAccessToken(
+                    refreshToken = "1//revoked",
+                    nowEpochMs = fixedNow,
+                ) as com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthResult.Failed
+            assertEquals(DriveOAuthErrorType.INVALID_GRANT, failedRefresh.errorType)
         }
 }

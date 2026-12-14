@@ -112,7 +112,10 @@ class BackupRecoveryKeySecurityTest {
                             ),
                     ),
                 restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),
-                isDriveSupportedOverride = true,
+                options =
+                    com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(
+                        isDriveSupportedOverride = true,
+                    ),
             )
 
         // Printable recovery key must NEVER be eagerly loaded in ViewModel UI state
@@ -251,7 +254,10 @@ class BackupRecoveryKeySecurityTest {
                             ),
                     ),
                 restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),
-                isDriveSupportedOverride = true,
+                options =
+                    com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(
+                        isDriveSupportedOverride = true,
+                    ),
             )
         val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
         val unavailableBiometric =

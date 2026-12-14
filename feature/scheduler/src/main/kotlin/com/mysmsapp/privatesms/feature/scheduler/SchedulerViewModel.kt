@@ -80,6 +80,26 @@ class SchedulerViewModel
             }
         }
 
+        fun onUpdateScheduledMessage(
+            scheduleUuid: String,
+            bodyText: String,
+            scheduledForEpochMillis: Long,
+        ) {
+            viewModelScope.launch {
+                val existing = ledgerDao.getWithParts(scheduleUuid)?.message ?: return@launch
+                radioDispatcher.scheduleMessage(
+                    scheduleUuid = existing.scheduleUuid,
+                    conversationId = existing.conversationId,
+                    recipientAddress = existing.recipientAddress,
+                    recipientDisplayName = existing.recipientDisplayName,
+                    bodyText = bodyText,
+                    subId = existing.subId,
+                    simLabel = existing.simLabel,
+                    scheduledForEpochMillis = scheduledForEpochMillis,
+                )
+            }
+        }
+
         fun createRequestExactAlarmIntent(): Intent = exactAlarmCapability.createRequestExactAlarmIntent()
 
         private fun buildSchedulerUiState(
@@ -90,6 +110,7 @@ class SchedulerViewModel
             val needsAttention = mutableListOf<NeedsAttentionMessageCardUiModel>()
             val scheduled = mutableListOf<ScheduledQueueItemUiModel>()
             val sent = mutableListOf<ScheduledQueueItemUiModel>()
+            val editableDetails = mutableMapOf<String, ScheduledMessageActionSheetTarget>()
 
             for (bundle in allMessages) {
                 val state =
@@ -97,6 +118,14 @@ class SchedulerViewModel
                         .getOrDefault(ScheduledMessageState.SCHEDULED)
                 val orderedParts = bundle.orderedParts
                 val totalParts = orderedParts.size.coerceAtLeast(1)
+                val sentPartCount =
+                    orderedParts.count {
+                        it.state == ScheduledMessagePartState.SENT.name
+                    }
+                val recipientTitle =
+                    bundle.message.recipientDisplayName.ifBlank {
+                        bundle.message.recipientAddress
+                    }
 
                 when (state) {
                     ScheduledMessageState.NEEDS_ATTENTION,
@@ -112,38 +141,51 @@ class SchedulerViewModel
                         needsAttention +=
                             NeedsAttentionMessageCardUiModel(
                                 scheduleUuid = bundle.message.scheduleUuid,
-                                recipientTitle =
-                                    bundle.message.recipientDisplayName.ifBlank {
-                                        bundle.message.recipientAddress
-                                    },
+                                recipientTitle = recipientTitle,
                                 simBadgeLabel = bundle.message.simLabel,
                                 scheduleSubtitle =
                                     "$formattedTime · $scriptTag " +
                                         "($totalParts SMS ${if (totalParts == 1) "part" else "parts"})",
                                 segments = orderedParts.map { part -> toSegmentRow(part, totalParts) },
                             )
+                        editableDetails[bundle.message.scheduleUuid] =
+                            ScheduledMessageActionSheetTarget(
+                                scheduleUuid = bundle.message.scheduleUuid,
+                                recipientTitle = recipientTitle,
+                                scheduleSubtitle = formattedTime,
+                                bodyText = bundle.message.bodyText,
+                                scheduledForEpochMillis = bundle.message.scheduledForEpochMillis,
+                                sentPartCount = sentPartCount,
+                            )
                     }
 
                     ScheduledMessageState.SCHEDULED,
                     ScheduledMessageState.SENDING,
                     -> {
+                        val formattedTime = formatDateTime(bundle.message.scheduledForEpochMillis)
                         val timingLabel =
                             if (state == ScheduledMessageState.SENDING) {
-                                "${formatDateTime(bundle.message.scheduledForEpochMillis)} · Sending to cellular radio"
+                                "$formattedTime · Sending to cellular radio"
                             } else if (!canScheduleExactAlarms || !bundle.message.exactAlarmGranted) {
-                                "${formatDateTime(bundle.message.scheduledForEpochMillis)} · Approximate window (±10 min)"
+                                "$formattedTime · Approximate window (±10 min)"
                             } else {
-                                "${formatDateTime(bundle.message.scheduledForEpochMillis)} · Exact alarm"
+                                "$formattedTime · Exact alarm"
                             }
                         scheduled +=
                             ScheduledQueueItemUiModel(
                                 scheduleUuid = bundle.message.scheduleUuid,
-                                recipientTitle =
-                                    bundle.message.recipientDisplayName.ifBlank {
-                                        bundle.message.recipientAddress
-                                    },
+                                recipientTitle = recipientTitle,
                                 timingSubtitle = timingLabel,
                                 simBadgeLabel = bundle.message.simLabel,
+                            )
+                        editableDetails[bundle.message.scheduleUuid] =
+                            ScheduledMessageActionSheetTarget(
+                                scheduleUuid = bundle.message.scheduleUuid,
+                                recipientTitle = recipientTitle,
+                                scheduleSubtitle = formattedTime,
+                                bodyText = bundle.message.bodyText,
+                                scheduledForEpochMillis = bundle.message.scheduledForEpochMillis,
+                                sentPartCount = sentPartCount,
                             )
                     }
 
@@ -151,10 +193,7 @@ class SchedulerViewModel
                         sent +=
                             ScheduledQueueItemUiModel(
                                 scheduleUuid = bundle.message.scheduleUuid,
-                                recipientTitle =
-                                    bundle.message.recipientDisplayName.ifBlank {
-                                        bundle.message.recipientAddress
-                                    },
+                                recipientTitle = recipientTitle,
                                 timingSubtitle =
                                     "${formatDateTime(bundle.message.updatedAtEpochMillis)} · " +
                                         "Sent ($totalParts SMS ${if (totalParts == 1) "part" else "parts"})",
@@ -172,6 +211,7 @@ class SchedulerViewModel
                 needsAttentionItems = needsAttention,
                 scheduledItems = scheduled,
                 sentItems = sent,
+                editableDetailsByUuid = editableDetails,
             )
         }
 

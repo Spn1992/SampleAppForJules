@@ -48,6 +48,7 @@ sealed interface SettingsEffect {
 }
 
 @HiltViewModel
+@Suppress("TooManyFunctions")
 class SettingsViewModel
     @Inject
     constructor(

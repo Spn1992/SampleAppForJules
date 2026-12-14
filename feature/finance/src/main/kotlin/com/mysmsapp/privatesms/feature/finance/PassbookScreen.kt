@@ -21,10 +21,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Fingerprint
@@ -35,6 +37,8 @@ import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,6 +47,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,19 +59,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.designsystem.theme.TabularDisplayStyle
-import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.AccountMaskValidator
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
@@ -74,6 +80,8 @@ import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.SpendBreakdownBucket
+import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
+import kotlin.math.roundToInt
 
 @Composable
 fun PassbookScreen(
@@ -85,9 +93,11 @@ fun PassbookScreen(
     onSelectTransaction: (String?) -> Unit,
     onApplyOverride: (String, FinancialTransactionState, String?) -> Unit,
     onOpenSourceSms: (String) -> Unit,
+    onToggleAccountFilter: (String) -> Unit = {},
     authFeedbackMessage: String? = null,
     modifier: Modifier = Modifier,
 ) {
+    FlagSecureScreenEffect(enabled = true)
     val summary = state.summary
     val hideBalances = state.hideBalances
 
@@ -144,6 +154,15 @@ fun PassbookScreen(
                     onHeaderLockClick = onHeaderLockClick,
                 )
 
+                if (state.isFinanceLockEnabled) {
+                    FinanceLockActiveBanner(
+                        modifier =
+                            Modifier
+                                .padding(horizontal = 16.dp)
+                                .padding(bottom = 12.dp),
+                    )
+                }
+
                 if (!authFeedbackMessage.isNullOrBlank()) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
@@ -165,36 +184,48 @@ fun PassbookScreen(
                 }
 
                 Column(
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    NetSpendHeroCard(
-                        monthLabel = summary.monthLabel,
-                        netSpendPaise = summary.netSpendPaise,
-                        excludedTransfersPaise = summary.excludedInternalTransferPaise,
-                        excludedMandateCapsPaise = summary.excludedMandateCapPaise,
-                        buckets = summary.spendChartBuckets,
-                        hideBalances = hideBalances,
-                    )
+                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        NetSpendHeroCard(
+                            monthLabel = summary.monthLabel,
+                            netSpendPaise = summary.netSpendPaise,
+                            excludedTransfersPaise = summary.excludedInternalTransferPaise,
+                            excludedMandateCapsPaise = summary.excludedMandateCapPaise,
+                            buckets = summary.spendChartBuckets,
+                            hideBalances = hideBalances,
+                        )
+                    }
 
                     AccountAndCardGrid(
                         accounts = summary.accounts,
+                        selectedAccountId = state.selectedAccountId,
                         hideBalances = hideBalances,
+                        onToggleAccountFilter = onToggleAccountFilter,
                     )
 
-                    UpcomingAutoPayBanner(
-                        openMandates = summary.openUpcomingMandates,
-                        expiredMandates = summary.expiredMandates,
-                        hideBalances = hideBalances,
-                        onRowClick = { onSelectTransaction(it.id) },
-                    )
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        UpcomingAutoPayBanner(
+                            openMandates = summary.openUpcomingMandates,
+                            expiredMandates = summary.expiredMandates,
+                            hideBalances = hideBalances,
+                            onRowClick = { onSelectTransaction(it.id) },
+                        )
 
-                    SettledActivitySection(
-                        transactions = summary.settledActivity,
-                        mandateCaps = summary.mandateRegistrations,
-                        hideBalances = hideBalances,
-                        onRowClick = { onSelectTransaction(it.id) },
-                    )
+                        SettledActivitySection(
+                            transactions = state.filteredSettledActivity,
+                            mandateCaps = state.filteredMandateCaps,
+                            selectedAccount = state.selectedAccount,
+                            hideBalances = hideBalances,
+                            onClearAccountFilter = {
+                                state.selectedAccountId?.let(onToggleAccountFilter)
+                            },
+                            onRowClick = { onSelectTransaction(it.id) },
+                        )
+                    }
                 }
             }
         }
@@ -248,46 +279,60 @@ private fun PassbookHeader(
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            val isLockActive = isLocked || isLockEnabled
             val lockContentDescription =
                 when {
                     isLocked -> "Passbook locked. Authenticate to unlock."
-                    isLockEnabled -> "Finance lock enabled. Authenticate to disable."
+                    isLockEnabled -> "Finance PIN and Biometric lock active. Tap to disable."
                     else -> "Enable Finance Passbook lock"
+                }
+            val lockStateDescription =
+                when {
+                    isLocked -> "Locked"
+                    isLockEnabled -> "Unlocked, lock enabled"
+                    else -> "Unlocked"
                 }
             IconButton(
                 onClick = onHeaderLockClick,
                 modifier =
                     Modifier
                         .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                        .testTag("toggle_finance_lock"),
+                        .semantics {
+                            contentDescription = lockContentDescription
+                            stateDescription = lockStateDescription
+                        }.testTag("toggle_finance_lock"),
             ) {
-                Box(
-                    modifier =
-                        Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (isLocked || isLockEnabled) {
-                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
-                                } else {
-                                    Color.Transparent
-                                },
-                            ),
-                    contentAlignment = Alignment.Center,
+                Surface(
+                    shape = CircleShape,
+                    color =
+                        if (isLockActive) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLowest
+                        },
+                    border =
+                        if (isLockActive) {
+                            null
+                        } else {
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        },
+                    modifier = Modifier.size(44.dp),
                 ) {
-                    Icon(
-                        imageVector = if (isLocked) Icons.Filled.Lock else Icons.Outlined.LockOpen,
-                        contentDescription = lockContentDescription,
-                        tint =
-                            if (isLocked || isLockEnabled) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        modifier = Modifier.size(20.dp),
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isLockActive) Icons.Filled.Lock else Icons.Outlined.LockOpen,
+                            contentDescription = lockContentDescription,
+                            tint =
+                                if (isLockActive) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
             }
             IconButton(
@@ -297,13 +342,52 @@ private fun PassbookHeader(
                         .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                         .testTag("toggle_hide_balances"),
             ) {
-                Icon(
-                    imageVector = if (hideBalances) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
-                    contentDescription = if (hideBalances) "Show balances" else "Hide balances",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                    modifier = Modifier.size(44.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (hideBalances) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
+                            contentDescription = if (hideBalances) "Show balances" else "Hide balances",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun FinanceLockActiveBanner(modifier: Modifier = Modifier) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag("finance_lock_active_banner"),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Fingerprint,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = "Finance lock active · Biometrics or PIN on exit",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
         }
     }
 }
@@ -429,7 +513,7 @@ private fun LockedPassbookCard(
                             .testTag("passbook_unlock_pin_btn"),
                 ) {
                     Text(
-                        text = "Use Vault PIN",
+                        text = "Use Finance PIN",
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }
@@ -481,15 +565,30 @@ private fun NetSpendHeroCard(
                 modifier = Modifier.testTag("net_spend_value"),
             )
             Text(
-                text =
-                    "Excludes ${InrCurrencyFormatter.formatMaskedOrValue(excludedTransfersPaise, hideBalances)} " +
-                        "internal transfers & " +
-                        "${InrCurrencyFormatter.formatMaskedOrValue(excludedMandateCapsPaise, hideBalances)} mandate caps",
+                text = "Excludes ${InrCurrencyFormatter.formatMaskedOrValue(
+                    excludedTransfersPaise,
+                    hideBalances,
+                )} internal transfers & ${InrCurrencyFormatter.formatMaskedOrValue(excludedMandateCapsPaise, hideBalances)} mandate caps",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
             if (netSpendPaise > 0L && !hideBalances) {
+                val visibleBuckets =
+                    buckets
+                        .filter { it.shareFraction > 0.005f || it.amountPaise > 0L }
+                        .ifEmpty { buckets }
+                val breakdownDescription =
+                    buildString {
+                        append("Spend breakdown: ")
+                        append(
+                            visibleBuckets.joinToString(", ") { bucket ->
+                                val percent = (bucket.shareFraction * 100f).roundToInt()
+                                val formattedAmount = InrCurrencyFormatter.formatRupeesFromPaise(bucket.amountPaise)
+                                "${bucket.label} $percent% ($formattedAmount)"
+                            },
+                        )
+                    }
                 Spacer(modifier = Modifier.height(4.dp))
                 Row(
                     modifier =
@@ -498,7 +597,9 @@ private fun NetSpendHeroCard(
                             .height(7.dp)
                             .clip(RoundedCornerShape(50))
                             .background(MaterialTheme.colorScheme.surfaceContainer)
-                            .testTag("spend_breakdown_bar"),
+                            .semantics(mergeDescendants = true) {
+                                contentDescription = breakdownDescription
+                            }.testTag("spend_breakdown_bar"),
                 ) {
                     buckets.forEach { bucket ->
                         if (bucket.shareFraction > 0.005f) {
@@ -541,176 +642,14 @@ private fun NetSpendHeroCard(
                                         .background(dotColor),
                             )
                             Text(
-                                text =
-                                    "${bucket.label.substringBefore(" ")} " +
-                                        InrCurrencyFormatter.formatRupeesFromPaise(bucket.amountPaise),
+                                text = "${bucket.label.substringBefore(
+                                    " ",
+                                )} ${InrCurrencyFormatter.formatRupeesFromPaise(bucket.amountPaise)}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AccountAndCardGrid(
-    accounts: List<FinancialAccountRef>,
-    hideBalances: Boolean,
-) {
-    val bankAccount = accounts.firstOrNull { it.accountKind == AccountKind.BANK_ACCOUNT }
-    val ruPayCard = accounts.firstOrNull { it.accountKind == AccountKind.RUPAY_CREDIT_CARD }
-    val walletAccount = accounts.firstOrNull { it.accountKind == AccountKind.WALLET }
-
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            if (bankAccount != null) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .testTag("bank_account_tile"),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text(
-                            text = bankAccount.displayName,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "Avl Bal",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text =
-                                    InrCurrencyFormatter.formatMaskedOrValue(
-                                        bankAccount.reportedBalancePaise ?: 0L,
-                                        hideBalances,
-                                    ),
-                                style = MaterialTheme.typography.headlineSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            Text(
-                                text = SmsDateFormatter.formatAsPerLastSms(bankAccount.lastSmsTimestampMillis),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (ruPayCard != null) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .testTag("rupay_card_tile"),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = ruPayCard.displayName,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            StateBadgePill(
-                                text = "Card Liability",
-                                backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
-                                textColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                        }
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text =
-                                    buildAnnotatedString {
-                                        append("UPI Spend ")
-                                        withStyle(
-                                            SpanStyle(
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                            ),
-                                        ) {
-                                            append(
-                                                InrCurrencyFormatter.formatMaskedOrValue(
-                                                    ruPayCard.cycleUpiSpendPaise,
-                                                    hideBalances,
-                                                ),
-                                            )
-                                        }
-                                    },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text =
-                                    "Avl Limit " +
-                                        InrCurrencyFormatter.formatMaskedOrValue(
-                                            ruPayCard.availableCreditLimitPaise ?: 0L,
-                                            hideBalances,
-                                        ) +
-                                        " · " +
-                                        SmsDateFormatter.formatAsPerLastSms(
-                                            ruPayCard.lastSmsTimestampMillis,
-                                            compactPrefix = true,
-                                        ),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        if (walletAccount != null && walletAccount.reportedBalancePaise != null) {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text =
-                            "${walletAccount.displayName} · " +
-                                SmsDateFormatter.formatAsPerLastSms(walletAccount.lastSmsTimestampMillis),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text =
-                            "Bal " +
-                                InrCurrencyFormatter.formatMaskedOrValue(
-                                    walletAccount.reportedBalancePaise ?: 0L,
-                                    hideBalances,
-                                ),
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
                 }
             }
         }
@@ -775,8 +714,11 @@ private fun UpcomingAutoPayBanner(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .clickable { onRowClick(notice) }
-                            .testTag("mandate_row_${notice.sourceSmsId}"),
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = "Inspect upcoming AutoPay mandate",
+                                onClick = { onRowClick(notice) },
+                            ).testTag("mandate_row_${notice.sourceSmsId}"),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Top,
                 ) {
@@ -811,15 +753,55 @@ private fun UpcomingAutoPayBanner(
 private fun SettledActivitySection(
     transactions: List<FinancialTransaction>,
     mandateCaps: List<FinancialTransaction>,
+    selectedAccount: FinancialAccountRef?,
     hideBalances: Boolean,
+    onClearAccountFilter: () -> Unit,
     onRowClick: (FinancialTransaction) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = "Settled Activity",
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Settled Activity",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (selectedAccount != null) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .clickable(onClick = onClearAccountFilter)
+                            .semantics(mergeDescendants = true) {
+                                role = Role.Button
+                                contentDescription = "Clear filter for ${selectedAccount.displayName}"
+                            }.testTag("clear_account_filter_chip"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = selectedAccount.displayName,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                }
+            }
+        }
 
         Surface(
             shape = RoundedCornerShape(12.dp),
@@ -829,18 +811,32 @@ private fun SettledActivitySection(
         ) {
             Column {
                 val combined = transactions + mandateCaps
-                combined.forEachIndexed { index, txn ->
-                    if (index > 0) {
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                            thickness = 1.dp,
+                if (combined.isEmpty()) {
+                    Text(
+                        text =
+                            if (selectedAccount != null) {
+                                "No settled activity for ${selectedAccount.displayName}."
+                            } else {
+                                "No settled activity yet."
+                            },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                } else {
+                    combined.forEachIndexed { index, txn ->
+                        if (index > 0) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                                thickness = 1.dp,
+                            )
+                        }
+                        ActivityTransactionRow(
+                            txn = txn,
+                            hideBalances = hideBalances,
+                            onClick = { onRowClick(txn) },
                         )
                     }
-                    ActivityTransactionRow(
-                        txn = txn,
-                        hideBalances = hideBalances,
-                        onClick = { onRowClick(txn) },
-                    )
                 }
             }
         }
@@ -870,12 +866,10 @@ private fun ActivityTransactionRow(
                 }
             }
             FinancialTransactionState.MANDATE_REGISTRATION -> {
-                val formattedCap =
-                    InrCurrencyFormatter.formatMaskedOrValue(
-                        txn.maxMandateCapPaise ?: txn.amountPaise,
-                        hideBalances,
-                    )
-                "$shortInst ··${txn.last4} · Cap up to $formattedCap · ₹0 spend"
+                "$shortInst ··${txn.last4} · Cap up to ${InrCurrencyFormatter.formatMaskedOrValue(
+                    txn.maxMandateCapPaise ?: txn.amountPaise,
+                    hideBalances,
+                )} · ₹0 spend"
             }
             FinancialTransactionState.CREDIT_CARD_UPI_SPEND -> {
                 "$shortInst ··${txn.last4}"
@@ -896,8 +890,11 @@ private fun ActivityTransactionRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onClick)
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = "Inspect transaction details",
+                    onClick = onClick,
+                ).padding(horizontal = 16.dp, vertical = 12.dp)
                 .testTag("txn_row_${txn.sourceSmsId}"),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
@@ -1038,7 +1035,10 @@ private fun TransactionDetailOverlay(
                     .testTag("transaction_detail_sheet"),
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
+                modifier =
+                    Modifier
+                        .padding(16.dp)
+                        .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(
@@ -1053,9 +1053,9 @@ private fun TransactionDetailOverlay(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text =
-                                "${transaction.institution} ··${transaction.last4} · " +
-                                    InrCurrencyFormatter.formatRupeesFromPaise(transaction.amountPaise),
+                            text = "${transaction.institution} ··${transaction.last4} · ${InrCurrencyFormatter.formatRupeesFromPaise(
+                                transaction.amountPaise,
+                            )}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1124,26 +1124,58 @@ private fun TransactionDetailOverlay(
                 )
 
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     FinancialTransactionState.entries.forEach { option ->
                         val isSelected = option == selectedState
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { selectedState = option },
+                            label = {
+                                Text(
+                                    text = option.displayLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            },
+                            leadingIcon =
+                                if (isSelected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                            shape = CircleShape,
+                            colors =
+                                FilterChipDefaults.filterChipColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
+                                ),
+                            border =
+                                FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isSelected,
+                                    borderColor = MaterialTheme.colorScheme.outlineVariant,
+                                    selectedBorderColor = Color.Transparent,
+                                    selectedBorderWidth = 0.dp,
+                                ),
                             modifier =
                                 Modifier
-                                    .clickable { selectedState = option }
-                                    .testTag("state_chip_${option.name}"),
-                        ) {
-                            Text(
-                                text = option.displayLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            )
-                        }
+                                    .minimumInteractiveComponentSize()
+                                    .semantics {
+                                        role = Role.RadioButton
+                                        selected = isSelected
+                                    }.testTag("state_chip_${option.name}"),
+                        )
                     }
                 }
 

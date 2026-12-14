@@ -202,84 +202,82 @@ class OfflinePassbookRepository
             logger.info("passbook_snapshot_persisted", mapOf("status" to "ok"))
         }
 
+        @Suppress("LongMethod")
         private fun mapDerivedEntities(
             summary: MonthlyPassbookSummary,
             nowMillis: Long,
-        ): Triple<List<FinancialAccountEntity>, List<FinancialTransactionEntity>, List<SmartReminderEntity>> {
-            val accountEntities =
-                summary.accounts.map { acc ->
-                    FinancialAccountEntity(
-                        accountId = acc.accountId,
-                        institution = acc.institution,
-                        displayName = acc.displayName,
-                        accountKind = acc.accountKind,
-                        last4 = acc.last4,
-                        reportedBalancePaise = acc.reportedBalancePaise,
-                        availableCreditLimitPaise = acc.availableCreditLimitPaise,
-                        cycleUpiSpendPaise = acc.cycleUpiSpendPaise,
-                        lastSmsTimestampMillis = acc.lastSmsTimestampMillis,
-                        lastSmsId = acc.lastSmsId,
-                        createdAt = nowMillis,
-                        updatedAt = nowMillis,
-                    )
-                }
+        ): Triple<List<FinancialAccountEntity>, List<FinancialTransactionEntity>, List<SmartReminderEntity>> =
+            Triple(
+                summary.accounts.map { it.toEntity(nowMillis) },
+                summary.allTransactions.map { it.toEntity(nowMillis) },
+                summary.syncedReminders.map { it.toEntity(nowMillis) },
+            )
 
-            val txnEntities =
-                summary.allTransactions.map { txn ->
-                    FinancialTransactionEntity(
-                        id = txn.id,
-                        sourceSmsId = txn.sourceSmsId,
-                        pairedSourceSmsId = txn.pairedSourceSmsId,
-                        accountId = txn.accountId,
-                        counterpartyAccountId = txn.counterpartyAccountId,
-                        institution = txn.institution,
-                        accountKind = txn.accountKind,
-                        last4 = txn.last4,
-                        counterpartyLast4 = txn.counterpartyLast4,
-                        state = txn.state,
-                        mandateStatus = txn.mandateStatus,
-                        supersededByTransactionId = txn.supersededByTransactionId,
-                        matchedMandateId = txn.matchedMandateId,
-                        umnOrMandateRef = txn.umnOrMandateRef,
-                        rrn = txn.rrn,
-                        merchantRaw = txn.merchantRaw,
-                        merchantNormalized = txn.merchantNormalized,
-                        merchantDisplayName = txn.merchantDisplayName,
-                        amountPaise = txn.amountPaise,
-                        maxMandateCapPaise = txn.maxMandateCapPaise,
-                        scheduledDebitEpochMillis = txn.scheduledDebitEpochMillis,
-                        occurredAtEpochMillis = txn.occurredAtEpochMillis,
-                        paymentRail = txn.paymentRail,
-                        direction = txn.direction,
-                        reportedBalanceAfterPaise = txn.reportedBalanceAfterPaise,
-                        availableLimitAfterPaise = txn.availableLimitAfterPaise,
-                        confidence = txn.confidence,
-                        userOverridden = txn.userOverridden,
-                        createdAt = nowMillis,
-                        updatedAt = nowMillis,
-                    )
-                }
+        private fun FinancialAccountRef.toEntity(nowMillis: Long): FinancialAccountEntity =
+            FinancialAccountEntity(
+                accountId = accountId,
+                institution = institution,
+                displayName = displayName,
+                accountKind = accountKind,
+                last4 = last4,
+                reportedBalancePaise = reportedBalancePaise,
+                availableCreditLimitPaise = availableCreditLimitPaise,
+                cycleUpiSpendPaise = cycleUpiSpendPaise,
+                lastSmsTimestampMillis = lastSmsTimestampMillis,
+                lastSmsId = lastSmsId,
+                createdAt = nowMillis,
+                updatedAt = nowMillis,
+            )
 
-            val reminderEntities =
-                summary.syncedReminders.map { rem ->
-                    SmartReminderEntity(
-                        reminderId = rem.reminderId,
-                        sourceSmsId = rem.sourceSmsId,
-                        linkedTransactionId = rem.linkedTransactionId,
-                        title = rem.title,
-                        provider = rem.provider,
-                        amountPaise = rem.amountPaise,
-                        dueAtEpochMillis = rem.dueAtEpochMillis,
-                        umnOrMandateRef = rem.umnOrMandateRef,
-                        accountLast4 = rem.accountLast4,
-                        state = rem.state,
-                        createdAt = nowMillis,
-                        updatedAt = nowMillis,
-                    )
-                }
+        private fun FinancialTransaction.toEntity(nowMillis: Long): FinancialTransactionEntity =
+            FinancialTransactionEntity(
+                id = id,
+                sourceSmsId = sourceSmsId,
+                pairedSourceSmsId = pairedSourceSmsId,
+                accountId = accountId,
+                counterpartyAccountId = counterpartyAccountId,
+                institution = institution,
+                accountKind = accountKind,
+                last4 = last4,
+                counterpartyLast4 = counterpartyLast4,
+                state = state,
+                mandateStatus = mandateStatus,
+                supersededByTransactionId = supersededByTransactionId,
+                matchedMandateId = matchedMandateId,
+                umnOrMandateRef = umnOrMandateRef,
+                rrn = rrn,
+                merchantRaw = merchantRaw,
+                merchantNormalized = merchantNormalized,
+                merchantDisplayName = merchantDisplayName,
+                amountPaise = amountPaise,
+                maxMandateCapPaise = maxMandateCapPaise,
+                scheduledDebitEpochMillis = scheduledDebitEpochMillis,
+                occurredAtEpochMillis = occurredAtEpochMillis,
+                paymentRail = paymentRail,
+                direction = direction,
+                reportedBalanceAfterPaise = reportedBalanceAfterPaise,
+                availableLimitAfterPaise = availableLimitAfterPaise,
+                confidence = confidence,
+                userOverridden = userOverridden,
+                createdAt = nowMillis,
+                updatedAt = nowMillis,
+            )
 
-            return Triple(accountEntities, txnEntities, reminderEntities)
-        }
+        private fun SmartReminderItem.toEntity(nowMillis: Long): SmartReminderEntity =
+            SmartReminderEntity(
+                reminderId = reminderId,
+                sourceSmsId = sourceSmsId,
+                linkedTransactionId = linkedTransactionId,
+                title = title,
+                provider = provider,
+                amountPaise = amountPaise,
+                dueAtEpochMillis = dueAtEpochMillis,
+                umnOrMandateRef = umnOrMandateRef,
+                accountLast4 = accountLast4,
+                state = state,
+                createdAt = nowMillis,
+                updatedAt = nowMillis,
+            )
 
         suspend fun saveUserOverride(
             transactionId: String,

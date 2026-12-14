@@ -1,16 +1,6 @@
 package com.mysmsapp.privatesms.core.security
 
 import android.content.Context
-import android.content.pm.PackageManager
-import android.os.Build
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
-import com.google.crypto.tink.Aead
-import com.google.crypto.tink.InsecureSecretKeyAccess
-import com.google.crypto.tink.KeysetHandle
-import com.google.crypto.tink.RegistryConfiguration
-import com.google.crypto.tink.TinkProtoKeysetFormat
-import com.google.crypto.tink.aead.PredefinedAeadParameters
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
@@ -20,9 +10,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.security.GeneralSecurityException
-import java.security.KeyStore
 import java.util.concurrent.atomic.AtomicBoolean
-import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -42,15 +30,12 @@ data class BackupCredentialKeyPolicy(
     val preferStrongBoxWhenAvailable: Boolean = true,
 ) {
     init {
-        require(!userAuthenticationRequired) {
-            "Backup credential wrapping key MUST NOT require user authentication so WorkManager runs unattended."
-        }
-        require(keySizeBits == 256) {
-            "Backup credential wrapping key requires 256-bit AES-GCM."
-        }
-        require(gcmTagLengthBits == 128) {
-            "AES-GCM authentication tag must be 128 bits."
-        }
+        validateNonBiometricAesGcmPolicy(
+            userAuthenticationRequired = userAuthenticationRequired,
+            keySizeBits = keySizeBits,
+            gcmTagLengthBits = gcmTagLengthBits,
+            domainLabel = "Backup credential wrapping key",
+        )
     }
 
     companion object {
@@ -62,6 +47,12 @@ data class BackupCredentialsSnapshot(
     val passphrase: String? = null,
     val printableRecoveryKey: String? = null,
     val driveAccessToken: String? = null,
+)
+
+data class DriveOAuthTokenSnapshot(
+    val accessToken: String? = null,
+    val refreshToken: String? = null,
+    val expiresAtEpochMs: Long? = null,
 )
 
 interface BackupCredentialStore {
@@ -79,6 +70,19 @@ interface BackupCredentialStore {
 
     fun setDriveAccessToken(token: String?)
 
+    fun getDriveOAuthTokens(): DriveOAuthTokenSnapshot =
+        DriveOAuthTokenSnapshot(
+            accessToken = getDriveAccessToken(),
+        )
+
+    fun setDriveOAuthTokens(
+        accessToken: String?,
+        refreshToken: String?,
+        expiresAtEpochMs: Long?,
+    ) {
+        setDriveAccessToken(accessToken)
+    }
+
     fun migrateIfAbsent(snapshot: BackupCredentialsSnapshot)
 
     fun consumeCredentialRecoverySignal(): Boolean = false
@@ -89,6 +93,8 @@ private data class EncryptedBackupCredentialsPayload(
     val passphrase: String? = null,
     val printableRecoveryKey: String? = null,
     val driveAccessToken: String? = null,
+    val driveRefreshToken: String? = null,
+    val driveAccessTokenExpiresAtEpochMs: Long? = null,
 )
 
 /**
@@ -109,9 +115,12 @@ class KeystoreBackupCredentialStore(
     ) : this(
         noBackupDir = context.noBackupFilesDir,
         wrappingKeyProvider = {
-            getOrCreateAndroidKeystoreWrappingKey(
+            val defaultPolicy = BackupCredentialKeyPolicy()
+            KeystoreAesGcmHelper.getOrCreateWrappingKey(
+                alias = defaultPolicy.keystoreAlias,
+                keySizeBits = defaultPolicy.keySizeBits,
+                preferStrongBoxWhenAvailable = defaultPolicy.preferStrongBoxWhenAvailable,
                 context = context,
-                policy = BackupCredentialKeyPolicy(),
             )
         },
         policy = BackupCredentialKeyPolicy(),
@@ -124,8 +133,12 @@ class KeystoreBackupCredentialStore(
             encodeDefaults = true
         }
 
-    @Volatile
-    private var cachedAead: Aead? = null
+    private val keysetStore =
+        WrappedTinkAeadKeysetStore(
+            keysetFile = File(noBackupDir, WRAPPED_KEYSET_FILE_NAME),
+            wrappingKeyProvider = wrappingKeyProvider,
+            onCorruptedKeyset = { quarantineCorruptedFiles(includeKeyset = true) },
+        )
     private val recoveredFromCorruption = AtomicBoolean(false)
 
     override fun consumeCredentialRecoverySignal(): Boolean = recoveredFromCorruption.getAndSet(false)
@@ -163,6 +176,31 @@ class KeystoreBackupCredentialStore(
             writePayload(current.copy(driveAccessToken = token))
         }
 
+    override fun getDriveOAuthTokens(): DriveOAuthTokenSnapshot =
+        synchronized(lock) {
+            val payload = readPayload()
+            DriveOAuthTokenSnapshot(
+                accessToken = payload.driveAccessToken,
+                refreshToken = payload.driveRefreshToken,
+                expiresAtEpochMs = payload.driveAccessTokenExpiresAtEpochMs,
+            )
+        }
+
+    override fun setDriveOAuthTokens(
+        accessToken: String?,
+        refreshToken: String?,
+        expiresAtEpochMs: Long?,
+    ) = synchronized(lock) {
+        val current = readPayload()
+        writePayload(
+            current.copy(
+                driveAccessToken = accessToken,
+                driveRefreshToken = refreshToken,
+                driveAccessTokenExpiresAtEpochMs = expiresAtEpochMs,
+            ),
+        )
+    }
+
     override fun migrateIfAbsent(snapshot: BackupCredentialsSnapshot) =
         synchronized(lock) {
             if (snapshot.passphrase == null &&
@@ -183,80 +221,8 @@ class KeystoreBackupCredentialStore(
             }
         }
 
-    private fun getOrCreateAead(): Aead {
-        cachedAead?.let { return it }
-        TinkInitializer.ensureRegistered()
-        val wrappingKey = wrappingKeyProvider()
-        val keysetFile = File(noBackupDir, WRAPPED_KEYSET_FILE_NAME)
-
-        val handle =
-            if (keysetFile.exists()) {
-                try {
-                    val serializedKeyset =
-                        DatabaseMasterKeyPolicy.unwrapWithSecretKey(
-                            secretKey = wrappingKey,
-                            envelope = keysetFile.readBytes(),
-                        )
-                    try {
-                        TinkProtoKeysetFormat.parseKeyset(serializedKeyset, InsecureSecretKeyAccess.get())
-                    } finally {
-                        serializedKeyset.fill(0)
-                    }
-                } catch (_: GeneralSecurityException) {
-                    quarantineCorruptedFiles(includeKeyset = true)
-                    generateAndPersistFreshKeyset(wrappingKey, keysetFile)
-                } catch (_: IOException) {
-                    quarantineCorruptedFiles(includeKeyset = true)
-                    generateAndPersistFreshKeyset(wrappingKey, keysetFile)
-                } catch (_: IllegalArgumentException) {
-                    quarantineCorruptedFiles(includeKeyset = true)
-                    generateAndPersistFreshKeyset(wrappingKey, keysetFile)
-                }
-            } else {
-                generateAndPersistFreshKeyset(wrappingKey, keysetFile)
-            }
-
-        val aead =
-            try {
-                handle.getPrimitive(RegistryConfiguration.get(), Aead::class.java)
-            } catch (_: GeneralSecurityException) {
-                quarantineCorruptedFiles(includeKeyset = true)
-                generateAndPersistFreshKeyset(wrappingKey, keysetFile)
-                    .getPrimitive(RegistryConfiguration.get(), Aead::class.java)
-            }
-        cachedAead = aead
-        return aead
-    }
-
-    private fun generateAndPersistFreshKeyset(
-        wrappingKey: SecretKey,
-        keysetFile: File,
-    ): KeysetHandle {
-        val freshHandle =
-            KeysetHandle
-                .newBuilder()
-                .addEntry(
-                    KeysetHandle
-                        .generateEntryFromParameters(PredefinedAeadParameters.AES256_GCM)
-                        .withRandomId()
-                        .makePrimary(),
-                ).build()
-        val serializedKeyset =
-            TinkProtoKeysetFormat.serializeKeyset(
-                freshHandle,
-                InsecureSecretKeyAccess.get(),
-            )
-        try {
-            val wrapped = DatabaseMasterKeyPolicy.wrapWithSecretKey(wrappingKey, serializedKeyset)
-            writeAtomically(keysetFile, wrapped)
-        } finally {
-            serializedKeyset.fill(0)
-        }
-        return freshHandle
-    }
-
     private fun readPayload(): EncryptedBackupCredentialsPayload {
-        val aead = getOrCreateAead()
+        val aead = keysetStore.getOrCreateAead()
         val file = secretsFile()
         if (!file.exists()) {
             return EncryptedBackupCredentialsPayload()
@@ -268,7 +234,7 @@ class KeystoreBackupCredentialStore(
                     String(plaintext, StandardCharsets.UTF_8),
                 )
             } finally {
-                plaintext.fill(0)
+                SecretMemory.zeroize(plaintext)
             }
         } catch (_: GeneralSecurityException) {
             quarantineCorruptedFiles(includeKeyset = false)
@@ -286,7 +252,7 @@ class KeystoreBackupCredentialStore(
     }
 
     private fun quarantineCorruptedFiles(includeKeyset: Boolean) {
-        cachedAead = null
+        keysetStore.invalidateCache()
         val timestamp = System.currentTimeMillis()
         if (includeKeyset) {
             quarantineFile(File(noBackupDir, WRAPPED_KEYSET_FILE_NAME), timestamp)
@@ -307,82 +273,22 @@ class KeystoreBackupCredentialStore(
     }
 
     private fun writePayload(payload: EncryptedBackupCredentialsPayload) {
-        val aead = getOrCreateAead()
+        val aead = keysetStore.getOrCreateAead()
         val plaintext = json.encodeToString(payload).toByteArray(StandardCharsets.UTF_8)
         val ciphertext =
             try {
                 aead.encrypt(plaintext, CREDENTIALS_AAD)
             } finally {
-                plaintext.fill(0)
+                SecretMemory.zeroize(plaintext)
             }
-        writeAtomically(secretsFile(), ciphertext)
+        writeBytesAtomically(secretsFile(), ciphertext)
     }
 
     private fun secretsFile(): File = File(noBackupDir, ENCRYPTED_SECRETS_FILE_NAME)
 
-    private fun writeAtomically(
-        target: File,
-        bytes: ByteArray,
-    ) {
-        target.parentFile?.mkdirs()
-        val tmpFile = File(target.parentFile, "${target.name}.tmp")
-        tmpFile.writeBytes(bytes)
-        if (!tmpFile.renameTo(target)) {
-            target.writeBytes(bytes)
-            tmpFile.delete()
-        }
-    }
-
     companion object {
-        private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val WRAPPED_KEYSET_FILE_NAME = "backup_credentials_keyset.enc"
         const val ENCRYPTED_SECRETS_FILE_NAME = "backup_credentials_secrets.enc"
         private val CREDENTIALS_AAD = "privatesms_backup_credentials_v1".toByteArray(StandardCharsets.UTF_8)
-
-        private fun getOrCreateAndroidKeystoreWrappingKey(
-            context: Context,
-            policy: BackupCredentialKeyPolicy,
-        ): SecretKey {
-            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-            val existing = keyStore.getKey(policy.keystoreAlias, null) as? SecretKey
-            if (existing != null) {
-                return existing
-            }
-
-            val canTryStrongBox =
-                policy.preferStrongBoxWhenAvailable &&
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
-                    context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
-
-            if (canTryStrongBox) {
-                runCatching { return generateWrappingKey(policy, strongBoxBacked = true) }
-            }
-            return generateWrappingKey(policy, strongBoxBacked = false)
-        }
-
-        private fun generateWrappingKey(
-            policy: BackupCredentialKeyPolicy,
-            strongBoxBacked: Boolean,
-        ): SecretKey {
-            val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-            val specBuilder =
-                KeyGenParameterSpec
-                    .Builder(
-                        policy.keystoreAlias,
-                        KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-                    ).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .setKeySize(policy.keySizeBits)
-                    // CRITICAL: Never require user auth so unattended WorkManager backups succeed
-                    // and biometric enrollment changes never trigger KeyPermanentlyInvalidatedException.
-                    .setUserAuthenticationRequired(false)
-
-            if (strongBoxBacked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                specBuilder.setIsStrongBoxBacked(true)
-            }
-
-            keyGenerator.init(specBuilder.build())
-            return keyGenerator.generateKey()
-        }
     }
 }

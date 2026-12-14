@@ -770,22 +770,22 @@ class BackupRestoreManager(
         }
     }
 
+    @Suppress("NestedBlockDepth", "LongMethod")
     private fun applyLegacyPayload(
         payload: BackupPayload,
         verifiedPayloadSha256: String,
         conflictPolicy: ConflictResolutionPolicy,
     ): RestoreOutcome {
         return store.openSmsRestoreSession().use { session ->
-            var conflictingCount = 0
-            if (conflictPolicy == ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION &&
-                !session.isSmsStoreEmpty()
-            ) {
-                for (incoming in payload.messages) {
-                    if (session.hasSmsConflict(incoming)) {
-                        conflictingCount++
-                    }
+            val conflictingCount =
+                if (
+                    conflictPolicy == ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION &&
+                    !session.isSmsStoreEmpty()
+                ) {
+                    payload.messages.count { session.hasSmsConflict(it) }
+                } else {
+                    0
                 }
-            }
 
             if (conflictingCount > 0 &&
                 conflictPolicy == ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION

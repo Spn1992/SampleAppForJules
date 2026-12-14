@@ -137,9 +137,10 @@ class SafAndWorkManagerAcceptanceTest {
                         ),
                     passphrase = passphrase,
                     recoveryKey = recoveryKey,
-                    networkAvailable = false,
-                    wifiConnected = false,
-                )
+                ).apply {
+                    networkAvailable = false
+                    wifiConnected = false
+                }
 
             val failingIfCalledDriveClient =
                 object : DriveSyncClient {
@@ -274,8 +275,9 @@ class SafAndWorkManagerAcceptanceTest {
                         ),
                     passphrase = passphrase,
                     recoveryKey = recoveryKey,
-                    messages = listOf(msg1, msg2),
-                )
+                ).apply {
+                    messages = listOf(msg1, msg2)
+                }
             val phone1Orchestrator =
                 BackupOrchestrator(
                     configRepository = phone1Repo,
@@ -409,9 +411,10 @@ class SafAndWorkManagerAcceptanceTest {
                         ),
                     driveSyncStatus = baseStatus,
                     driveAccessToken = "expired-testing-token",
-                    networkAvailable = true,
-                    wifiConnected = true,
-                )
+                ).apply {
+                    networkAvailable = true
+                    wifiConnected = true
+                }
 
             val revokedDriveClient =
                 object : DriveSyncClient {
@@ -460,12 +463,15 @@ internal open class FakeBackupConfigRepository(
     private var safFolderConfig: SafFolderConfig? = null,
     private var driveSyncStatus: DriveSyncStatus = DriveSyncStatus(),
     private var scheduleConfig: BackupScheduleConfig = BackupScheduleConfig(),
-    private val passphrase: CharArray = "test-passphrase-123".toCharArray(),
+    private var passphrase: CharArray = "test-passphrase-123".toCharArray(),
     private val recoveryKey: String = RecoveryKey.generate().printableCode,
     private var driveAccessToken: String? = "valid-oauth-token",
-    var credentialRecoveryNotice: Boolean = false,
-    var networkAvailable: Boolean = false,
-    var wifiConnected: Boolean = false,
+) : BackupConfigRepository {
+    private var driveRefreshToken: String? = null
+    private var driveAccessTokenExpiresAtEpochMs: Long? = null
+    var credentialRecoveryNotice: Boolean = false
+    var networkAvailable: Boolean = false
+    var wifiConnected: Boolean = false
     var messages: List<SmsMessageRecord> =
         listOf(
             SmsMessageRecord(
@@ -473,8 +479,8 @@ internal open class FakeBackupConfigRepository(
                 timestampEpochMs = 1_764_900_000_000L,
                 body = "Synthetic transaction record",
             ),
-        ),
-) : BackupConfigRepository {
+        )
+
     override fun getSafFolderConfig(): SafFolderConfig? = safFolderConfig
 
     override fun updateSafFolderConfig(config: SafFolderConfig?) {
@@ -495,12 +501,30 @@ internal open class FakeBackupConfigRepository(
 
     override fun getPassphraseChars(): CharArray = passphrase.copyOf()
 
+    override fun updatePassphraseChars(passphrase: CharArray) {
+        this.passphrase = passphrase.copyOf()
+    }
+
     override fun getPrintableRecoveryKey(): String = recoveryKey
 
     override fun getDriveAccessToken(): String? = driveAccessToken
 
     override fun updateDriveAccessToken(token: String?) {
         driveAccessToken = token
+    }
+
+    override fun getDriveRefreshToken(): String? = driveRefreshToken
+
+    override fun getDriveAccessTokenExpiresAtEpochMs(): Long? = driveAccessTokenExpiresAtEpochMs
+
+    override fun updateDriveOAuthTokens(
+        accessToken: String?,
+        refreshToken: String?,
+        expiresAtEpochMs: Long?,
+    ) {
+        driveAccessToken = accessToken
+        driveRefreshToken = refreshToken
+        driveAccessTokenExpiresAtEpochMs = expiresAtEpochMs
     }
 
     override fun consumeCredentialRecoveryNotice(): Boolean {

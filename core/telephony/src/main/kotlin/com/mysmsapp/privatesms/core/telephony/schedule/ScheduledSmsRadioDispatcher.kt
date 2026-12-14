@@ -301,9 +301,30 @@ class ScheduledSmsRadioDispatcher
         ): ScheduledMessageWithParts {
             val canonicalUuid = UUID.fromString(scheduleUuid).toString().lowercase()
             val exactGranted = exactAlarmCapability.canScheduleExactAlarms()
-            val slices = SmsSegmentSplitter.split(bodyText)
             val dao = ledgerDaoProvider.get()
-            val existing = dao.getWithParts(canonicalUuid)?.message
+            val existingBundle = dao.getWithParts(canonicalUuid)
+            val existing = existingBundle?.message
+            val existingSentPartsByIndex =
+                existingBundle
+                    ?.orderedParts
+                    ?.filter { it.state == ScheduledMessagePartState.SENT.name }
+                    ?.associateBy { it.partIndex }
+                    .orEmpty()
+
+            val parts =
+                buildScheduledParts(
+                    canonicalUuid = canonicalUuid,
+                    bodyText = bodyText,
+                    existingSentPartsByIndex = existingSentPartsByIndex,
+                    nowEpochMillis = nowEpochMillis,
+                )
+            val hasQueuedParts = parts.any { it.state == ScheduledMessagePartState.QUEUED.name }
+            val messageState =
+                if (hasQueuedParts) {
+                    ScheduledMessageState.SCHEDULED.name
+                } else {
+                    ScheduledMessageState.SENT.name
+                }
 
             val message =
                 ScheduledMessageEntity(
@@ -316,45 +337,103 @@ class ScheduledSmsRadioDispatcher
                     simLabel = simLabel,
                     scheduledForEpochMillis = scheduledForEpochMillis,
                     exactAlarmGranted = exactGranted,
-                    state = ScheduledMessageState.SCHEDULED.name,
-                    attemptCount = 0,
+                    state = messageState,
+                    attemptCount = if (existingSentPartsByIndex.isNotEmpty()) existing?.attemptCount ?: 0 else 0,
                     providerMessageUri = existing?.providerMessageUri,
                     createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowEpochMillis,
                     updatedAtEpochMillis = nowEpochMillis,
                 )
 
-            val parts =
-                slices.map { slice ->
-                    ScheduledMessagePartEntity(
-                        scheduleUuid = canonicalUuid,
-                        partIndex = slice.partIndex,
-                        totalParts = slice.totalParts,
-                        charStartOffset = slice.charStartOffset,
-                        charEndOffset = slice.charEndOffset,
-                        state = ScheduledMessagePartState.QUEUED.name,
-                        requestCode = PendingIntentRequestCodes.forSmsSegment(canonicalUuid, slice.partIndex),
-                        attemptCount = 0,
-                        createdAtEpochMillis = nowEpochMillis,
-                        updatedAtEpochMillis = nowEpochMillis,
-                    )
-                }
-
             dao.replaceScheduledMessageWithParts(message, parts)
-            directBootIndexStore.upsertEntry(
-                entry =
-                    DirectBootTriggerEntry(
-                        scheduleUuid = canonicalUuid,
-                        triggerEpochMillis = scheduledForEpochMillis,
-                        itemType = DirectBootItemType.SCHEDULED_SMS,
-                    ),
-                nowEpochMillis = nowEpochMillis,
-            )
-            coordinatorProvider.get().armScheduledSmsTrigger(
-                scheduleUuid = canonicalUuid,
-                triggerEpochMillis = scheduledForEpochMillis,
+            syncDirectBootTrigger(
+                canonicalUuid = canonicalUuid,
+                scheduledForEpochMillis = scheduledForEpochMillis,
+                hasQueuedParts = hasQueuedParts,
                 nowEpochMillis = nowEpochMillis,
             )
             return ScheduledMessageWithParts(message = message, parts = parts)
+        }
+
+        private fun buildScheduledParts(
+            canonicalUuid: String,
+            bodyText: String,
+            existingSentPartsByIndex: Map<Int, ScheduledMessagePartEntity>,
+            nowEpochMillis: Long,
+        ): List<ScheduledMessagePartEntity> {
+            val slices = SmsSegmentSplitter.split(bodyText)
+            val maxPartCount =
+                maxOf(
+                    slices.size,
+                    (existingSentPartsByIndex.keys.maxOrNull()?.plus(1)) ?: 0,
+                )
+            val parts = mutableListOf<ScheduledMessagePartEntity>()
+            for (slice in slices) {
+                val sentPart = existingSentPartsByIndex[slice.partIndex]
+                parts +=
+                    if (sentPart != null) {
+                        sentPart.copy(
+                            totalParts = maxPartCount,
+                            charStartOffset = sentPart.charStartOffset.coerceAtMost(bodyText.length),
+                            charEndOffset = sentPart.charEndOffset.coerceAtMost(bodyText.length),
+                        )
+                    } else {
+                        ScheduledMessagePartEntity(
+                            scheduleUuid = canonicalUuid,
+                            partIndex = slice.partIndex,
+                            totalParts = maxPartCount,
+                            charStartOffset = slice.charStartOffset,
+                            charEndOffset = slice.charEndOffset,
+                            state = ScheduledMessagePartState.QUEUED.name,
+                            requestCode = PendingIntentRequestCodes.forSmsSegment(canonicalUuid, slice.partIndex),
+                            attemptCount = 0,
+                            createdAtEpochMillis = nowEpochMillis,
+                            updatedAtEpochMillis = nowEpochMillis,
+                        )
+                    }
+            }
+            // Retain any already-SENT trailing parts if the edited body has fewer slices than sent parts
+            existingSentPartsByIndex.values
+                .filter { it.partIndex >= slices.size }
+                .sortedBy { it.partIndex }
+                .forEach { sentPart ->
+                    parts +=
+                        sentPart.copy(
+                            totalParts = maxPartCount,
+                            charStartOffset = sentPart.charStartOffset.coerceAtMost(bodyText.length),
+                            charEndOffset = sentPart.charEndOffset.coerceAtMost(bodyText.length),
+                        )
+                }
+            return parts
+        }
+
+        private suspend fun syncDirectBootTrigger(
+            canonicalUuid: String,
+            scheduledForEpochMillis: Long,
+            hasQueuedParts: Boolean,
+            nowEpochMillis: Long,
+        ) {
+            if (hasQueuedParts) {
+                directBootIndexStore.upsertEntry(
+                    entry =
+                        DirectBootTriggerEntry(
+                            scheduleUuid = canonicalUuid,
+                            triggerEpochMillis = scheduledForEpochMillis,
+                            itemType = DirectBootItemType.SCHEDULED_SMS,
+                        ),
+                    nowEpochMillis = nowEpochMillis,
+                )
+                coordinatorProvider.get().armScheduledSmsTrigger(
+                    scheduleUuid = canonicalUuid,
+                    triggerEpochMillis = scheduledForEpochMillis,
+                    nowEpochMillis = nowEpochMillis,
+                )
+            } else {
+                directBootIndexStore.removeEntry(
+                    itemType = DirectBootItemType.SCHEDULED_SMS,
+                    scheduleUuid = canonicalUuid,
+                    nowEpochMillis = nowEpochMillis,
+                )
+            }
         }
 
         /**

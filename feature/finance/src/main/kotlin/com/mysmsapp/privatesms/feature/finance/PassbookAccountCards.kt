@@ -1,0 +1,401 @@
+package com.mysmsapp.privatesms.feature.finance
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
+import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.FinancialAccountRef
+
+@Composable
+internal fun AccountAndCardGrid(
+    accounts: List<FinancialAccountRef>,
+    selectedAccountId: String?,
+    hideBalances: Boolean,
+    onToggleAccountFilter: (String) -> Unit,
+) {
+    if (accounts.isEmpty()) return
+
+    val carouselAccounts =
+        accounts.filter {
+            it.accountKind == AccountKind.BANK_ACCOUNT || it.accountKind == AccountKind.RUPAY_CREDIT_CARD
+        }
+    val walletAccounts = accounts.filter { it.accountKind == AccountKind.WALLET }
+    val firstBankId = carouselAccounts.firstOrNull { it.accountKind == AccountKind.BANK_ACCOUNT }?.accountId
+    val firstRuPayId = carouselAccounts.firstOrNull { it.accountKind == AccountKind.RUPAY_CREDIT_CARD }?.accountId
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Accounts & Cards (${accounts.size})",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.testTag("accounts_and_cards_header"),
+            )
+            if (carouselAccounts.size > 1) {
+                Text(
+                    text = "Swipe",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        if (carouselAccounts.isNotEmpty()) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag("accounts_carousel"),
+            ) {
+                itemsIndexed(
+                    items = carouselAccounts,
+                    key = { _, account -> account.accountId },
+                ) { _, account ->
+                    val isSelected = account.accountId == selectedAccountId
+                    when (account.accountKind) {
+                        AccountKind.BANK_ACCOUNT ->
+                            BankAccountCarouselCard(
+                                account = account,
+                                isSelected = isSelected,
+                                hideBalances = hideBalances,
+                                legacyTestTag = if (account.accountId == firstBankId) "bank_account_tile" else null,
+                                onClick = { onToggleAccountFilter(account.accountId) },
+                            )
+
+                        AccountKind.RUPAY_CREDIT_CARD ->
+                            RuPayCardCarouselCard(
+                                account = account,
+                                isSelected = isSelected,
+                                hideBalances = hideBalances,
+                                legacyTestTag = if (account.accountId == firstRuPayId) "rupay_card_tile" else null,
+                                onClick = { onToggleAccountFilter(account.accountId) },
+                            )
+
+                        AccountKind.WALLET -> Unit
+                    }
+                }
+            }
+        }
+
+        if (walletAccounts.isNotEmpty()) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                walletAccounts.forEach { wallet ->
+                    WalletAccountStrip(
+                        wallet = wallet,
+                        isSelected = wallet.accountId == selectedAccountId,
+                        hideBalances = hideBalances,
+                        onClick = { onToggleAccountFilter(wallet.accountId) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BankAccountCarouselCard(
+    account: FinancialAccountRef,
+    isSelected: Boolean,
+    hideBalances: Boolean,
+    legacyTestTag: String?,
+    onClick: () -> Unit,
+) {
+    val dateDisclosure = SmsDateFormatter.formatAsPerLastSms(account.lastSmsTimestampMillis)
+    val balanceText =
+        InrCurrencyFormatter.formatMaskedOrValue(
+            account.reportedBalancePaise ?: 0L,
+            hideBalances,
+        )
+    val filterActionHint =
+        if (isSelected) {
+            "Selected. Tap to clear account filter."
+        } else {
+            "Tap to filter settled activity."
+        }
+
+    Box(
+        modifier = if (legacyTestTag != null) Modifier.testTag(legacyTestTag) else Modifier,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color =
+                if (isSelected) {
+                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerLowest
+                },
+            border =
+                if (isSelected) {
+                    BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                } else {
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                },
+            modifier =
+                Modifier
+                    .width(168.dp)
+                    .heightIn(min = 128.dp)
+                    .clickable(onClick = onClick)
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Button
+                        selected = isSelected
+                        contentDescription = "${account.displayName}, Available balance $balanceText, $dateDisclosure. $filterActionHint"
+                    }.testTag("account_card_${account.accountId}"),
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = account.displayName,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Avl Bal",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = balanceText,
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = dateDisclosure,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RuPayCardCarouselCard(
+    account: FinancialAccountRef,
+    isSelected: Boolean,
+    hideBalances: Boolean,
+    legacyTestTag: String?,
+    onClick: () -> Unit,
+) {
+    val dateDisclosure = SmsDateFormatter.formatAsPerLastSms(account.lastSmsTimestampMillis)
+    val upiSpendText =
+        InrCurrencyFormatter.formatMaskedOrValue(
+            account.cycleUpiSpendPaise,
+            hideBalances,
+        )
+    val limitText =
+        InrCurrencyFormatter.formatMaskedOrValue(
+            account.availableCreditLimitPaise ?: 0L,
+            hideBalances,
+        )
+    val filterActionHint =
+        if (isSelected) {
+            "Selected. Tap to clear account filter."
+        } else {
+            "Tap to filter settled activity."
+        }
+
+    Box(
+        modifier = if (legacyTestTag != null) Modifier.testTag(legacyTestTag) else Modifier,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color =
+                if (isSelected) {
+                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerLowest
+                },
+            border =
+                if (isSelected) {
+                    BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                } else {
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                },
+            modifier =
+                Modifier
+                    .width(168.dp)
+                    .heightIn(min = 128.dp)
+                    .clickable(onClick = onClick)
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Button
+                        selected = isSelected
+                        contentDescription =
+                            "${account.displayName}, Card Liability, UPI Spend $upiSpendText, Available Limit $limitText, $dateDisclosure. $filterActionHint"
+                    }.testTag("account_card_${account.accountId}"),
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = account.displayName,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    StateBadgePill(
+                        text = "Card Liability",
+                        backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
+                        textColor = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text =
+                            buildAnnotatedString {
+                                append("UPI Spend ")
+                                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)) {
+                                    append(upiSpendText)
+                                }
+                            },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "Avl Limit $limitText",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = dateDisclosure,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WalletAccountStrip(
+    wallet: FinancialAccountRef,
+    isSelected: Boolean,
+    hideBalances: Boolean,
+    onClick: () -> Unit,
+) {
+    val dateDisclosure = SmsDateFormatter.formatAsPerLastSms(wallet.lastSmsTimestampMillis)
+    val balanceText =
+        InrCurrencyFormatter.formatMaskedOrValue(
+            wallet.reportedBalancePaise ?: 0L,
+            hideBalances,
+        )
+    val filterActionHint =
+        if (isSelected) {
+            "Selected. Tap to clear account filter."
+        } else {
+            "Tap to filter settled activity."
+        }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color =
+            if (isSelected) {
+                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLowest
+            },
+        border =
+            if (isSelected) {
+                BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+            } else {
+                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+            },
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable(onClick = onClick)
+                .semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    selected = isSelected
+                    contentDescription = "${wallet.displayName}, Balance $balanceText, $dateDisclosure. $filterActionHint"
+                }.testTag("account_card_${wallet.accountId}"),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "${wallet.displayName} · $dateDisclosure",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "Bal $balanceText",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
+}

@@ -19,6 +19,8 @@ import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsBottomNavBar
+import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -69,8 +71,8 @@ class MainWorkspaceWindowInsetsTest {
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.BottomCenter,
                 ) {
-                    PrimaryBottomNavigation(
-                        currentTab = PrimarySectionTab.MESSAGES,
+                    MySmsBottomNavBar(
+                        selectedTab = PrimaryBottomNavTab.MESSAGES,
                         onSelectTab = {},
                     )
                 }

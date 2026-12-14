@@ -6,11 +6,13 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -24,6 +26,9 @@ import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfig
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput
 import com.mysmsapp.privatesms.core.telephony.mms.transport.InboundWapPushOutcome
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
@@ -84,15 +89,19 @@ class ComposeMmsAttachmentTest {
         assertTrue(coordinator.sentRequests.isEmpty())
         composeRule.onNodeWithText("Send SMS").assertIsDisplayed()
 
-        // Tap attach button -> draft strip appears and button becomes Send MMS
+        // Tap attach button -> draft strip appears, live byte budget replaces GSM-7 counter, and button becomes Send MMS
         composeRule.onNodeWithTag(ComposeTestTags.ATTACH_BUTTON).performClick()
         composeRule.waitUntil(timeoutMillis = 3_000L) {
-            vm.uiState.value.pendingAttachments.size == 1
+            vm.uiState.value.pendingAttachments.size == 1 && vm.uiState.value.mmsBudget != null
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("MMS · 1 attachment").assertIsDisplayed()
+        composeRule.onNodeWithText("1 KB / 300 KB · MMS").assertIsDisplayed()
         composeRule.onNodeWithText("Send MMS").assertIsDisplayed()
         composeRule.onNodeWithTag(ComposeTestTags.ATTACHMENT_STRIP).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("compose_remove_attachment_0")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
 
         // Tap Send MMS -> dispatches MmsTransportCoordinator.sendMultimediaMessage
         composeRule.onNodeWithTag(ComposeTestTags.SEND_BUTTON).performClick()
@@ -135,6 +144,46 @@ class ComposeMmsAttachmentTest {
         assertEquals(listOf("+919876543210", "+919876543211"), sent.recipients)
         assertEquals("Dinner at 8 PM?", sent.textBody)
         assertTrue(sent.attachments.isEmpty())
+    }
+
+    @Test
+    fun `ComposeScreen offers Photo Picker and Document Picker menu when split callbacks are provided`() {
+        var visualMediaClicked = false
+        var documentClicked = false
+        composeRule.setContent {
+            MySmsTheme {
+                ComposeScreen(
+                    uiState =
+                        ComposeUiState(
+                            recipients = "+919876543210",
+                            body = "Hello",
+                            isSmsRoleHeld = true,
+                        ),
+                    onRecipientsChanged = {},
+                    onBodyChanged = {},
+                    onSendClick = {},
+                    onBackClick = {},
+                    onAttachVisualMediaClick = { visualMediaClicked = true },
+                    onAttachDocumentClick = { documentClicked = true },
+                )
+            }
+        }
+
+        // Plain single-recipient SMS keeps GSM-7 counter
+        composeRule
+            .onNodeWithText(
+                com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
+                    .calculate("Hello")
+                    .formatSummary(),
+            ).assertIsDisplayed()
+
+        composeRule.onNodeWithTag(ComposeTestTags.ATTACH_BUTTON).performClick()
+        composeRule.onNodeWithText("Photos & videos").assertIsDisplayed().performClick()
+        assertTrue(visualMediaClicked)
+
+        composeRule.onNodeWithTag(ComposeTestTags.ATTACH_BUTTON).performClick()
+        composeRule.onNodeWithText("Audio & contact card").assertIsDisplayed().performClick()
+        assertTrue(documentClicked)
     }
 
     private fun buildViewModel(coordinator: RecordingComposeMmsCoordinator): ComposeViewModel {
@@ -254,6 +303,14 @@ class ComposeMmsAttachmentTest {
                         filename = "photo.jpg",
                     )
             }
+        val carrierConfigResolver =
+            object : MmsCarrierConfigResolver {
+                override fun resolveForSubscription(subscriptionId: Int): MmsCarrierConfig =
+                    MmsCarrierConfig(
+                        subscriptionId = subscriptionId,
+                        maxMessageSizeBytes = 307_200, // 300 KiB
+                    )
+            }
         return ComposeViewModel(
             savedStateHandle = SavedStateHandle(),
             smsRoleController = roleController,
@@ -261,6 +318,8 @@ class ComposeMmsAttachmentTest {
             activeSimProvider = simProvider,
             mmsTransportCoordinator = coordinator,
             mmsAttachmentUriLoader = loader,
+            mmsCarrierConfigResolver = carrierConfigResolver,
+            mmsAttachmentPreparer = MmsAttachmentPreparer(),
             ioDispatcher = Dispatchers.Unconfined,
         )
     }

@@ -221,6 +221,7 @@ class SidecarBlobStreamingAcceptanceTest {
         }
 
     @Test
+    @Suppress("LongMethod")
     fun hundredThousandArchivedSmsOntoPopulatedStore_completesUnderXmx256m() {
         val maxHeapBytes = Runtime.getRuntime().maxMemory()
         assertTrue(
@@ -243,6 +244,35 @@ class SidecarBlobStreamingAcceptanceTest {
 
         val totalArchiveSms = 100_000
         val seededDuplicateCount = 10_000
+        writePopulatedSmsArchive(artifactStore, passphrase, recoveryKey, totalArchiveSms)
+
+        // Populated store indexed by compact fingerprint -> providerId and slotKey only (zero retained body strings).
+        val populatedStore = PopulatedIndexedStreamingRestoreStore(seededDuplicateCount)
+        val restoreManager = BackupRestoreManager(populatedStore, logger)
+        val outcome =
+            restoreManager.restoreFromStream(
+                openArchiveStream = { archiveFile.inputStream() },
+                credential = BackupUnlockCredential.Passphrase(passphrase),
+                conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
+                stagingDirectory = tempFolder.newFolder("restore_staging_100k_populated"),
+            ) as RestoreOutcome.Completed
+
+        assertEquals(totalArchiveSms, outcome.summary.totalInArchive)
+        assertEquals(seededDuplicateCount, outcome.summary.duplicatesSkipped)
+        assertEquals(totalArchiveSms - seededDuplicateCount, outcome.summary.messagesInserted)
+        assertEquals(0, outcome.summary.conflictsPreserved)
+        assertEquals(0, outcome.summary.conflictsOverwritten)
+        assertEquals(1, populatedStore.sessionsOpened)
+        assertEquals(1, populatedStore.sessionsClosed)
+        assertEquals(1, populatedStore.indexBuilds)
+    }
+
+    private fun writePopulatedSmsArchive(
+        artifactStore: BackupArtifactStore,
+        passphrase: CharArray,
+        recoveryKey: RecoveryKey,
+        totalArchiveSms: Int,
+    ) {
         StreamingBackupEngine().createAndVerifyBackup(
             destinationStore = artifactStore,
             passphrase = passphrase.copyOf(),
@@ -264,7 +294,7 @@ class SidecarBlobStreamingAcceptanceTest {
                 writer.writeRecord(
                     NdjsonArchiveRecord.Sms(
                         SmsMessageRecord(
-                            address = "+9198765${String.format(Locale.US, "%05d", i % 10_000)}",
+                            address = "+9198765${String.format(java.util.Locale.US, "%05d", i % 10_000)}",
                             timestampEpochMs = 1_760_000_000_000L + i * 1_000L,
                             body = "Populated restore SMS #$i with realistic payload text for heap test",
                             isIncoming = (i % 2 == 0),
@@ -274,26 +304,6 @@ class SidecarBlobStreamingAcceptanceTest {
             }
             writer.flush()
         }
-
-        // Populated store indexed by compact fingerprint -> providerId and slotKey only (zero retained body strings).
-        val populatedStore = PopulatedIndexedStreamingRestoreStore(seededDuplicateCount)
-        val restoreManager = BackupRestoreManager(populatedStore, logger)
-        val outcome =
-            restoreManager.restoreFromStream(
-                openArchiveStream = { archiveFile.inputStream() },
-                credential = BackupUnlockCredential.Passphrase(passphrase),
-                conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
-                stagingDirectory = tempFolder.newFolder("restore_staging_100k_populated"),
-            ) as RestoreOutcome.Completed
-
-        assertEquals(totalArchiveSms, outcome.summary.totalInArchive)
-        assertEquals(seededDuplicateCount, outcome.summary.duplicatesSkipped)
-        assertEquals(totalArchiveSms - seededDuplicateCount, outcome.summary.messagesInserted)
-        assertEquals(0, outcome.summary.conflictsPreserved)
-        assertEquals(0, outcome.summary.conflictsOverwritten)
-        assertEquals(1, populatedStore.sessionsOpened)
-        assertEquals(1, populatedStore.sessionsClosed)
-        assertEquals(1, populatedStore.indexBuilds)
     }
 
     @Test
@@ -477,28 +487,19 @@ class SidecarBlobStreamingAcceptanceTest {
                                 )
 
                             override fun senderRules(): Sequence<SenderRuleRecord> =
-                                sequenceOf(
-                                    SenderRuleRecord("VM-HDFCBK-T", "Transactions", now),
-                                )
+                                sequenceOf(SenderRuleRecord("VM-HDFCBK-T", "Transactions", now))
 
                             override fun reminders(): Sequence<ReminderRecord> =
                                 sequenceOf(
-                                    ReminderRecord("rem-1", "Rent", now + 86_400_000L),
+                                    ReminderRecord(
+                                        "rem-1",
+                                        "Rent",
+                                        now + 86_400_000L,
+                                    ),
                                 )
 
                             override fun financeTransactions(): Sequence<FinanceTransactionRecord> =
-                                sequenceOf(
-                                    FinanceTransactionRecord(
-                                        "fin-1",
-                                        "HDFC",
-                                        false,
-                                        10000L,
-                                        "INR",
-                                        "1234",
-                                        now,
-                                        "fp1",
-                                    ),
-                                )
+                                sequenceOf(FinanceTransactionRecord("fin-1", "HDFC", false, 10000L, "INR", "1234", now, "fp1"))
                         }
                     },
                 )
@@ -760,7 +761,7 @@ class SidecarBlobStreamingAcceptanceTest {
                     val fps = HashMap<String, Long>(cap)
                     val slots = HashSet<String>(cap)
                     for (i in 0 until initialLocalCount) {
-                        val address = "+9198765${String.format(Locale.US, "%05d", i % 10_000)}"
+                        val address = "+9198765${String.format(java.util.Locale.US, "%05d", i % 10_000)}"
                         val ts = 1_760_000_000_000L + i * 1_000L
                         val body = "Populated restore SMS #$i with realistic payload text for heap test"
                         val type = if (i % 2 == 0) 1 else 2
