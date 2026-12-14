@@ -95,6 +95,7 @@ import org.robolectric.shadows.ShadowLooper
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h1180dp-xxhdpi")
+@Suppress("LargeClass")
 class PassbookComposeUiAndScreenshotTest {
 
     @get:Rule

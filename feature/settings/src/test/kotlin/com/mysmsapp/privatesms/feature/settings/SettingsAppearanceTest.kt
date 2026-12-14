@@ -56,7 +56,6 @@ class SettingsAppearanceTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
-    @Suppress("LongMethod")
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     @Suppress("LongMethod")
