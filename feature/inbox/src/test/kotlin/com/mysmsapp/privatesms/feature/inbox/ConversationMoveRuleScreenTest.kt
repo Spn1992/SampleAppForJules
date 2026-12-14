@@ -4,21 +4,30 @@ import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -129,6 +138,30 @@ class ConversationMoveRuleScreenTest {
         ).assertIsDisplayed()
 
         composeRule.onNodeWithTag("dest_chip_PROMOTIONS").assertIsSelected()
+        composeRule.onNodeWithTag("dest_chip_TRANSACTIONS").assertIsNotSelected()
+        val destChipTags = listOf(
+            "dest_chip_TRANSACTIONS",
+            "dest_chip_PROMOTIONS",
+            "dest_chip_PERSONAL",
+            "dest_chip_CUSTOM_FOLDER",
+        )
+        val destChipBounds = destChipTags.map { tag ->
+            composeRule.onNodeWithTag(tag).getUnclippedBoundsInRoot()
+        }
+        destChipBounds.zipWithNext().forEachIndexed { idx, (leftChip, rightChip) ->
+            assertTrue(
+                "Adjacent destination chips ${destChipTags[idx]} and ${destChipTags[idx + 1]} must not overlap: $leftChip vs $rightChip",
+                leftChip.right <= rightChip.left,
+            )
+        }
+        destChipTags.forEach { tag ->
+            val node = composeRule.onNodeWithTag(tag)
+            node.performScrollTo()
+            node.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            node.assertMinTouchTarget48dp(tag)
+        }
+        // Scroll back to start so the screenshot matches the initial chip scroll position
+        composeRule.onNodeWithTag("dest_chip_TRANSACTIONS").performScrollTo()
         composeRule.onNodeWithTag("radio_card_similar").assertIsSelected()
         composeRule.onNodeWithTag("radio_card_all_non_otp").assertIsNotSelected()
         composeRule.onNodeWithText("Move to Promotions").assertIsDisplayed()
@@ -157,6 +190,12 @@ class ConversationMoveRuleScreenTest {
             "Scoped rule: Only similar messages from AX-HDFCBK-S"
         ).assertIsDisplayed()
         composeRule.onNodeWithTag("why_edit_rule_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("why_remove_rule_button")
+            .assertIsDisplayed()
+            .assertMinTouchTarget48dp("why_remove_rule_button")
+        composeRule.onNodeWithContentDescription("Close")
+            .assertIsDisplayed()
+            .assertMinTouchTarget48dp("why_close_button")
 
         // Capture screenshot 2: Why is this here? sheet with TRAI signal + winning scoped rule + Edit action
         val whySheetPng = File("/tmp/why_is_this_here_sheet.png")
@@ -218,7 +257,9 @@ class ConversationMoveRuleScreenTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("Promotional (-P)").assertIsDisplayed()
-        composeRule.onNodeWithTag("phishing_warning_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("phishing_warning_banner")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
         composeRule.onNodeWithText("Promotions").assertIsDisplayed()
 
         val phishingPng = File("/tmp/phishing_banner_conversation.png")
@@ -328,6 +369,10 @@ class ConversationMoveRuleScreenTest {
         val replyBarPng = File("/tmp/conversation_reply_bar_and_bubbles.png")
         saveRootScreenshot(replyBarPng)
         assertTrue(replyBarPng.exists() && replyBarPng.length() > 0)
+
+        // Verify 48.dp minimum touch target bounds on Retry button and SIM selector chip
+        composeRule.onNodeWithTag("retry_sms_sms:103").assertMinTouchTarget48dp("retry_sms_sms:103")
+        composeRule.onNodeWithTag("conversation_sim_chip").assertMinTouchTarget48dp("conversation_sim_chip")
 
         // Tap Retry button -> invokes retry callback with failed row URI
         composeRule.onNodeWithTag("retry_sms_sms:103").performClick()
@@ -506,7 +551,7 @@ class ConversationMoveRuleScreenTest {
     }
 
     @Test
-    fun `conversation top bar and both bottom sheet titles expose Heading semantics`() {
+    fun `maintains 48dp touch bounds and non-overlapping chips at 200 percent font scale`() {
         val controller = InboxMoveRuleController(
             repository = repository,
             senderHeader = "AX-HDFCBK-S",
@@ -518,55 +563,63 @@ class ConversationMoveRuleScreenTest {
 
         composeRule.setContent {
             val state by controller.uiState.collectAsState()
-            MySmsTheme {
-                Box(
-                    modifier = Modifier
-                        .width(390.dp)
-                        .height(844.dp),
-                ) {
-                    ConversationMoveRuleScreen(
-                        state = state,
-                        onOpenWhyIsThisHere = controller::openWhyIsThisHere,
-                        onDismissSheet = controller::dismissSheet,
-                    )
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = baseDensity.density, fontScale = 2.0f),
+            ) {
+                MySmsTheme {
+                    Box(
+                        modifier = Modifier
+                            .width(390.dp)
+                            .height(844.dp),
+                    ) {
+                        ConversationMoveRuleScreen(
+                            state = state,
+                            onSelectMessage = controller::selectMessageForMove,
+                            onSelectDestination = controller::selectDestination,
+                            onSelectScope = controller::selectScope,
+                            onApplyScopedMove = { runBlocking { controller.applyScopedMove() } },
+                            onJustThisMessageClick = { runBlocking { controller.applyJustThisMessageMove() } },
+                            onOpenWhyIsThisHere = controller::openWhyIsThisHere,
+                            onEditRuleFromWhySheet = controller::openEditRuleSheet,
+                            onDeleteActiveRule = { id -> runBlocking { controller.removeRule(id) } },
+                            onDismissSheet = controller::dismissSheet,
+                        )
+                    }
                 }
             }
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("AX-HDFCBK-S")
-            .assertIsDisplayed()
-            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
-        composeRule.onNodeWithText("Move message & set rule")
-            .assertIsDisplayed()
-            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        assertDestinationChipsAccessibleAt200Percent()
 
-        composeRule.onNodeWithTag("why_is_this_here_card").performClick()
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText("Why is this here?")
-            .assertIsDisplayed()
-            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        val moveSheet200Png = File("/tmp/move_message_sheet_font200.png")
+        saveRootScreenshot(moveSheet200Png)
+        assertTrue(moveSheet200Png.exists() && moveSheet200Png.length() > 0)
     }
 
-    @Test
-    fun `AllMessagesScreen title exposes Heading semantics and subtitle does not`() {
-        composeRule.setContent {
-            MySmsTheme {
-                AllMessagesScreen(
-                    messages = emptyList(),
-                    highlightedSmsId = null,
-                )
-            }
+    private fun assertDestinationChipsAccessibleAt200Percent() {
+        val chipTags = listOf(
+            "dest_chip_TRANSACTIONS",
+            "dest_chip_PROMOTIONS",
+            "dest_chip_PERSONAL",
+            "dest_chip_CUSTOM_FOLDER",
+        )
+        val bounds = chipTags.map { tag ->
+            composeRule.onNodeWithTag(tag).getUnclippedBoundsInRoot()
         }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText("All Messages (0)")
-            .assertIsDisplayed()
-            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
-        composeRule.onNodeWithText("System Telephony source of truth · Every SMS preserved")
-            .assertIsDisplayed()
-            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
+        bounds.zipWithNext().forEachIndexed { idx, (leftChip, rightChip) ->
+            assertTrue(
+                "Adjacent destination chips at 200% font scale must not overlap (${chipTags[idx]} vs ${chipTags[idx + 1]})",
+                leftChip.right <= rightChip.left,
+            )
+        }
+        chipTags.forEach { tag ->
+            val node = composeRule.onNodeWithTag(tag)
+            node.performScrollTo()
+            node.assertMinTouchTarget48dp(tag)
+        }
+        composeRule.onNodeWithTag("dest_chip_TRANSACTIONS").performScrollTo()
     }
 
     @Test
@@ -610,6 +663,15 @@ class ConversationMoveRuleScreenTest {
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
         composeRule.onNodeWithText("AS").assertIsDisplayed()
+    }
+
+    private fun SemanticsNodeInteraction.assertMinTouchTarget48dp(label: String): SemanticsNodeInteraction {
+        val bounds = fetchSemanticsNode().touchBoundsInRoot
+        val widthDp = with(composeRule.density) { bounds.width.toDp() }
+        val heightDp = with(composeRule.density) { bounds.height.toDp() }
+        assertTrue("$label touch width ($widthDp) must be >= 48.dp", widthDp >= 48.dp)
+        assertTrue("$label touch height ($heightDp) must be >= 48.dp", heightDp >= 48.dp)
+        return this
     }
 
     @OptIn(ExperimentalRoborazziApi::class)

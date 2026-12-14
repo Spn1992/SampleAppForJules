@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.core.security
 import android.os.Build
 import androidx.biometric.BiometricManager
 import java.io.File
+import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.security.GeneralSecurityException
 import javax.crypto.KeyGenerator
@@ -201,7 +202,7 @@ class VaultPinStoreAndAuthSessionTest {
             override val policy: VaultPinKeyPolicy = delegate.policy
             override fun read(): VaultPinRecord {
                 if (shouldThrowOnRead) {
-                    throw IllegalStateException("Simulated Keystore or I/O read failure")
+                    throw IOException("Simulated Keystore or I/O read failure")
                 }
                 return delegate.read()
             }
@@ -265,9 +266,9 @@ class VaultPinStoreAndAuthSessionTest {
     }
 
     @Test
-    fun `financeLockEnabled and appLockEnabled persist across restarts and lockSession relocks all surfaces`() {
+    fun `appLockEnabled persists across restarts and lockSession relocks Vault and App Lock`() {
         val wrappingKey = testWrappingKey()
-        var now = 20_000_000L
+        val now = 20_000_000L
 
         val store1 = KeystoreVaultPinStore(
             noBackupDir = tempDir,
@@ -278,14 +279,11 @@ class VaultPinStoreAndAuthSessionTest {
             clockMillis = { now },
             pbkdf2Iterations = 10_000,
         )
-        assertFalse(session1.isFinanceLockEnabled.value)
         assertFalse(session1.isAppLockEnabled.value)
 
         session1.unlockWithBiometricSuccess()
         session1.configureVaultPin("5678".toCharArray())
-        session1.setFinanceLockEnabled(true)
         session1.setAppLockEnabled(true)
-        assertTrue(session1.isFinanceLockEnabled.value)
         assertTrue(session1.isAppLockEnabled.value)
 
         // Simulate cold restart with brand-new store and session manager
@@ -294,64 +292,36 @@ class VaultPinStoreAndAuthSessionTest {
             clockMillis = { now },
             pbkdf2Iterations = 10_000,
         )
-        assertTrue(session2.isFinanceLockEnabled.value)
         assertTrue(session2.isAppLockEnabled.value)
         assertFalse(session2.isUnlocked.value)
-        assertFalse(session2.isFinanceUnlocked.value)
         assertFalse(session2.isAppUnlocked.value)
 
-        // Unlocking with PIN unlocks Vault, Finance Passbook, and App Lock
+        // Unlocking with PIN unlocks Vault and App Lock
         assertTrue(session2.unlockWithPin("5678".toCharArray()))
         assertTrue(session2.isUnlocked.value)
-        assertTrue(session2.isFinanceUnlocked.value)
         assertTrue(session2.isAppUnlocked.value)
 
-        // lockFinanceSession() locks Finance while keeping preference enabled
-        session2.lockFinanceSession()
-        assertFalse(session2.isFinanceUnlocked.value)
-        assertTrue(session2.isFinanceLockEnabled.value)
-
-        // Re-unlock via biometrics then lockSession() (e.g. MainActivity.onStop()) locks all surfaces
+        // Re-unlock via biometrics then lockSession() (e.g. MainActivity.onStop()) locks Vault and App Lock
         session2.unlockWithBiometricSuccess()
-        assertTrue(session2.isFinanceUnlocked.value)
         assertTrue(session2.isAppUnlocked.value)
 
         session2.lockSession()
         assertFalse(session2.isUnlocked.value)
-        assertFalse(session2.isFinanceUnlocked.value)
         assertFalse(session2.isAppUnlocked.value)
-        assertTrue(session2.isFinanceLockEnabled.value)
         assertTrue(session2.isAppLockEnabled.value)
 
         // Disabling persists across restart
-        session2.setFinanceLockEnabled(false)
         session2.setAppLockEnabled(false)
         val session3 = VaultAuthSessionManager(
             pinStore = KeystoreVaultPinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }),
             clockMillis = { now },
             pbkdf2Iterations = 10_000,
         )
-        assertFalse(session3.isFinanceLockEnabled.value)
         assertFalse(session3.isAppLockEnabled.value)
     }
 
     @Test
-    fun `configureVaultPin blocks unauthenticated setup when finance or app lock is enabled`() {
-        val financeLockedSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
-            setFinanceLockEnabled(true)
-            lockSession()
-        }
-        val financePin = "4321".toCharArray()
-        assertThrows(IllegalStateException::class.java) {
-            financeLockedSession.configureVaultPin(financePin)
-        }
-        assertFalse(financeLockedSession.isPinConfigured.value)
-        assertTrue(financePin.all { it == '\u0000' })
-
-        financeLockedSession.unlockWithBiometricSuccess()
-        financeLockedSession.configureVaultPin("4321".toCharArray())
-        assertTrue(financeLockedSession.isPinConfigured.value)
-
+    fun `configureVaultPin blocks unauthenticated setup when app lock is enabled`() {
         val appLockedSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
             setAppLockEnabled(true)
             lockSession()
@@ -369,26 +339,23 @@ class VaultPinStoreAndAuthSessionTest {
     }
 
     @Test
-    fun `lockVaultSession locks only vault without locking finance or whole-app session`() {
+    fun `lockVaultSession locks only vault without locking whole-app session`() {
         val session = VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
             unlockWithBiometricSuccess()
             configureVaultPin("1122".toCharArray())
-            setFinanceLockEnabled(true)
             setAppLockEnabled(true)
             unlockWithBiometricSuccess()
         }
         assertTrue(session.isUnlocked.value)
-        assertTrue(session.isFinanceUnlocked.value)
         assertTrue(session.isAppUnlocked.value)
 
         session.lockVaultSession()
         assertFalse(session.isUnlocked.value)
-        assertTrue(session.isFinanceUnlocked.value)
         assertTrue(session.isAppUnlocked.value)
     }
 
     @Test
-    fun `onUserInteraction and checkAutoLockOnTimeout expire finance and app sessions even when vault is locked`() {
+    fun `onUserInteraction and checkAutoLockOnTimeout expire app session even when vault is locked`() {
         var now = 100_000_000L
         val timeout = 60_000L
         val session = VaultAuthSessionManager(
@@ -397,32 +364,27 @@ class VaultPinStoreAndAuthSessionTest {
             pbkdf2Iterations = 10_000,
         ).apply {
             setAppLockEnabled(true)
-            setFinanceLockEnabled(true)
             unlockWithBiometricSuccess()
-            // Navigating out of Vault leaves only Finance and App unlocked
+            // Navigating out of Vault leaves only App unlocked
             lockVaultSession()
         }
         assertFalse(session.isUnlocked.value)
-        assertTrue(session.isFinanceUnlocked.value)
         assertTrue(session.isAppUnlocked.value)
 
         // Activity before timeout refreshes lastActivityMillis
         now += 30_000L
         session.onUserInteraction()
-        assertTrue(session.isFinanceUnlocked.value)
         assertTrue(session.isAppUnlocked.value)
 
         // Advancing 30s more (total 60s since initial unlock, 30s since interaction) stays unlocked
         now += 30_000L
         session.checkAutoLockOnTimeout()
-        assertTrue(session.isFinanceUnlocked.value)
         assertTrue(session.isAppUnlocked.value)
 
-        // Advancing past timeout from last interaction auto-locks both Finance and App
+        // Advancing past timeout from last interaction auto-locks App
         now += 30_000L
         session.checkAutoLockOnTimeout()
         assertFalse(session.isUnlocked.value)
-        assertFalse(session.isFinanceUnlocked.value)
         assertFalse(session.isAppUnlocked.value)
 
         // Also verify onUserInteraction auto-locks when called after timeout
@@ -431,7 +393,6 @@ class VaultPinStoreAndAuthSessionTest {
         now += timeout + 1L
         session.onUserInteraction()
         assertFalse(session.isUnlocked.value)
-        assertFalse(session.isFinanceUnlocked.value)
         assertFalse(session.isAppUnlocked.value)
     }
 }

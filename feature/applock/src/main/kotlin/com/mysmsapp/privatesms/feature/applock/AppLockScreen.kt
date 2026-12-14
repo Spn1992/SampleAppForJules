@@ -97,50 +97,60 @@ private enum class AppLockPinSheetPurpose {
     CONFIGURE_PIN,
 }
 
-@Suppress("CyclomaticComplexMethod")
-@Composable
-fun AppLockRoute(
-    authSessionManager: VaultAuthSessionManager,
-    biometricAuthenticator: VaultBiometricAuthenticator = remember { AndroidXVaultBiometricAuthenticator() },
-    onBackClick: () -> Unit,
-    modifier: Modifier = Modifier,
+private class AppLockRouteController(
+    private val context: Context,
+    private val scope: kotlinx.coroutines.CoroutineScope,
+    private val authSessionManager: VaultAuthSessionManager,
+    private val biometricAuthenticator: VaultBiometricAuthenticator,
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    var activePinPurpose by mutableStateOf<AppLockPinSheetPurpose?>(null)
+    var feedbackMessage by mutableStateOf<String?>(null)
+    var pinError by mutableStateOf<String?>(null)
+    var isBusy by mutableStateOf(false)
+    var remainingThrottleSeconds by mutableLongStateOf(0L)
 
-    val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsState()
-    val isVaultUnlocked by authSessionManager.isUnlocked.collectAsState()
-    val isPinConfigured by authSessionManager.isPinConfigured.collectAsState()
-    val throttledUntilMillis by authSessionManager.throttledUntilMillis.collectAsState()
+    fun refreshThrottleSeconds(): Long {
+        val remainingMs = authSessionManager.remainingThrottleMillis()
+        remainingThrottleSeconds = if (remainingMs > 0L) ceil(remainingMs / 1000.0).toLong() else 0L
+        return remainingMs
+    }
 
-    var activePinPurpose by remember { mutableStateOf<AppLockPinSheetPurpose?>(null) }
-    var feedbackMessage by remember { mutableStateOf<String?>(null) }
-    var pinError by remember { mutableStateOf<String?>(null) }
-    var isBusy by remember { mutableStateOf(false) }
-    var remainingThrottleSeconds by remember { mutableLongStateOf(0L) }
-
-    LaunchedEffect(throttledUntilMillis, authSessionManager) {
-        while (true) {
-            val remainingMs = authSessionManager.remainingThrottleMillis()
-            remainingThrottleSeconds = if (remainingMs > 0L) {
-                ceil(remainingMs / 1000.0).toLong()
-            } else {
-                0L
-            }
-            if (remainingMs <= 0L) break
-            delay(250L)
+    fun onToggleAppLock(enable: Boolean, isPinConfigured: Boolean) {
+        if (!enable) {
+            authenticateToDisableAppLock(isPinConfigured)
+            return
+        }
+        val hasBiometricOrDeviceCredential =
+            biometricAuthenticator.checkAvailability(
+                context = context,
+                allowDeviceCredentialFallback = true,
+            ) == VaultBiometricAvailability.AVAILABLE
+        if (!isPinConfigured && !hasBiometricOrDeviceCredential) {
+            feedbackMessage =
+                "Set up a Vault PIN or enable a device screen lock/biometrics before turning on App Lock."
+        } else {
+            authSessionManager.setAppLockEnabled(true)
+            feedbackMessage = "Whole-app lock enabled. Leaving the app will lock immediately."
         }
     }
 
-    fun authenticateToDisableAppLock() {
+    fun onSetupPinClick(isVaultUnlocked: Boolean) {
+        pinError = null
+        if (isVaultUnlocked) {
+            activePinPurpose = AppLockPinSheetPurpose.CONFIGURE_PIN
+        } else {
+            authenticateToConfigurePin()
+        }
+    }
+
+    fun authenticateToDisableAppLock(isPinConfigured: Boolean) {
         val activity = context.findHostActivity()
         if (activity == null) {
-            if (isPinConfigured) {
-                pinError = "Biometrics unavailable. Enter your Vault PIN to disable App Lock."
-                activePinPurpose = AppLockPinSheetPurpose.DISABLE_APP_LOCK
-            } else {
-                feedbackMessage = "Biometric or device credential verification is required to disable App Lock."
-            }
+            applyDisableFallback(
+                isPinConfigured = isPinConfigured,
+                pinPrompt = "Biometrics unavailable. Enter your Vault PIN to disable App Lock.",
+                fallbackFeedback = "Biometric or device credential verification is required to disable App Lock.",
+            )
             return
         }
         biometricAuthenticator.authenticate(
@@ -151,44 +161,7 @@ fun AppLockRoute(
                 negativeButtonText = "Use Vault PIN",
                 allowDeviceCredentialFallback = true,
             ),
-            onResult = { result ->
-                when (result) {
-                    VaultBiometricAuthResult.Succeeded -> {
-                        authSessionManager.unlockWithBiometricSuccess()
-                        authSessionManager.setAppLockEnabled(false)
-                        activePinPurpose = null
-                        pinError = null
-                        feedbackMessage = "Whole-app lock disabled."
-                    }
-
-                    VaultBiometricAuthResult.Unavailable -> {
-                        if (isPinConfigured) {
-                            pinError = "Biometrics unavailable. Enter your Vault PIN to disable App Lock."
-                            activePinPurpose = AppLockPinSheetPurpose.DISABLE_APP_LOCK
-                        } else {
-                            feedbackMessage = "Biometrics unavailable on this device."
-                        }
-                    }
-
-                    VaultBiometricAuthResult.Cancelled -> {
-                        if (isPinConfigured) {
-                            pinError = "Biometric verification cancelled. Enter your Vault PIN to disable App Lock."
-                            activePinPurpose = AppLockPinSheetPurpose.DISABLE_APP_LOCK
-                        } else {
-                            feedbackMessage = "Verification cancelled. App Lock remains enabled."
-                        }
-                    }
-
-                    is VaultBiometricAuthResult.Failed -> {
-                        if (isPinConfigured) {
-                            pinError = "Biometric verification failed. Enter your Vault PIN to disable App Lock."
-                            activePinPurpose = AppLockPinSheetPurpose.DISABLE_APP_LOCK
-                        } else {
-                            feedbackMessage = "Verification failed. App Lock remains enabled."
-                        }
-                    }
-                }
-            },
+            onResult = { result -> handleDisableResult(result, isPinConfigured) },
         )
     }
 
@@ -207,177 +180,233 @@ fun AppLockRoute(
                 negativeButtonText = "Cancel",
                 allowDeviceCredentialFallback = true,
             ),
-            onResult = { result ->
-                when (result) {
-                    VaultBiometricAuthResult.Succeeded -> {
-                        authSessionManager.unlockWithBiometricSuccess()
-                        pinError = null
-                        feedbackMessage = null
-                        activePinPurpose = AppLockPinSheetPurpose.CONFIGURE_PIN
-                    }
-
-                    VaultBiometricAuthResult.Unavailable -> {
-                        feedbackMessage =
-                            "Biometric or device credential verification is required before setting a Vault PIN."
-                        if (activePinPurpose == AppLockPinSheetPurpose.CONFIGURE_PIN) {
-                            pinError = feedbackMessage
-                        }
-                    }
-
-                    VaultBiometricAuthResult.Cancelled -> {
-                        val message = "Verification cancelled. Verify your identity before setting a Vault PIN."
-                        feedbackMessage = message
-                        if (activePinPurpose == AppLockPinSheetPurpose.CONFIGURE_PIN) {
-                            pinError = message
-                        }
-                    }
-
-                    is VaultBiometricAuthResult.Failed -> {
-                        val message = "Verification failed. Verify your identity before setting a Vault PIN."
-                        feedbackMessage = message
-                        if (activePinPurpose == AppLockPinSheetPurpose.CONFIGURE_PIN) {
-                            pinError = message
-                        }
-                    }
-                }
-            },
+            onResult = ::handleConfigurePinResult,
         )
+    }
+
+    fun submitPinForUnlock(pin: CharArray) {
+        if (isBusy) {
+            SecretMemory.zeroize(pin)
+            return
+        }
+        isBusy = true
+        scope.launch {
+            try {
+                val matched = withContext(Dispatchers.Default) {
+                    authSessionManager.unlockWithPin(pin)
+                }
+                if (matched) {
+                    authSessionManager.setAppLockEnabled(false)
+                    activePinPurpose = null
+                    pinError = null
+                    feedbackMessage = "Whole-app lock disabled."
+                } else {
+                    refreshThrottleSeconds()
+                    pinError = "Incorrect Vault PIN. Try again."
+                }
+            } finally {
+                SecretMemory.zeroize(pin)
+                isBusy = false
+            }
+        }
+    }
+
+    fun configureNewPin(pin: CharArray) {
+        if (isBusy) {
+            SecretMemory.zeroize(pin)
+            return
+        }
+        isBusy = true
+        scope.launch {
+            try {
+                val configured = withContext(Dispatchers.Default) {
+                    runCatching { authSessionManager.configureVaultPin(pin = pin) }
+                }
+                if (configured.isSuccess) {
+                    activePinPurpose = null
+                    pinError = null
+                    feedbackMessage = "Vault PIN saved for App Lock, Passbook, and Private Vault."
+                } else {
+                    pinError = "Authenticate with biometrics before changing the Vault PIN."
+                }
+            } finally {
+                SecretMemory.zeroize(pin)
+                isBusy = false
+            }
+        }
+    }
+
+    private fun applyDisableFallback(
+        isPinConfigured: Boolean,
+        pinPrompt: String,
+        fallbackFeedback: String,
+    ) {
+        if (isPinConfigured) {
+            pinError = pinPrompt
+            activePinPurpose = AppLockPinSheetPurpose.DISABLE_APP_LOCK
+        } else {
+            feedbackMessage = fallbackFeedback
+        }
+    }
+
+    private fun handleDisableResult(result: VaultBiometricAuthResult, isPinConfigured: Boolean) {
+        when (result) {
+            VaultBiometricAuthResult.Succeeded -> {
+                authSessionManager.unlockWithBiometricSuccess()
+                authSessionManager.setAppLockEnabled(false)
+                activePinPurpose = null
+                pinError = null
+                feedbackMessage = "Whole-app lock disabled."
+            }
+
+            VaultBiometricAuthResult.Unavailable -> applyDisableFallback(
+                isPinConfigured = isPinConfigured,
+                pinPrompt = "Biometrics unavailable. Enter your Vault PIN to disable App Lock.",
+                fallbackFeedback = "Biometrics unavailable on this device.",
+            )
+
+            VaultBiometricAuthResult.Cancelled -> applyDisableFallback(
+                isPinConfigured = isPinConfigured,
+                pinPrompt = "Biometric verification cancelled. Enter your Vault PIN to disable App Lock.",
+                fallbackFeedback = "Verification cancelled. App Lock remains enabled.",
+            )
+
+            is VaultBiometricAuthResult.Failed -> applyDisableFallback(
+                isPinConfigured = isPinConfigured,
+                pinPrompt = "Biometric verification failed. Enter your Vault PIN to disable App Lock.",
+                fallbackFeedback = "Verification failed. App Lock remains enabled.",
+            )
+        }
+    }
+
+    private fun handleConfigurePinResult(result: VaultBiometricAuthResult) {
+        val rejectionMessage = when (result) {
+            VaultBiometricAuthResult.Succeeded -> {
+                authSessionManager.unlockWithBiometricSuccess()
+                pinError = null
+                feedbackMessage = null
+                activePinPurpose = AppLockPinSheetPurpose.CONFIGURE_PIN
+                return
+            }
+
+            VaultBiometricAuthResult.Unavailable ->
+                "Biometric or device credential verification is required before setting a Vault PIN."
+
+            VaultBiometricAuthResult.Cancelled ->
+                "Verification cancelled. Verify your identity before setting a Vault PIN."
+
+            is VaultBiometricAuthResult.Failed ->
+                "Verification failed. Verify your identity before setting a Vault PIN."
+        }
+        feedbackMessage = rejectionMessage
+        if (activePinPurpose == AppLockPinSheetPurpose.CONFIGURE_PIN) {
+            pinError = rejectionMessage
+        }
+    }
+}
+
+@Composable
+fun AppLockRoute(
+    authSessionManager: VaultAuthSessionManager,
+    biometricAuthenticator: VaultBiometricAuthenticator = remember { AndroidXVaultBiometricAuthenticator() },
+    onBackClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val controller = remember(context, scope, authSessionManager, biometricAuthenticator) {
+        AppLockRouteController(
+            context = context,
+            scope = scope,
+            authSessionManager = authSessionManager,
+            biometricAuthenticator = biometricAuthenticator,
+        )
+    }
+
+    val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsState()
+    val isVaultUnlocked by authSessionManager.isUnlocked.collectAsState()
+    val isPinConfigured by authSessionManager.isPinConfigured.collectAsState()
+    val throttledUntilMillis by authSessionManager.throttledUntilMillis.collectAsState()
+
+    LaunchedEffect(throttledUntilMillis, authSessionManager) {
+        while (controller.refreshThrottleSeconds() > 0L) {
+            delay(250L)
+        }
     }
 
     Box(modifier = modifier.fillMaxSize()) {
         AppLockScreen(
             isAppLockEnabled = isAppLockEnabled,
             isPinConfigured = isPinConfigured,
-            feedbackMessage = feedbackMessage,
+            feedbackMessage = controller.feedbackMessage,
             onBackClick = onBackClick,
-            onToggleAppLock = { enable ->
-                if (enable) {
-                    val hasBiometricOrDeviceCredential =
-                        biometricAuthenticator.checkAvailability(
-                            context = context,
-                            allowDeviceCredentialFallback = true,
-                        ) == VaultBiometricAvailability.AVAILABLE
-                    if (!isPinConfigured && !hasBiometricOrDeviceCredential) {
-                        feedbackMessage =
-                            "Set up a Vault PIN or enable a device screen lock/biometrics before turning on App Lock."
-                    } else {
-                        authSessionManager.setAppLockEnabled(true)
-                        feedbackMessage = "Whole-app lock enabled. Leaving the app will lock immediately."
-                    }
-                } else {
-                    authenticateToDisableAppLock()
-                }
-            },
-            onSetupPinClick = {
-                pinError = null
-                if (isVaultUnlocked) {
-                    activePinPurpose = AppLockPinSheetPurpose.CONFIGURE_PIN
-                } else {
-                    authenticateToConfigurePin()
-                }
-            },
+            onToggleAppLock = { enable -> controller.onToggleAppLock(enable, isPinConfigured) },
+            onSetupPinClick = { controller.onSetupPinClick(isVaultUnlocked) },
         )
 
-        val purpose = activePinPurpose
+        val purpose = controller.activePinPurpose
         if (purpose != null) {
-            FlagSecureScreenEffect(enabled = true)
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.45f))
-                    .pointerInput(Unit) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                event.changes.forEach { it.consume() }
-                            }
-                        }
+            AppLockPinSheetOverlay(
+                purpose = purpose,
+                remainingThrottleSeconds = controller.remainingThrottleSeconds,
+                pinError = controller.pinError,
+                isBusy = controller.isBusy,
+                onClose = {
+                    controller.activePinPurpose = null
+                    controller.pinError = null
+                },
+                onRequestBiometricAuth = {
+                    when (purpose) {
+                        AppLockPinSheetPurpose.DISABLE_APP_LOCK -> controller.authenticateToDisableAppLock(isPinConfigured)
+                        AppLockPinSheetPurpose.CONFIGURE_PIN -> controller.authenticateToConfigurePin()
                     }
-                    .testTag("app_lock_pin_sheet_overlay"),
-                contentAlignment = Alignment.BottomCenter,
-            ) {
-                SharedVaultPinSheet(
-                    isPinConfigured = purpose == AppLockPinSheetPurpose.DISABLE_APP_LOCK,
-                    remainingThrottleSeconds = remainingThrottleSeconds,
-                    errorMessage = pinError,
-                    isBusy = isBusy,
-                    onClose = {
-                        activePinPurpose = null
-                        pinError = null
-                    },
-                    onRequestBiometricUnlock = {
-                        when (purpose) {
-                            AppLockPinSheetPurpose.DISABLE_APP_LOCK -> authenticateToDisableAppLock()
-                            AppLockPinSheetPurpose.CONFIGURE_PIN -> authenticateToConfigurePin()
-                        }
-                    },
-                    onRequestDeviceLockRecovery = {
-                        when (purpose) {
-                            AppLockPinSheetPurpose.DISABLE_APP_LOCK -> authenticateToDisableAppLock()
-                            AppLockPinSheetPurpose.CONFIGURE_PIN -> authenticateToConfigurePin()
-                        }
-                    },
-                    onSubmitPinForUnlock = { pin ->
-                        if (isBusy) {
-                            SecretMemory.zeroize(pin)
-                        } else {
-                            isBusy = true
-                            scope.launch {
-                                try {
-                                    val matched = withContext(Dispatchers.Default) {
-                                        authSessionManager.unlockWithPin(pin)
-                                    }
-                                    if (matched) {
-                                        authSessionManager.setAppLockEnabled(false)
-                                        activePinPurpose = null
-                                        pinError = null
-                                        feedbackMessage = "Whole-app lock disabled."
-                                    } else {
-                                        val remMs = authSessionManager.remainingThrottleMillis()
-                                        remainingThrottleSeconds = if (remMs > 0L) {
-                                            ceil(remMs / 1000.0).toLong()
-                                        } else {
-                                            0L
-                                        }
-                                        pinError = "Incorrect Vault PIN. Try again."
-                                    }
-                                } finally {
-                                    SecretMemory.zeroize(pin)
-                                    isBusy = false
-                                }
-                            }
-                        }
-                    },
-                    onConfigureNewPin = { pin ->
-                        if (isBusy) {
-                            SecretMemory.zeroize(pin)
-                        } else {
-                            isBusy = true
-                            scope.launch {
-                                try {
-                                    val configured = withContext(Dispatchers.Default) {
-                                        runCatching {
-                                            authSessionManager.configureVaultPin(pin = pin)
-                                        }
-                                    }
-                                    if (configured.isSuccess) {
-                                        activePinPurpose = null
-                                        pinError = null
-                                        feedbackMessage = "Vault PIN saved for App Lock, Passbook, and Private Vault."
-                                    } else {
-                                        pinError = "Authenticate with biometrics before changing the Vault PIN."
-                                    }
-                                } finally {
-                                    SecretMemory.zeroize(pin)
-                                    isBusy = false
-                                }
-                            }
-                        }
-                    },
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                )
-            }
+                },
+                onSubmitPinForUnlock = controller::submitPinForUnlock,
+                onConfigureNewPin = controller::configureNewPin,
+            )
         }
+    }
+}
+
+@Composable
+private fun AppLockPinSheetOverlay(
+    purpose: AppLockPinSheetPurpose,
+    remainingThrottleSeconds: Long,
+    pinError: String?,
+    isBusy: Boolean,
+    onClose: () -> Unit,
+    onRequestBiometricAuth: () -> Unit,
+    onSubmitPinForUnlock: (CharArray) -> Unit,
+    onConfigureNewPin: (CharArray) -> Unit,
+) {
+    FlagSecureScreenEffect(enabled = true)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.45f))
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        event.changes.forEach { it.consume() }
+                    }
+                }
+            }
+            .testTag("app_lock_pin_sheet_overlay"),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        SharedVaultPinSheet(
+            isPinConfigured = purpose == AppLockPinSheetPurpose.DISABLE_APP_LOCK,
+            remainingThrottleSeconds = remainingThrottleSeconds,
+            errorMessage = pinError,
+            isBusy = isBusy,
+            onClose = onClose,
+            onRequestBiometricUnlock = onRequestBiometricAuth,
+            onRequestDeviceLockRecovery = onRequestBiometricAuth,
+            onSubmitPinForUnlock = onSubmitPinForUnlock,
+            onConfigureNewPin = onConfigureNewPin,
+            modifier = Modifier.verticalScroll(rememberScrollState()),
+        )
     }
 }
 

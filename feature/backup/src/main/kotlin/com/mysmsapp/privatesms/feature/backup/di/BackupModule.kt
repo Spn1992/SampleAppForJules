@@ -8,8 +8,8 @@ import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.BackupCredentialStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
-import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthAuthenticator
-import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthAuthenticatorFactory
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClientFactory
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClientFactory
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
@@ -18,7 +18,7 @@ import com.mysmsapp.privatesms.feature.backup.restore.SmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.saf.AndroidDocumentFileTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.saf.SafTreeGateway
-import com.mysmsapp.privatesms.feature.backup.ui.BackupArchiveReader
+import com.mysmsapp.privatesms.feature.backup.ui.BackupArchiveStreamOpener
 import com.mysmsapp.privatesms.feature.backup.ui.BackupScheduleApplier
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
@@ -86,17 +86,17 @@ object BackupModule {
 
     @Provides
     @Singleton
-    fun provideDriveOAuthAuthenticator(
-        @ApplicationContext context: Context,
-    ): DriveOAuthAuthenticator = DriveOAuthAuthenticatorFactory.create(context)
+    fun provideDriveOAuthClient(
+        logger: PrivacySafeLogger,
+    ): DriveOAuthClient = DriveOAuthClientFactory.create(logger)
 
     @Provides
     @Singleton
-    fun provideBackupArchiveReader(
+    fun provideBackupArchiveStreamOpener(
         @ApplicationContext context: Context,
-    ): BackupArchiveReader = BackupArchiveReader { uriString ->
+    ): BackupArchiveStreamOpener = BackupArchiveStreamOpener { uriString ->
         val uri = Uri.parse(uriString)
-        context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        context.contentResolver.openInputStream(uri)
             ?: throw IOException("Unable to open selected backup archive")
     }
 
@@ -106,12 +106,14 @@ object BackupModule {
         configRepository: BackupConfigRepository,
         safStorage: SafBackupStorage,
         driveSyncClient: DriveSyncClient,
+        driveOAuthClient: DriveOAuthClient,
         logger: PrivacySafeLogger,
     ): BackupOrchestrator = BackupOrchestrator(
         configRepository = configRepository,
         safStorage = safStorage,
         driveSyncClient = driveSyncClient,
         logger = logger,
+        driveOAuthClient = driveOAuthClient,
     )
 
     @Provides

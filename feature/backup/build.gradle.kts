@@ -22,10 +22,15 @@ android {
         named("standard") {
             buildConfigField("boolean", "ALLOW_CLOUD_BACKUP", "true")
             buildConfigField("Boolean", "ENABLE_DRIVE_SYNC", "true")
+            val driveClientId = (project.findProperty("DRIVE_OAUTH_CLIENT_ID") as? String)
+                ?.takeIf { it.isNotBlank() }
+                ?: "com.mysmsapp.privatesms.apps.googleusercontent.com"
+            buildConfigField("String", "DRIVE_OAUTH_CLIENT_ID", "\"$driveClientId\"")
         }
         named("offline") {
             buildConfigField("boolean", "ALLOW_CLOUD_BACKUP", "false")
             buildConfigField("Boolean", "ENABLE_DRIVE_SYNC", "false")
+            buildConfigField("String", "DRIVE_OAUTH_CLIENT_ID", "\"\"")
         }
     }
 
@@ -59,9 +64,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
 
-    // Strictly keep HTTP client and Google OAuth dependencies inside :feature:backup for the standard flavor only.
+    // Strictly keep HTTP client inside :feature:backup for the standard flavor only (zero proprietary Play Services SDKs).
     standardImplementation(libs.okhttp)
-    standardImplementation(libs.play.services.auth)
 
     testImplementation(project(":core:notifications"))
     testImplementation(libs.androidx.test.core)

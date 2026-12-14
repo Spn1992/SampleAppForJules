@@ -32,8 +32,8 @@ import kotlin.math.abs
  * - Smart Reminders synchronization
  * - Local user state and merchant overrides with immediate chart recalculation
  */
-@Suppress("TooManyFunctions")
 @Singleton
+@Suppress("TooManyFunctions")
 open class PassbookLedgerEngine(
     private val extractor: IndianFinancialSmsExtractor = IndianFinancialSmsExtractor(),
     private val scorer: JointSmsScorer = JointSmsScorer()
