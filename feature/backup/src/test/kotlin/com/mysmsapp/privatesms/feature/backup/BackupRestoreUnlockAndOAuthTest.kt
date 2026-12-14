@@ -34,6 +34,7 @@ import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -299,18 +300,7 @@ class BackupRestoreUnlockAndOAuthTest {
             val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
 
             // Seed valid credentials then corrupt both encrypted files.
-            val initialStore = KeystoreBackupCredentialStore(
-                noBackupDir = noBackupDir,
-                wrappingKeyProvider = { wrappingKey },
-            )
-            initialStore.setPassphraseChars("old-passphrase".toCharArray())
-            initialStore.setPrintableRecoveryKey("OLD1-OLD2-OLD3-OLD4")
-            initialStore.setDriveAccessToken("ya29.old_token")
-
-            File(noBackupDir, KeystoreBackupCredentialStore.WRAPPED_KEYSET_FILE_NAME)
-                .writeBytes("corrupted-keyset".toByteArray(StandardCharsets.UTF_8))
-            File(noBackupDir, KeystoreBackupCredentialStore.ENCRYPTED_SECRETS_FILE_NAME)
-                .writeBytes("corrupted-secrets".toByteArray(StandardCharsets.UTF_8))
+            seedAndCorruptCredentialStore(noBackupDir, wrappingKey)
 
             val recoveredStore = KeystoreBackupCredentialStore(
                 noBackupDir = noBackupDir,
@@ -348,8 +338,11 @@ class BackupRestoreUnlockAndOAuthTest {
                 viewModel.uiState.value.credentialRecoveryNotice,
             )
             // Recovery key must remain gated until user authenticates.
-            assertEquals("", viewModel.uiState.value.printableRecoveryKey)
-
+            assertEquals(
+                "Printable recovery key must remain hidden until explicitly authenticated",
+                "",
+                viewModel.uiState.value.printableRecoveryKey,
+            )
             viewModel.onRecoveryKeyAuthenticated()
             assertTrue(
                 "Fresh printable recovery key should be generated after recovery",
@@ -358,6 +351,24 @@ class BackupRestoreUnlockAndOAuthTest {
         } finally {
             Dispatchers.resetMain()
         }
+    }
+
+    private fun seedAndCorruptCredentialStore(
+        noBackupDir: File,
+        wrappingKey: SecretKey,
+    ) {
+        val initialStore = KeystoreBackupCredentialStore(
+            noBackupDir = noBackupDir,
+            wrappingKeyProvider = { wrappingKey },
+        )
+        initialStore.setPassphraseChars("old-passphrase".toCharArray())
+        initialStore.setPrintableRecoveryKey("OLD1-OLD2-OLD3-OLD4")
+        initialStore.setDriveAccessToken("ya29.old_token")
+
+        File(noBackupDir, KeystoreBackupCredentialStore.WRAPPED_KEYSET_FILE_NAME)
+            .writeBytes("corrupted-keyset".toByteArray(StandardCharsets.UTF_8))
+        File(noBackupDir, KeystoreBackupCredentialStore.ENCRYPTED_SECRETS_FILE_NAME)
+            .writeBytes("corrupted-secrets".toByteArray(StandardCharsets.UTF_8))
     }
 
     private fun createEncryptedArchive(
