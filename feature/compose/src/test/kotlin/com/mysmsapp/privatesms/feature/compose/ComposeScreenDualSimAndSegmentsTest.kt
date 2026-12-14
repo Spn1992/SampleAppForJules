@@ -294,33 +294,15 @@ class ComposeScreenDualSimAndSegmentsTest {
         assertTrue(viewModel.uiState.value.showScheduleSheet)
     }
 
-    private fun createAutocompleteTestViewModel(): ComposeViewModel {
-        val fakeContacts = listOf(
-            ContactSummary(
-                displayName = "Ananya Sharma",
-                phoneNumber = "+91 98201 44510",
-                phoneTypeLabel = "Mobile",
-            ),
-            ContactSummary(
-                displayName = "Anand Verma",
-                phoneNumber = "+91 98112 77320",
-                phoneTypeLabel = "Work",
-            ),
-            ContactSummary(
-                displayName = "Ananya Mehta",
-                phoneNumber = "+91 99001 23456",
-                phoneTypeLabel = "Mobile",
-            ),
-        )
+    private fun createAutocompleteTestViewModel(fakeContacts: List<ContactSummary>): ComposeViewModel {
         val contactsResolver = object : ContactsResolver {
             override fun hasReadContactsPermission(): Boolean = true
             override fun lookupByPhoneNumber(address: String): ContactSummary? = null
-            override fun searchContacts(query: String, limit: Int): List<ContactSummary> {
-                return fakeContacts.filter {
+            override fun searchContacts(query: String, limit: Int): List<ContactSummary> =
+                fakeContacts.filter {
                     it.displayName.contains(query, ignoreCase = true) ||
                         it.phoneNumber.contains(query, ignoreCase = true)
                 }.take(limit)
-            }
 
             override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> =
                 listOf(fakeContacts[0], fakeContacts[1])
@@ -371,7 +353,24 @@ class ComposeScreenDualSimAndSegmentsTest {
 
     @Test
     fun `ComposeScreen shows contact autocomplete suggestions, selects recipient, and captures Stitch screenshot`() {
-        val viewModel = createAutocompleteTestViewModel()
+        val fakeContacts = listOf(
+            ContactSummary(
+                displayName = "Ananya Sharma",
+                phoneNumber = "+91 98201 44510",
+                phoneTypeLabel = "Mobile",
+            ),
+            ContactSummary(
+                displayName = "Anand Verma",
+                phoneNumber = "+91 98112 77320",
+                phoneTypeLabel = "Work",
+            ),
+            ContactSummary(
+                displayName = "Ananya Mehta",
+                phoneNumber = "+91 99001 23456",
+                phoneTypeLabel = "Mobile",
+            ),
+        )
+        val viewModel = createAutocompleteTestViewModel(fakeContacts)
 
         composeRule.setContent {
             MySmsTheme {

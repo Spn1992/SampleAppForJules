@@ -44,8 +44,8 @@ class VaultAuthSessionManager(
     private var failedAttemptsCount: Int = 0
     private var throttledUntilMs: Long = 0L
     private var lastActivityMillis: Long = 0L
-    private var persistedFinanceLockEnabled: Boolean = false
     private var persistedAppLockEnabled: Boolean = false
+    private var persistedReadError: Boolean = false
 
     private val _isUnlocked = MutableStateFlow(false)
     val isUnlocked: StateFlow<Boolean> = _isUnlocked.asStateFlow()
@@ -56,17 +56,14 @@ class VaultAuthSessionManager(
     private val _isPinConfigured = MutableStateFlow(false)
     val isPinConfigured: StateFlow<Boolean> = _isPinConfigured.asStateFlow()
 
+    private val _hasPinStorageReadError = MutableStateFlow(false)
+    val hasPinStorageReadError: StateFlow<Boolean> = _hasPinStorageReadError.asStateFlow()
+
     private val _failedAttempts = MutableStateFlow(0)
     val failedAttempts: StateFlow<Int> = _failedAttempts.asStateFlow()
 
     private val _throttledUntilMillis = MutableStateFlow(0L)
     val throttledUntilMillis: StateFlow<Long> = _throttledUntilMillis.asStateFlow()
-
-    private val _isFinanceLockEnabled = MutableStateFlow(false)
-    val isFinanceLockEnabled: StateFlow<Boolean> = _isFinanceLockEnabled.asStateFlow()
-
-    private val _isFinanceUnlocked = MutableStateFlow(false)
-    val isFinanceUnlocked: StateFlow<Boolean> = _isFinanceUnlocked.asStateFlow()
 
     private val _isAppLockEnabled = MutableStateFlow(false)
     val isAppLockEnabled: StateFlow<Boolean> = _isAppLockEnabled.asStateFlow()
@@ -76,19 +73,6 @@ class VaultAuthSessionManager(
 
     init {
         loadPersistedStateLocked()
-    }
-
-    fun setFinanceLockEnabled(enabled: Boolean) {
-        synchronized(lock) {
-            persistedFinanceLockEnabled = enabled
-            if (enabled) {
-                _isFinanceUnlocked.value = false
-            } else {
-                _isFinanceUnlocked.value = true
-            }
-            persistStateLocked()
-            publishStateLocked()
-        }
     }
 
     fun setAppLockEnabled(enabled: Boolean) {
@@ -105,12 +89,6 @@ class VaultAuthSessionManager(
         }
     }
 
-    fun lockFinanceSession() {
-        synchronized(lock) {
-            _isFinanceUnlocked.value = false
-        }
-    }
-
     fun lockVaultSession() {
         synchronized(lock) {
             _isUnlocked.value = false
@@ -119,36 +97,51 @@ class VaultAuthSessionManager(
 
     fun configureVaultPin(
         pin: CharArray,
-        hasExistingVaultItems: Boolean = false,
     ) {
         try {
             require(pin.size in MIN_PIN_LENGTH..MAX_PIN_LENGTH && pin.all { it.isDigit() }) {
                 "Vault PIN must be $MIN_PIN_LENGTH to $MAX_PIN_LENGTH digits."
             }
             synchronized(lock) {
-                val pinAlreadyConfigured = storedSalt != null && storedPinHash != null
-                val hasProtectedLocks = persistedFinanceLockEnabled || persistedAppLockEnabled
-                check(_isUnlocked.value || (!pinAlreadyConfigured && !hasExistingVaultItems && !hasProtectedLocks)) {
+                check(_isUnlocked.value) {
                     "Authenticate to unlock Private Vault before setting or changing the Vault PIN."
                 }
             }
             val salt = ByteArray(16).also { secureRandom.nextBytes(it) }
             val hash = derivePinHash(pin, salt, pbkdf2Iterations)
-            synchronized(lock) {
-                val pinAlreadyConfigured = storedSalt != null && storedPinHash != null
-                val hasProtectedLocks = persistedFinanceLockEnabled || persistedAppLockEnabled
-                check(_isUnlocked.value || (!pinAlreadyConfigured && !hasExistingVaultItems && !hasProtectedLocks)) {
-                    "Authenticate to unlock Private Vault before setting or changing the Vault PIN."
+            var committed = false
+            try {
+                synchronized(lock) {
+                    check(_isUnlocked.value) {
+                        "Authenticate to unlock Private Vault before setting or changing the Vault PIN."
+                    }
+                    val encoder = Base64.getEncoder()
+                    pinStore.write(
+                        VaultPinRecord(
+                            saltBase64 = encoder.encodeToString(salt),
+                            pinHashBase64 = encoder.encodeToString(hash),
+                            pbkdf2Iterations = pbkdf2Iterations,
+                            failedAttempts = 0,
+                            throttledUntilMillis = 0L,
+                            appLockEnabled = persistedAppLockEnabled,
+                        ),
+                    )
+                    storedSalt?.let { SecretMemory.zeroize(it) }
+                    storedPinHash?.let { SecretMemory.zeroize(it) }
+                    storedSalt = salt
+                    storedPinHash = hash
+                    storedIterations = pbkdf2Iterations
+                    failedAttemptsCount = 0
+                    throttledUntilMs = 0L
+                    persistedReadError = false
+                    committed = true
+                    publishStateLocked()
                 }
-                storedSalt?.let { SecretMemory.zeroize(it) }
-                storedPinHash?.let { SecretMemory.zeroize(it) }
-                storedSalt = salt
-                storedPinHash = hash
-                storedIterations = pbkdf2Iterations
-                failedAttemptsCount = 0
-                throttledUntilMs = 0L
-                persistStateLocked()
-                publishStateLocked()
+            } finally {
+                if (!committed) {
+                    SecretMemory.zeroize(salt)
+                    SecretMemory.zeroize(hash)
+                }
             }
         } finally {
             SecretMemory.zeroize(pin)
@@ -166,7 +159,6 @@ class VaultAuthSessionManager(
             }
             publishStateLocked()
             _isUnlocked.value = true
-            _isFinanceUnlocked.value = true
             _isAppUnlocked.value = true
         }
     }
@@ -178,6 +170,7 @@ class VaultAuthSessionManager(
             val expectedCopy: ByteArray
             val iterations: Int
             synchronized(lock) {
+                if (persistedReadError) return false
                 if (now < throttledUntilMs) return false
                 val salt = storedSalt ?: return false
                 val expected = storedPinHash ?: return false
@@ -202,7 +195,6 @@ class VaultAuthSessionManager(
                     persistStateLocked()
                     publishStateLocked()
                     _isUnlocked.value = true
-                    _isFinanceUnlocked.value = true
                     _isAppUnlocked.value = true
                 } else {
                     failedAttemptsCount += 1
@@ -230,10 +222,9 @@ class VaultAuthSessionManager(
     fun onUserInteraction() {
         synchronized(lock) {
             val now = clockMillis()
-            val anyUnlocked = _isUnlocked.value || _isFinanceUnlocked.value || _isAppUnlocked.value
+            val anyUnlocked = _isUnlocked.value || _isAppUnlocked.value
             if (anyUnlocked && now - lastActivityMillis > inactivityTimeoutMillis) {
                 _isUnlocked.value = false
-                _isFinanceUnlocked.value = false
                 _isAppUnlocked.value = false
             } else if (anyUnlocked) {
                 lastActivityMillis = now
@@ -244,10 +235,9 @@ class VaultAuthSessionManager(
     fun checkAutoLockOnTimeout() {
         synchronized(lock) {
             val now = clockMillis()
-            val anyUnlocked = _isUnlocked.value || _isFinanceUnlocked.value || _isAppUnlocked.value
+            val anyUnlocked = _isUnlocked.value || _isAppUnlocked.value
             if (anyUnlocked && now - lastActivityMillis >= inactivityTimeoutMillis) {
                 _isUnlocked.value = false
-                _isFinanceUnlocked.value = false
                 _isAppUnlocked.value = false
             }
         }
@@ -256,21 +246,42 @@ class VaultAuthSessionManager(
     fun lockSession() {
         synchronized(lock) {
             _isUnlocked.value = false
-            _isFinanceUnlocked.value = false
             _isAppUnlocked.value = false
         }
     }
 
     private fun loadPersistedStateLocked() {
-        val record = runCatching { pinStore.read() }.getOrElse { VaultPinRecord() }
-        storedSalt = record.saltBase64?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
-        storedPinHash = record.pinHashBase64?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
+        val readResult = runCatching { pinStore.read() }
+        if (readResult.isFailure) {
+            persistedReadError = true
+            storedSalt = null
+            storedPinHash = null
+            storedIterations = pbkdf2Iterations
+            failedAttemptsCount = 0
+            throttledUntilMs = 0L
+            _isUnlocked.value = false
+            _isAppUnlocked.value = false
+            publishStateLocked()
+            return
+        }
+        val record = readResult.getOrThrow()
+        val decodedSalt = record.saltBase64?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
+        val decodedHash = record.pinHashBase64?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
+        val hasCorruptedBase64 = (record.saltBase64 != null && decodedSalt == null) ||
+            (record.pinHashBase64 != null && decodedHash == null)
+        if (hasCorruptedBase64) {
+            persistedReadError = true
+            storedSalt = null
+            storedPinHash = null
+        } else {
+            persistedReadError = false
+            storedSalt = decodedSalt
+            storedPinHash = decodedHash
+        }
         storedIterations = if (record.pbkdf2Iterations > 0) record.pbkdf2Iterations else pbkdf2Iterations
         failedAttemptsCount = record.failedAttempts.coerceAtLeast(0)
         throttledUntilMs = record.throttledUntilMillis.coerceAtLeast(0L)
-        persistedFinanceLockEnabled = record.financeLockEnabled
         persistedAppLockEnabled = record.appLockEnabled
-        _isFinanceUnlocked.value = false
         _isAppUnlocked.value = false
         publishStateLocked()
     }
@@ -284,17 +295,17 @@ class VaultAuthSessionManager(
                 pbkdf2Iterations = storedIterations,
                 failedAttempts = failedAttemptsCount,
                 throttledUntilMillis = throttledUntilMs,
-                financeLockEnabled = persistedFinanceLockEnabled,
                 appLockEnabled = persistedAppLockEnabled,
             ),
         )
     }
 
     private fun publishStateLocked() {
-        _isPinConfigured.value = storedSalt != null && storedPinHash != null
+        _hasPinStorageReadError.value = persistedReadError
+        // Fail closed: storage/decryption read errors must never reset isPinConfigured to false.
+        _isPinConfigured.value = persistedReadError || (storedSalt != null && storedPinHash != null)
         _failedAttempts.value = failedAttemptsCount
         _throttledUntilMillis.value = throttledUntilMs
-        _isFinanceLockEnabled.value = persistedFinanceLockEnabled
         _isAppLockEnabled.value = persistedAppLockEnabled
     }
 

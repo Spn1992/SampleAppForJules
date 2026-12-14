@@ -1,5 +1,3 @@
-@file:Suppress("TooManyFunctions")
-
 package com.mysmsapp.privatesms.feature.compose
 
 import android.Manifest
@@ -46,7 +44,6 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.SimCard
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -82,6 +79,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import com.mysmsapp.privatesms.core.designsystem.component.SimSelectorChip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
@@ -1020,15 +1018,35 @@ fun ComposeRoute(
 }
 
 @Composable
-private fun ComposeScreenDialogs(
+@Suppress("CyclomaticComplexMethod")
+fun ComposeScreen(
     uiState: ComposeUiState,
-    onConfirmSimPermissionRequest: () -> Unit,
-    onDismissSimPermissionRationale: () -> Unit,
-    onConfirmContactsPermissionRequest: () -> Unit,
-    onDismissContactsPermissionRationale: () -> Unit,
-    onSelectMultiNumberContact: (ContactSummary) -> Unit,
-    onDismissMultiNumberContactDialog: () -> Unit,
+    onRecipientsChanged: (String) -> Unit,
+    onBodyChanged: (String) -> Unit,
+    onSendClick: () -> Unit,
+    onBackClick: () -> Unit,
+    onPickContactClick: () -> Unit = {},
+    onOpenSystemContactsClick: () -> Unit = onPickContactClick,
+    onSelectContactSuggestion: (ContactSummary) -> Unit = {},
+    onConfirmContactsPermissionRequest: () -> Unit = {},
+    onDismissContactsPermissionRationale: () -> Unit = {},
+    onSelectMultiNumberContact: (ContactSummary) -> Unit = {},
+    onDismissMultiNumberContactDialog: () -> Unit = {},
+    onAttachClick: () -> Unit = {},
+    onRemoveAttachment: (String) -> Unit = {},
+    onSelectSim: (Int) -> Unit = {},
+    onRequestSimPermissionRationale: () -> Unit = {},
+    onConfirmSimPermissionRequest: () -> Unit = {},
+    onDismissSimPermissionRationale: () -> Unit = {},
+    onScheduleClick: () -> Unit = {},
+    onDismissScheduleSheet: () -> Unit = {},
+    onSelectSchedulePreset: (SchedulePresetOption) -> Unit = {},
+    onAdjustCustomSchedule: (Long, Long) -> Unit = { _, _ -> },
+    onConfirmScheduleClick: () -> Unit = {},
+    modifier: Modifier = Modifier,
 ) {
+    var simMenuExpanded by remember { mutableStateOf(false) }
+
     if (uiState.showSimPermissionRationale) {
         AlertDialog(
             onDismissRequest = onDismissSimPermissionRationale,
@@ -1075,6 +1093,7 @@ private fun ComposeScreenDialogs(
             },
         )
     }
+
     if (uiState.multiNumberContactChoices.isNotEmpty()) {
         val contactName = uiState.multiNumberContactChoices.first().displayName
         AlertDialog(
@@ -1122,96 +1141,45 @@ private fun ComposeScreenDialogs(
             },
         )
     }
-}
-
-@Composable
-private fun ComposeTopBar(
-    isEditingScheduledSms: Boolean,
-    onBackClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            IconButton(
-                onClick = onBackClick,
-                modifier = Modifier
-                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                    .testTag(ComposeTestTags.BACK_BUTTON),
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-            Text(
-                text = if (isEditingScheduledSms) "Edit scheduled SMS" else "New message",
-                modifier = Modifier.semantics { heading() },
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
-        OfflinePrivateBadge()
-    }
-}
-
-@Composable
-fun ComposeScreen(
-    uiState: ComposeUiState,
-    onRecipientsChanged: (String) -> Unit,
-    onBodyChanged: (String) -> Unit,
-    onSendClick: () -> Unit,
-    onBackClick: () -> Unit,
-    onPickContactClick: () -> Unit = {},
-    onOpenSystemContactsClick: () -> Unit = onPickContactClick,
-    onSelectContactSuggestion: (ContactSummary) -> Unit = {},
-    onConfirmContactsPermissionRequest: () -> Unit = {},
-    onDismissContactsPermissionRationale: () -> Unit = {},
-    onSelectMultiNumberContact: (ContactSummary) -> Unit = {},
-    onDismissMultiNumberContactDialog: () -> Unit = {},
-    onAttachClick: () -> Unit = {},
-    onRemoveAttachment: (String) -> Unit = {},
-    onSelectSim: (Int) -> Unit = {},
-    onRequestSimPermissionRationale: () -> Unit = {},
-    onConfirmSimPermissionRequest: () -> Unit = {},
-    onDismissSimPermissionRationale: () -> Unit = {},
-    onScheduleClick: () -> Unit = {},
-    onDismissScheduleSheet: () -> Unit = {},
-    onSelectSchedulePreset: (SchedulePresetOption) -> Unit = {},
-    onAdjustCustomSchedule: (Long, Long) -> Unit = { _, _ -> },
-    onConfirmScheduleClick: () -> Unit = {},
-    modifier: Modifier = Modifier,
-) {
-    var simMenuExpanded by remember { mutableStateOf(false) }
-
-    ComposeScreenDialogs(
-        uiState = uiState,
-        onConfirmSimPermissionRequest = onConfirmSimPermissionRequest,
-        onDismissSimPermissionRationale = onDismissSimPermissionRationale,
-        onConfirmContactsPermissionRequest = onConfirmContactsPermissionRequest,
-        onDismissContactsPermissionRationale = onDismissContactsPermissionRationale,
-        onSelectMultiNumberContact = onSelectMultiNumberContact,
-        onDismissMultiNumberContactDialog = onDismissMultiNumberContactDialog,
-    )
 
     Box(modifier = modifier.fillMaxSize()) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = MaterialTheme.colorScheme.surface,
             topBar = {
-                ComposeTopBar(
-                    isEditingScheduledSms = uiState.isEditingScheduledSms,
-                    onBackClick = onBackClick,
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        IconButton(
+                            onClick = onBackClick,
+                            modifier = Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag(ComposeTestTags.BACK_BUTTON),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        Text(
+                            text = if (uiState.isEditingScheduledSms) "Edit scheduled SMS" else "New message",
+                            modifier = Modifier.semantics { heading() },
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    OfflinePrivateBadge()
+                }
             },
         ) { innerPadding ->
             Column(
@@ -1306,37 +1274,24 @@ fun ComposeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box {
-                            Surface(
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                shape = CircleShape,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier
-                                    .testTag(ComposeTestTags.SIM_CHIP)
-                                    .clickable {
-                                        when {
-                                            !uiState.hasReadPhoneStatePermission -> onRequestSimPermissionRationale()
-                                            uiState.availableSims.size > 1 -> simMenuExpanded = true
-                                        }
-                                    },
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.SimCard,
-                                        contentDescription = "Active SIM",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Text(
-                                        text = uiState.selectedSimChipLabel,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                            }
+                            SimSelectorChip(
+                                label = uiState.selectedSimChipLabel,
+                                onClickLabel = if (!uiState.hasReadPhoneStatePermission) {
+                                    "Request SIM permission"
+                                } else {
+                                    "Switch SIM"
+                                },
+                                onClick = {
+                                    when {
+                                        !uiState.hasReadPhoneStatePermission -> onRequestSimPermissionRationale()
+                                        uiState.availableSims.size > 1 -> simMenuExpanded = true
+                                    }
+                                },
+                                borderColor = MaterialTheme.colorScheme.outlineVariant,
+                                contentColor = MaterialTheme.colorScheme.primary,
+                                labelStyle = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.testTag(ComposeTestTags.SIM_CHIP),
+                            )
 
                             DropdownMenu(
                                 expanded = simMenuExpanded,
@@ -1446,7 +1401,7 @@ fun ComposeScreen(
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         ),
                     ) {
                         Text(if (uiState.isMmsMode) "Send MMS" else "Send SMS")
@@ -1739,7 +1694,7 @@ private fun ScheduleSendBottomSheet(
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 ),
             ) {
                 Text(if (isEditing) "Update schedule" else "Confirm schedule")

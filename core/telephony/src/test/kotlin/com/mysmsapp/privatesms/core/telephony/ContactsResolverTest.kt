@@ -234,12 +234,10 @@ class ContactsResolverTest {
             queryCount += 1
             val uriStr = uri.toString()
             return when {
-                uriStr.startsWith(ContactsContract.PhoneLookup.CONTENT_FILTER_URI.toString()) ->
-                    queryPhoneLookup(uri)
+                uriStr.startsWith(ContactsContract.PhoneLookup.CONTENT_FILTER_URI.toString()) -> queryPhoneLookup(uri)
                 uriStr.startsWith(ContactsContract.CommonDataKinds.Phone.CONTENT_URI.toString()) ->
                     queryPhoneData(selection, selectionArgs)
-                uriStr.startsWith(ContactsContract.Contacts.CONTENT_URI.toString()) ->
-                    queryContactById(uri)
+                uriStr.startsWith(ContactsContract.Contacts.CONTENT_URI.toString()) -> queryContactById(uri)
                 else -> MatrixCursor(projection ?: arrayOf("_id"))
             }
         }
