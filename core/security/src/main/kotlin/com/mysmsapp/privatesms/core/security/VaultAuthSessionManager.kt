@@ -103,19 +103,44 @@ class VaultAuthSessionManager(
                 "Vault PIN must be $MIN_PIN_LENGTH to $MAX_PIN_LENGTH digits."
             }
             synchronized(lock) {
-                val pinAlreadyConfigured = storedSalt != null && storedPinHash != null
-                val hasProtectedLocks = persistedAppLockEnabled
-                check(_isUnlocked.value || (!pinAlreadyConfigured && !hasExistingVaultItems && !hasProtectedLocks)) {
+                check(_isUnlocked.value) {
                     "Authenticate to unlock Private Vault before setting or changing the Vault PIN."
                 }
             }
             val salt = ByteArray(16).also { secureRandom.nextBytes(it) }
             val hash = derivePinHash(pin, salt, pbkdf2Iterations)
-            synchronized(lock) {
-                val pinAlreadyConfigured = storedSalt != null && storedPinHash != null
-                val hasProtectedLocks = persistedAppLockEnabled
-                check(_isUnlocked.value || (!pinAlreadyConfigured && !hasExistingVaultItems && !hasProtectedLocks)) {
-                    "Authenticate to unlock Private Vault before setting or changing the Vault PIN."
+            var committed = false
+            try {
+                synchronized(lock) {
+                    check(_isUnlocked.value) {
+                        "Authenticate to unlock Private Vault before setting or changing the Vault PIN."
+                    }
+                    val encoder = Base64.getEncoder()
+                    pinStore.write(
+                        VaultPinRecord(
+                            saltBase64 = encoder.encodeToString(salt),
+                            pinHashBase64 = encoder.encodeToString(hash),
+                            pbkdf2Iterations = pbkdf2Iterations,
+                            failedAttempts = 0,
+                            throttledUntilMillis = 0L,
+                            appLockEnabled = persistedAppLockEnabled,
+                        ),
+                    )
+                    storedSalt?.let { SecretMemory.zeroize(it) }
+                    storedPinHash?.let { SecretMemory.zeroize(it) }
+                    storedSalt = salt
+                    storedPinHash = hash
+                    storedIterations = pbkdf2Iterations
+                    failedAttemptsCount = 0
+                    throttledUntilMs = 0L
+                    persistedReadError = false
+                    committed = true
+                    publishStateLocked()
+                }
+            } finally {
+                if (!committed) {
+                    SecretMemory.zeroize(salt)
+                    SecretMemory.zeroize(hash)
                 }
             }
         } finally {
@@ -235,7 +260,6 @@ class VaultAuthSessionManager(
             failedAttemptsCount = 0
             throttledUntilMs = 0L
             _isUnlocked.value = false
-            _isFinanceUnlocked.value = false
             _isAppUnlocked.value = false
             publishStateLocked()
             return
