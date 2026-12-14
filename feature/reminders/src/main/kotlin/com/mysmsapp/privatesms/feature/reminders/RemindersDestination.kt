@@ -297,7 +297,7 @@ fun RemindersScreen(
                             text = "Scheduled SMS",
                             maxLines = 1,
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primaryContainer,
+                            color = MaterialTheme.colorScheme.primary,
                         )
                     }
                     OfflinePrivateBadge()
@@ -799,7 +799,7 @@ private fun ReminderDetailCard(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primaryContainer,
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
                         .padding(top = 2.dp)
                         .size(22.dp),
@@ -821,7 +821,7 @@ private fun ReminderDetailCard(
                     Text(
                         text = item.scheduleSummary,
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primaryContainer,
+                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
             }
