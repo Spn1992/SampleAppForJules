@@ -224,6 +224,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         conflictPolicy: ConflictResolutionPolicy,
     ): SmsBatchMergeStats = mergeSmsBatchWithIndex(getOrCreateSessionIndex(), batch, conflictPolicy)
 
+    @Suppress("LongMethod", "CyclomaticComplexMethod", "NestedBlockDepth")
     private fun mergeSmsBatchWithIndex(
         index: SmsRestoreSessionIndex,
         batch: List<SmsMessageRecord>,
@@ -432,6 +433,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         built
     }
 
+    @Suppress("LongMethod", "CyclomaticComplexMethod")
     private fun buildStreamingSessionIndex(): SmsRestoreSessionIndex {
         val cursor = try {
             try {
