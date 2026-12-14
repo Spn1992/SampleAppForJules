@@ -53,6 +53,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
@@ -259,16 +260,13 @@ class ScopedTabObserversAndSyncBenchmarkTest {
                 buildString {
                     appendLine("2500-SMS (10 batches x 250, 10% financial / 90% non-financial) Benchmark")
                     appendLine(
-                        "Before: sms_message_meta_batch_writes=$beforeSmsMetaBatchWrites, " +
-                            "main_thread_ledger_recomputes=$beforeMainThreadRecomputes",
+                        "Before: sms_message_meta_batch_writes=$beforeSmsMetaBatchWrites, main_thread_ledger_recomputes=$beforeMainThreadRecomputes",
                     )
                     appendLine(
-                        "After:  sms_message_meta_batch_writes=$afterSmsMetaBatchWrites, " +
-                            "main_thread_ledger_recomputes=$afterMainThreadRecomputes, sync_ms=$afterElapsedMs",
+                        "After:  sms_message_meta_batch_writes=$afterSmsMetaBatchWrites, main_thread_ledger_recomputes=$afterMainThreadRecomputes, sync_ms=$afterElapsedMs",
                     )
                     appendLine(
-                        "FinalizePassbookSnapshot: financial_eligible_rows=${spyEngine.lastInputSize.get()}, " +
-                            "alreadyGated=${spyEngine.lastAlreadyGated.get()}",
+                        "FinalizePassbookSnapshot: financial_eligible_rows=${spyEngine.lastInputSize.get()}, alreadyGated=${spyEngine.lastAlreadyGated.get()}",
                     )
                 }
             File("/tmp/benchmark_2500_sms.txt").writeText(report)
@@ -295,7 +293,7 @@ class ScopedTabObserversAndSyncBenchmarkTest {
                 IngestedTelephonyMessage(
                     smsId = "sms:nonfin-$idx",
                     threadId = 2000L + (idx % 100),
-                    senderAddress = "+91987654${String.format("%04d", idx % 10_000)}",
+                    senderAddress = "+91987654${String.format(Locale.US, "%04d", idx % 10_000)}",
                     body = "Hey friend #$idx, let us catch up for coffee tomorrow evening.",
                     timestampEpochMs = baseTime + idx * 1_000L,
                     formattedTime = "Now",

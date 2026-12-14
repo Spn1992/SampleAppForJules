@@ -121,6 +121,7 @@ class BackupRecoveryKeySecurityTest {
 
         val authSession =
             VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+                unlockWithBiometricSuccess()
                 configureVaultPin("4829".toCharArray())
                 lockSession()
             }
