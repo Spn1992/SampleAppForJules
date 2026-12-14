@@ -271,7 +271,7 @@ enum class PrimarySectionTab(val label: String) {
     SEARCH("Search"),
 }
 
-private const val CONTENT_OBSERVER_DEBOUNCE_MS = 250L
+private const val CONTENT_OBSERVER_DEBOUNCE_MS = 200L
 
 @AndroidEntryPoint
 class MainActivity : FragmentActivity() {
@@ -543,7 +543,7 @@ class MainActivity : FragmentActivity() {
                             DisposableEffect(onboardingState, isRoleHeld) {
                                 val observerHandler = Handler(Looper.getMainLooper())
                                 val debouncedRefresh = Runnable {
-                                    backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
+                                    backgroundInboxSorter.refreshInboxIfAuthorized()
                                 }
                                 val sorterObserver = if (
                                     onboardingState == OnboardingCompletionState.Completed &&
@@ -587,6 +587,7 @@ class MainActivity : FragmentActivity() {
                                             reconciler = reconciler,
                                             scope = resumeScope,
                                             ioDispatcher = Dispatchers.IO,
+                                            debounceMillis = CONTENT_OBSERVER_DEBOUNCE_MS,
                                         )
                                         syncObserver = obs
                                         runCatching { obs.registerOn(context.contentResolver) }
@@ -829,8 +830,15 @@ class MainActivity : FragmentActivity() {
                             ) { granted ->
                                 conversationViewModel.onSimPermissionResult(granted)
                             }
-                            val mmsAttachmentLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                            val mmsVisualMediaLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
                                 contract = ActivityResultContracts.PickVisualMedia(),
+                            ) { uri ->
+                                if (uri != null) {
+                                    conversationViewModel.onAddAttachment(uri)
+                                }
+                            }
+                            val mmsDocumentLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                                contract = ActivityResultContracts.OpenDocument(),
                             ) { uri ->
                                 if (uri != null) {
                                     conversationViewModel.onAddAttachment(uri)
@@ -871,9 +879,14 @@ class MainActivity : FragmentActivity() {
                                 onDismissSheet = conversationViewModel::dismissSheet,
                                 onReplyDraftChanged = conversationViewModel::onReplyDraftChanged,
                                 onSendReply = conversationViewModel::onSendReply,
-                                onAttachClick = {
-                                    mmsAttachmentLauncher.launch(
+                                onAttachVisualMediaClick = {
+                                    mmsVisualMediaLauncher.launch(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
+                                    )
+                                },
+                                onAttachDocumentClick = {
+                                    mmsDocumentLauncher.launch(
+                                        arrayOf("audio/*", "text/x-vcard", "text/vcard", "application/pdf"),
                                     )
                                 },
                                 onRemoveAttachment = conversationViewModel::onRemoveAttachment,

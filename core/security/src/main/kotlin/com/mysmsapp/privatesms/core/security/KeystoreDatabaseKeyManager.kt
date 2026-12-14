@@ -1,10 +1,7 @@
 package com.mysmsapp.privatesms.core.security
 
 import android.content.Context
-import android.content.pm.PackageManager
 import android.os.Build
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -13,10 +10,8 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import java.io.File
 import java.nio.ByteBuffer
-import java.security.KeyStore
 import java.security.SecureRandom
 import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.inject.Inject
@@ -37,15 +32,12 @@ data class DatabaseMasterKeyPolicy(
     val preferStrongBoxWhenAvailable: Boolean = true,
 ) {
     init {
-        require(!userAuthenticationRequired) {
-            "SQLCipher master key MUST NOT be bound to biometric enrollment or user authentication (SPEC 5.1.2)."
-        }
-        require(keySizeBits == 256) {
-            "SQLCipher master key wrapping requires 256-bit AES-GCM."
-        }
-        require(gcmTagLengthBits == 128) {
-            "AES-GCM authentication tag must be 128 bits."
-        }
+        validateNonBiometricAesGcmPolicy(
+            userAuthenticationRequired = userAuthenticationRequired,
+            keySizeBits = keySizeBits,
+            gcmTagLengthBits = gcmTagLengthBits,
+            domainLabel = "SQLCipher master key",
+        )
     }
 
     companion object {
@@ -102,7 +94,15 @@ class KeystoreDatabaseKeyManager internal constructor(
         @ApplicationContext context: Context,
     ) : this(
         noBackupDir = context.noBackupFilesDir,
-        wrappingKeySupplier = { getOrCreateKeystoreWrappingKey(context, DatabaseMasterKeyPolicy()) },
+        wrappingKeySupplier = {
+            val defaultPolicy = DatabaseMasterKeyPolicy()
+            KeystoreAesGcmHelper.getOrCreateWrappingKey(
+                alias = defaultPolicy.keystoreAlias,
+                keySizeBits = defaultPolicy.keySizeBits,
+                preferStrongBoxWhenAvailable = defaultPolicy.preferStrongBoxWhenAvailable,
+                context = context,
+            )
+        },
         legacyKeyWrapper = AndroidKeystoreMasterKeyWrapper(),
     )
 
@@ -125,67 +125,15 @@ class KeystoreDatabaseKeyManager internal constructor(
         }
 
         val wrapped = DatabaseMasterKeyPolicy.wrapWithSecretKey(wrappingKey, rawDbKey)
-        if (!noBackupDir.exists()) {
-            noBackupDir.mkdirs()
-        }
-        val tmpFile = File(noBackupDir, "$ENVELOPE_FILE_NAME.tmp")
-        tmpFile.writeBytes(wrapped)
-        if (!tmpFile.renameTo(envelopeFile)) {
-            envelopeFile.writeBytes(wrapped)
-            tmpFile.delete()
-        }
+        writeBytesAtomically(envelopeFile, wrapped)
         rawDbKey
     }
 
     companion object {
-        private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         internal const val ENVELOPE_FILE_NAME = "sqlcipher_master_key.enc"
         internal const val LEGACY_KEY_DIR_NAME = "keystore_wrapped"
         internal const val LEGACY_KEY_FILE_NAME = "sqlcipher_db_key_v1.bin"
         private val LEGACY_ASSOCIATED_DATA = "privatesms:sqlcipher:db-key:v1".encodeToByteArray()
-
-        private fun getOrCreateKeystoreWrappingKey(
-            context: Context,
-            policy: DatabaseMasterKeyPolicy,
-        ): SecretKey {
-            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-            val existing = keyStore.getKey(policy.keystoreAlias, null) as? SecretKey
-            if (existing != null) {
-                return existing
-            }
-
-            val canTryStrongBox = policy.preferStrongBoxWhenAvailable &&
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
-                context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
-
-            if (canTryStrongBox) {
-                runCatching { return generateWrappingKey(policy, strongBoxBacked = true) }
-            }
-            return generateWrappingKey(policy, strongBoxBacked = false)
-        }
-
-        private fun generateWrappingKey(
-            policy: DatabaseMasterKeyPolicy,
-            strongBoxBacked: Boolean,
-        ): SecretKey {
-            val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-            val specBuilder = KeyGenParameterSpec.Builder(
-                policy.keystoreAlias,
-                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-            )
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(policy.keySizeBits)
-                // CRITICAL: Never bind DB master key to biometrics or user authentication (SPEC 5.1.2)
-                .setUserAuthenticationRequired(false)
-
-            if (strongBoxBacked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                specBuilder.setIsStrongBoxBacked(true)
-            }
-
-            keyGenerator.init(specBuilder.build())
-            return keyGenerator.generateKey()
-        }
     }
 }
 

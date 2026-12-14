@@ -2,7 +2,6 @@ package com.mysmsapp.privatesms.feature.backup
 
 import android.app.Application
 import android.content.Context
-import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.BackupPayload
@@ -16,18 +15,23 @@ import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.KeystoreBackupCredentialStore
 import com.mysmsapp.privatesms.core.security.RecoveryKey
-import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthAuthenticator
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectResult
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRequest
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthResult
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthToken
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
+import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
 import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
-import com.mysmsapp.privatesms.feature.backup.ui.BackupArchiveReader
+import com.mysmsapp.privatesms.feature.backup.ui.BackupArchiveStreamOpener
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import com.mysmsapp.privatesms.feature.backup.worker.SharedPrefsBackupConfigRepository
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
@@ -66,88 +70,157 @@ class BackupRestoreUnlockAndOAuthTest {
         parallelism = 1,
     )
 
-    @Test
-    fun onResolveRestoreConflict_reusesUserSuppliedCredential_runsOnIoDispatcher_andZeroizesBuffer() = runTest {
-        val mainDispatcher = StandardTestDispatcher(testScheduler)
-        val ioDispatcher = StandardTestDispatcher(testScheduler)
-        Dispatchers.setMain(mainDispatcher)
-        try {
-            // Create archive on "old device" with a completely different passphrase than local repo.
-            val oldDevicePassphrase = "old-device-secret-passphrase"
-            val conflictingMessage = SmsMessageRecord(
-                providerMessageId = 42L,
-                address = "+919876543210",
-                timestampEpochMs = 1_764_920_000_000L,
-                body = "Updated archive message body",
-                isIncoming = true,
+    private class FakeTestDriveOAuthClient(
+        var nextExchangeResult: DriveOAuthResult,
+        var nextRefreshResult: DriveOAuthResult,
+    ) : DriveOAuthClient {
+        val requestedScopes = mutableListOf<DriveSyncScopeMode>()
+        override val isSupportedInFlavor: Boolean = true
+
+        override fun createAuthorizationRequest(scopeMode: DriveSyncScopeMode): DriveOAuthRequest {
+            requestedScopes += scopeMode
+            return DriveOAuthRequest(
+                authorizationUrl = "https://accounts.google.com/o/oauth2/v2/auth?state=state-${requestedScopes.size}",
+                state = "state-${requestedScopes.size}",
+                codeVerifier = "verifier-${requestedScopes.size}",
+                redirectUri = "com.mysmsapp.privatesms:/oauth2redirect",
+                scopeMode = scopeMode,
             )
+        }
+
+        override fun parseRedirectUri(
+            redirectUriString: String,
+            expectedState: String,
+        ): DriveOAuthRedirectResult = if (redirectUriString.contains("code=auth-code")) {
+            DriveOAuthRedirectResult.AuthorizationCode("auth-code")
+        } else {
+            DriveOAuthRedirectResult.Cancelled("Google Drive sign-in cancelled")
+        }
+
+        override suspend fun exchangeAuthorizationCode(
+            code: String,
+            codeVerifier: String,
+            redirectUri: String,
+            nowEpochMs: Long,
+        ): DriveOAuthResult = nextExchangeResult
+
+        override suspend fun refreshAccessToken(
+            refreshToken: String,
+            nowEpochMs: Long,
+        ): DriveOAuthResult = nextRefreshResult
+    }
+
+    private fun createSafFolderConfig(safUri: String): SafFolderConfig = SafFolderConfig(
+        treeUri = safUri,
+        displayPath = "Backups",
+        providerType = SafProviderType.LOCAL_STORAGE,
+        hasPersistedReadWritePermission = true,
+    )
+
+    private fun conflictSms(body: String) = SmsMessageRecord(
+        providerMessageId = 42L,
+        address = "+919876543210",
+        timestampEpochMs = 1_764_920_000_000L,
+        body = body,
+        isIncoming = true,
+    )
+
+    private data class DriveOAuthFixture(
+        val repo: FakeBackupConfigRepository,
+        val driveClient: FakeRecordingDriveSyncClient,
+        val oauthClient: FakeTestDriveOAuthClient,
+        val viewModel: BackupSettingsViewModel,
+    )
+
+    private fun createDriveOAuthFixture(
+        now: Long,
+        ioDispatcher: kotlinx.coroutines.CoroutineDispatcher,
+        folderName: String,
+        nextExchangeResult: DriveOAuthResult,
+        nextRefreshResult: DriveOAuthResult,
+    ): DriveOAuthFixture {
+        val safUri = "content://com.android.externalstorage.documents/tree/primary%3ABackups"
+        val gateway = DirectoryBackedSafTreeGateway(tempFolder.newFolder(folderName)).apply {
+            grantPersistablePermission(safUri)
+        }
+        val logger = PrivacySafeLogger()
+        val repo = FakeBackupConfigRepository(
+            safFolderConfig = createSafFolderConfig(safUri),
+            driveSyncStatus = DriveSyncStatus(enabled = false, scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE),
+            driveAccessToken = null,
+        ).apply {
+            networkAvailable = true
+            wifiConnected = true
+        }
+        val fakeDriveClient = FakeRecordingDriveSyncClient()
+        val fakeOAuthClient = FakeTestDriveOAuthClient(nextExchangeResult, nextRefreshResult)
+        val orchestrator = BackupOrchestrator(
+            configRepository = repo,
+            safStorage = SafBackupStorage(gateway, logger),
+            driveSyncClient = fakeDriveClient,
+            logger = logger,
+            argon2Config = fastArgon2Config,
+            driveOAuthClient = fakeOAuthClient,
+        )
+        val viewModel = BackupSettingsViewModel(
+            configRepository = repo,
+            orchestrator = orchestrator,
+            restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),
+            driveOAuthClient = fakeOAuthClient,
+            options = com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(
+                clockEpochMs = { now },
+                isDriveSupportedOverride = true,
+                ioDispatcher = ioDispatcher,
+            ),
+        )
+        return DriveOAuthFixture(repo, fakeDriveClient, fakeOAuthClient, viewModel)
+    }
+
+    @Test
+    fun onResolveRestoreConflict_reusesUserSuppliedCredential_streamsOnIoDispatcher_andZeroizesBuffer() = runTest {
+        val ioDispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val oldDevicePassphrase = "old-device-secret-passphrase"
             val archiveBytes = createEncryptedArchive(
-                messages = listOf(conflictingMessage),
+                messages = listOf(conflictSms("Updated archive message body")),
                 passphrase = oldDevicePassphrase.toCharArray(),
                 recoveryKey = RecoveryKey.generate(),
             )
-
-            // Local device already has a conflicting message in the same slot.
-            val existingLocalMessage = SmsMessageRecord(
-                providerMessageId = 42L,
-                address = "+919876543210",
-                timestampEpochMs = 1_764_920_000_000L,
-                body = "Original local message body",
-                isIncoming = true,
-            )
-            val restoreStore = InMemorySmsRestoreStore(initialMessages = listOf(existingLocalMessage))
+            val restoreStore = InMemorySmsRestoreStore(initialMessages = listOf(conflictSms("Original local message body")))
             val logger = PrivacySafeLogger()
-
             val getPassphraseCalls = AtomicInteger(0)
-            val repo = object : FakeBackupConfigRepository(
-                passphrase = "different-local-passphrase".toCharArray(),
-            ) {
-                override fun getPassphraseChars(): CharArray {
-                    getPassphraseCalls.incrementAndGet()
-                    return super.getPassphraseChars()
-                }
+            val streamOpenCount = AtomicInteger(0)
+            val repo = object : FakeBackupConfigRepository(passphrase = "different-local-passphrase".toCharArray()) {
+                override fun getPassphraseChars(): CharArray = super.getPassphraseChars().also { getPassphraseCalls.incrementAndGet() }
             }
-
-            val safDir = tempFolder.newFolder("conflict_saf")
             val viewModel = BackupSettingsViewModel(
                 configRepository = repo,
-                orchestrator = BackupOrchestrator(
-                    configRepository = repo,
-                    safStorage = SafBackupStorage(DirectoryBackedSafTreeGateway(safDir), logger),
-                    driveSyncClient = FakeRecordingDriveSyncClient(),
-                    logger = logger,
-                    argon2Config = fastArgon2Config,
-                ),
+                orchestrator = BackupOrchestrator(repo, SafBackupStorage(DirectoryBackedSafTreeGateway(tempFolder.newFolder("conflict_saf")), logger), FakeRecordingDriveSyncClient(), logger, argon2Config = fastArgon2Config),
                 restoreManager = BackupRestoreManager(restoreStore, logger),
-                archiveReader = BackupArchiveReader { uri ->
+                archiveStreamOpener = BackupArchiveStreamOpener { uri ->
                     assertEquals("content://saf/other-device.psmsbak", uri)
-                    archiveBytes
+                    streamOpenCount.incrementAndGet()
+                    ByteArrayInputStream(archiveBytes)
                 },
-                ioDispatcher = ioDispatcher,
+                options = com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(ioDispatcher = ioDispatcher),
             )
             advanceUntilIdle()
 
-            viewModel.onRestoreArchiveUriSelected(
-                uriString = "content://saf/other-device.psmsbak",
-                displayName = "other-device.psmsbak",
-            )
-            assertNotNull(viewModel.uiState.value.pendingRestoreUnlock)
+            viewModel.onRestoreArchiveUriSelected("content://saf/other-device.psmsbak", "other-device.psmsbak", archiveBytes.size.toLong())
+            assertEquals(archiveBytes.size.toLong(), viewModel.uiState.value.pendingRestoreUnlock?.archiveSizeBytes)
 
             val suppliedChars = oldDevicePassphrase.toCharArray()
             viewModel.onUnlockAndRestore(BackupUnlockCredential.Passphrase(suppliedChars))
-
-            // Must transition to isRestoring immediately before IO finishes (non-blocking).
             assertTrue(viewModel.uiState.value.isRestoring)
             advanceUntilIdle()
 
-            // Conflict confirmation is required and holds the user-supplied credential.
-            assertFalse(viewModel.uiState.value.isRestoring)
-            val pendingConflict = viewModel.uiState.value.pendingRestoreConfirmation
-            assertNotNull("Expected conflict confirmation", pendingConflict)
-            assertEquals(1, pendingConflict!!.conflictingMessageCount)
+            val pendingConflict = requireNotNull(viewModel.uiState.value.pendingRestoreConfirmation)
+            assertEquals(1, pendingConflict.conflictingMessageCount)
+            assertEquals("content://saf/other-device.psmsbak", pendingConflict.archiveUriString)
+            assertNull(pendingConflict.archiveBytes)
             assertEquals(0, getPassphraseCalls.get())
 
-            // Resolve conflict by overwriting existing message using the stored user credential.
             viewModel.onResolveRestoreConflict(overwriteExisting = true)
             assertTrue(viewModel.uiState.value.isRestoring)
             advanceUntilIdle()
@@ -155,122 +228,162 @@ class BackupRestoreUnlockAndOAuthTest {
             assertFalse(viewModel.uiState.value.isRestoring)
             assertNull(viewModel.uiState.value.pendingRestoreConfirmation)
             assertEquals(0, getPassphraseCalls.get())
+            assertTrue("Expected streaming opener to be called for both passes", streamOpenCount.get() >= 2)
             assertEquals("Updated archive message body", restoreStore.currentMessages().single().body)
-            assertTrue(
-                "User passphrase CharArray must be zeroized after conflict resolution",
-                suppliedChars.all { it == '\u0000' },
-            )
+            assertTrue("User passphrase CharArray must be zeroized after conflict resolution", suppliedChars.all { it == '\u0000' })
         } finally {
             Dispatchers.resetMain()
         }
     }
 
     @Test
-    fun enablingAndReconnectingDrive_acquiresOAuthToken_persistsIt_andUploadsWithoutInvalidGrant() = runTest {
+    fun pkceBrowserOAuth_failedExchangeLeavesDisabled_andValidExchangeAutoRefreshesOnBackup() = runTest {
+        val ioDispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val now = 1_765_000_000_000L
+            val fixture = createDriveOAuthFixture(
+                now = now,
+                ioDispatcher = ioDispatcher,
+                folderName = "drive_oauth_saf_1",
+                nextExchangeResult = DriveOAuthResult.Failed(DriveOAuthErrorType.INVALID_GRANT, "Consent denied"),
+                nextRefreshResult = DriveOAuthResult.Authorized(
+                    DriveOAuthToken("ya29.refreshed_access_token", "1//refresh_token_1", now + 3_600_000L),
+                ),
+            )
+            advanceUntilIdle()
+
+            // 1. Failed exchange leaves Drive disabled
+            fixture.viewModel.onToggleDriveSync(true)
+            advanceUntilIdle()
+            assertNotNull(fixture.viewModel.uiState.value.pendingDriveOAuthUrl)
+            fixture.viewModel.onDriveOAuthBrowserLaunched()
+            fixture.viewModel.onDriveOAuthRedirectUri("com.mysmsapp.privatesms:/oauth2redirect?code=auth-code&state=state-1")
+            advanceUntilIdle()
+            assertFalse(fixture.repo.getDriveSyncStatus().enabled)
+            assertNull(fixture.repo.getDriveAccessToken())
+
+            // 2. Successful PKCE exchange persists access + refresh tokens
+            fixture.oauthClient.nextExchangeResult = DriveOAuthResult.Authorized(
+                DriveOAuthToken("ya29.initial_access_token", "1//refresh_token_1", now - 10_000L),
+            )
+            fixture.viewModel.onToggleDriveSync(true)
+            advanceUntilIdle()
+            fixture.viewModel.onDriveOAuthBrowserLaunched()
+            fixture.viewModel.onDriveOAuthRedirectUri("com.mysmsapp.privatesms:/oauth2redirect?code=auth-code&state=state-2")
+            advanceUntilIdle()
+            assertEquals("ya29.initial_access_token", fixture.repo.getDriveAccessToken())
+            assertEquals("1//refresh_token_1", fixture.repo.getDriveRefreshToken())
+            assertTrue(fixture.repo.getDriveSyncStatus().enabled)
+
+            // 3. Manual backup auto-refreshes expired token and reports Drive mirror success
+            fixture.viewModel.onTriggerBackupNow()
+            advanceUntilIdle()
+            assertEquals("ya29.refreshed_access_token", fixture.driveClient.lastAccessToken)
+            assertEquals("ya29.refreshed_access_token", fixture.repo.getDriveAccessToken())
+            assertTrue(fixture.viewModel.uiState.value.statusMessage.orEmpty().contains("Mirrored to Google Drive"))
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun pkceBrowserOAuth_revokedRefreshSurfacesBanner_andReconnectSavesFreshTokens() = runTest {
+        val ioDispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val now = 1_765_000_000_000L
+            val fixture = createDriveOAuthFixture(
+                now = now,
+                ioDispatcher = ioDispatcher,
+                folderName = "drive_oauth_saf_2",
+                nextExchangeResult = DriveOAuthResult.Authorized(
+                    DriveOAuthToken("ya29.reconnected_token", "1//refresh_token_2", now + 3_600_000L),
+                ),
+                nextRefreshResult = DriveOAuthResult.Failed(DriveOAuthErrorType.INVALID_GRANT, "Refresh token revoked"),
+            )
+            fixture.repo.updateDriveSyncStatus(
+                fixture.repo.getDriveSyncStatus().copy(enabled = true),
+            )
+            fixture.repo.updateDriveOAuthTokens("ya29.stale_token", "1//revoked_refresh", now - 5_000L)
+            advanceUntilIdle()
+
+            // Revoked refresh token surfaces INVALID_GRANT while SAF succeeds
+            fixture.viewModel.onTriggerBackupNow()
+            advanceUntilIdle()
+            assertEquals(DriveOAuthErrorType.INVALID_GRANT, fixture.repo.getDriveSyncStatus().lastErrorType)
+            assertNotNull(fixture.viewModel.uiState.value.driveBannerAlert)
+            assertTrue(fixture.viewModel.uiState.value.statusMessage.orEmpty().contains("Google Drive needs reconnection"))
+
+            // Reconnect clears banner and saves fresh tokens
+            fixture.viewModel.onReconnectDriveOAuth()
+            advanceUntilIdle()
+            fixture.viewModel.onDriveOAuthBrowserLaunched()
+            fixture.viewModel.onDriveOAuthRedirectUri("com.mysmsapp.privatesms:/oauth2redirect?code=auth-code&state=state-1")
+            advanceUntilIdle()
+            assertEquals("ya29.reconnected_token", fixture.repo.getDriveAccessToken())
+            assertEquals("1//refresh_token_2", fixture.repo.getDriveRefreshToken())
+            assertEquals(DriveOAuthErrorType.NONE, fixture.repo.getDriveSyncStatus().lastErrorType)
+            assertNull(fixture.viewModel.uiState.value.driveBannerAlert)
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun setCustomBackupPassphrase_validatesLength_zeroizesInput_andEncryptsSubsequentBackups() = runTest {
         val mainDispatcher = StandardTestDispatcher(testScheduler)
         val ioDispatcher = StandardTestDispatcher(testScheduler)
         Dispatchers.setMain(mainDispatcher)
         try {
-            val safDir = tempFolder.newFolder("drive_oauth_saf")
             val safUri = "content://com.android.externalstorage.documents/tree/primary%3ABackups"
-            val gateway = DirectoryBackedSafTreeGateway(safDir).apply {
+            val gateway = DirectoryBackedSafTreeGateway(tempFolder.newFolder("custom_passphrase_saf")).apply {
                 grantPersistablePermission(safUri)
             }
             val logger = PrivacySafeLogger()
             val repo = FakeBackupConfigRepository(
-                safFolderConfig = SafFolderConfig(
-                    treeUri = safUri,
-                    displayPath = "Backups",
-                    providerType = SafProviderType.LOCAL_STORAGE,
-                    hasPersistedReadWritePermission = true,
-                ),
-                driveSyncStatus = DriveSyncStatus(
-                    enabled = false,
-                    scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
-                    tokenIssuedAtEpochMs = null,
-                    lastErrorType = DriveOAuthErrorType.NONE,
-                ),
-                driveAccessToken = null,
-                networkAvailable = true,
-                wifiConnected = true,
+                safFolderConfig = createSafFolderConfig(safUri),
+                passphrase = "initial-auto-passphrase".toCharArray(),
             )
-
-            val fakeDriveClient = FakeRecordingDriveSyncClient()
+            val safStorage = SafBackupStorage(gateway, logger)
             val orchestrator = BackupOrchestrator(
                 configRepository = repo,
-                safStorage = SafBackupStorage(gateway, logger),
-                driveSyncClient = fakeDriveClient,
+                safStorage = safStorage,
+                driveSyncClient = FakeRecordingDriveSyncClient(),
                 logger = logger,
                 argon2Config = fastArgon2Config,
             )
-
-            var nextAuthResult: DriveOAuthResult = DriveOAuthResult.Failed(
-                errorType = DriveOAuthErrorType.INVALID_GRANT,
-                message = "Consent denied",
-            )
-            val requestedScopes = mutableListOf<DriveSyncScopeMode>()
-            val authenticator = object : DriveOAuthAuthenticator {
-                override val isSupportedInFlavor: Boolean = true
-                override suspend fun authorize(scopeMode: DriveSyncScopeMode): DriveOAuthResult {
-                    requestedScopes += scopeMode
-                    return nextAuthResult
-                }
-
-                override suspend fun handleResolutionResult(resultCode: Int, data: Intent?): DriveOAuthResult =
-                    nextAuthResult
-            }
-
-            val now = 1_765_000_000_000L
+            val restoreStore = InMemorySmsRestoreStore()
             val viewModel = BackupSettingsViewModel(
                 configRepository = repo,
                 orchestrator = orchestrator,
-                restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),
-                driveOAuthAuthenticator = authenticator,
-                clockEpochMs = { now },
-                isDriveSupportedOverride = true,
-                ioDispatcher = ioDispatcher,
+                restoreManager = BackupRestoreManager(restoreStore, logger),
+                options = com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(ioDispatcher = ioDispatcher),
             )
             advanceUntilIdle()
 
-            // Failed OAuth must NOT enable Drive or set tokenIssuedAtEpochMs.
-            viewModel.onToggleDriveSync(true)
+            val shortChars = "short".toCharArray()
+            viewModel.onOpenPassphraseDialog(true)
+            viewModel.onSaveBackupPassphrase(shortChars)
+            assertNotNull(viewModel.uiState.value.passphraseError)
+            assertTrue(shortChars.all { it == '\u0000' })
+
+            val customChars = "MyCustomBackupPass!2026".toCharArray()
+            viewModel.onSaveBackupPassphrase(customChars)
             advanceUntilIdle()
-            assertFalse(repo.getDriveSyncStatus().enabled)
-            assertNull(repo.getDriveSyncStatus().tokenIssuedAtEpochMs)
-            assertNull(repo.getDriveAccessToken())
+            assertFalse(viewModel.uiState.value.showPassphraseDialog)
+            assertNull(viewModel.uiState.value.passphraseError)
+            assertTrue(customChars.all { it == '\u0000' })
+            assertEquals("MyCustomBackupPass!2026", String(repo.getPassphraseChars()))
 
-            // Successful OAuth persists the token and marks Drive enabled + healthy.
-            nextAuthResult = DriveOAuthResult.Authorized("ya29.acquired_oauth_access_token")
-            viewModel.onToggleDriveSync(true)
-            advanceUntilIdle()
-
-            assertEquals(listOf(DriveSyncScopeMode.DRIVE_FILE_VISIBLE, DriveSyncScopeMode.DRIVE_FILE_VISIBLE), requestedScopes)
-            assertEquals("ya29.acquired_oauth_access_token", repo.getDriveAccessToken())
-            assertTrue(repo.getDriveSyncStatus().enabled)
-            assertEquals(now, repo.getDriveSyncStatus().tokenIssuedAtEpochMs)
-            assertEquals(DriveOAuthErrorType.NONE, repo.getDriveSyncStatus().lastErrorType)
-            assertNull(viewModel.uiState.value.driveBannerAlert)
-
-            // BackupOrchestrator.runBackupNow now uploads with the persisted token instead of INVALID_GRANT.
-            val report = orchestrator.runBackupNow(now)
-            assertTrue("Expected Drive mirror to succeed", report.driveMirrored)
-            assertEquals(DriveOAuthErrorType.NONE, report.driveError)
-            assertEquals("ya29.acquired_oauth_access_token", fakeDriveClient.lastAccessToken)
-
-            // Simulate revoked token banner -> onReconnectDriveOAuth refreshes token and clears banner.
-            repo.updateDriveSyncStatus(
-                repo.getDriveSyncStatus().copy(lastErrorType = DriveOAuthErrorType.INVALID_GRANT),
+            val report = orchestrator.runBackupNow(1_765_000_000_000L)
+            val archiveBytes = safStorage.readBackup(safUri, report.safResult.writtenEntry.uriString)
+            val outcome = BackupRestoreManager(restoreStore, logger).restoreFromArchiveBytes(
+                archiveBytes = archiveBytes,
+                credential = BackupUnlockCredential.Passphrase("MyCustomBackupPass!2026".toCharArray()),
             )
-            viewModel.refreshState()
-            assertNotNull(viewModel.uiState.value.driveBannerAlert)
-
-            nextAuthResult = DriveOAuthResult.Authorized("ya29.reconnected_oauth_token")
-            viewModel.onReconnectDriveOAuth()
-            advanceUntilIdle()
-
-            assertEquals("ya29.reconnected_oauth_token", repo.getDriveAccessToken())
-            assertEquals(DriveOAuthErrorType.NONE, repo.getDriveSyncStatus().lastErrorType)
-            assertNull(viewModel.uiState.value.driveBannerAlert)
+            assertTrue(outcome is RestoreOutcome.Completed)
+            assertEquals(1, restoreStore.currentMessages().size)
         } finally {
             Dispatchers.resetMain()
         }
@@ -287,11 +400,7 @@ class BackupRestoreUnlockAndOAuthTest {
             val noBackupDir = tempFolder.newFolder("corrupted_no_backup")
             val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
 
-            // Seed valid credentials then corrupt both encrypted files.
-            val initialStore = KeystoreBackupCredentialStore(
-                noBackupDir = noBackupDir,
-                wrappingKeyProvider = { wrappingKey },
-            )
+            val initialStore = KeystoreBackupCredentialStore(noBackupDir, wrappingKeyProvider = { wrappingKey })
             initialStore.setPassphraseChars("old-passphrase".toCharArray())
             initialStore.setPrintableRecoveryKey("OLD1-OLD2-OLD3-OLD4")
             initialStore.setDriveAccessToken("ya29.old_token")
@@ -301,20 +410,12 @@ class BackupRestoreUnlockAndOAuthTest {
             File(noBackupDir, KeystoreBackupCredentialStore.ENCRYPTED_SECRETS_FILE_NAME)
                 .writeBytes("corrupted-secrets".toByteArray(StandardCharsets.UTF_8))
 
-            val recoveredStore = KeystoreBackupCredentialStore(
-                noBackupDir = noBackupDir,
-                wrappingKeyProvider = { wrappingKey },
-            )
+            val recoveredStore = KeystoreBackupCredentialStore(noBackupDir, wrappingKeyProvider = { wrappingKey })
             val prefs = application.getSharedPreferences("corrupted_recovery_prefs", Context.MODE_PRIVATE)
-            val repo = SharedPrefsBackupConfigRepository(
-                context = application,
-                prefs = prefs,
-                credentialStore = recoveredStore,
-            )
+            val repo = SharedPrefsBackupConfigRepository(application, prefs, recoveredStore)
             val logger = PrivacySafeLogger()
             val safDir = tempFolder.newFolder("recovery_saf")
 
-            // Constructing BackupSettingsViewModel must NOT throw synchronously or asynchronously.
             val viewModel = BackupSettingsViewModel(
                 configRepository = repo,
                 orchestrator = BackupOrchestrator(
@@ -325,9 +426,8 @@ class BackupRestoreUnlockAndOAuthTest {
                     argon2Config = fastArgon2Config,
                 ),
                 restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),
-                ioDispatcher = ioDispatcher,
+                options = com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(ioDispatcher = ioDispatcher),
             )
-            // Printable recovery key must not be exposed in UI state before authentication.
             assertEquals("", viewModel.uiState.value.printableRecoveryKey)
 
             advanceUntilIdle()
