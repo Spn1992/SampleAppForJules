@@ -9,8 +9,8 @@ import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.BackupCredentialStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
-import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthAuthenticator
-import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthAuthenticatorFactory
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClientFactory
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClientFactory
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
@@ -91,9 +91,9 @@ object BackupModule {
 
     @Provides
     @Singleton
-    fun provideDriveOAuthAuthenticator(
-        @ApplicationContext context: Context,
-    ): DriveOAuthAuthenticator = DriveOAuthAuthenticatorFactory.create(context)
+    fun provideDriveOAuthClient(
+        logger: PrivacySafeLogger,
+    ): DriveOAuthClient = DriveOAuthClientFactory.create(logger)
 
     @Provides
     @Singleton
@@ -115,10 +115,12 @@ object BackupModule {
 
     @Provides
     @Singleton
+    @Suppress("LongParameterList")
     fun provideBackupOrchestrator(
         configRepository: BackupConfigRepository,
         safStorage: SafBackupStorage,
         driveSyncClient: DriveSyncClient,
+        driveOAuthClient: DriveOAuthClient,
         logger: PrivacySafeLogger,
         dispatcherProvider: DispatcherProvider,
     ): BackupOrchestrator = BackupOrchestrator(
@@ -127,6 +129,7 @@ object BackupModule {
         driveSyncClient = driveSyncClient,
         logger = logger,
         dispatcherProvider = dispatcherProvider,
+        driveOAuthClient = driveOAuthClient,
     )
 
     @Provides

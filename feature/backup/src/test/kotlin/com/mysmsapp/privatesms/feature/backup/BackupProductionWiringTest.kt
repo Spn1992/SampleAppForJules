@@ -365,8 +365,10 @@ class BackupProductionWiringTest {
                     logger = logger,
                     dispatcherProvider = testDispatchers,
                 ),
-                clockEpochMs = { 1_764_910_000_000L },
                 dispatcherProvider = testDispatchers,
+                options = com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(
+                    clockEpochMs = { 1_764_910_000_000L },
+                ),
             )
 
             viewModel.onTriggerBackupNow()
@@ -720,8 +722,10 @@ class BackupProductionWiringTest {
                         logger = logger,
                         dispatcherProvider = testDispatchers,
                     ),
-                    ioDispatcher = mainDispatcher,
                     dispatcherProvider = testDispatchers,
+                    options = com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(
+                        ioDispatcher = mainDispatcher,
+                    ),
                 )
 
                 viewModel.onRestoreArchiveBytesSelected(archiveBytes)
@@ -1103,7 +1107,6 @@ class BackupProductionWiringTest {
             configRepository = configRepo,
             orchestrator = orchestrator,
             restoreManager = restoreManager,
-            dispatcherProvider = dispatchers,
             archiveStreamOpener = BackupArchiveStreamOpener { uriString ->
                 observedRestoreStreamThreads += Thread.currentThread().name
                 streamOpenCount.incrementAndGet()
@@ -1111,6 +1114,7 @@ class BackupProductionWiringTest {
                 FileInputStream(requireNotNull(archiveFileOnDisk))
             },
             restoreStagingDirectoryProvider = RestoreStagingDirectoryProvider { stagingDir },
+            dispatcherProvider = dispatchers,
         )
         return DispatcherBackupFixture(
             safUri, stagingDir, configRepo, safStorage, restoreDb, viewModel,
@@ -1502,7 +1506,6 @@ class BackupProductionWiringTest {
         }
         assertTrue("Timed out after ${timeoutMs}ms waiting for async condition", predicate())
     }
-
     @Test
     fun applyBatchFallback_onUnsupportedAndOperationApplicationExceptions_insertsAndLinksMetadata() {
         Shadows.shadowOf(application).grantPermissions(Manifest.permission.READ_SMS)

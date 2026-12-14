@@ -5,6 +5,10 @@ import android.graphics.Canvas
 import android.view.View
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -30,12 +34,13 @@ import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
-import com.mysmsapp.privatesms.feature.backup.ui.BackupArchiveReader
+import com.mysmsapp.privatesms.feature.backup.ui.BackupArchiveStreamOpener
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsScreen
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsUiState
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
 import com.mysmsapp.privatesms.feature.backup.ui.PendingRestoreUnlock
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.atomic.AtomicInteger
@@ -130,8 +135,10 @@ class BackupSettingsComposeAndScreenshotTest {
                 ),
             ),
             restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),
-            clockEpochMs = { day5Now },
-            isDriveSupportedOverride = true,
+            options = com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(
+                clockEpochMs = { day5Now },
+                isDriveSupportedOverride = true,
+            ),
         )
 
         composeRule.setContent {
@@ -254,6 +261,11 @@ class BackupSettingsComposeAndScreenshotTest {
             }
         }
 
+        val unconfinedDispatchers = object : com.mysmsapp.privatesms.core.common.DispatcherProvider {
+            override val io = Dispatchers.Unconfined
+            override val default = Dispatchers.Unconfined
+            override val main = Dispatchers.Unconfined
+        }
         val viewModel = BackupSettingsViewModel(
             configRepository = repo,
             orchestrator = BackupOrchestrator(
@@ -262,10 +274,18 @@ class BackupSettingsComposeAndScreenshotTest {
                 driveSyncClient = DriveSyncClientFactory.create(logger),
                 logger = logger,
                 argon2Config = argon2Config,
+                dispatcherProvider = unconfinedDispatchers,
             ),
-            restoreManager = BackupRestoreManager(restoreStore, logger),
-            archiveReader = BackupArchiveReader { archiveBytes },
-            ioDispatcher = Dispatchers.Unconfined,
+            restoreManager = BackupRestoreManager(
+                store = restoreStore,
+                logger = logger,
+                dispatcherProvider = unconfinedDispatchers,
+            ),
+            archiveStreamOpener = BackupArchiveStreamOpener { ByteArrayInputStream(archiveBytes) },
+            dispatcherProvider = unconfinedDispatchers,
+            options = com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(
+                ioDispatcher = Dispatchers.Unconfined,
+            ),
         )
 
         composeRule.setContent {
@@ -273,13 +293,18 @@ class BackupSettingsComposeAndScreenshotTest {
             MySmsTheme {
                 BackupSettingsScreen(
                     state = state,
+                    onClickSetPassphrase = { viewModel.onOpenPassphraseDialog(true) },
+                    onDismissPassphraseDialog = { viewModel.onOpenPassphraseDialog(false) },
+                    onSavePassphrase = viewModel::onSaveBackupPassphrase,
                     onClickRestoreFile = {
                         viewModel.onRestoreArchiveUriSelected(
-                            uriString = "content://com.android.externalstorage.documents/document/sms-backup-20261205.psmsbak",
-                            displayName = "sms-backup-20261205.psmsbak",
+                            uriString = "content://com.android.externalstorage.documents/document/sms-backup-20261205-020000.psmsbak",
+                            displayName = "sms-backup-20261205-020000.psmsbak",
+                            sizeBytes = 15_518_924L,
                         )
                     },
                     onUnlockAndRestore = viewModel::onUnlockAndRestore,
+                    onUnlockWithSavedDeviceKey = viewModel::onUnlockWithSavedDeviceKey,
                     onDismissRestoreUnlock = viewModel::onDismissRestoreUnlockDialog,
                     onConfirmRestoreConflict = viewModel::onResolveRestoreConflict,
                     onCancelRestoreConflict = viewModel::onCancelPendingRestore,
@@ -288,22 +313,19 @@ class BackupSettingsComposeAndScreenshotTest {
         }
         composeRule.waitForIdle()
 
-        // 1. Tap "Restore from .psmsbak file" -> opens Unlock modal dialog
+        // 1. Tap "Restore from .psmsbak file" -> opens Unlock bottom sheet (Passphrase selected by default)
         composeRule.onNodeWithTag("restore_psmsbak_btn").performScrollTo().performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("Unlock .psmsbak archive").assertIsDisplayed()
-        composeRule.onNodeWithText("sms-backup-20261205.psmsbak").assertIsDisplayed()
+        composeRule.onNodeWithText("sms-backup-20261205-020000.psmsbak").assertIsDisplayed()
+        composeRule.onNodeWithText("· 14.8 MB").assertIsDisplayed()
         composeRule.onNodeWithTag("unlock_mode_passphrase").assertIsDisplayed()
         composeRule.onNodeWithTag("unlock_mode_recovery_key").assertIsDisplayed()
+        composeRule.onNodeWithTag("unlock_use_device_key_checkbox").assertIsDisplayed()
 
-        // Capture screenshot of the Unlock modal matching the approved Stitch design
-        val unlockModalScreenshot = File("/tmp/backup_settings_unlock_dialog.png")
-        saveAllRootViewsScreenshot(unlockModalScreenshot)
-        assertTrue("Unlock modal screenshot must be non-empty", unlockModalScreenshot.length() > 1024)
-
-        // 2. Unlock using the printable recovery key from the other device
-        composeRule.onNodeWithTag("unlock_credential_input").performTextInput(otherDeviceRecoveryKey.printableCode)
+        // 2. Unlock using the passphrase from the other device (default tab)
+        composeRule.onNodeWithTag("unlock_credential_input").performTextInput(otherDevicePassphrase)
         composeRule.onNodeWithTag("unlock_confirm_btn").performClick()
         composeRule.waitForIdle()
 
@@ -311,16 +333,75 @@ class BackupSettingsComposeAndScreenshotTest {
         assertEquals(1, runBlocking { restoreStore.currentMessages() }.size)
         assertEquals("Restored from old phone", runBlocking { restoreStore.currentMessages() }.single().body)
 
-        // 3. Re-open and unlock using the passphrase from the other device (duplicate skipped, still zero local passphrase calls)
+        // 3. Re-open, switch to Recovery key tab, and unlock using the printable recovery key
         composeRule.onNodeWithTag("restore_psmsbak_btn").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("unlock_mode_passphrase").performClick()
-        composeRule.onNodeWithTag("unlock_credential_input").performTextInput(otherDevicePassphrase)
+        composeRule.onNodeWithTag("unlock_mode_recovery_key").performClick()
+        composeRule.onNodeWithTag("unlock_credential_input").performTextInput(otherDeviceRecoveryKey.printableCode)
         composeRule.onNodeWithTag("unlock_confirm_btn").performClick()
         composeRule.waitForIdle()
 
         assertEquals(0, getPassphraseCalls.get())
         assertEquals(1, runBlocking { restoreStore.currentMessages() }.size)
+    }
+
+    @Test
+    fun setBackupPassphraseDialog_validatesAndSavesCustomPassphrase() {
+        var savedPassphrase: String? = null
+        composeRule.setContent {
+            MySmsTheme {
+                BackupSettingsScreen(
+                    state = BackupSettingsUiState.previewMockupState().copy(
+                        showPassphraseDialog = true,
+                    ),
+                    onSavePassphrase = { chars ->
+                        savedPassphrase = String(chars)
+                        chars.fill('\u0000')
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("new_passphrase_input").performTextInput("StrongPass!2026")
+        composeRule.onNodeWithTag("confirm_passphrase_input").performTextInput("StrongPass!2026")
+        composeRule.onNodeWithTag("save_passphrase_btn").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("StrongPass!2026", savedPassphrase)
+    }
+
+    @Test
+    fun unlockBottomSheet_overOAuthWarningBanner_matchesApprovedStitchDesign_andCapturesScreenshot() {
+        composeRule.setContent {
+            MySmsTheme {
+                BackupSettingsScreen(
+                    state = BackupSettingsUiState.previewMockupState(
+                        driveBannerAlert = com.mysmsapp.privatesms.feature.backup.drive.DriveBannerAlert(
+                            healthState = com.mysmsapp.privatesms.core.model.DriveTokenHealthState.AUTH_ERROR,
+                            message = "Drive OAuth token expired or revoked. Primary SAF backups continue.",
+                        ),
+                        pendingRestoreUnlock = PendingRestoreUnlock(
+                            archiveUriString = "content://com.nutomic.syncthingandroid.documents/document/sms-backup-20261205-020000.psmsbak",
+                            displayName = "sms-backup-20261205-020000.psmsbak",
+                            archiveSizeBytes = 15_518_924L,
+                        ),
+                    ),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("restore_unlock_modal").assertIsDisplayed()
+        composeRule.onNodeWithText("Unlock .psmsbak archive").assertIsDisplayed()
+        composeRule.onNodeWithText("sms-backup-20261205-020000.psmsbak").assertIsDisplayed()
+        composeRule.onNodeWithText("· 14.8 MB").assertIsDisplayed()
+        composeRule.onNodeWithText("Decrypt & restore").assertIsDisplayed()
+        composeRule.onNodeWithText("Use this device's saved backup key").assertIsDisplayed()
+
+        val unlockSheetScreenshot = File("/tmp/backup_settings_unlock_sheet.png")
+        saveAllRootViewsScreenshot(unlockSheetScreenshot)
+        assertTrue("Unlock sheet screenshot must be non-empty", unlockSheetScreenshot.length() > 1024)
     }
 
     @Test
@@ -342,6 +423,25 @@ class BackupSettingsComposeAndScreenshotTest {
         val recoveryBannerScreenshot = File("/tmp/backup_settings_recovery_notice.png")
         saveAllRootViewsScreenshot(recoveryBannerScreenshot)
         assertTrue("Recovery banner screenshot must be non-empty", recoveryBannerScreenshot.length() > 1024)
+    }
+
+    @Test
+    fun backupSettingsScreen_statusFeedbackBannerExposesPoliteLiveRegion() {
+        composeRule.setContent {
+            MySmsTheme {
+                BackupSettingsScreen(
+                    state = BackupSettingsUiState.previewMockupState().copy(
+                        statusMessage = "Encrypted backup completed cleanly.",
+                    ),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("status_feedback_text")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }
 
     private fun saveAllRootViewsScreenshot(outputFile: File) {
