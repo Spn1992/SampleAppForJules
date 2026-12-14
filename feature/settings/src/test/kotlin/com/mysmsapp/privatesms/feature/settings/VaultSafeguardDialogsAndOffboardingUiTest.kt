@@ -69,6 +69,7 @@ class VaultSafeguardDialogsAndOffboardingUiTest {
         .around(databaseRule)
         .around(composeRule)
 
+    @Suppress("LongMethod")
     @Test
     fun defaultSmsOffboarding_emptySelectionWithLockedVaultLaunchesPickerImmediately_whileSelectingVaultStillPromptsAuth() {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -115,7 +116,9 @@ class VaultSafeguardDialogsAndOffboardingUiTest {
         composeRule.waitForIdle()
 
         // Selecting a locked vaulted thread must still prompt biometric unlock
-        val vaultMeta = kotlinx.coroutines.runBlocking { dao.getMessagesByState(MessageStorageState.VAULT_OWNED).single() }
+        val vaultMeta = kotlinx.coroutines.runBlocking {
+            dao.getMessagesByState(MessageStorageState.VAULT_OWNED).single()
+        }
         composeRule.onNodeWithTag("offboarding_thread_row_VAULT_OWNED_${vaultMeta.threadId}").performClick()
         composeRule.waitForIdle()
         assertEquals(1, fakeBiometric.invocationCount)

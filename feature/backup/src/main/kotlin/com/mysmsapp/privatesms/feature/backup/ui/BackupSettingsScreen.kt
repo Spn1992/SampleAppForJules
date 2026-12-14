@@ -108,6 +108,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
+import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheet
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.ScheduleFrequency
@@ -726,31 +728,14 @@ private fun BackupTopBar(
         color = MaterialTheme.colorScheme.surface,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .heightIn(min = 64.dp)
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(
-                onClick = onNavigateBack,
-                modifier = Modifier.size(48.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-            Spacer(modifier = Modifier.width(4.dp))
-            Column {
-                Text(
-                    text = "Backup & restore",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
+        ScreenTopBar(
+            title = "Backup & restore",
+            titleStyle = MaterialTheme.typography.titleLarge,
+            titleColor = MaterialTheme.colorScheme.onSurface,
+            onNavigateBack = onNavigateBack,
+            backContentDescription = "Back",
+            leadingSpacing = 4.dp,
+            subtitleContent = {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -767,8 +752,12 @@ private fun BackupTopBar(
                         color = MaterialTheme.colorScheme.secondary,
                     )
                 }
-            }
-        }
+            },
+            modifier = Modifier
+                .statusBarsPadding()
+                .heightIn(min = 64.dp)
+                .padding(horizontal = 8.dp),
+        )
     }
 }
 
@@ -792,8 +781,8 @@ private fun PrimarySafBackupCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                text = "Primary Backup Folder · SAF",
+            SectionHeader(
+                title = "Primary Backup Folder · SAF",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -983,8 +972,8 @@ private fun OptionalDriveSyncCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Optional Google Drive Sync",
+                    SectionHeader(
+                        title = "Optional Google Drive Sync",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -1127,8 +1116,8 @@ private fun ScheduleAndEncryptionSection(
     onClickRestoreFile: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = "Schedule & Encryption",
+        SectionHeader(
+            title = "Schedule & Encryption",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 4.dp),
@@ -1385,11 +1374,10 @@ private fun RestoreUnlockArchiveHeader(pendingUnlock: PendingRestoreUnlock) {
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(
-            text = "Unlock .psmsbak archive",
+        SectionHeader(
+            title = "Unlock .psmsbak archive",
             style = MaterialTheme.typography.headlineSmall,
             color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.semantics { heading() },
         )
 
         Surface(

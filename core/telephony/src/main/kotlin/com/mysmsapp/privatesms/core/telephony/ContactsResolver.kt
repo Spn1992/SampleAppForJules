@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.core.telephony
 
 import android.Manifest
+import android.content.ContentResolver
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Resources
@@ -113,7 +114,7 @@ class AndroidContactsResolver @Inject constructor(
         return resolved
     }
 
-    @Suppress("CyclomaticComplexMethod")
+    @Suppress("LongMethod", "CyclomaticComplexMethod", "NestedBlockDepth")
     override fun searchContacts(query: String, limit: Int): List<ContactSummary> {
         if (!hasReadContactsPermission()) {
             return emptyList()
@@ -197,6 +198,7 @@ class AndroidContactsResolver @Inject constructor(
         }
     }
 
+    @Suppress("NestedBlockDepth")
     private fun queryPhoneLookupSafely(address: String): ContactSummary? {
         val lookupUri = Uri.withAppendedPath(
             ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
@@ -219,6 +221,7 @@ class AndroidContactsResolver @Inject constructor(
         }
     }
 
+    @Suppress("NestedBlockDepth")
     private fun queryDirectPhoneDataUri(uri: Uri): List<ContactSummary> {
         return try {
             context.contentResolver.query(
@@ -237,6 +240,7 @@ class AndroidContactsResolver @Inject constructor(
         }
     }
 
+    @Suppress("NestedBlockDepth")
     private fun queryPhonesByContactId(
         contactId: String,
         fallbackDisplayName: String,
@@ -486,7 +490,7 @@ private fun Cursor.readStringOrEmpty(columnName: String): String {
     return if (index >= 0 && !isNull(index)) getString(index).orEmpty() else ""
 }
 
-private fun android.content.ContentResolver.safeQuery(
+private fun ContentResolver.safeQuery(
     uri: Uri,
     projection: Array<String>?,
     selection: String?,
