@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.core.security
 import android.os.Build
 import androidx.biometric.BiometricManager
 import java.io.File
+import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.security.GeneralSecurityException
 import javax.crypto.KeyGenerator
@@ -201,7 +202,7 @@ class VaultPinStoreAndAuthSessionTest {
             override val policy: VaultPinKeyPolicy = delegate.policy
             override fun read(): VaultPinRecord {
                 if (shouldThrowOnRead) {
-                    throw RuntimeException("Simulated Keystore or I/O read failure")
+                    throw IOException("Simulated Keystore or I/O read failure")
                 }
                 return delegate.read()
             }

@@ -38,8 +38,6 @@
     <ID>CyclomaticComplexMethod:ConversationMoveRuleScreen.kt$@Composable private fun IncomingSmsBubble( item: EvaluatedSmsMessage, mmsMeta: MmsMessageMeta? = null, isHighlighted: Boolean, isFirstInGroup: Boolean, onClick: () -&gt; Unit, onRetryMmsDownload: () -&gt; Unit = {}, )</ID>
     <ID>CyclomaticComplexMethod:ConversationMoveRuleScreen.kt$@Composable private fun OutboundSmsBubble( item: EvaluatedSmsMessage, meta: OutboundMessageMeta, mmsMeta: MmsMessageMeta? = null, isFirstInGroup: Boolean, onRetryClick: () -&gt; Unit, )</ID>
     <ID>CyclomaticComplexMethod:DefaultSmsManifestComponents.kt$WapPushDeliverReceiver$override fun onReceive(context: Context, intent: Intent?)</ID>
-    <ID>CyclomaticComplexMethod:EncryptedBackupService.kt$EncryptedBackupService$suspend fun createBackupToStream( destination: OutputStream, passphrase: CharArray, ): BackupVerificationSummary</ID>
-    <ID>CyclomaticComplexMethod:EncryptedBackupService.kt$EncryptedBackupService$suspend fun restoreBackupFromStream( source: InputStream, passphrase: CharArray, ): BackupRestoreSummary</ID>
     <ID>CyclomaticComplexMethod:IncrementalSyncAndReconciliationTest.kt$BatchedMmsContentProvider$override fun query( uri: Uri, projection: Array&lt;out String&gt;?, selection: String?, selectionArgs: Array&lt;out String&gt;?, sortOrder: String?, ): Cursor</ID>
     <ID>CyclomaticComplexMethod:IncrementalSyncAndReconciliationTest.kt$PagedSmsContentProvider$override fun query( uri: Uri, projection: Array&lt;out String&gt;?, selection: String?, selectionArgs: Array&lt;out String&gt;?, sortOrder: String?, ): Cursor</ID>
     <ID>CyclomaticComplexMethod:IndianFinancialSmsExtractor.kt$IndianFinancialSmsExtractor$fun extract(sms: PassbookSmsRecord): FinancialTransaction?</ID>
@@ -110,7 +108,6 @@
     <ID>ImplicitDefaultLocale:SidecarBlobStreamingAcceptanceTest.kt$SidecarBlobStreamingAcceptanceTest.PopulatedIndexedStreamingRestoreStore.&lt;no name provided&gt;$String.format("%05d", i % 10_000)</ID>
     <ID>LargeClass:BackgroundInboxSorter.kt$ContentResolverTelephonyInboxThreadLoader : TelephonyInboxThreadLoader</ID>
     <ID>LargeClass:BackupProductionWiringTest.kt$BackupProductionWiringTest</ID>
-    <ID>LargeClass:EncryptedBackupService.kt$EncryptedBackupService</ID>
     <ID>LargeClass:InPlaceIndexedRestoreAcceptanceTest.kt$InPlaceIndexedRestoreAcceptanceTest</ID>
     <ID>LargeClass:LiveConversationViewModel.kt$LiveConversationViewModel : ViewModel</ID>
     <ID>LargeClass:MainActivity.kt$MainActivity : FragmentActivity</ID>
@@ -126,7 +123,6 @@
     <ID>LongMethod:BackgroundInboxSorter.kt$ContentResolverTelephonyInboxThreadLoader$private fun queryMmsPageSafely( lastSeenId: Long, pageSize: Int, ): CursorPageResult</ID>
     <ID>LongMethod:BackgroundInboxSorter.kt$ContentResolverTelephonyInboxThreadLoader$private fun queryMmsPartsBatch(mmsIds: List&lt;Long&gt;): Map&lt;Long, MmsPartsPreview&gt;</ID>
     <ID>LongMethod:BackgroundInboxSorter.kt$ContentResolverTelephonyInboxThreadLoader$private fun querySmsPageSafely( lastSeenId: Long, pageSize: Int, ): CursorPageResult</ID>
-    <ID>LongMethod:BackupAndRestoreScreenTest.kt$BackupAndRestoreScreenTest$@Test fun backupAndRestoreScreen_displaysKdfConsentSheet_enforces48dpTargets_hidesDriveInOffline_andCapturesScreenshots()</ID>
     <ID>LongMethod:BackupEnvelopeHeader.kt$BackupEnvelopeHeader.Companion$@Throws(GeneralSecurityException::class) fun parseRawHeader(rawHeaderBytes: ByteArray): BackupEnvelopeHeader</ID>
     <ID>LongMethod:BackupEnvelopeHeader.kt$BackupEnvelopeHeader.Companion$internal fun assemble( backupId: UUID, createdAtEpochMillis: Long, slot1KdfSpec: Slot1KdfSpec, slot1Salt: ByteArray, slot1WrappedKeyset: ByteArray, slot2KdfAlgorithm: Slot2KdfAlgorithm, slot2Salt: ByteArray, slot2WrappedKeyset: ByteArray, expectedMacTagLength: Int, computeHeaderMac: (headerPrefixBytes: ByteArray) -&gt; ByteArray, ): BackupEnvelopeHeader</ID>
     <ID>LongMethod:BackupOrchestrator.kt$BackupOrchestrator$suspend fun runBackupNow(nowEpochMs: Long): BackupExecutionReport</ID>
@@ -168,9 +164,6 @@
     <ID>LongMethod:DirectBootScheduleCoordinator.kt$DirectBootScheduleCoordinator$private suspend fun reconcileUnlocked( reason: ReconcileReason, exactAllowed: Boolean, nowEpochMillis: Long, )</ID>
     <ID>LongMethod:DualSlotEnvelopeAndKdfTest.kt$DualSlotEnvelopeAndKdfTest$@Test fun `Slot 1 KDF throws LowMemoryKdfFallbackRequiredException under STRICT_ARGON2ID and allows 16 MiB retry or consented PBKDF2 once`()</ID>
     <ID>LongMethod:DualSlotEnvelopeManager.kt$DualSlotEnvelopeManager$fun createEnvelope( passphrase: CharArray, recoveryKey: RecoveryKey, argon2Config: Argon2idConfig = Argon2idConfig(), backupId: UUID = UUID.randomUUID(), createdAtEpochMillis: Long = System.currentTimeMillis(), kdfFallbackPolicy: KdfFallbackPolicy = KdfFallbackPolicy.STRICT_ARGON2ID, ): CreatedBackupEnvelope</ID>
-    <ID>LongMethod:EncryptedBackupService.kt$EncryptedBackupService$suspend fun createBackupToStream( destination: OutputStream, passphrase: CharArray, ): BackupVerificationSummary</ID>
-    <ID>LongMethod:EncryptedBackupService.kt$EncryptedBackupService$suspend fun restoreBackupFromStream( source: InputStream, passphrase: CharArray, ): BackupRestoreSummary</ID>
-    <ID>LongMethod:EncryptedBackupVaultTrashTest.kt$EncryptedBackupVaultTrashTest$@Test fun safAndDriveEncryptedBackups_includeVaultAndTrashEnvelopesAndMediaWithoutLeakingToProviderOnRestore()</ID>
     <ID>LongMethod:InPlaceIndexedRestoreAcceptanceTest.kt$InPlaceIndexedRestoreAcceptanceTest$@Test fun ac1_overwriteConfirmed_updatesConflictingSmsInPlace_withZeroDuplicates_andRelinksAudit()</ID>
     <ID>LongMethod:InPlaceIndexedRestoreAcceptanceTest.kt$InPlaceIndexedRestoreAcceptanceTest$@Test fun ac2_pass1ConflictDetectionOn1000Messages_queriesTelephonySmsExactlyOnce()</ID>
     <ID>LongMethod:InPlaceIndexedRestoreAcceptanceTest.kt$InPlaceIndexedRestoreAcceptanceTest$@Test fun ac3_typedRemindersWithMultipleSchedules_roundTripAndArmTriggersViaCoordinator()</ID>
@@ -371,9 +364,6 @@
     <ID>NestedBlockDepth:ContactsResolver.kt$AndroidContactsResolver$private fun queryDirectPhoneDataUri(uri: Uri): List&lt;ContactSummary&gt;</ID>
     <ID>NestedBlockDepth:ContactsResolver.kt$AndroidContactsResolver$private fun queryPhoneLookupSafely(address: String): ContactSummary?</ID>
     <ID>NestedBlockDepth:ContactsResolver.kt$AndroidContactsResolver$private fun queryPhonesByContactId( contactId: String, fallbackDisplayName: String, fallbackPhotoUri: String?, fallbackLookupKey: String?, ): List&lt;ContactSummary&gt;</ID>
-    <ID>NestedBlockDepth:EncryptedBackupService.kt$EncryptedBackupService$private suspend fun buildExistingDedupeHashes(): MutableSet&lt;String&gt;</ID>
-    <ID>NestedBlockDepth:EncryptedBackupService.kt$EncryptedBackupService$suspend fun createBackupToStream( destination: OutputStream, passphrase: CharArray, ): BackupVerificationSummary</ID>
-    <ID>NestedBlockDepth:EncryptedBackupService.kt$EncryptedBackupService$suspend fun restoreBackupFromStream( source: InputStream, passphrase: CharArray, ): BackupRestoreSummary</ID>
     <ID>NestedBlockDepth:JointSmsScorer.kt$JointSmsScorer$fun classify( sms: IncomingSms, scopedRules: List&lt;ScopedMoveRule&gt; = emptyList(), singleMessageOverrides: Map&lt;String, SingleMessageOverride&gt; = emptyMap() ): ClassificationDecision</ID>
     <ID>NestedBlockDepth:MmsNotificationIndParser.kt$MmsNotificationIndParser$fun parse( pduBytes: ByteArray, receivedAtEpochSeconds: Long = System.currentTimeMillis() / 1000L, ): MmsNotificationInd?</ID>
     <ID>NestedBlockDepth:MmsTransportAndProviderRobolectricTest.kt$MmsTransportAndProviderRobolectricTest.InMemoryTelephonyMmsProvider$override fun update( uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array&lt;out String&gt;?, ): Int</ID>
@@ -403,7 +393,6 @@
     <ID>TooGenericExceptionCaught:BackupKeyDerivation.kt$BouncyCastleArgon2Engine$t: Throwable</ID>
     <ID>TooGenericExceptionCaught:BackupSettingsViewModel.kt$BackupSettingsViewModel$e: Exception</ID>
     <ID>TooGenericExceptionCaught:BackupTransports.kt$FsyncingFileOutputStream$t: Throwable</ID>
-    <ID>TooGenericExceptionCaught:EncryptedBackupService.kt$EncryptedBackupService$e: Exception</ID>
     <ID>TooGenericExceptionCaught:MmsPduStagingStore.kt$MmsPduStagingStore$t: Throwable</ID>
     <ID>TooGenericExceptionCaught:MmsTransportCoordinator.kt$DefaultMmsTransportCoordinator$t: Throwable</ID>
     <ID>TooGenericExceptionCaught:PsmsbakArchiveCodec.kt$PsmsbakArchiveCodec$e: Exception</ID>
@@ -433,7 +422,6 @@
     <ID>TooManyFunctions:ConversationMoveRuleScreen.kt$com.mysmsapp.privatesms.feature.inbox.ConversationMoveRuleScreen.kt</ID>
     <ID>TooManyFunctions:Daos.kt$PassbookDao</ID>
     <ID>TooManyFunctions:DirectBootScheduleCoordinator.kt$DirectBootScheduleCoordinator</ID>
-    <ID>TooManyFunctions:EncryptedBackupService.kt$EncryptedBackupService</ID>
     <ID>TooManyFunctions:InboxMoveRuleController.kt$InboxMoveRuleController</ID>
     <ID>TooManyFunctions:IndianFinancialSmsExtractor.kt$IndianFinancialSmsExtractor</ID>
     <ID>TooManyFunctions:LegacyDatabaseImporter.kt$LegacyDatabaseImporter</ID>
@@ -470,6 +458,5 @@
     <ID>TooManyFunctions:VaultTrashStateMachine.kt$VaultTrashStateMachine</ID>
     <ID>TooManyFunctions:WspPrimitives.kt$BoundedWspReader</ID>
     <ID>TooManyFunctions:WspPrimitives.kt$WspByteWriter</ID>
-    <ID>UnusedPrivateProperty:EncryptedBackupVaultTrashTest.kt$EncryptedBackupVaultTrashTest$val inboxSmsId = sourceProvider.addSms("+919810000001", "Visible flight itinerary PNR AB12CD")</ID>
   </CurrentIssues>
 </SmellBaseline>
