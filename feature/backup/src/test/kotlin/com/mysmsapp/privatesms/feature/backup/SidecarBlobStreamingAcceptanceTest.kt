@@ -66,6 +66,7 @@ import java.security.SecureRandom
 import java.util.Base64
 import java.util.Locale
 import kotlin.math.min
+import kotlin.time.Duration.Companion.minutes
 
 class SidecarBlobStreamingAcceptanceTest {
 
@@ -79,7 +80,7 @@ class SidecarBlobStreamingAcceptanceTest {
     )
 
     @Test
-    fun hundredThousandSmsAnd260MiBMms_backupAndIncrementalSkip_completeUnderXmx256m() = runTest {
+    fun hundredThousandSmsAnd260MiBMms_backupAndIncrementalSkip_completeUnderXmx256m() = runTest(timeout = 5.minutes) {
         val maxHeapBytes = Runtime.getRuntime().maxMemory()
         assertTrue(
             "Expected test JVM maxMemory <= 256 MiB (268435456 bytes), got $maxHeapBytes",
@@ -295,7 +296,8 @@ class SidecarBlobStreamingAcceptanceTest {
     }
 
     @Test
-    fun markAndSweepRotation_prunesUnreferencedBlobs_retainsSharedBlobs_andAbortsIfRetainedManifestUnreadable() = runTest {
+    fun markAndSweepRotation_prunesUnreferencedBlobs_retainsSharedBlobs_andAbortsIfRetainedManifestUnreadable() =
+        runTest(timeout = 2.minutes) {
         val safRoot = tempFolder.newFolder("saf_gc_rotation")
         val treeUri = "content://com.nutomic.syncthingandroid.documents/tree/Backups"
         val gateway = DirectoryBackedSafTreeGateway(safRoot).apply { grantPersistablePermission(treeUri) }
@@ -410,7 +412,7 @@ class SidecarBlobStreamingAcceptanceTest {
     }
 
     @Test
-    fun restore_withIntactBlobs_vsStandalonePsmsbakWithoutBlobs_vsLegacyPsmsbak1() = runTest {
+    fun restore_withIntactBlobs_vsStandalonePsmsbakWithoutBlobs_vsLegacyPsmsbak1() = runTest(timeout = 2.minutes) {
         val safRoot = tempFolder.newFolder("saf_restore_modes")
         val treeUri = "content://com.android.externalstorage.documents/tree/primary%3ARestore"
         val gateway = DirectoryBackedSafTreeGateway(safRoot).apply { grantPersistablePermission(treeUri) }

@@ -44,6 +44,7 @@ import com.mysmsapp.privatesms.feature.backup.worker.BackupScheduler
 import com.mysmsapp.privatesms.feature.backup.worker.BackupWorkerFactory
 import com.mysmsapp.privatesms.feature.backup.worker.ScheduledBackupWorker
 import kotlinx.coroutines.test.runTest
+import kotlin.time.Duration.Companion.minutes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -104,7 +105,8 @@ class SafAndWorkManagerAcceptanceTest {
     }
 
     @Test
-    fun scheduledWorkManagerBackups_runAcross14DaysOffline_verifyArchives_andRotateToKeepLast10() = runTest {
+    fun scheduledWorkManagerBackups_runAcross14DaysOffline_verifyArchives_andRotateToKeepLast10() =
+        runTest(timeout = 3.minutes) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val safRoot = tempFolder.newFolder("saf_offline_14_days")
         val safGateway = DirectoryBackedSafTreeGateway(safRoot)

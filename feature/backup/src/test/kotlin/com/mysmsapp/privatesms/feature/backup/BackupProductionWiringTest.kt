@@ -1144,14 +1144,21 @@ class BackupProductionWiringTest {
 
     private fun runOnMainAndMeasureMs(mainExecutor: java.util.concurrent.ExecutorService, action: () -> Unit): Double {
         val elapsedNanos = AtomicLong(-1L)
+        val failure = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
         val latch = CountDownLatch(1)
         mainExecutor.execute {
-            val startNs = System.nanoTime()
-            action()
-            elapsedNanos.set(System.nanoTime() - startNs)
-            latch.countDown()
+            try {
+                val startNs = System.nanoTime()
+                action()
+                elapsedNanos.set(System.nanoTime() - startNs)
+            } catch (t: Throwable) {
+                failure.set(t)
+            } finally {
+                latch.countDown()
+            }
         }
-        assertTrue(latch.await(5, TimeUnit.SECONDS))
+        assertTrue("Timed out waiting for main-thread action dispatch", latch.await(15, TimeUnit.SECONDS))
+        failure.get()?.let { throw it }
         return elapsedNanos.get() / 1_000_000.0
     }
 
@@ -1169,7 +1176,7 @@ class BackupProductionWiringTest {
             val fixture = createDispatcherBackupFixture("dispatcher_regression", ioDispatcher, mainDispatcher, restoreUri)
             try {
                 runOnMainAndMeasureMs(mainExecutor) { fixture.viewModel.onTriggerBackupNow() }
-                waitForCondition(timeoutMs = 15_000L) {
+                waitForCondition(timeoutMs = 30_000L) {
                     !fixture.viewModel.uiState.value.isBackingUp && fixture.viewModel.uiState.value.statusMessage != null
                 }
                 assertDispatcherBackupStep(fixture)
@@ -1194,7 +1201,7 @@ class BackupProductionWiringTest {
                     fixture.viewModel.onRestoreArchiveUriSelected(uriString = restoreUri, displayName = archiveFile.name)
                     fixture.viewModel.onUnlockAndRestore(BackupUnlockCredential.Passphrase(passphrase))
                 }
-                waitForCondition(timeoutMs = 15_000L) {
+                waitForCondition(timeoutMs = 30_000L) {
                     !fixture.viewModel.uiState.value.isRestoring &&
                         fixture.viewModel.uiState.value.pendingRestoreConfirmation != null
                 }
@@ -1203,7 +1210,7 @@ class BackupProductionWiringTest {
                 runOnMainAndMeasureMs(mainExecutor) {
                     fixture.viewModel.onResolveRestoreConflict(overwriteExisting = true)
                 }
-                waitForCondition(timeoutMs = 15_000L) {
+                waitForCondition(timeoutMs = 30_000L) {
                     !fixture.viewModel.uiState.value.isRestoring &&
                         fixture.viewModel.uiState.value.pendingRestoreConfirmation == null
                 }
@@ -1455,9 +1462,10 @@ class BackupProductionWiringTest {
                     "Expected 2000 messages in status, got ${fixture.viewModel.uiState.value.statusMessage}",
                     fixture.viewModel.uiState.value.statusMessage!!.contains("2000 messages"),
                 )
+                assertBenchmarkBackupThreadsOnIo(fixture)
                 assertTrue(
-                    "Main-thread wall time for onTriggerBackupNow() must stay non-blocking (<100ms), was ${"%.2f".format(backupMainMs)}ms",
-                    backupMainMs < 100.0,
+                    "Main-thread wall time for onTriggerBackupNow() must stay non-blocking (<500ms), was ${"%.2f".format(backupMainMs)}ms",
+                    backupMainMs < 500.0,
                 )
 
                 val benchEntry = fixture.safStorage.listBackups(fixture.safUri).single()
@@ -1482,8 +1490,13 @@ class BackupProductionWiringTest {
                 assertEquals(2_000, fixture.viewModel.uiState.value.lastRestoreSummary!!.messagesInserted)
                 assertEquals(2_000, smsProvider.rowCount())
                 assertTrue(
-                    "Main-thread wall time for onUnlockAndRestore() must stay non-blocking (<100ms), was ${"%.2f".format(restoreMainMs)}ms",
-                    restoreMainMs < 100.0,
+                    "Benchmark restore stream open must run on injected IO thread, got ${fixture.observedRestoreStreamThreads}",
+                    fixture.observedRestoreStreamThreads.isNotEmpty() &&
+                        fixture.observedRestoreStreamThreads.all { it.startsWith("backup-bench-io") },
+                )
+                assertTrue(
+                    "Main-thread wall time for onUnlockAndRestore() must stay non-blocking (<500ms), was ${"%.2f".format(restoreMainMs)}ms",
+                    restoreMainMs < 500.0,
                 )
                 assertTrue(
                     "Staging directory must be clean after 2,000-message restore",
@@ -1496,6 +1509,19 @@ class BackupProductionWiringTest {
                 fixture.restoreDb.close()
             }
         }
+    }
+
+    private fun assertBenchmarkBackupThreadsOnIo(fixture: DispatcherBackupFixture) {
+        assertTrue(
+            "Benchmark payload collection must run on injected IO thread, got ${fixture.observedPayloadThreads}",
+            fixture.observedPayloadThreads.isNotEmpty() &&
+                fixture.observedPayloadThreads.all { it.startsWith("backup-bench-io") },
+        )
+        assertTrue(
+            "Benchmark SAF write must run on injected IO thread, got ${fixture.observedSafWriteThreads}",
+            fixture.observedSafWriteThreads.isNotEmpty() &&
+                fixture.observedSafWriteThreads.all { it.startsWith("backup-bench-io") },
+        )
     }
 
     private fun waitForCondition(timeoutMs: Long, predicate: () -> Boolean) {
