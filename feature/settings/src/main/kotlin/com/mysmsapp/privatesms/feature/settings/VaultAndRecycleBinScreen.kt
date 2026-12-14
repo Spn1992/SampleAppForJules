@@ -362,7 +362,7 @@ private fun RecycleBinInventoryCard(
                         text = stringResource(R.string.recycle_bin_empty_cta),
                         style = MaterialTheme.typography.labelLarge,
                         color = if (messageCount > 0) {
-                            MaterialTheme.colorScheme.secondary
+                            MaterialTheme.colorScheme.error
                         } else {
                             MaterialTheme.colorScheme.outline
                         },

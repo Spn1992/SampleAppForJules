@@ -727,15 +727,13 @@ class BackupRestoreManager(
         conflictPolicy: ConflictResolutionPolicy,
     ): RestoreOutcome {
         return store.openSmsRestoreSession().use { session ->
-            var conflictingCount = 0
-            if (conflictPolicy == ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION &&
+            val conflictingCount = if (
+                conflictPolicy == ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION &&
                 !session.isSmsStoreEmpty()
             ) {
-                for (incoming in payload.messages) {
-                    if (session.hasSmsConflict(incoming)) {
-                        conflictingCount++
-                    }
-                }
+                payload.messages.count { session.hasSmsConflict(it) }
+            } else {
+                0
             }
 
             if (conflictingCount > 0 &&

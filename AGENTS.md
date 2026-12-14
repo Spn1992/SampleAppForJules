@@ -53,23 +53,19 @@ All changes in this repository must follow these rules:
 
 ## 6. Build & Verification Commands
 - **Authoritative CI Gate**: `.github/workflows/ci.yml` (`Android CI`) is the sole automated CI workflow for pull requests and pushes (`main`, `master`, `feat/**`, `stitch/**`).
-- Run architecture, dependency, bytecode, manifest, and network guardrails, assemble both flavors and AndroidTest APKs, and verify 16 KB alignment (matching `.github/workflows/ci.yml` with strict dependency verification):
+- Run all strict CI Gradle gates (architecture boundaries, dependency verification, bytecode/manifest/network isolation, debug/AndroidTest/release assembly, 16 KB native alignment, unit/Robolectric/Compose tests across all 27 modules, release Android Lint, Detekt, Licensee, and CycloneDX SBOM generation):
   ```bash
-  ./gradlew --dependency-verification=strict verifyArchitectureBoundaries verifyResolvedDependencies verifyBytecodeIsolation :app:processOfflineDebugManifest :app:processOfflineReleaseManifest :app:processStandardDebugManifest :app:processStandardReleaseManifest verifyManifestPermissionsAndIsolation verifyNetworkIsolation :app:assembleStandardDebug :app:assembleOfflineDebug :app:assembleOfflineDebugAndroidTest :app:assembleStandardDebugAndroidTest verifyOfflineManifestNoInternet --max-workers=2
-  ./gradlew --dependency-verification=strict :app:assembleStandardRelease --max-workers=2
-  ./gradlew --dependency-verification=strict :app:assembleOfflineRelease verifyNative16KbAlignment --max-workers=2
+  ./scripts/ci/verify_gradle_gates.sh
   ```
-- Run the full unit, Robolectric, and Compose UI test suite across all 27 modules, plus release Lint, Detekt, Licensee, and SBOM generation:
-  ```bash
-  ./gradlew --dependency-verification=strict test --max-workers=2
-  ./gradlew --dependency-verification=strict lintRelease lintStandardRelease lintOfflineRelease detekt :app:licensee generateReleaseCycloneDxSbom --max-workers=2
-  ```
+  - Use `--stage build|test|static` to run an individual stage; any extra flags (such as `--max-workers=2` or `--dry-run`) are forwarded to `./gradlew`.
+  - Additional CI-only security/signing tools (`gitleaks`, `apksigner`, and `osv-scanner`) run in `.github/workflows/ci.yml`.
 - Run Detekt static analysis across all Kotlin sources (do not regenerate `config/detekt/baseline.xml` to hide new issues):
   ```bash
   ./gradlew detekt
   ```
-- Verify CI restricted-settings orchestration script:
+- Verify CI helper scripts (security scanner SHA-256 installer and restricted-settings orchestration):
   ```bash
+  ./scripts/ci/install_security_scanners.sh --self-test
   ./scripts/ci/verify_restricted_onboarding.sh --self-test
   ```
 - Never commit secrets, keystores, real SMS samples, or mockup reference files from `/tmp/stitch/design`.

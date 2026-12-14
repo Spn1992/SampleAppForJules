@@ -1,0 +1,24 @@
+<resources>
+    <string name="scheduler_sheet_title">Manage scheduled message</string>
+    <string name="scheduler_sheet_subtitle_format">%1$s · %2$s</string>
+    <string name="scheduler_sheet_edit_title">Edit message &amp; time</string>
+    <string name="scheduler_sheet_edit_subtitle">Update text or reschedule without duplicating sent parts</string>
+    <string name="scheduler_sheet_cancel_title">Cancel scheduled message</string>
+    <string name="scheduler_sheet_cancel_subtitle">Stop sending and ask for confirmation</string>
+    <string name="scheduler_sheet_dismiss">Dismiss</string>
+    <string name="scheduler_sheet_edit_header">Edit scheduled message</string>
+    <string name="scheduler_sheet_edit_body_label">Message text</string>
+    <string name="scheduler_sheet_edit_reschedule_label">Send time</string>
+    <string name="scheduler_sheet_edit_preset_keep">Keep current time</string>
+    <string name="scheduler_sheet_edit_preset_15m">+15 min</string>
+    <string name="scheduler_sheet_edit_preset_1h">+1 hour</string>
+    <string name="scheduler_sheet_edit_preset_tomorrow">Tomorrow, 8:30 AM</string>
+    <string name="scheduler_sheet_edit_partial_warning">Already sent parts (%1$d) will not be sent again.</string>
+    <string name="scheduler_sheet_edit_save_cta">Save changes</string>
+    <string name="scheduler_sheet_edit_back_cta">Back</string>
+    <string name="scheduler_cancel_confirm_title">Cancel scheduled message?</string>
+    <string name="scheduler_cancel_confirm_body_format">Stop sending this scheduled message to %1$s? Queued parts will not be delivered.</string>
+    <string name="scheduler_cancel_confirm_cta">Cancel message</string>
+    <string name="scheduler_cancel_dismiss_cta">Keep scheduled</string>
+    <string name="scheduler_queue_card_manage_cd_format">Manage scheduled message for %1$s</string>
+</resources>
