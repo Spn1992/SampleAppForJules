@@ -17,7 +17,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.PhotoLibrary
-import androidx.compose.material.icons.outlined.SimCard
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -36,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.SimSelectorChip
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
@@ -180,38 +180,26 @@ internal fun ComposeControlsAndCounterRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box {
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                SimSelectorChip(
+                    label = uiState.selectedSimChipLabel,
+                    onClickLabel = if (!uiState.hasReadPhoneStatePermission) {
+                        "Request SIM permission"
+                    } else {
+                        "Switch SIM"
+                    },
+                    onClick = {
+                        when {
+                            !uiState.hasReadPhoneStatePermission -> onRequestSimPermissionRationale()
+                            uiState.availableSims.size > 1 -> simMenuExpanded = true
+                        }
+                    },
+                    borderColor = MaterialTheme.colorScheme.outlineVariant,
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    labelStyle = MaterialTheme.typography.labelMedium,
                     modifier = Modifier
                         .heightIn(min = 48.dp)
-                        .testTag(ComposeTestTags.SIM_CHIP)
-                        .clickable {
-                            when {
-                                !uiState.hasReadPhoneStatePermission -> onRequestSimPermissionRationale()
-                                uiState.availableSims.size > 1 -> simMenuExpanded = true
-                            }
-                        },
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.SimCard,
-                            contentDescription = "Active SIM",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = uiState.selectedSimChipLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
+                        .testTag(ComposeTestTags.SIM_CHIP),
+                )
 
                 DropdownMenu(
                     expanded = simMenuExpanded,

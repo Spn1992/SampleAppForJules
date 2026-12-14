@@ -3,7 +3,6 @@ package com.mysmsapp.privatesms.core.telephony
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.content.res.Resources
 import android.database.Cursor
 import android.net.Uri
 import android.provider.ContactsContract
@@ -113,6 +112,7 @@ class AndroidContactsResolver @Inject constructor(
         return resolved
     }
 
+    @Suppress("CyclomaticComplexMethod")
     override fun searchContacts(query: String, limit: Int): List<ContactSummary> {
         if (!hasReadContactsPermission()) {
             return emptyList()
@@ -121,35 +121,54 @@ class AndroidContactsResolver @Inject constructor(
         if (trimmed.isEmpty() || limit <= 0) {
             return emptyList()
         }
-        return queryPhoneSearchSafely(trimmed, trimmed.filter { it.isDigit() }, limit)
-    }
-
-    private fun queryPhoneSearchSafely(
-        trimmed: String,
-        queryDigits: String,
-        limit: Int,
-    ): List<ContactSummary> {
+        val queryDigits = trimmed.filter { it.isDigit() }
+        val results = ArrayList<ContactSummary>(limit)
+        val seenKeys = HashSet<String>()
         val selection =
             "(${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ? OR " +
                 "${ContactsContract.CommonDataKinds.Phone.NUMBER} LIKE ?)"
         val likePattern = "%$trimmed%"
-        return try {
-            context.contentResolver.query(
-                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                PHONE_SEARCH_PROJECTION,
-                selection,
-                arrayOf(likePattern, likePattern),
-                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC",
-            )?.use { cursor ->
-                ContactsCursorParser.readPhoneSearchCursor(context.resources, cursor, trimmed, queryDigits, limit)
-            }.orEmpty()
-        } catch (_: SecurityException) {
-            emptyList()
-        } catch (_: IllegalArgumentException) {
-            emptyList()
-        } catch (_: RuntimeException) {
-            emptyList()
+
+        val cursor = context.contentResolver.safeQuery(
+            uri = ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            projection = PHONE_SEARCH_PROJECTION,
+            selection = selection,
+            selectionArgs = arrayOf(likePattern, likePattern),
+            sortOrder = "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC",
+        ) ?: return emptyList()
+
+        cursor.use { c ->
+            while (c.moveToNext() && results.size < limit) {
+                val number = c.readStringOrEmpty(ContactsContract.CommonDataKinds.Phone.NUMBER).trim()
+                if (number.isEmpty()) continue
+                val displayName = c.readStringOrEmpty(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                    .trim()
+                    .ifEmpty { number }
+
+                val matchesName = displayName.contains(trimmed, ignoreCase = true)
+                val numberDigits = number.filter { it.isDigit() }
+                val matchesNumber = number.contains(trimmed, ignoreCase = true) ||
+                    (queryDigits.isNotEmpty() && numberDigits.contains(queryDigits))
+                if (!matchesName && !matchesNumber) continue
+
+                val dedupeKey = "${displayName.lowercase(Locale.ROOT)}|${normalizeLookupKey(number)}"
+                if (!seenKeys.add(dedupeKey)) continue
+
+                results += ContactSummary(
+                    displayName = displayName,
+                    phoneNumber = number,
+                    photoThumbnailUri = c.readStringOrEmpty(
+                        ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI,
+                    ).takeIf { it.isNotBlank() },
+                    phoneTypeLabel = resolvePhoneTypeLabel(c),
+                    lookupKey = c.readStringOrEmpty(
+                        ContactsContract.CommonDataKinds.Phone.LOOKUP_KEY,
+                    ).takeIf { it.isNotBlank() },
+                )
+            }
         }
+
+        return results
     }
 
     override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> {
@@ -163,30 +182,24 @@ class AndroidContactsResolver @Inject constructor(
         var photoUri: String? = null
         var lookupKey: String? = null
 
-        try {
-            context.contentResolver.query(
-                contactUri,
-                CONTACT_URI_PROJECTION,
-                null,
-                null,
-                null,
-            )?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    contactId = cursor.readStringOrEmpty(ContactsContract.Contacts._ID)
-                        .takeIf { it.isNotBlank() }
-                    displayName = cursor.readStringOrEmpty(ContactsContract.Contacts.DISPLAY_NAME).trim()
-                    photoUri = cursor.readStringOrEmpty(ContactsContract.Contacts.PHOTO_THUMBNAIL_URI)
-                        .takeIf { it.isNotBlank() }
-                    lookupKey = cursor.readStringOrEmpty(ContactsContract.Contacts.LOOKUP_KEY)
-                        .takeIf { it.isNotBlank() }
-                }
+        val cursor = context.contentResolver.safeQuery(
+            uri = contactUri,
+            projection = CONTACT_URI_PROJECTION,
+            selection = null,
+            selectionArgs = null,
+            sortOrder = null,
+        ) ?: return emptyList()
+
+        cursor.use { c ->
+            if (c.moveToFirst()) {
+                contactId = c.readStringOrEmpty(ContactsContract.Contacts._ID)
+                    .takeIf { it.isNotBlank() }
+                displayName = c.readStringOrEmpty(ContactsContract.Contacts.DISPLAY_NAME).trim()
+                photoUri = c.readStringOrEmpty(ContactsContract.Contacts.PHOTO_THUMBNAIL_URI)
+                    .takeIf { it.isNotBlank() }
+                lookupKey = c.readStringOrEmpty(ContactsContract.Contacts.LOOKUP_KEY)
+                    .takeIf { it.isNotBlank() }
             }
-        } catch (_: SecurityException) {
-            return emptyList()
-        } catch (_: IllegalArgumentException) {
-            return emptyList()
-        } catch (_: RuntimeException) {
-            return emptyList()
         }
 
         val resolvedId = contactId ?: return emptyList()
@@ -213,43 +226,72 @@ class AndroidContactsResolver @Inject constructor(
             ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
             Uri.encode(address),
         )
-        return try {
-            context.contentResolver.query(
-                lookupUri,
-                PHONE_LOOKUP_PROJECTION,
-                null,
-                null,
-                null,
-            )?.use { cursor ->
-                ContactsCursorParser.readFirstPhoneLookupContact(context.resources, cursor, address)
+        val cursor = context.contentResolver.safeQuery(
+            uri = lookupUri,
+            projection = PHONE_LOOKUP_PROJECTION,
+            selection = null,
+            selectionArgs = null,
+            sortOrder = null,
+        ) ?: return null
+
+        return cursor.use { c ->
+            while (c.moveToNext()) {
+                val displayName = c.readStringOrEmpty(ContactsContract.PhoneLookup.DISPLAY_NAME).trim()
+                if (displayName.isEmpty()) continue
+                val number = c.readStringOrEmpty(ContactsContract.PhoneLookup.NUMBER)
+                    .trim()
+                    .ifEmpty { address }
+                val photoUri = c.readStringOrEmpty(ContactsContract.PhoneLookup.PHOTO_THUMBNAIL_URI)
+                    .takeIf { it.isNotBlank() }
+                val lookupKey = c.readStringOrEmpty(ContactsContract.PhoneLookup.LOOKUP_KEY)
+                    .takeIf { it.isNotBlank() }
+                val typeLabel = resolvePhoneLookupTypeLabel(c)
+                return@use ContactSummary(
+                    displayName = displayName,
+                    phoneNumber = number,
+                    photoThumbnailUri = photoUri,
+                    phoneTypeLabel = typeLabel,
+                    lookupKey = lookupKey,
+                )
             }
-        } catch (_: SecurityException) {
-            null
-        } catch (_: IllegalArgumentException) {
-            null
-        } catch (_: RuntimeException) {
             null
         }
     }
 
     private fun queryDirectPhoneDataUri(uri: Uri): List<ContactSummary> {
-        return try {
-            context.contentResolver.query(
-                uri,
-                PHONE_SEARCH_PROJECTION,
-                null,
-                null,
-                null,
-            )?.use { cursor ->
-                ContactsCursorParser.readDirectPhoneCursor(context.resources, cursor)
-            }.orEmpty()
-        } catch (_: SecurityException) {
-            emptyList()
-        } catch (_: IllegalArgumentException) {
-            emptyList()
-        } catch (_: RuntimeException) {
-            emptyList()
+        val results = ArrayList<ContactSummary>()
+        val seenNumbers = HashSet<String>()
+        val cursor = context.contentResolver.safeQuery(
+            uri = uri,
+            projection = PHONE_SEARCH_PROJECTION,
+            selection = null,
+            selectionArgs = null,
+            sortOrder = null,
+        ) ?: return emptyList()
+
+        cursor.use { c ->
+            val numberIndex = c.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+            if (numberIndex < 0) return emptyList()
+            while (c.moveToNext()) {
+                val number = if (!c.isNull(numberIndex)) c.getString(numberIndex).orEmpty().trim() else ""
+                if (number.isEmpty() || !seenNumbers.add(normalizeLookupKey(number))) continue
+                val displayName = c.readStringOrEmpty(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                    .trim()
+                    .ifEmpty { number }
+                val photoUri = c.readStringOrEmpty(ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI)
+                    .takeIf { it.isNotBlank() }
+                val lookupKey = c.readStringOrEmpty(ContactsContract.CommonDataKinds.Phone.LOOKUP_KEY)
+                    .takeIf { it.isNotBlank() }
+                results += ContactSummary(
+                    displayName = displayName,
+                    phoneNumber = number,
+                    photoThumbnailUri = photoUri,
+                    phoneTypeLabel = resolvePhoneTypeLabel(c),
+                    lookupKey = lookupKey,
+                )
+            }
         }
+        return results
     }
 
     private fun queryPhonesByContactId(
@@ -258,29 +300,65 @@ class AndroidContactsResolver @Inject constructor(
         fallbackPhotoUri: String?,
         fallbackLookupKey: String?,
     ): List<ContactSummary> {
-        return try {
-            context.contentResolver.query(
-                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                PHONE_SEARCH_PROJECTION,
-                "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} = ?",
-                arrayOf(contactId),
-                null,
-            )?.use { cursor ->
-                ContactsCursorParser.readPhonesByContactIdCursor(
-                    resources = context.resources,
-                    cursor = cursor,
-                    fallbackDisplayName = fallbackDisplayName,
-                    fallbackPhotoUri = fallbackPhotoUri,
-                    fallbackLookupKey = fallbackLookupKey,
+        val results = ArrayList<ContactSummary>()
+        val seenNumbers = HashSet<String>()
+        val cursor = context.contentResolver.safeQuery(
+            uri = ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            projection = PHONE_SEARCH_PROJECTION,
+            selection = "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} = ?",
+            selectionArgs = arrayOf(contactId),
+            sortOrder = null,
+        ) ?: return emptyList()
+
+        cursor.use { c ->
+            while (c.moveToNext()) {
+                val number = c.readStringOrEmpty(ContactsContract.CommonDataKinds.Phone.NUMBER).trim()
+                if (number.isEmpty() || !seenNumbers.add(normalizeLookupKey(number))) continue
+                val displayName = c.readStringOrEmpty(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                    .trim()
+                    .ifEmpty { fallbackDisplayName.ifEmpty { number } }
+                val photoUri = c.readStringOrEmpty(ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI)
+                    .takeIf { it.isNotBlank() }
+                    ?: fallbackPhotoUri
+                val lookupKey = c.readStringOrEmpty(ContactsContract.CommonDataKinds.Phone.LOOKUP_KEY)
+                    .takeIf { it.isNotBlank() }
+                    ?: fallbackLookupKey
+                results += ContactSummary(
+                    displayName = displayName,
+                    phoneNumber = number,
+                    photoThumbnailUri = photoUri,
+                    phoneTypeLabel = resolvePhoneTypeLabel(c),
+                    lookupKey = lookupKey,
                 )
-            }.orEmpty()
-        } catch (_: SecurityException) {
-            emptyList()
-        } catch (_: IllegalArgumentException) {
-            emptyList()
-        } catch (_: RuntimeException) {
-            emptyList()
+            }
         }
+        return results
+    }
+
+    private fun resolvePhoneTypeLabel(cursor: Cursor): String? {
+        val typeIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.TYPE)
+        if (typeIdx < 0 || cursor.isNull(typeIdx)) return null
+        val type = cursor.getInt(typeIdx)
+        val customLabel = cursor.readStringOrEmpty(ContactsContract.CommonDataKinds.Phone.LABEL)
+        return runCatching {
+            ContactsContract.CommonDataKinds.Phone.getTypeLabel(context.resources, type, customLabel)
+                ?.toString()
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        }.getOrNull()
+    }
+
+    private fun resolvePhoneLookupTypeLabel(cursor: Cursor): String? {
+        val typeIdx = cursor.getColumnIndex(ContactsContract.PhoneLookup.TYPE)
+        if (typeIdx < 0 || cursor.isNull(typeIdx)) return null
+        val type = cursor.getInt(typeIdx)
+        val customLabel = cursor.readStringOrEmpty(ContactsContract.PhoneLookup.LABEL)
+        return runCatching {
+            ContactsContract.CommonDataKinds.Phone.getTypeLabel(context.resources, type, customLabel)
+                ?.toString()
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        }.getOrNull()
     }
 
     companion object {
@@ -336,169 +414,20 @@ class AndroidContactsResolver @Inject constructor(
     }
 }
 
-private object ContactsCursorParser {
-    fun readPhoneSearchCursor(
-        resources: Resources,
-        cursor: Cursor,
-        trimmed: String,
-        queryDigits: String,
-        limit: Int,
-    ): List<ContactSummary> {
-        val results = ArrayList<ContactSummary>(limit)
-        val seenKeys = HashSet<String>()
-        while (cursor.moveToNext() && results.size < limit) {
-            readMatchingSearchRow(resources, cursor, trimmed, queryDigits, seenKeys)?.let { results += it }
-        }
-        return results
-    }
-
-    private fun readMatchingSearchRow(
-        resources: Resources,
-        cursor: Cursor,
-        trimmed: String,
-        queryDigits: String,
-        seenKeys: MutableSet<String>,
-    ): ContactSummary? {
-        val number = cursor.readStringOrEmpty(ContactsContract.CommonDataKinds.Phone.NUMBER).trim()
-        if (number.isEmpty()) return null
-        val displayName = cursor.readStringOrEmpty(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
-            .trim()
-            .ifEmpty { number }
-
-        val matchesName = displayName.contains(trimmed, ignoreCase = true)
-        val numberDigits = number.filter { it.isDigit() }
-        val matchesNumber = number.contains(trimmed, ignoreCase = true) ||
-            (queryDigits.isNotEmpty() && numberDigits.contains(queryDigits))
-        if (!matchesName && !matchesNumber) return null
-
-        val dedupeKey = "${displayName.lowercase(Locale.ROOT)}|${AndroidContactsResolver.normalizeLookupKey(number)}"
-        if (!seenKeys.add(dedupeKey)) return null
-
-        return ContactSummary(
-            displayName = displayName,
-            phoneNumber = number,
-            photoThumbnailUri = cursor.readStringOrEmpty(
-                ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI,
-            ).takeIf { it.isNotBlank() },
-            phoneTypeLabel = resolvePhoneTypeLabel(resources, cursor),
-            lookupKey = cursor.readStringOrEmpty(
-                ContactsContract.CommonDataKinds.Phone.LOOKUP_KEY,
-            ).takeIf { it.isNotBlank() },
-        )
-    }
-
-    fun readFirstPhoneLookupContact(
-        resources: Resources,
-        cursor: Cursor,
-        fallbackAddress: String,
-    ): ContactSummary? {
-        while (cursor.moveToNext()) {
-            val displayName = cursor.readStringOrEmpty(ContactsContract.PhoneLookup.DISPLAY_NAME).trim()
-            if (displayName.isEmpty()) continue
-            val number = cursor.readStringOrEmpty(ContactsContract.PhoneLookup.NUMBER)
-                .trim()
-                .ifEmpty { fallbackAddress }
-            val photoUri = cursor.readStringOrEmpty(ContactsContract.PhoneLookup.PHOTO_THUMBNAIL_URI)
-                .takeIf { it.isNotBlank() }
-            val lookupKey = cursor.readStringOrEmpty(ContactsContract.PhoneLookup.LOOKUP_KEY)
-                .takeIf { it.isNotBlank() }
-            return ContactSummary(
-                displayName = displayName,
-                phoneNumber = number,
-                photoThumbnailUri = photoUri,
-                phoneTypeLabel = resolvePhoneLookupTypeLabel(resources, cursor),
-                lookupKey = lookupKey,
-            )
-        }
-        return null
-    }
-
-    fun readDirectPhoneCursor(
-        resources: Resources,
-        cursor: Cursor,
-    ): List<ContactSummary> {
-        val numberIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
-        if (numberIndex < 0) return emptyList()
-        val results = ArrayList<ContactSummary>()
-        val seenNumbers = HashSet<String>()
-        while (cursor.moveToNext()) {
-            val number = if (!cursor.isNull(numberIndex)) cursor.getString(numberIndex).orEmpty().trim() else ""
-            if (number.isEmpty() || !seenNumbers.add(AndroidContactsResolver.normalizeLookupKey(number))) continue
-            val displayName = cursor.readStringOrEmpty(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
-                .trim()
-                .ifEmpty { number }
-            val photoUri = cursor.readStringOrEmpty(ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI)
-                .takeIf { it.isNotBlank() }
-            val lookupKey = cursor.readStringOrEmpty(ContactsContract.CommonDataKinds.Phone.LOOKUP_KEY)
-                .takeIf { it.isNotBlank() }
-            results += ContactSummary(
-                displayName = displayName,
-                phoneNumber = number,
-                photoThumbnailUri = photoUri,
-                phoneTypeLabel = resolvePhoneTypeLabel(resources, cursor),
-                lookupKey = lookupKey,
-            )
-        }
-        return results
-    }
-
-    fun readPhonesByContactIdCursor(
-        resources: Resources,
-        cursor: Cursor,
-        fallbackDisplayName: String,
-        fallbackPhotoUri: String?,
-        fallbackLookupKey: String?,
-    ): List<ContactSummary> {
-        val results = ArrayList<ContactSummary>()
-        val seenNumbers = HashSet<String>()
-        while (cursor.moveToNext()) {
-            val number = cursor.readStringOrEmpty(ContactsContract.CommonDataKinds.Phone.NUMBER).trim()
-            if (number.isEmpty() || !seenNumbers.add(AndroidContactsResolver.normalizeLookupKey(number))) continue
-            val displayName = cursor.readStringOrEmpty(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
-                .trim()
-                .ifEmpty { fallbackDisplayName.ifEmpty { number } }
-            val photoUri = cursor.readStringOrEmpty(ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI)
-                .takeIf { it.isNotBlank() }
-                ?: fallbackPhotoUri
-            val lookupKey = cursor.readStringOrEmpty(ContactsContract.CommonDataKinds.Phone.LOOKUP_KEY)
-                .takeIf { it.isNotBlank() }
-                ?: fallbackLookupKey
-            results += ContactSummary(
-                displayName = displayName,
-                phoneNumber = number,
-                photoThumbnailUri = photoUri,
-                phoneTypeLabel = resolvePhoneTypeLabel(resources, cursor),
-                lookupKey = lookupKey,
-            )
-        }
-        return results
-    }
-
-    private fun resolvePhoneTypeLabel(resources: Resources, cursor: Cursor): String? {
-        val typeIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.TYPE)
-        if (typeIdx < 0 || cursor.isNull(typeIdx)) return null
-        val type = cursor.getInt(typeIdx)
-        val customLabel = cursor.readStringOrEmpty(ContactsContract.CommonDataKinds.Phone.LABEL)
-        return runCatching {
-            ContactsContract.CommonDataKinds.Phone.getTypeLabel(resources, type, customLabel)
-                ?.toString()
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
-        }.getOrNull()
-    }
-
-    private fun resolvePhoneLookupTypeLabel(resources: Resources, cursor: Cursor): String? {
-        val typeIdx = cursor.getColumnIndex(ContactsContract.PhoneLookup.TYPE)
-        if (typeIdx < 0 || cursor.isNull(typeIdx)) return null
-        val type = cursor.getInt(typeIdx)
-        val customLabel = cursor.readStringOrEmpty(ContactsContract.PhoneLookup.LABEL)
-        return runCatching {
-            ContactsContract.CommonDataKinds.Phone.getTypeLabel(resources, type, customLabel)
-                ?.toString()
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
-        }.getOrNull()
-    }
+private fun android.content.ContentResolver.safeQuery(
+    uri: Uri,
+    projection: Array<String>?,
+    selection: String?,
+    selectionArgs: Array<String>?,
+    sortOrder: String?,
+): Cursor? = try {
+    query(uri, projection, selection, selectionArgs, sortOrder)
+} catch (_: SecurityException) {
+    null
+} catch (_: IllegalArgumentException) {
+    null
+} catch (_: RuntimeException) {
+    null
 }
 
 private fun Cursor.readStringOrEmpty(columnName: String): String {

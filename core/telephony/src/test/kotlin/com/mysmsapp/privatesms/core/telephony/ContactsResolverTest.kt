@@ -235,14 +235,16 @@ class ContactsResolverTest {
             val uriStr = uri.toString()
             return when {
                 uriStr.startsWith(ContactsContract.PhoneLookup.CONTENT_FILTER_URI.toString()) -> queryPhoneLookup(uri)
-                uriStr.startsWith(ContactsContract.CommonDataKinds.Phone.CONTENT_URI.toString()) -> queryPhoneData(selection, selectionArgs)
+                uriStr.startsWith(ContactsContract.CommonDataKinds.Phone.CONTENT_URI.toString()) ->
+                    queryPhoneData(selection, selectionArgs)
                 uriStr.startsWith(ContactsContract.Contacts.CONTENT_URI.toString()) -> queryContactById(uri)
                 else -> MatrixCursor(projection ?: arrayOf("_id"))
             }
         }
 
         private fun queryPhoneLookup(uri: Uri): Cursor {
-            val digits = uri.lastPathSegment.orEmpty().filter { it.isDigit() }.takeLast(10)
+            val encoded = uri.lastPathSegment.orEmpty()
+            val digits = encoded.filter { it.isDigit() }.takeLast(10)
             val cursor = MatrixCursor(
                 arrayOf(
                     ContactsContract.PhoneLookup.DISPLAY_NAME,

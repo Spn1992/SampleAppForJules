@@ -48,7 +48,6 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.SimCard
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -1155,6 +1154,7 @@ fun ComposeRoute(
 }
 
 @Composable
+@Suppress("CyclomaticComplexMethod")
 fun ComposeScreen(
     uiState: ComposeUiState,
     onRecipientsChanged: (String) -> Unit,
@@ -1378,7 +1378,7 @@ fun ComposeScreen(
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         ),
                     ) {
                         Text(if (uiState.isMmsMode) "Send MMS" else "Send SMS")
@@ -1671,7 +1671,7 @@ private fun ScheduleSendBottomSheet(
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 ),
             ) {
                 Text(if (isEditing) "Update schedule" else "Confirm schedule")

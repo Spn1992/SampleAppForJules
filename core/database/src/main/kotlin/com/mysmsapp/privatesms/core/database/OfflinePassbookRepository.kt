@@ -2,10 +2,12 @@ package com.mysmsapp.privatesms.core.database
 
 import com.mysmsapp.privatesms.core.logging.AppLogger
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
+import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
+import com.mysmsapp.privatesms.core.model.SmartReminderItem
 import com.mysmsapp.privatesms.core.model.UserTransactionOverride
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -32,8 +34,17 @@ class OfflinePassbookRepository @Inject constructor(
     fun observeAllMessages(): Flow<List<PassbookSmsRecord>> =
         dao.observeAllMessages().map { list -> list.map { it.toDomain() } }
 
+    fun observeAccounts(): Flow<List<FinancialAccountRef>> =
+        dao.observeAccounts().map { list -> list.map { it.toDomain() } }
+
     fun observeTransactions(): Flow<List<FinancialTransaction>> =
         dao.observeTransactions().map { list -> list.map { it.toDomain() } }
+
+    fun observeReminders(): Flow<List<SmartReminderItem>> =
+        dao.observeReminders().map { list -> list.map { it.toDomain() } }
+
+    suspend fun getSmsById(smsId: String): PassbookSmsRecord? =
+        dao.getSmsById(smsId)?.toDomain()
 
     fun searchMessages(query: String): Flow<List<PassbookSmsRecord>> {
         val trimmed = query.trim()
@@ -55,6 +66,9 @@ class OfflinePassbookRepository @Inject constructor(
         financialCategory: String = FINANCIAL_CATEGORY_NAME,
     ): List<PassbookSmsRecord> =
         dao.getMessagesByCategorySnapshot(financialCategory).map { it.toDomain() }
+
+    suspend fun getFinancialEligibleMessagesSnapshot(): List<PassbookSmsRecord> =
+        dao.getFinancialEligibleMessagesSnapshot().map { it.toDomain() }
 
     suspend fun getUserOverridesSnapshot(): Map<String, UserTransactionOverride> =
         dao.getOverridesSnapshot().associate { entity -> entity.transactionId to entity.toDomain() }
@@ -145,6 +159,22 @@ class OfflinePassbookRepository @Inject constructor(
         dao.deleteTransactionsBySourceSmsId(sourceSmsId)
     }
 
+    suspend fun persistDerivedLedgerOnly(
+        summary: MonthlyPassbookSummary,
+        nowMillis: Long = System.currentTimeMillis(),
+        clearExistingDerived: Boolean = true,
+    ) {
+        val (accountEntities, txnEntities, reminderEntities) = mapDerivedEntities(summary, nowMillis)
+        dao.replaceDerivedSnapshot(
+            messages = emptyList(),
+            accounts = accountEntities,
+            transactions = txnEntities,
+            reminders = reminderEntities,
+            clearExistingDerived = clearExistingDerived,
+        )
+        logger.info("passbook_snapshot_persisted", mapOf("status" to "ok"))
+    }
+
     suspend fun persistComputedLedger(
         messages: List<PassbookSmsRecord>,
         summary: MonthlyPassbookSummary,
@@ -164,74 +194,7 @@ class OfflinePassbookRepository @Inject constructor(
             )
         }
 
-        val accountEntities = summary.accounts.map { acc ->
-            FinancialAccountEntity(
-                accountId = acc.accountId,
-                institution = acc.institution,
-                displayName = acc.displayName,
-                accountKind = acc.accountKind,
-                last4 = acc.last4,
-                reportedBalancePaise = acc.reportedBalancePaise,
-                availableCreditLimitPaise = acc.availableCreditLimitPaise,
-                cycleUpiSpendPaise = acc.cycleUpiSpendPaise,
-                lastSmsTimestampMillis = acc.lastSmsTimestampMillis,
-                lastSmsId = acc.lastSmsId,
-                createdAt = nowMillis,
-                updatedAt = nowMillis
-            )
-        }
-
-        val txnEntities = summary.allTransactions.map { txn ->
-            FinancialTransactionEntity(
-                id = txn.id,
-                sourceSmsId = txn.sourceSmsId,
-                pairedSourceSmsId = txn.pairedSourceSmsId,
-                accountId = txn.accountId,
-                counterpartyAccountId = txn.counterpartyAccountId,
-                institution = txn.institution,
-                accountKind = txn.accountKind,
-                last4 = txn.last4,
-                counterpartyLast4 = txn.counterpartyLast4,
-                state = txn.state,
-                mandateStatus = txn.mandateStatus,
-                supersededByTransactionId = txn.supersededByTransactionId,
-                matchedMandateId = txn.matchedMandateId,
-                umnOrMandateRef = txn.umnOrMandateRef,
-                rrn = txn.rrn,
-                merchantRaw = txn.merchantRaw,
-                merchantNormalized = txn.merchantNormalized,
-                merchantDisplayName = txn.merchantDisplayName,
-                amountPaise = txn.amountPaise,
-                maxMandateCapPaise = txn.maxMandateCapPaise,
-                scheduledDebitEpochMillis = txn.scheduledDebitEpochMillis,
-                occurredAtEpochMillis = txn.occurredAtEpochMillis,
-                paymentRail = txn.paymentRail,
-                direction = txn.direction,
-                reportedBalanceAfterPaise = txn.reportedBalanceAfterPaise,
-                availableLimitAfterPaise = txn.availableLimitAfterPaise,
-                confidence = txn.confidence,
-                userOverridden = txn.userOverridden,
-                createdAt = nowMillis,
-                updatedAt = nowMillis
-            )
-        }
-
-        val reminderEntities = summary.syncedReminders.map { rem ->
-            SmartReminderEntity(
-                reminderId = rem.reminderId,
-                sourceSmsId = rem.sourceSmsId,
-                linkedTransactionId = rem.linkedTransactionId,
-                title = rem.title,
-                provider = rem.provider,
-                amountPaise = rem.amountPaise,
-                dueAtEpochMillis = rem.dueAtEpochMillis,
-                umnOrMandateRef = rem.umnOrMandateRef,
-                accountLast4 = rem.accountLast4,
-                state = rem.state,
-                createdAt = nowMillis,
-                updatedAt = nowMillis
-            )
-        }
+        val (accountEntities, txnEntities, reminderEntities) = mapDerivedEntities(summary, nowMillis)
 
         dao.replaceDerivedSnapshot(
             messages = smsEntities,
@@ -242,6 +205,82 @@ class OfflinePassbookRepository @Inject constructor(
         )
         logger.info("passbook_snapshot_persisted", mapOf("status" to "ok"))
     }
+
+    private fun mapDerivedEntities(
+        summary: MonthlyPassbookSummary,
+        nowMillis: Long,
+    ): Triple<List<FinancialAccountEntity>, List<FinancialTransactionEntity>, List<SmartReminderEntity>> =
+        Triple(
+            summary.accounts.map { it.toEntity(nowMillis) },
+            summary.allTransactions.map { it.toEntity(nowMillis) },
+            summary.syncedReminders.map { it.toEntity(nowMillis) },
+        )
+
+    private fun FinancialAccountRef.toEntity(nowMillis: Long): FinancialAccountEntity =
+        FinancialAccountEntity(
+            accountId = accountId,
+            institution = institution,
+            displayName = displayName,
+            accountKind = accountKind,
+            last4 = last4,
+            reportedBalancePaise = reportedBalancePaise,
+            availableCreditLimitPaise = availableCreditLimitPaise,
+            cycleUpiSpendPaise = cycleUpiSpendPaise,
+            lastSmsTimestampMillis = lastSmsTimestampMillis,
+            lastSmsId = lastSmsId,
+            createdAt = nowMillis,
+            updatedAt = nowMillis,
+        )
+
+    private fun FinancialTransaction.toEntity(nowMillis: Long): FinancialTransactionEntity =
+        FinancialTransactionEntity(
+            id = id,
+            sourceSmsId = sourceSmsId,
+            pairedSourceSmsId = pairedSourceSmsId,
+            accountId = accountId,
+            counterpartyAccountId = counterpartyAccountId,
+            institution = institution,
+            accountKind = accountKind,
+            last4 = last4,
+            counterpartyLast4 = counterpartyLast4,
+            state = state,
+            mandateStatus = mandateStatus,
+            supersededByTransactionId = supersededByTransactionId,
+            matchedMandateId = matchedMandateId,
+            umnOrMandateRef = umnOrMandateRef,
+            rrn = rrn,
+            merchantRaw = merchantRaw,
+            merchantNormalized = merchantNormalized,
+            merchantDisplayName = merchantDisplayName,
+            amountPaise = amountPaise,
+            maxMandateCapPaise = maxMandateCapPaise,
+            scheduledDebitEpochMillis = scheduledDebitEpochMillis,
+            occurredAtEpochMillis = occurredAtEpochMillis,
+            paymentRail = paymentRail,
+            direction = direction,
+            reportedBalanceAfterPaise = reportedBalanceAfterPaise,
+            availableLimitAfterPaise = availableLimitAfterPaise,
+            confidence = confidence,
+            userOverridden = userOverridden,
+            createdAt = nowMillis,
+            updatedAt = nowMillis,
+        )
+
+    private fun SmartReminderItem.toEntity(nowMillis: Long): SmartReminderEntity =
+        SmartReminderEntity(
+            reminderId = reminderId,
+            sourceSmsId = sourceSmsId,
+            linkedTransactionId = linkedTransactionId,
+            title = title,
+            provider = provider,
+            amountPaise = amountPaise,
+            dueAtEpochMillis = dueAtEpochMillis,
+            umnOrMandateRef = umnOrMandateRef,
+            accountLast4 = accountLast4,
+            state = state,
+            createdAt = nowMillis,
+            updatedAt = nowMillis,
+        )
 
     suspend fun saveUserOverride(
         transactionId: String,
