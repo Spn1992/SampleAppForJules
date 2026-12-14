@@ -119,27 +119,34 @@ class PassbookViewModelPersistedLedgerTest {
                 loadedState.messages.isEmpty(),
             )
 
-            // Verify selectTransaction loads source SMS on demand via getSmsById
+            // Verify selectTransaction loads source SMS on demand and applyTransactionOverride updates summary + DB
             val targetTxn = loadedState.summary.allTransactions.first { it.sourceSmsId == "SMS-11" }
-            viewModel.selectTransaction(targetTxn.id)
-            val selectedState = withTimeout(5_000L) {
-                viewModel.uiState.first { it.selectedSourceSms?.smsId == "SMS-11" }
-            }
-            assertNotNull(selectedState.selectedSourceSms)
-            assertEquals("SMS-11", selectedState.selectedSourceSms?.smsId)
-
-            // Verify applyTransactionOverride runs off main thread and updates summary + DB
-            viewModel.applyTransactionOverride(
-                transactionId = targetTxn.id,
-                newState = FinancialTransactionState.POSTED_EXPENSE,
-                newMerchantName = "Paytm Groceries",
-            )
-            val overriddenState = withTimeout(5_000L) {
-                viewModel.uiState.first { it.summary.netSpendPaise == 1_349_900L }
-            }
-            assertEquals("Paytm Groceries", overriddenState.userOverrides[targetTxn.id]?.overriddenMerchantName)
-            assertEquals(0, spyEngine.processCorpusCalls.get())
+            verifyOnDemandSourceSmsAndOverride(viewModel, targetTxn.id, spyEngine)
         }
+
+    private suspend fun verifyOnDemandSourceSmsAndOverride(
+        viewModel: PassbookViewModel,
+        targetTxnId: String,
+        spyEngine: SpyPassbookLedgerEngine,
+    ) {
+        viewModel.selectTransaction(targetTxnId)
+        val selectedState = withTimeout(5_000L) {
+            viewModel.uiState.first { it.selectedSourceSms?.smsId == "SMS-11" }
+        }
+        assertNotNull(selectedState.selectedSourceSms)
+        assertEquals("SMS-11", selectedState.selectedSourceSms?.smsId)
+
+        viewModel.applyTransactionOverride(
+            transactionId = targetTxnId,
+            newState = FinancialTransactionState.POSTED_EXPENSE,
+            newMerchantName = "Paytm Groceries",
+        )
+        val overriddenState = withTimeout(5_000L) {
+            viewModel.uiState.first { it.summary.netSpendPaise == 1_349_900L }
+        }
+        assertEquals("Paytm Groceries", overriddenState.userOverrides[targetTxnId]?.overriddenMerchantName)
+        assertEquals(0, spyEngine.processCorpusCalls.get())
+    }
 
     private class SpyPassbookLedgerEngine(
         private val recordedThreads: CopyOnWriteArrayList<String>,
