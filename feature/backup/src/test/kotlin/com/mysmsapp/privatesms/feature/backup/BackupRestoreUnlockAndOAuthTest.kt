@@ -399,10 +399,7 @@ class BackupRestoreUnlockAndOAuthTest {
             val noBackupDir = tempFolder.newFolder("corrupted_no_backup")
             val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
 
-            val initialStore = KeystoreBackupCredentialStore(
-                noBackupDir = noBackupDir,
-                wrappingKeyProvider = { wrappingKey },
-            )
+            val initialStore = KeystoreBackupCredentialStore(noBackupDir, wrappingKeyProvider = { wrappingKey })
             initialStore.setPassphraseChars("old-passphrase".toCharArray())
             initialStore.setPrintableRecoveryKey("OLD1-OLD2-OLD3-OLD4")
             initialStore.setDriveAccessToken("ya29.old_token")
@@ -412,16 +409,9 @@ class BackupRestoreUnlockAndOAuthTest {
             File(noBackupDir, KeystoreBackupCredentialStore.ENCRYPTED_SECRETS_FILE_NAME)
                 .writeBytes("corrupted-secrets".toByteArray(StandardCharsets.UTF_8))
 
-            val recoveredStore = KeystoreBackupCredentialStore(
-                noBackupDir = noBackupDir,
-                wrappingKeyProvider = { wrappingKey },
-            )
+            val recoveredStore = KeystoreBackupCredentialStore(noBackupDir, wrappingKeyProvider = { wrappingKey })
             val prefs = application.getSharedPreferences("corrupted_recovery_prefs", Context.MODE_PRIVATE)
-            val repo = SharedPrefsBackupConfigRepository(
-                context = application,
-                prefs = prefs,
-                credentialStore = recoveredStore,
-            )
+            val repo = SharedPrefsBackupConfigRepository(application, prefs, recoveredStore)
             val logger = PrivacySafeLogger()
             val safDir = tempFolder.newFolder("recovery_saf")
 
@@ -446,8 +436,11 @@ class BackupRestoreUnlockAndOAuthTest {
                 viewModel.uiState.value.credentialRecoveryNotice,
             )
             // Recovery key must remain gated until user authenticates.
-            assertEquals("", viewModel.uiState.value.printableRecoveryKey)
-
+            assertEquals(
+                "Printable recovery key must remain hidden until explicitly authenticated",
+                "",
+                viewModel.uiState.value.printableRecoveryKey,
+            )
             viewModel.onRecoveryKeyAuthenticated()
             assertTrue(
                 "Fresh printable recovery key should be generated after recovery",
