@@ -1,11 +1,13 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -19,12 +21,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -34,19 +38,22 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.RadioButtonChecked
-import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Key
-import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -79,6 +86,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import com.mysmsapp.privatesms.core.designsystem.component.SelectableRadioRow
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -111,7 +119,9 @@ import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectBridge
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupFolderManager
+import java.util.Locale
 import kotlin.math.ceil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -241,33 +251,65 @@ fun BackupSettingsRoute(
         contract = ActivityResultContracts.OpenDocument(),
     ) { selectedFileUri: Uri? ->
         if (selectedFileUri != null) {
-            val displayName = selectedFileUri.lastPathSegment
-                ?.substringAfterLast('/')
-                ?.substringAfterLast(':')
-                ?.takeIf { it.isNotBlank() }
+            var displayName: String? = null
+            var sizeBytes: Long? = null
+            runCatching {
+                context.contentResolver.query(
+                    selectedFileUri,
+                    arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
+                            displayName = cursor.getString(nameIdx)?.takeIf { it.isNotBlank() }
+                        }
+                        val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                            sizeBytes = cursor.getLong(sizeIdx).takeIf { it >= 0L }
+                        }
+                    }
+                }
+            }
+            if (displayName == null) {
+                displayName = selectedFileUri.lastPathSegment
+                    ?.substringAfterLast('/')
+                    ?.substringAfterLast(':')
+                    ?.takeIf { it.isNotBlank() }
+            }
             viewModel.onRestoreArchiveUriSelected(
                 uriString = selectedFileUri.toString(),
                 displayName = displayName,
+                sizeBytes = sizeBytes,
             )
         }
     }
 
-    val driveOAuthResolutionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartIntentSenderForResult(),
-    ) { activityResult ->
-        viewModel.onDriveOAuthResolutionResult(
-            resultCode = activityResult.resultCode,
-            data = activityResult.data,
-        )
+    LaunchedEffect(viewModel) {
+        DriveOAuthRedirectBridge.redirectUris.collect { redirectUri ->
+            viewModel.onDriveOAuthRedirectUri(redirectUri)
+        }
     }
 
-    val pendingIntentSender = state.pendingDriveOAuthIntentSender
-    LaunchedEffect(pendingIntentSender) {
-        if (pendingIntentSender != null) {
-            viewModel.onDriveOAuthResolutionLaunched()
-            driveOAuthResolutionLauncher.launch(
-                IntentSenderRequest.Builder(pendingIntentSender).build(),
-            )
+    val pendingOAuthUrl = state.pendingDriveOAuthUrl
+    LaunchedEffect(pendingOAuthUrl) {
+        if (pendingOAuthUrl != null) {
+            viewModel.onDriveOAuthBrowserLaunched()
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(pendingOAuthUrl)).apply {
+                addCategory(Intent.CATEGORY_BROWSABLE)
+                if (context.findHostActivity() == null) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            try {
+                context.startActivity(intent)
+            } catch (_: ActivityNotFoundException) {
+                viewModel.onDriveOAuthBrowserLaunchFailed(
+                    "No web browser found to complete Google Drive sign-in",
+                )
+            }
         }
     }
 
@@ -292,6 +334,9 @@ fun BackupSettingsRoute(
             onClickRetention = { viewModel.onOpenRetentionDialog(true) },
             onDismissRetentionDialog = { viewModel.onOpenRetentionDialog(false) },
             onUpdateRetention = viewModel::onUpdateRetention,
+            onClickSetPassphrase = { viewModel.onOpenPassphraseDialog(true) },
+            onDismissPassphraseDialog = { viewModel.onOpenPassphraseDialog(false) },
+            onSavePassphrase = viewModel::onSaveBackupPassphrase,
             onClickRecoveryKey = ::launchRecoveryKeyAuth,
             onDismissRecoveryKeyDialog = viewModel::onDismissRecoveryKeyDialog,
             recoveryAuthError = if (showRecoveryPinSheet) null else recoveryAuthError,
@@ -299,6 +344,7 @@ fun BackupSettingsRoute(
                 openBackupDocumentLauncher.launch(arrayOf("application/octet-stream", "*/*"))
             },
             onUnlockAndRestore = viewModel::onUnlockAndRestore,
+            onUnlockWithSavedDeviceKey = viewModel::onUnlockWithSavedDeviceKey,
             onDismissRestoreUnlock = viewModel::onDismissRestoreUnlockDialog,
             onConfirmRestoreConflict = viewModel::onResolveRestoreConflict,
             onCancelRestoreConflict = viewModel::onCancelPendingRestore,
@@ -394,11 +440,15 @@ fun BackupSettingsScreen(
     onClickRetention: () -> Unit = {},
     onDismissRetentionDialog: () -> Unit = {},
     onUpdateRetention: (Int) -> Unit = {},
+    onClickSetPassphrase: () -> Unit = {},
+    onDismissPassphraseDialog: () -> Unit = {},
+    onSavePassphrase: (CharArray) -> Unit = {},
     onClickRecoveryKey: () -> Unit = {},
     onDismissRecoveryKeyDialog: () -> Unit = {},
     recoveryAuthError: String? = null,
     onClickRestoreFile: () -> Unit = {},
     onUnlockAndRestore: (BackupUnlockCredential) -> Unit = {},
+    onUnlockWithSavedDeviceKey: () -> Unit = {},
     onDismissRestoreUnlock: () -> Unit = {},
     onConfirmRestoreConflict: (Boolean) -> Unit = {},
     onCancelRestoreConflict: () -> Unit = {},
@@ -444,6 +494,7 @@ fun BackupSettingsScreen(
                     state = state,
                     onClickSchedule = onClickSchedule,
                     onClickRetention = onClickRetention,
+                    onClickSetPassphrase = onClickSetPassphrase,
                     onClickRecoveryKey = onClickRecoveryKey,
                     onClickRestoreFile = onClickRestoreFile,
                 )
@@ -472,6 +523,7 @@ fun BackupSettingsScreen(
                         severity = AccessibleStatusBannerSeverity.Info,
                         modifier = Modifier
                             .padding(horizontal = 4.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite }
                             .testTag("status_feedback_text"),
                     )
                 }
@@ -480,11 +532,12 @@ fun BackupSettingsScreen(
 
         val pendingUnlock = state.pendingRestoreUnlock
         if (pendingUnlock != null) {
-            RestoreUnlockModalOverlay(
+            RestoreUnlockBottomSheet(
                 pendingUnlock = pendingUnlock,
                 isRestoring = state.isRestoring,
                 onDismiss = onDismissRestoreUnlock,
                 onConfirmUnlock = onUnlockAndRestore,
+                onUseSavedDeviceKey = onUnlockWithSavedDeviceKey,
             )
         }
     }
@@ -524,13 +577,21 @@ fun BackupSettingsScreen(
                     onClick = onDismissAppDataKeystoreWarning,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     ),
                     modifier = Modifier.testTag("keep_visible_drive_file_btn"),
                 ) {
                     Text("Keep visible drive.file")
                 }
             },
+        )
+    }
+
+    if (state.showPassphraseDialog) {
+        SetBackupPassphraseDialog(
+            errorMessage = state.passphraseError,
+            onDismiss = onDismissPassphraseDialog,
+            onSave = onSavePassphrase,
         )
     }
 
@@ -646,7 +707,7 @@ fun BackupSettingsScreen(
                     onClick = { onConfirmRestoreConflict(false) },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     ),
                     modifier = Modifier.testTag("merge_keep_existing_btn"),
                 ) {
@@ -852,7 +913,7 @@ private fun PrimarySafBackupCard(
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     ),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     modifier = Modifier
@@ -955,7 +1016,7 @@ private fun OptionalDriveSyncCard(
                         null
                     },
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                        checkedThumbColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         checkedTrackColor = MaterialTheme.colorScheme.primaryContainer,
                         uncheckedThumbColor = MaterialTheme.colorScheme.outline,
                         uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -967,7 +1028,8 @@ private fun OptionalDriveSyncCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .alpha(if (driveEnabled) 1f else 0.55f),
+                    .alpha(if (driveEnabled) 1f else 0.55f)
+                    .selectableGroup(),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 DriveSyncScopeMode.entries.forEach { mode ->
@@ -1045,59 +1107,14 @@ private fun DriveScopeRadioRow(
         DriveSyncScopeMode.DRIVE_FILE_VISIBLE -> "radio_drive_file_visible"
         DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN -> "radio_drive_appdata_hidden"
     }
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(
-                if (selected) {
-                    MaterialTheme.colorScheme.surfaceContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerLow
-                },
-            )
-            .clickable(
-                enabled = enabled,
-                role = Role.RadioButton,
-                onClick = onClick,
-            )
-            .padding(12.dp)
-            .testTag(rowTag),
-    ) {
-        Row(
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Icon(
-                imageVector = if (selected) {
-                    Icons.Filled.RadioButtonChecked
-                } else {
-                    Icons.Filled.RadioButtonUnchecked
-                },
-                contentDescription = null,
-                tint = if (selected) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                modifier = Modifier
-                    .padding(top = 2.dp)
-                    .size(22.dp),
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = mode.title,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = mode.subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
+    SelectableRadioRow(
+        title = mode.title,
+        subtitle = mode.subtitle,
+        selected = selected,
+        enabled = enabled,
+        onClick = onClick,
+        modifier = Modifier.testTag(rowTag),
+    )
 }
 
 @Composable
@@ -1105,6 +1122,7 @@ private fun ScheduleAndEncryptionSection(
     state: BackupSettingsUiState,
     onClickSchedule: () -> Unit,
     onClickRetention: () -> Unit,
+    onClickSetPassphrase: () -> Unit,
     onClickRecoveryKey: () -> Unit,
     onClickRestoreFile: () -> Unit,
 ) {
@@ -1134,6 +1152,13 @@ private fun ScheduleAndEncryptionSection(
                     label = "Keep last ${state.scheduleConfig.keepLastN} encrypted archives",
                     onClick = onClickRetention,
                     testTag = "retention_row",
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
+                SettingsActionRow(
+                    icon = Icons.Outlined.Lock,
+                    label = "Set backup passphrase",
+                    onClick = onClickSetPassphrase,
+                    testTag = "set_passphrase_row",
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
                 SettingsActionRow(
@@ -1177,7 +1202,7 @@ private fun ScheduleAndEncryptionSection(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("restore_progress_indicator"),
-                color = MaterialTheme.colorScheme.primaryContainer,
+                color = MaterialTheme.colorScheme.primary,
                 trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             )
         }
@@ -1252,36 +1277,39 @@ private fun CredentialRecoveryNoticeBanner(
 }
 
 @Composable
-private fun RestoreUnlockModalOverlay(
+private fun RestoreUnlockBottomSheet(
     pendingUnlock: PendingRestoreUnlock,
     isRestoring: Boolean,
     onDismiss: () -> Unit,
     onConfirmUnlock: (BackupUnlockCredential) -> Unit,
+    onUseSavedDeviceKey: () -> Unit,
 ) {
-    var mode by remember(pendingUnlock.displayName) { mutableStateOf(RestoreUnlockMode.RECOVERY_KEY) }
+    var mode by remember(pendingUnlock.displayName) { mutableStateOf(RestoreUnlockMode.PASSPHRASE) }
     var secretInput by remember(pendingUnlock.displayName) { mutableStateOf("") }
+    var showSecret by remember(pendingUnlock.displayName) { mutableStateOf(false) }
+    var useSavedDeviceKey by remember(pendingUnlock.displayName) { mutableStateOf(false) }
+    val dismissAndClear = {
+        secretInput = ""
+        onDismiss()
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.40f))
+            .background(Color.Black.copy(alpha = 0.40f))
             .clickable(
                 enabled = !isRestoring,
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = {
-                    secretInput = ""
-                    onDismiss()
-                },
+                onClick = dismissAndClear,
             )
-            .padding(16.dp)
             .testTag("restore_unlock_modal"),
-        contentAlignment = Alignment.Center,
+        contentAlignment = Alignment.BottomCenter,
     ) {
         Surface(
             color = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(28.dp),
-            shadowElevation = 8.dp,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            shadowElevation = 12.dp,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
             modifier = Modifier
                 .fillMaxWidth()
@@ -1292,191 +1320,543 @@ private fun RestoreUnlockModalOverlay(
                 ),
         ) {
             Column(
-                modifier = Modifier.padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Unlock .psmsbak archive",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    Text(
-                        text = pendingUnlock.displayName,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                // Two-segment toggle: Passphrase | Recovery key
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        UnlockModeSegmentButton(
-                            label = "Passphrase",
-                            selected = mode == RestoreUnlockMode.PASSPHRASE,
-                            enabled = !isRestoring,
-                            onClick = { mode = RestoreUnlockMode.PASSPHRASE },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("unlock_mode_passphrase"),
-                        )
-                        UnlockModeSegmentButton(
-                            label = "Recovery key",
-                            selected = mode == RestoreUnlockMode.RECOVERY_KEY,
-                            enabled = !isRestoring,
-                            onClick = { mode = RestoreUnlockMode.RECOVERY_KEY },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("unlock_mode_recovery_key"),
-                        )
-                    }
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = secretInput,
-                        onValueChange = { secretInput = it },
-                        enabled = !isRestoring,
-                        singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
-                        textStyle = if (mode == RestoreUnlockMode.RECOVERY_KEY) {
-                            MaterialTheme.typography.bodyMedium.copy(
-                                fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        } else {
-                            MaterialTheme.typography.bodyLarge.copy(
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        },
-                        placeholder = {
-                            Text(
-                                text = if (mode == RestoreUnlockMode.RECOVERY_KEY) {
-                                    "K7M9-P4Q2-W8X3-R5T6..."
-                                } else {
-                                    "Enter your backup passphrase..."
-                                },
-                                fontFamily = if (mode == RestoreUnlockMode.RECOVERY_KEY) {
-                                    FontFamily.Monospace
-                                } else {
-                                    FontFamily.Default
-                                },
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                            )
-                        },
-                        visualTransformation = if (mode == RestoreUnlockMode.PASSPHRASE) {
-                            PasswordVisualTransformation()
-                        } else {
-                            VisualTransformation.None
-                        },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = MaterialTheme.colorScheme.primaryContainer,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                            focusedContainerColor = MaterialTheme.colorScheme.surface,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("unlock_credential_input"),
-                    )
-
-                    Text(
-                        text = "Enter the passphrase or 256-bit recovery key from the device that created this archive.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                    )
-
-                    val errorText = pendingUnlock.errorMessage
-                    if (errorText != null) {
-                        Text(
-                            text = errorText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier
-                                .padding(horizontal = 4.dp)
-                                .testTag("unlock_error_text"),
-                        )
-                    }
-                }
-
+                RestoreUnlockArchiveHeader(pendingUnlock = pendingUnlock)
+                RestoreUnlockModeToggle(
+                    mode = mode,
+                    enabled = !isRestoring && !useSavedDeviceKey,
+                    onSelectMode = { mode = it },
+                )
+                RestoreUnlockCredentialInput(
+                    mode = mode,
+                    secretInput = secretInput,
+                    showSecret = showSecret,
+                    enabled = !isRestoring && !useSavedDeviceKey,
+                    errorText = pendingUnlock.errorMessage,
+                    onSecretChange = { secretInput = it },
+                    onToggleShowSecret = { showSecret = !showSecret },
+                )
+                RestoreUnlockSavedKeyRow(
+                    useSavedDeviceKey = useSavedDeviceKey,
+                    isRestoring = isRestoring,
+                    onCheckedChange = { useSavedDeviceKey = it },
+                )
                 if (isRestoring) {
                     LinearProgressIndicator(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("unlock_progress_indicator"),
-                        color = MaterialTheme.colorScheme.primaryContainer,
+                        color = MaterialTheme.colorScheme.primary,
                         trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    )
+                }
+                RestoreUnlockActionButtons(
+                    isRestoring = isRestoring,
+                    useSavedDeviceKey = useSavedDeviceKey,
+                    secretInput = secretInput,
+                    mode = mode,
+                    onUseSavedDeviceKey = onUseSavedDeviceKey,
+                    onConfirmUnlock = onConfirmUnlock,
+                    onDismiss = dismissAndClear,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RestoreUnlockArchiveHeader(pendingUnlock: PendingRestoreUnlock) {
+    Box(
+        modifier = Modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .width(36.dp)
+                .height(4.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        )
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            text = "Unlock .psmsbak archive",
+            style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.semantics { heading() },
+        )
+
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Description,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = pendingUnlock.displayName,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                val sizeBytes = pendingUnlock.archiveSizeBytes
+                if (sizeBytes != null) {
+                    Text(
+                        text = "· ${formatArchiveSize(sizeBytes)}",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RestoreUnlockModeToggle(
+    mode: RestoreUnlockMode,
+    enabled: Boolean,
+    onSelectMode: (RestoreUnlockMode) -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = CircleShape,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            UnlockModeSegmentButton(
+                label = "Passphrase",
+                selected = mode == RestoreUnlockMode.PASSPHRASE,
+                enabled = enabled,
+                onClick = { onSelectMode(RestoreUnlockMode.PASSPHRASE) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("unlock_mode_passphrase"),
+            )
+            UnlockModeSegmentButton(
+                label = "Recovery key",
+                selected = mode == RestoreUnlockMode.RECOVERY_KEY,
+                enabled = enabled,
+                onClick = { onSelectMode(RestoreUnlockMode.RECOVERY_KEY) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("unlock_mode_recovery_key"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun RestoreUnlockCredentialInput(
+    mode: RestoreUnlockMode,
+    secretInput: String,
+    showSecret: Boolean,
+    enabled: Boolean,
+    errorText: String?,
+    onSecretChange: (String) -> Unit,
+    onToggleShowSecret: () -> Unit,
+) {
+    val isPassphrase = mode == RestoreUnlockMode.PASSPHRASE
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = secretInput,
+            onValueChange = onSecretChange,
+            enabled = enabled,
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            label = {
+                Text(text = if (isPassphrase) "Backup passphrase" else "Printable recovery key")
+            },
+            textStyle = if (isPassphrase) {
+                MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface)
+            } else {
+                MaterialTheme.typography.bodyMedium.copy(
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            },
+            placeholder = {
+                Text(
+                    text = if (isPassphrase) "Enter backup passphrase" else "K7M9-P4Q2-W8X3-R5T6...",
+                    fontFamily = if (isPassphrase) FontFamily.Default else FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                )
+            },
+            trailingIcon = if (isPassphrase) {
+                {
+                    PassphraseVisibilityToggleButton(
+                        showSecret = showSecret,
+                        enabled = enabled,
+                        onToggle = onToggleShowSecret,
+                        testTag = "unlock_visibility_toggle",
+                    )
+                }
+            } else {
+                null
+            },
+            visualTransformation = if (isPassphrase && !showSecret) {
+                PasswordVisualTransformation()
+            } else {
+                VisualTransformation.None
+            },
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("unlock_credential_input"),
+        )
+
+        Text(
+            text = "Enter the passphrase or 256-bit recovery key from the device that created this archive.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
+
+        if (errorText != null) {
+            Text(
+                text = errorText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier
+                    .padding(horizontal = 4.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+                    .testTag("unlock_error_text"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PassphraseVisibilityToggleButton(
+    showSecret: Boolean,
+    enabled: Boolean,
+    onToggle: () -> Unit,
+    testTag: String? = null,
+) {
+    val baseModifier = Modifier.size(48.dp)
+    val buttonModifier = if (testTag != null) baseModifier.testTag(testTag) else baseModifier
+    IconButton(
+        onClick = onToggle,
+        enabled = enabled,
+        modifier = buttonModifier,
+    ) {
+        Icon(
+            imageVector = if (showSecret) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+            contentDescription = if (showSecret) "Hide passphrase" else "Show passphrase",
+        )
+    }
+}
+
+@Composable
+private fun RestoreUnlockSavedKeyRow(
+    useSavedDeviceKey: Boolean,
+    isRestoring: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(enabled = !isRestoring) {
+                onCheckedChange(!useSavedDeviceKey)
+            },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Checkbox(
+            checked = useSavedDeviceKey,
+            onCheckedChange = onCheckedChange,
+            enabled = !isRestoring,
+            colors = CheckboxDefaults.colors(
+                checkedColor = MaterialTheme.colorScheme.primaryContainer,
+                checkmarkColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            ),
+            modifier = Modifier.testTag("unlock_use_device_key_checkbox"),
+        )
+        Text(
+            text = "Use this device's saved backup key",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+@Composable
+private fun RestoreUnlockActionButtons(
+    isRestoring: Boolean,
+    useSavedDeviceKey: Boolean,
+    secretInput: String,
+    mode: RestoreUnlockMode,
+    onUseSavedDeviceKey: () -> Unit,
+    onConfirmUnlock: (BackupUnlockCredential) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Button(
+            onClick = {
+                if (useSavedDeviceKey) {
+                    onUseSavedDeviceKey()
+                } else {
+                    val credential = when (mode) {
+                        RestoreUnlockMode.PASSPHRASE ->
+                            BackupUnlockCredential.Passphrase(secretInput.toCharArray())
+                        RestoreUnlockMode.RECOVERY_KEY ->
+                            BackupUnlockCredential.RecoveryKey(secretInput.trim())
+                    }
+                    onConfirmUnlock(credential)
+                }
+            },
+            enabled = (useSavedDeviceKey || secretInput.isNotBlank()) && !isRestoring,
+            shape = CircleShape,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            ),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("unlock_confirm_btn"),
+        ) {
+            Text(
+                text = if (isRestoring) "Decrypting..." else "Decrypt & restore",
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
+
+        OutlinedButton(
+            onClick = onDismiss,
+            enabled = !isRestoring,
+            shape = CircleShape,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            colors = ButtonDefaults.outlinedButtonColors(
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            ),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("unlock_cancel_btn"),
+        ) {
+            Text(
+                text = "Cancel",
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
+    }
+}
+
+private fun evaluatePassphraseStrengthLabel(passphrase: String): String = when {
+    passphrase.isEmpty() -> "Minimum ${BackupSettingsViewModel.MIN_PASSPHRASE_LENGTH} characters"
+    passphrase.length < BackupSettingsViewModel.MIN_PASSPHRASE_LENGTH ->
+        "Strength: Too short (min ${BackupSettingsViewModel.MIN_PASSPHRASE_LENGTH} chars)"
+    passphrase.length < 12 -> "Strength: Fair"
+    passphrase.any { it.isDigit() } && passphrase.any { !it.isLetterOrDigit() } ->
+        "Strength: Strong"
+    else -> "Strength: Good"
+}
+
+private fun validateNewPassphrase(passphrase: String, confirmPassphrase: String): String? = when {
+    passphrase.length < BackupSettingsViewModel.MIN_PASSPHRASE_LENGTH ->
+        "Passphrase must be at least ${BackupSettingsViewModel.MIN_PASSPHRASE_LENGTH} characters"
+    passphrase != confirmPassphrase -> "Passphrases do not match"
+    else -> null
+}
+
+@Composable
+private fun SetBackupPassphraseDialog(
+    errorMessage: String?,
+    onDismiss: () -> Unit,
+    onSave: (CharArray) -> Unit,
+) {
+    FlagSecureScreenEffect(enabled = true)
+    var newPassphrase by remember { mutableStateOf("") }
+    var confirmPassphrase by remember { mutableStateOf("") }
+    var showPassphrase by remember { mutableStateOf(false) }
+    var localError by remember { mutableStateOf<String?>(null) }
+
+    val strengthLabel = remember(newPassphrase) { evaluatePassphraseStrengthLabel(newPassphrase) }
+    val passwordTransformation = if (showPassphrase) {
+        VisualTransformation.None
+    } else {
+        PasswordVisualTransformation()
+    }
+    val clearAndDismiss = {
+        newPassphrase = ""
+        confirmPassphrase = ""
+        onDismiss()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.40f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = clearAndDismiss,
+            )
+            .padding(horizontal = 24.dp)
+            .testTag("set_passphrase_dialog"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(28.dp),
+            shadowElevation = 12.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "Set backup passphrase",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.semantics { heading() },
+                )
+
+                Text(
+                    text = "This passphrase encrypts future .psmsbak archives alongside your 256-bit recovery key.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                OutlinedTextField(
+                    value = newPassphrase,
+                    onValueChange = {
+                        newPassphrase = it
+                        localError = null
+                    },
+                    singleLine = true,
+                    label = { Text("New passphrase") },
+                    visualTransformation = passwordTransformation,
+                    trailingIcon = {
+                        PassphraseVisibilityToggleButton(
+                            showSecret = showPassphrase,
+                            enabled = true,
+                            onToggle = { showPassphrase = !showPassphrase },
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("new_passphrase_input"),
+                )
+
+                OutlinedTextField(
+                    value = confirmPassphrase,
+                    onValueChange = {
+                        confirmPassphrase = it
+                        localError = null
+                    },
+                    singleLine = true,
+                    label = { Text("Confirm passphrase") },
+                    visualTransformation = passwordTransformation,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("confirm_passphrase_input"),
+                )
+
+                Text(
+                    text = strengthLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("passphrase_strength_label"),
+                )
+
+                val displayError = localError ?: errorMessage
+                if (displayError != null) {
+                    Text(
+                        text = displayError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .testTag("passphrase_error_text"),
                     )
                 }
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     TextButton(
-                        onClick = {
-                            secretInput = ""
-                            onDismiss()
-                        },
-                        enabled = !isRestoring,
+                        onClick = clearAndDismiss,
                         modifier = Modifier
                             .heightIn(min = 48.dp)
-                            .testTag("unlock_cancel_btn"),
+                            .testTag("cancel_passphrase_btn"),
                     ) {
-                        Text(
-                            text = "Cancel",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                        )
+                        Text("Cancel")
                     }
-
                     Button(
                         onClick = {
-                            val credential = when (mode) {
-                                RestoreUnlockMode.PASSPHRASE ->
-                                    BackupUnlockCredential.Passphrase(secretInput.toCharArray())
-                                RestoreUnlockMode.RECOVERY_KEY ->
-                                    BackupUnlockCredential.RecoveryKey(secretInput.trim())
+                            val validationError = validateNewPassphrase(newPassphrase, confirmPassphrase)
+                            if (validationError != null) {
+                                localError = validationError
+                            } else {
+                                val chars = newPassphrase.toCharArray()
+                                newPassphrase = ""
+                                confirmPassphrase = ""
+                                onSave(chars)
                             }
-                            onConfirmUnlock(credential)
                         },
-                        enabled = secretInput.isNotBlank() && !isRestoring,
-                        shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         ),
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                         modifier = Modifier
                             .heightIn(min = 48.dp)
-                            .testTag("unlock_confirm_btn"),
+                            .testTag("save_passphrase_btn"),
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.LockOpen,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (isRestoring) "Unlocking..." else "Unlock & restore",
-                            style = MaterialTheme.typography.labelLarge,
-                        )
+                        Text("Save passphrase")
                     }
                 }
             }
@@ -1493,27 +1873,45 @@ private fun UnlockModeSegmentButton(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
         shape = CircleShape,
         modifier = modifier
             .heightIn(min = 48.dp)
             .clip(CircleShape)
             .clickable(enabled = enabled, role = Role.Tab, onClick = onClick),
     ) {
-        Box(
-            contentAlignment = Alignment.Center,
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.padding(horizontal = 12.dp),
         ) {
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
                 color = if (selected) {
-                    MaterialTheme.colorScheme.onPrimary
+                    MaterialTheme.colorScheme.onSecondaryContainer
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
             )
         }
+    }
+}
+
+private fun formatArchiveSize(sizeBytes: Long): String {
+    val sizeMb = sizeBytes.toDouble() / (1024.0 * 1024.0)
+    return if (sizeMb >= 0.1) {
+        String.format(Locale.US, "%.1f MB", sizeMb)
+    } else {
+        String.format(Locale.US, "%.1f KB", sizeBytes.toDouble() / 1024.0)
     }
 }
 

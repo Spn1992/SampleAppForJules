@@ -168,6 +168,7 @@ fun RemindersRoute(
     viewModel: RemindersViewModel,
     onBackClick: (() -> Unit)? = null,
     onOpenSchedulerClick: () -> Unit = {},
+    onOpenSchedulerForSchedule: (String) -> Unit = { onOpenSchedulerClick() },
     onNavigateBottomTab: (PrimaryBottomNavTab) -> Unit = {},
     capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
     onOpenSourceSms: (String) -> Unit = {},
@@ -191,7 +192,7 @@ fun RemindersRoute(
         },
         onMarkReminderCompletedClick = viewModel::onMarkReminderCompleted,
         onRetryFailedSmsPartsClick = viewModel::onRetryFailedSmsParts,
-        onEditOrCancelSmsClick = { onOpenSchedulerClick() },
+        onEditOrCancelSmsClick = onOpenSchedulerForSchedule,
         onOpenSourceSms = onOpenSourceSms,
         onCreateReminder = viewModel::onCreateReminder,
         capabilities = capabilities,
@@ -297,7 +298,7 @@ fun RemindersScreen(
                             text = "Scheduled SMS",
                             maxLines = 1,
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primaryContainer,
+                            color = MaterialTheme.colorScheme.primary,
                         )
                     }
                     OfflinePrivateBadge()
@@ -799,7 +800,7 @@ private fun ReminderDetailCard(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primaryContainer,
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
                         .padding(top = 2.dp)
                         .size(22.dp),
@@ -821,7 +822,7 @@ private fun ReminderDetailCard(
                     Text(
                         text = item.scheduleSummary,
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primaryContainer,
+                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
             }

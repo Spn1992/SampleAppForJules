@@ -24,6 +24,7 @@ import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.RoborazziTaskType
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionDialogTestTags
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.HiddenThreadSummary
 import com.mysmsapp.privatesms.core.model.MessageProtocol
@@ -36,6 +37,7 @@ import com.mysmsapp.privatesms.core.model.SmsEnvelope
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
 import com.mysmsapp.privatesms.core.security.FlagSecureWindowController
+import com.mysmsapp.privatesms.core.security.InMemoryVaultPinStore
 import com.mysmsapp.privatesms.core.security.KeystoreVaultPinStore
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
@@ -43,6 +45,9 @@ import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricAvailability
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
+import com.mysmsapp.privatesms.core.security.VaultPinKeyPolicy
+import com.mysmsapp.privatesms.core.security.VaultPinRecord
+import com.mysmsapp.privatesms.core.security.VaultPinStore
 import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.InsertedProviderMessage
 import com.mysmsapp.privatesms.core.telephony.ProviderMmsPartDescriptor
@@ -320,8 +325,11 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         val crypto = TinkStreamingAttachmentCrypto(tempFolder.newFolder("vault_flag_files"), EphemeralAesGcmKeyWrapper())
         val stateMachine = VaultTrashStateMachine(dao, provider, crypto)
         val reconciler = TelephonySyncReconciler(dao, provider, stateMachine)
-        val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
-        authSession.configureVaultPin("135790".toCharArray())
+        val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+            unlockWithBiometricSuccess()
+            configureVaultPin("135790".toCharArray())
+            lockSession()
+        }
         val fakeBiometric = FakeVaultBiometricAuthenticator(nextResult = VaultBiometricAuthResult.Cancelled)
         val roleController = DefaultSmsRoleController(context)
 
@@ -451,14 +459,27 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         }
         composeRule.waitForIdle()
 
-        // Navigate to Private Vault while empty; tapping biometric when Unavailable opens PIN setup sheet
+        // Navigate to Private Vault while empty; biometric Unavailable must NOT open Create Vault PIN while locked
         composeRule.onNodeWithTag("manage_vault_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("unlock_vault_biometric_btn").performClick()
+        composeRule.onNodeWithTag("open_vault_pin_sheet_btn").performClick()
         composeRule.waitForIdle()
+        assertEquals(1, fakeBiometric.invocationCount)
+        assertTrue(fakeBiometric.lastRequest?.allowDeviceCredentialFallback == true)
+        assertEquals(0, composeRule.onAllNodesWithText("Create Vault PIN").fetchSemanticsNodes().size)
+        assertFalse(authSession.isUnlocked.value)
+        assertFalse(authSession.isPinConfigured.value)
+        composeRule.onNodeWithTag("vault_auth_feedback_banner").assertIsDisplayed()
+
+        // Once biometric / device-credential verification succeeds, Create Vault PIN sheet opens in unlocked session
+        fakeBiometric.nextResult = VaultBiometricAuthResult.Succeeded
+        composeRule.onNodeWithTag("open_vault_pin_sheet_btn").performClick()
+        composeRule.waitForIdle()
+        assertEquals(2, fakeBiometric.invocationCount)
+        assertTrue(authSession.isUnlocked.value)
         composeRule.onNodeWithText("Create Vault PIN").assertIsDisplayed()
 
-        // Set 4-digit PIN: 2580 -> Continue -> Confirm 2580 -> Save Vault PIN (must NOT auto-unlock!)
+        // Set 4-digit PIN: 2580 -> Continue -> Confirm 2580 -> Save Vault PIN
         listOf('2', '5', '8', '0').forEach { digit ->
             composeRule.onNodeWithTag("vault_pin_key_$digit").performScrollTo().performClick()
         }
@@ -472,15 +493,16 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         composeRule.onNodeWithTag("vault_pin_submit_btn").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) { authSession.isPinConfigured.value }
         composeRule.waitForIdle()
-        assertFalse("Creating a PIN must not auto-unlock the Vault", authSession.isUnlocked.value)
 
-        // Now lock a conversation into Vault after PIN is configured
+        // Lock session and lock a conversation into Vault after PIN is configured
+        authSession.lockSession()
         kotlinx.coroutines.runBlocking {
             reconciler.reconcileWithProvider()
             val vId = dao.findByProviderMessage(MessageProtocol.SMS, smsId)!!.messageMetaId
             stateMachine.lockToVault(listOf(vId))
         }
         composeRule.waitForIdle()
+        assertFalse(authSession.isUnlocked.value)
 
         // Unlock with the newly configured PIN (2580)
         composeRule.onNodeWithTag("open_vault_pin_sheet_btn").performClick()
@@ -611,8 +633,11 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         val now = 1_730_000_000_000L
         val stateMachine = VaultTrashStateMachine(dao, provider, crypto, clockMillis = { now })
         val reconciler = TelephonySyncReconciler(dao, provider, stateMachine, clockMillis = { now })
-        val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
-        authSession.configureVaultPin("135790".toCharArray())
+        val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+            unlockWithBiometricSuccess()
+            configureVaultPin("135790".toCharArray())
+            lockSession()
+        }
         val fakeBiometric = FakeVaultBiometricAuthenticator(nextResult = VaultBiometricAuthResult.Cancelled)
         val roleController = DefaultSmsRoleController(context)
 
@@ -675,10 +700,33 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
             roborazziOptions = recordScreenshotOptions,
         )
 
-        // Navigate back to Hub and tap Empty Bin while locked -> purges ONLY Inbox-originated trash!
+        // Navigate back to Hub and tap Empty Bin while locked -> opens confirmation dialog first!
         composeRule.onNodeWithTag("nav_back_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("empty_recycle_bin_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithText("Empty Recycle Bin?").assertIsDisplayed()
+        composeRule.onNodeWithText("2 standard trashed messages", substring = true).assertIsDisplayed()
+
+        // Dismissing keeps all 4 trashed messages intact
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DISMISS_BUTTON).performClick()
+        composeRule.waitForIdle()
+        assertEquals(
+            4,
+            kotlinx.coroutines.runBlocking {
+                dao.getMessagesByState(MessageStorageState.TRASH_OWNED).size
+            },
+        )
+
+        // Tap Empty Bin again and confirm -> purges ONLY Inbox-originated trash!
+        composeRule.onNodeWithTag("empty_recycle_bin_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DIALOG).captureRoboImage(
+            file = File("/tmp/recycle_bin_confirm_dialog.png"),
+            roborazziOptions = recordScreenshotOptions,
+        )
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.CONFIRM_BUTTON).performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
             kotlinx.coroutines.runBlocking {
                 dao.getMessagesByState(MessageStorageState.TRASH_OWNED).size == 2
@@ -713,8 +761,11 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         val crypto = TinkStreamingAttachmentCrypto(tempFolder.newFolder("offboard_trash_files"), EphemeralAesGcmKeyWrapper())
         val stateMachine = VaultTrashStateMachine(dao, provider, crypto)
         val reconciler = TelephonySyncReconciler(dao, provider, stateMachine)
-        val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
-        authSession.configureVaultPin("135790".toCharArray())
+        val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+            unlockWithBiometricSuccess()
+            configureVaultPin("135790".toCharArray())
+            lockSession()
+        }
         val fakeBiometric = FakeVaultBiometricAuthenticator(nextResult = VaultBiometricAuthResult.Cancelled)
         val roleController = DefaultSmsRoleController(context)
 
@@ -765,9 +816,180 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         composeRule.onNodeWithText("+919877711111").assertIsDisplayed()
         composeRule.onNodeWithText("Restore 2 selected & switch SMS app").assertIsDisplayed()
     }
+
+    @Test
+    fun defaultSmsOffboardingSetupPinWhileLocked_gatesCreateSheetBehindBiometricVerification() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val provider = UiTestTelephonyProvider()
+        val vaultSmsId = provider.seedSms("+919866600000", "Private message without PIN")
+        val dao = db.vaultTrashDao()
+        val crypto = TinkStreamingAttachmentCrypto(tempFolder.newFolder("offboard_pin_gate_files"), EphemeralAesGcmKeyWrapper())
+        val stateMachine = VaultTrashStateMachine(dao, provider, crypto)
+        val reconciler = TelephonySyncReconciler(dao, provider, stateMachine)
+        val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
+        val fakeBiometric = FakeVaultBiometricAuthenticator(nextResult = VaultBiometricAuthResult.Cancelled)
+        val roleController = DefaultSmsRoleController(context)
+
+        kotlinx.coroutines.runBlocking {
+            reconciler.reconcileWithProvider()
+            val vId = dao.findByProviderMessage(MessageProtocol.SMS, vaultSmsId)!!.messageMetaId
+            stateMachine.lockToVault(listOf(vId))
+        }
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                    VaultAndRecycleBinStatefulRoute(
+                        stateMachine = stateMachine,
+                        dao = dao,
+                        authSessionManager = authSession,
+                        roleController = roleController,
+                        biometricAuthenticator = fakeBiometric,
+                        onNavigateUpFromHub = {},
+                        onLaunchSystemDefaultSmsPicker = {},
+                        onRequestEncryptedSafBackup = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("restore_or_backup_before_switching_button")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        // Tapping "Set up Vault PIN" while locked must prompt biometric/device-credential and deny CREATE sheet on cancel
+        composeRule.onNodeWithTag("offboarding_unlock_pin_btn").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, fakeBiometric.invocationCount)
+        assertTrue(fakeBiometric.lastRequest?.allowDeviceCredentialFallback == true)
+        assertEquals(0, composeRule.onAllNodesWithText("Create Vault PIN").fetchSemanticsNodes().size)
+        assertFalse(authSession.isUnlocked.value)
+        assertFalse(authSession.isPinConfigured.value)
+        composeRule.onNodeWithTag("offboarding_auth_feedback").assertIsDisplayed()
+
+        // When biometric succeeds, CREATE sheet opens and allows saving a new PIN
+        fakeBiometric.nextResult = VaultBiometricAuthResult.Succeeded
+        composeRule.onNodeWithTag("offboarding_unlock_pin_btn").performClick()
+        composeRule.waitForIdle()
+        assertTrue(authSession.isUnlocked.value)
+        composeRule.onNodeWithText("Create Vault PIN").assertIsDisplayed()
+
+        listOf('4', '3', '2', '1').forEach { digit ->
+            composeRule.onNodeWithTag("vault_pin_key_$digit").performScrollTo().performClick()
+        }
+        composeRule.onNodeWithTag("vault_pin_submit_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        listOf('4', '3', '2', '1').forEach { digit ->
+            composeRule.onNodeWithTag("vault_pin_key_$digit").performScrollTo().performClick()
+        }
+        composeRule.onNodeWithTag("vault_pin_submit_btn").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) { authSession.isPinConfigured.value }
+        composeRule.waitForIdle()
+
+        authSession.lockSession()
+        assertTrue(authSession.unlockWithPin("4321".toCharArray()))
+    }
+
+    @Test
+    fun pinStorageReadError_failsClosedDisplaysRecoveryPromptAndRecoversAfterBiometric() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val provider = UiTestTelephonyProvider()
+        val vaultSmsId = provider.seedSms("+919822233333", "Corrupted PIN store protected secret")
+        val dao = db.vaultTrashDao()
+        val crypto = TinkStreamingAttachmentCrypto(tempFolder.newFolder("corrupt_pin_files"), EphemeralAesGcmKeyWrapper())
+        val stateMachine = VaultTrashStateMachine(dao, provider, crypto)
+        val reconciler = TelephonySyncReconciler(dao, provider, stateMachine)
+        var failRead = true
+        val backingStore = InMemoryVaultPinStore()
+        val failingStore = object : VaultPinStore {
+            override val policy: VaultPinKeyPolicy = backingStore.policy
+            override fun read(): VaultPinRecord {
+                if (failRead) throw RuntimeException("Keystore read error")
+                return backingStore.read()
+            }
+
+            override fun write(record: VaultPinRecord) = backingStore.write(record)
+            override fun clear() = backingStore.clear()
+        }
+        val authSession = VaultAuthSessionManager(
+            pinStore = failingStore,
+            pbkdf2Iterations = 10_000,
+        )
+        val fakeBiometric = FakeVaultBiometricAuthenticator(nextResult = VaultBiometricAuthResult.Cancelled)
+        val roleController = DefaultSmsRoleController(context)
+
+        kotlinx.coroutines.runBlocking {
+            reconciler.reconcileWithProvider()
+            val vId = dao.findByProviderMessage(MessageProtocol.SMS, vaultSmsId)!!.messageMetaId
+            stateMachine.lockToVault(listOf(vId))
+        }
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                    VaultAndRecycleBinStatefulRoute(
+                        stateMachine = stateMachine,
+                        dao = dao,
+                        authSessionManager = authSession,
+                        roleController = roleController,
+                        biometricAuthenticator = fakeBiometric,
+                        onNavigateUpFromHub = {},
+                        onLaunchSystemDefaultSmsPicker = {},
+                        onRequestEncryptedSafBackup = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("manage_vault_button").performClick()
+        composeRule.waitForIdle()
+
+        // Vault stays locked, recovery prompt is displayed, and CREATE PIN sheet is blocked without auth
+        assertTrue(authSession.hasPinStorageReadError.value)
+        assertTrue(authSession.isPinConfigured.value)
+        assertFalse(authSession.isUnlocked.value)
+        composeRule.onNodeWithTag("vault_auth_feedback_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("Vault PIN storage could not be read", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("private_vault_management_screen").captureRoboImage(
+            file = File("/tmp/private_vault_storage_error_recovery.png"),
+            roborazziOptions = recordScreenshotOptions,
+        )
+
+        composeRule.onNodeWithTag("open_vault_pin_sheet_btn").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, fakeBiometric.invocationCount)
+        assertEquals(0, composeRule.onAllNodesWithText("Create Vault PIN").fetchSemanticsNodes().size)
+        assertFalse(authSession.isUnlocked.value)
+
+        // Biometric recovery unlocks Vault and opens Create Vault PIN to persist a fresh PIN
+        failRead = false
+        fakeBiometric.nextResult = VaultBiometricAuthResult.Succeeded
+        composeRule.onNodeWithTag("open_vault_pin_sheet_btn").performClick()
+        composeRule.waitForIdle()
+        assertTrue(authSession.isUnlocked.value)
+        composeRule.onNodeWithText("Create Vault PIN").assertIsDisplayed()
+
+        listOf('7', '8', '9', '0').forEach { digit ->
+            composeRule.onNodeWithTag("vault_pin_key_$digit").performScrollTo().performClick()
+        }
+        composeRule.onNodeWithTag("vault_pin_submit_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        listOf('7', '8', '9', '0').forEach { digit ->
+            composeRule.onNodeWithTag("vault_pin_key_$digit").performScrollTo().performClick()
+        }
+        composeRule.onNodeWithTag("vault_pin_submit_btn").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) { !authSession.hasPinStorageReadError.value }
+        composeRule.waitForIdle()
+
+        authSession.lockSession()
+        assertTrue(authSession.unlockWithPin("7890".toCharArray()))
+    }
 }
 
-private class FakeVaultBiometricAuthenticator(
+internal class FakeVaultBiometricAuthenticator(
     var availability: VaultBiometricAvailability = VaultBiometricAvailability.AVAILABLE,
     var nextResult: VaultBiometricAuthResult = VaultBiometricAuthResult.Succeeded,
 ) : VaultBiometricAuthenticator {
@@ -790,7 +1012,7 @@ private class FakeVaultBiometricAuthenticator(
     }
 }
 
-private class UiTestTelephonyProvider : TelephonyProviderGateway {
+internal class UiTestTelephonyProvider : TelephonyProviderGateway {
     private var idGen = 500L
     val smsRows = linkedMapOf<Long, SmsEnvelope>()
     val mmsRows = linkedMapOf<Long, ProviderMmsRecord>()

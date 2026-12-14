@@ -1,6 +1,5 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
-import android.content.IntentSender
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.DriveSyncStatus
@@ -19,11 +18,13 @@ data class PendingRestoreUnlock(
     val archiveUriString: String? = null,
     val archiveBytes: ByteArray? = null,
     val displayName: String = "archive.psmsbak",
+    val archiveSizeBytes: Long? = null,
     val errorMessage: String? = null,
 )
 
 data class PendingRestoreConfirmation(
-    val archiveBytes: ByteArray,
+    val archiveUriString: String? = null,
+    val archiveBytes: ByteArray? = null,
     val conflictingMessageCount: Int,
     val totalArchiveMessages: Int,
     val credential: BackupUnlockCredential,
@@ -38,12 +39,14 @@ data class BackupSettingsUiState(
     val isDriveSupportedInFlavor: Boolean = true,
     val driveStatus: DriveSyncStatus = DriveSyncStatus(),
     val driveBannerAlert: DriveBannerAlert? = null,
-    val pendingDriveOAuthIntentSender: IntentSender? = null,
+    val pendingDriveOAuthUrl: String? = null,
     val credentialRecoveryNotice: String? = null,
     val showAppDataKeystoreWarningDialog: Boolean = false,
     val showScheduleDialog: Boolean = false,
     val showRetentionDialog: Boolean = false,
     val showRecoveryKeyDialog: Boolean = false,
+    val showPassphraseDialog: Boolean = false,
+    val passphraseError: String? = null,
     val printableRecoveryKey: String = "",
     val scheduleConfig: BackupScheduleConfig = BackupScheduleConfig(),
     val pendingRestoreUnlock: PendingRestoreUnlock? = null,
