@@ -409,26 +409,7 @@ class PassbookViewModel(
             )
             val nextOverrides = current.userOverrides + (transactionId to override)
             val repo = repository
-            val nextSummary = if (repo != null) {
-                val snapshot = latestPersistedSnapshot?.takeIf {
-                    it.transactions.isNotEmpty() || current.summary.allTransactions.isEmpty()
-                }
-                engine.buildSummaryFromPersistedRows(
-                    transactions = snapshot?.transactions ?: current.summary.allTransactions,
-                    accounts = snapshot?.accounts ?: current.summary.accounts,
-                    reminders = snapshot?.reminders ?: current.summary.syncedReminders,
-                    userOverrides = nextOverrides,
-                    referenceTimeEpochMillis = now,
-                    monthLabelOverride = monthLabelOverrideFlow.value,
-                )
-            } else {
-                engine.processCorpus(
-                    messages = current.messages,
-                    userOverrides = nextOverrides,
-                    referenceTimeEpochMillis = now,
-                    monthLabelOverride = monthLabelOverrideFlow.value,
-                )
-            }
+            val nextSummary = buildSummaryForOverride(current, nextOverrides, now, hasRepository = repo != null)
             if (repo != null) {
                 latestPersistedSnapshot = PersistedLedgerSnapshot(
                     transactions = nextSummary.allTransactions,
@@ -458,6 +439,33 @@ class PassbookViewModel(
             }
         }
     }
+
+    private fun buildSummaryForOverride(
+        current: PassbookUiState,
+        nextOverrides: Map<String, UserTransactionOverride>,
+        now: Long,
+        hasRepository: Boolean,
+    ): MonthlyPassbookSummary {
+        if (!hasRepository) {
+            return engine.processCorpus(
+                messages = current.messages,
+                userOverrides = nextOverrides,
+                referenceTimeEpochMillis = now,
+                monthLabelOverride = monthLabelOverrideFlow.value,
+            )
+        }
+        val snapshot = latestPersistedSnapshot?.takeIf {
+            it.transactions.isNotEmpty() || current.summary.allTransactions.isEmpty()
+        }
+        return engine.buildSummaryFromPersistedRows(
+            transactions = snapshot?.transactions ?: current.summary.allTransactions,
+            accounts = snapshot?.accounts ?: current.summary.accounts,
+            reminders = snapshot?.reminders ?: current.summary.syncedReminders,
+            userOverrides = nextOverrides,
+            referenceTimeEpochMillis = now,
+            monthLabelOverride = monthLabelOverrideFlow.value,
+        )
+    }
 }
 
 private data class PersistedLedgerSnapshot(
@@ -466,39 +474,3 @@ private data class PersistedLedgerSnapshot(
     val reminders: List<SmartReminderItem>,
     val overrides: Map<String, UserTransactionOverride>,
 )
-
-@Suppress("LongParameterList")
-private suspend fun computeOverriddenSummary(
-    repo: OfflinePassbookRepository?,
-    engine: PassbookLedgerEngine,
-    ioDispatcher: CoroutineDispatcher,
-    snapshot: PersistedLedgerSnapshot?,
-    current: PassbookUiState,
-    nextOverrides: Map<String, UserTransactionOverride>,
-    now: Long,
-    monthLabelOverride: String?,
-): MonthlyPassbookSummary {
-    if (repo == null) {
-        return engine.processCorpus(
-            messages = current.messages,
-            userOverrides = nextOverrides,
-            referenceTimeEpochMillis = now,
-            monthLabelOverride = monthLabelOverride,
-        )
-    }
-    val sourceTransactions = snapshot?.transactions?.takeIf { it.isNotEmpty() }
-        ?: current.summary.allTransactions.takeIf { it.isNotEmpty() }
-        ?: withContext(ioDispatcher) { repo.getTransactionsSnapshot() }
-    val sourceAccounts = snapshot?.accounts?.takeIf { it.isNotEmpty() }
-        ?: current.summary.accounts
-    val sourceReminders = snapshot?.reminders?.takeIf { it.isNotEmpty() }
-        ?: current.summary.syncedReminders
-    return engine.buildSummaryFromPersistedRows(
-        transactions = sourceTransactions,
-        accounts = sourceAccounts,
-        reminders = sourceReminders,
-        userOverrides = nextOverrides,
-        referenceTimeEpochMillis = now,
-        monthLabelOverride = monthLabelOverride,
-    )
-}
