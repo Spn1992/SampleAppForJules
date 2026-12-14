@@ -214,6 +214,7 @@ object AppRoutes {
     const val COMPOSE = ComposeDestination.ROUTE
     const val REMINDERS = RemindersDestination.ROUTE
     const val SCHEDULER = SchedulerDestination.ROUTE
+    const val SCHEDULER_PATTERN = SchedulerDestination.ROUTE_PATTERN
     const val SETTINGS = "settings"
     const val APP_LOCK = ApplockDestination.ROUTE
     const val VAULT_AND_RECYCLE_BIN = "vault_and_recycle_bin"
@@ -221,6 +222,9 @@ object AppRoutes {
 
     fun conversationRoute(senderAddress: String, threadId: Long = -1L): String =
         "$CONVERSATION?$CONVERSATION_ARG_SENDER=${Uri.encode(senderAddress)}&$CONVERSATION_ARG_THREAD_ID=$threadId"
+
+    fun schedulerRoute(scheduleUuid: String? = null): String =
+        SchedulerDestination.createRoute(scheduleUuid)
 }
 
 object InboxTestTags {
@@ -680,6 +684,11 @@ class MainActivity : FragmentActivity() {
                                         launchSingleTop = true
                                     }
                                 },
+                                onOpenSchedulerForSchedule = { scheduleUuid ->
+                                    navController.navigate(AppRoutes.schedulerRoute(scheduleUuid)) {
+                                        launchSingleTop = true
+                                    }
+                                },
                                 onOpenThreadClick = { thread ->
                                     navController.navigate(
                                         AppRoutes.conversationRoute(
@@ -946,6 +955,9 @@ class MainActivity : FragmentActivity() {
                                 viewModel = vm,
                                 onBackClick = { navController.popBackStack() },
                                 onOpenSchedulerClick = { navController.navigate(AppRoutes.SCHEDULER) },
+                                onOpenSchedulerForSchedule = { scheduleUuid ->
+                                    navController.navigate(AppRoutes.schedulerRoute(scheduleUuid))
+                                },
                                 capabilities = capabilities,
                                 onOpenSourceSms = { smsId ->
                                     highlightedSmsId = smsId
@@ -967,8 +979,20 @@ class MainActivity : FragmentActivity() {
                             )
                         }
 
-                        composable(AppRoutes.SCHEDULER) {
+                        composable(
+                            route = AppRoutes.SCHEDULER_PATTERN,
+                            arguments = listOf(
+                                navArgument(SchedulerDestination.ARG_SCHEDULE_UUID) {
+                                    type = NavType.StringType
+                                    defaultValue = ""
+                                    nullable = true
+                                },
+                            ),
+                        ) { backStackEntry ->
                             val vm: SchedulerViewModel = hiltViewModel()
+                            val selectedScheduleUuid = backStackEntry.arguments
+                                ?.getString(SchedulerDestination.ARG_SCHEDULE_UUID)
+                                ?.takeIf { it.isNotBlank() }
                             SchedulerRoute(
                                 viewModel = vm,
                                 onBackClick = { navController.popBackStack() },
@@ -982,6 +1006,7 @@ class MainActivity : FragmentActivity() {
                                         ComposeDestination.createRoute(scheduleUuid = scheduleUuid),
                                     )
                                 },
+                                initialSelectedScheduleUuid = selectedScheduleUuid,
                                 onNavigateBottomTab = { tab ->
                                     when (tab) {
                                         PrimaryBottomNavTab.MESSAGES -> navController.navigate(AppRoutes.INBOX) {
@@ -1358,6 +1383,7 @@ internal fun MainWorkspaceShell(
     onOpenComposeClick: () -> Unit = {},
     onOpenRemindersClick: () -> Unit = {},
     onOpenSchedulerClick: () -> Unit = {},
+    onOpenSchedulerForSchedule: (String) -> Unit = { onOpenSchedulerClick() },
     onOpenThreadClick: (InboxThreadSummary) -> Unit = {},
     onOpenSearchConversation: (String, Long) -> Unit = { _, _ -> },
     onLockThreadsToVault: (List<InboxThreadSummary>) -> Unit = {},
@@ -1419,6 +1445,7 @@ internal fun MainWorkspaceShell(
                     viewModel = hiltViewModel(),
                     onBackClick = null,
                     onOpenSchedulerClick = onOpenSchedulerClick,
+                    onOpenSchedulerForSchedule = onOpenSchedulerForSchedule,
                     capabilities = capabilities,
                     onOpenSourceSms = { smsId ->
                         onHighlightSms(smsId)

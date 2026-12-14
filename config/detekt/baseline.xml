@@ -245,7 +245,6 @@
     <ID>LongMethod:SamplePassbookCorpus.kt$SamplePassbookCorpus$fun fifteenSmsBenchmarkCorpus(): List&lt;PassbookSmsRecord&gt;</ID>
     <ID>LongMethod:ScheduledSmsRadioDispatcher.kt$ScheduledSmsRadioDispatcher$suspend fun dispatchDueMessage( scheduleUuid: String, nowEpochMillis: Long = System.currentTimeMillis(), ): Boolean</ID>
     <ID>LongMethod:ScheduledSmsRadioDispatcher.kt$ScheduledSmsRadioDispatcher$suspend fun retryFailedParts( scheduleUuid: String, nowEpochMillis: Long = System.currentTimeMillis(), ): Int</ID>
-    <ID>LongMethod:SchedulerScreenComposeAndScreenshotTest.kt$SchedulerScreenComposeAndScreenshotTest$@Test fun schedulerScreen_matchesApprovedStitchMockup_enforces48dpTouchTargets_andCapturesScreenshot()</ID>
     <ID>LongMethod:SchedulerViewModel.kt$SchedulerViewModel$private fun buildSchedulerUiState( allMessages: List&lt;ScheduledMessageWithParts&gt;, canScheduleExactAlarms: Boolean, armedDirectBootCount: Int, ): SchedulerUiState</ID>
     <ID>LongMethod:ScopedInboxRepositoryTest.kt$ScopedInboxRepositoryTest$@Test fun `persisted Move to Promotions rules protect OTPs, security, balance, debits, and mandates while keeping all messages in All Messages`()</ID>
     <ID>LongMethod:ScopedTabObserversAndSyncBenchmarkTest.kt$ScopedTabObserversAndSyncBenchmarkTest$@Test fun `2500-SMS 10-batch sync on MESSAGES tab performs zero ViewModel processCorpus calls and keeps Search collector inactive`()</ID>

@@ -24,6 +24,7 @@ import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.RoborazziTaskType
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionDialogTestTags
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.HiddenThreadSummary
 import com.mysmsapp.privatesms.core.model.MessageProtocol
@@ -699,10 +700,33 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
             roborazziOptions = recordScreenshotOptions,
         )
 
-        // Navigate back to Hub and tap Empty Bin while locked -> purges ONLY Inbox-originated trash!
+        // Navigate back to Hub and tap Empty Bin while locked -> opens confirmation dialog first!
         composeRule.onNodeWithTag("nav_back_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("empty_recycle_bin_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithText("Empty Recycle Bin?").assertIsDisplayed()
+        composeRule.onNodeWithText("2 standard trashed messages", substring = true).assertIsDisplayed()
+
+        // Dismissing keeps all 4 trashed messages intact
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DISMISS_BUTTON).performClick()
+        composeRule.waitForIdle()
+        assertEquals(
+            4,
+            kotlinx.coroutines.runBlocking {
+                dao.getMessagesByState(MessageStorageState.TRASH_OWNED).size
+            },
+        )
+
+        // Tap Empty Bin again and confirm -> purges ONLY Inbox-originated trash!
+        composeRule.onNodeWithTag("empty_recycle_bin_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DIALOG).captureRoboImage(
+            file = File("/tmp/recycle_bin_confirm_dialog.png"),
+            roborazziOptions = recordScreenshotOptions,
+        )
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.CONFIRM_BUTTON).performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
             kotlinx.coroutines.runBlocking {
                 dao.getMessagesByState(MessageStorageState.TRASH_OWNED).size == 2
@@ -965,7 +989,7 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
     }
 }
 
-private class FakeVaultBiometricAuthenticator(
+internal class FakeVaultBiometricAuthenticator(
     var availability: VaultBiometricAvailability = VaultBiometricAvailability.AVAILABLE,
     var nextResult: VaultBiometricAuthResult = VaultBiometricAuthResult.Succeeded,
 ) : VaultBiometricAuthenticator {
@@ -988,7 +1012,7 @@ private class FakeVaultBiometricAuthenticator(
     }
 }
 
-private class UiTestTelephonyProvider : TelephonyProviderGateway {
+internal class UiTestTelephonyProvider : TelephonyProviderGateway {
     private var idGen = 500L
     val smsRows = linkedMapOf<Long, SmsEnvelope>()
     val mmsRows = linkedMapOf<Long, ProviderMmsRecord>()

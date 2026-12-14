@@ -88,6 +88,7 @@ import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.SpendBreakdownBucket
+import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 
 @Composable
 fun PassbookScreen(
@@ -103,6 +104,7 @@ fun PassbookScreen(
     authFeedbackMessage: String? = null,
     modifier: Modifier = Modifier
 ) {
+    FlagSecureScreenEffect(enabled = true)
     val summary = state.summary
     val hideBalances = state.hideBalances
 
