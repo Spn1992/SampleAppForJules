@@ -58,6 +58,9 @@ interface AppMetadataDao {
 
     @Upsert
     suspend fun upsert(entity: AppMetadataEntity)
+
+    @Query("DELETE FROM app_metadata WHERE metadata_key = :key")
+    suspend fun deleteByKey(key: String)
 }
 
 /**
@@ -729,7 +732,34 @@ object DatabaseMigrations {
         }
     }
 
-    val allMigrations: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+    /**
+     * Non-destructive v5 -> v6 migration adding `starred_messages` to persist user-starred
+     * message IDs across sessions (`SPEC.md` Section 4.2 & 4.4).
+     */
+    val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `starred_messages` (
+                    `message_id` TEXT NOT NULL,
+                    `starred_at_epoch_millis` INTEGER NOT NULL,
+                    PRIMARY KEY(`message_id`)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_starred_messages_starred_at_epoch_millis` ON `starred_messages` (`starred_at_epoch_millis`)",
+            )
+        }
+    }
+
+    val allMigrations: Array<Migration> = arrayOf(
+        MIGRATION_1_2,
+        MIGRATION_2_3,
+        MIGRATION_3_4,
+        MIGRATION_4_5,
+        MIGRATION_5_6,
+    )
 }
 
 @Database(
@@ -758,8 +788,9 @@ object DatabaseMigrations {
         BlockRuleEntity::class,
         CustomFolderEntity::class,
         RecentSearchQueryEntity::class,
+        StarredMessageEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
@@ -777,6 +808,7 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
     abstract fun blockRuleDao(): BlockRuleDao
     abstract fun customFolderDao(): CustomFolderDao
     abstract fun recentSearchQueryDao(): RecentSearchQueryDao
+    abstract fun starredMessageDao(): StarredMessageDao
 
     companion object {
         const val DATABASE_NAME = DatabaseMigrations.DATABASE_NAME
@@ -873,6 +905,10 @@ object DatabaseModule {
     @Provides
     fun provideRecentSearchQueryDao(database: PrivateSmsDatabase): RecentSearchQueryDao =
         database.recentSearchQueryDao()
+
+    @Provides
+    fun provideStarredMessageDao(database: PrivateSmsDatabase): StarredMessageDao =
+        database.starredMessageDao()
 
     @Provides
     @Singleton

@@ -67,6 +67,10 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -139,6 +143,7 @@ import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.IntelligenceCapabilityFlags
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
+import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
@@ -435,11 +440,31 @@ class MainActivity : FragmentActivity() {
                     val navController = rememberNavController()
                     val capabilities = IntelligenceCapabilityFlags.ReleaseDefault
                     val preLockScope = rememberCoroutineScope()
+                    val inboxSnackbarHostState = remember { SnackbarHostState() }
                     var highlightedSmsId by remember { mutableStateOf<String?>(null) }
                     var pendingVaultLockAction by remember { mutableStateOf<PendingVaultLockAction?>(null) }
                     var preLockPinError by remember { mutableStateOf<String?>(null) }
                     var isConfiguringPreLockPin by remember { mutableStateOf(false) }
                     val isAppLocked = isAppLockEnabled && !isAppUnlocked
+
+                    fun showTrashUndoSnackbar(movedIds: List<Long>) {
+                        preLockScope.launch {
+                            inboxSnackbarHostState.currentSnackbarData?.dismiss()
+                            val result = inboxSnackbarHostState.showSnackbar(
+                                message = "Moved to Recycle Bin",
+                                actionLabel = if (movedIds.isNotEmpty()) "Undo" else null,
+                                duration = SnackbarDuration.Long,
+                            )
+                            if (result == SnackbarResult.ActionPerformed && movedIds.isNotEmpty()) {
+                                withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        vaultTrashStateMachine.get().restoreFromTrash(movedIds)
+                                    }
+                                    backgroundInboxSorter.refreshInboxIfAuthorized()
+                                }
+                            }
+                        }
+                    }
                     val startDestination = remember {
                         if (onboardingState == OnboardingCompletionState.Completed) {
                             AppRoutes.INBOX
@@ -632,6 +657,7 @@ class MainActivity : FragmentActivity() {
                                 vaultTrashInventory = vaultInventory,
                                 statusBannerMessage = inboxStatusBanner,
                                 onDismissStatusBanner = { inboxStatusBanner = null },
+                                snackbarHostState = inboxSnackbarHostState,
                                 activeSection = activeSection,
                                 onSelectSection = { nextSection ->
                                     if (activeSection == PrimarySectionTab.FINANCE &&
@@ -739,13 +765,13 @@ class MainActivity : FragmentActivity() {
                                         )
                                     } else {
                                         resumeScope.launch(Dispatchers.IO) {
-                                            val count = transitionThreadsInVaultTrash(
+                                            val movedIds = transitionThreadsInVaultTrash(
                                                 threads = selectedThreads,
                                                 moveToTrash = false,
                                             )
                                             withContext(Dispatchers.Main) {
-                                                inboxStatusBanner = if (count > 0) {
-                                                    "Locked $count message(s) into Private Vault."
+                                                inboxStatusBanner = if (movedIds.isNotEmpty()) {
+                                                    "Locked ${movedIds.size} message(s) into Private Vault."
                                                 } else {
                                                     "Locked ${selectedThreads.size} conversation(s) to Private Vault."
                                                 }
@@ -754,17 +780,13 @@ class MainActivity : FragmentActivity() {
                                     }
                                 },
                                 onMoveThreadsToTrash = { selectedThreads ->
-                                    resumeScope.launch(Dispatchers.IO) {
-                                        val count = transitionThreadsInVaultTrash(
+                                    preLockScope.launch(Dispatchers.IO) {
+                                        val movedIds = transitionThreadsInVaultTrash(
                                             threads = selectedThreads,
                                             moveToTrash = true,
                                         )
                                         withContext(Dispatchers.Main) {
-                                            inboxStatusBanner = if (count > 0) {
-                                                "Moved $count message(s) to Recycle Bin (30-day recovery)."
-                                            } else {
-                                                "Moved ${selectedThreads.size} conversation(s) to Recycle Bin."
-                                            }
+                                            showTrashUndoSnackbar(movedIds)
                                         }
                                     }
                                 },
@@ -871,6 +893,22 @@ class MainActivity : FragmentActivity() {
                                 state = conversationState,
                                 onBackClick = { navController.popBackStack() },
                                 onSelectMessage = conversationViewModel::openMessageActions,
+                                onLongPressMessage = conversationViewModel::openMessageActionBar,
+                                onForwardMessage = { msg ->
+                                    conversationViewModel.dismissSheet()
+                                    navController.navigate(
+                                        ComposeDestination.createRoute(body = msg.sms.body),
+                                    )
+                                },
+                                onToggleStarMessage = conversationViewModel::toggleStarMessage,
+                                onDeleteMessage = { msg ->
+                                    conversationViewModel.dismissSheet()
+                                    preLockScope.launch(Dispatchers.IO) {
+                                        moveSingleMessageToTrash(msg.sms.messageId)
+                                        conversationViewModel.refreshThreadAfterMutation()
+                                    }
+                                },
+                                onMoveSelectedMessage = conversationViewModel::openMoveRuleForSelectedMessage,
                                 onSelectDestination = conversationViewModel::selectDestination,
                                 onSelectScope = conversationViewModel::selectScope,
                                 onApplyScopedMove = {
@@ -970,13 +1008,14 @@ class MainActivity : FragmentActivity() {
                                     }
                                 },
                                 onMoveConversationToTrash = {
-                                    conversationScope.launch(Dispatchers.IO) {
-                                        transitionSenderInVaultTrash(
+                                    preLockScope.launch(Dispatchers.IO) {
+                                        val movedIds = transitionSenderInVaultTrash(
                                             senderAddress = senderAddress,
                                             moveToTrash = true,
                                         )
                                         withContext(Dispatchers.Main) {
                                             navController.popBackStack()
+                                            showTrashUndoSnackbar(movedIds)
                                         }
                                     }
                                 },
@@ -1194,13 +1233,13 @@ class MainActivity : FragmentActivity() {
                                                 preLockPinError = null
                                                 when (activePendingLock) {
                                                     is PendingVaultLockAction.Threads -> {
-                                                        val count = withContext(Dispatchers.IO) {
+                                                        val movedIds = withContext(Dispatchers.IO) {
                                                             transitionThreadsInVaultTrash(
                                                                 threads = activePendingLock.threads,
                                                                 moveToTrash = false,
                                                             )
                                                         }
-                                                        activePendingLock.onLocked(count)
+                                                        activePendingLock.onLocked(movedIds.size)
                                                     }
 
                                                     is PendingVaultLockAction.Conversation -> {
@@ -1255,8 +1294,8 @@ class MainActivity : FragmentActivity() {
     private suspend fun transitionThreadsInVaultTrash(
         threads: List<InboxThreadSummary>,
         moveToTrash: Boolean,
-    ): Int {
-        if (threads.isEmpty()) return 0
+    ): List<Long> {
+        if (threads.isEmpty()) return emptyList()
         runCatching { telephonySyncReconciler.get().reconcileWithProvider() }
         val dao = privateSmsDatabase.get().vaultTrashDao()
         val targetThreadIds = threads.mapNotNull { it.threadId.takeIf { id -> id > 0L } }.toSet()
@@ -1267,41 +1306,80 @@ class MainActivity : FragmentActivity() {
                     targetAddresses.any { addr -> meta.address.equals(addr, ignoreCase = true) }
             }
             .map { it.messageMetaId }
-        if (matchingIds.isNotEmpty()) {
+        val transitioned = if (matchingIds.isNotEmpty()) {
             runCatching {
                 if (moveToTrash) {
                     vaultTrashStateMachine.get().moveToTrash(matchingIds)
                 } else {
                     vaultTrashStateMachine.get().lockToVault(matchingIds)
                 }
-            }
+                matchingIds
+            }.getOrDefault(emptyList())
+        } else {
+            emptyList()
         }
         backgroundInboxSorter.refreshInboxIfAuthorized()
-        return matchingIds.size
+        return transitioned
     }
 
     private suspend fun transitionSenderInVaultTrash(
         senderAddress: String,
         moveToTrash: Boolean,
-    ): Int {
+    ): List<Long> {
         val normalized = senderAddress.trim()
-        if (normalized.isEmpty()) return 0
+        if (normalized.isEmpty()) return emptyList()
         runCatching { telephonySyncReconciler.get().reconcileWithProvider() }
         val dao = privateSmsDatabase.get().vaultTrashDao()
         val matchingIds = dao.getMessagesByState(MessageStorageState.PROVIDER_BACKED)
             .filter { meta -> meta.address.equals(normalized, ignoreCase = true) }
             .map { it.messageMetaId }
-        if (matchingIds.isNotEmpty()) {
+        val transitioned = if (matchingIds.isNotEmpty()) {
             runCatching {
                 if (moveToTrash) {
                     vaultTrashStateMachine.get().moveToTrash(matchingIds)
                 } else {
                     vaultTrashStateMachine.get().lockToVault(matchingIds)
                 }
-            }
+                matchingIds
+            }.getOrDefault(emptyList())
+        } else {
+            emptyList()
         }
         backgroundInboxSorter.refreshInboxIfAuthorized()
-        return matchingIds.size
+        return transitioned
+    }
+
+    private suspend fun moveSingleMessageToTrash(messageId: String): List<Long> {
+        val trimmed = messageId.trim()
+        val (protocol, providerId) = when {
+            trimmed.startsWith("sms:") -> MessageProtocol.SMS to trimmed.removePrefix("sms:").toLongOrNull()
+            trimmed.startsWith("mms:") -> MessageProtocol.MMS to trimmed.removePrefix("mms:").toLongOrNull()
+            else -> null to null
+        }
+        if (protocol == null || providerId == null || providerId <= 0L) return emptyList()
+        runCatching { telephonySyncReconciler.get().reconcileWithProvider() }
+        val dao = privateSmsDatabase.get().vaultTrashDao()
+        val meta = dao.findByProviderMessage(protocol, providerId)
+        if (meta != null && meta.storageState == MessageStorageState.PROVIDER_BACKED) {
+            val moved = runCatching {
+                vaultTrashStateMachine.get().moveToTrash(listOf(meta.messageMetaId))
+                listOf(meta.messageMetaId)
+            }.getOrDefault(emptyList())
+            backgroundInboxSorter.refreshInboxIfAuthorized()
+            return moved
+        }
+        if (smsRoleController.isSmsRoleHeld()) {
+            runCatching {
+                val uri = if (protocol == MessageProtocol.SMS) {
+                    Uri.withAppendedPath(Telephony.Sms.CONTENT_URI, providerId.toString())
+                } else {
+                    Uri.withAppendedPath(Telephony.Mms.CONTENT_URI, providerId.toString())
+                }
+                contentResolver.delete(uri, null, null)
+            }
+            backgroundInboxSorter.refreshInboxIfAuthorized()
+        }
+        return emptyList()
     }
 
     private fun extractComposeDraftFromActivityIntent(source: Intent?): ComposeDraftPayload? {
@@ -1408,6 +1486,7 @@ private fun emptyVaultTrashInventory(): VaultTrashInventory = VaultTrashInventor
     hiddenThreads = emptyList(),
 )
 
+@Suppress("CyclomaticComplexMethod")
 @Composable
 private fun HighlightedAllMessagesSection(
     highlightedSmsId: String,
@@ -1471,6 +1550,7 @@ internal fun MainWorkspaceShell(
     vaultTrashInventory: VaultTrashInventory = emptyVaultTrashInventory(),
     statusBannerMessage: String? = null,
     onDismissStatusBanner: () -> Unit = {},
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
     onOpenComposeClick: () -> Unit = {},
     onOpenRemindersClick: () -> Unit = {},
@@ -1486,6 +1566,7 @@ internal fun MainWorkspaceShell(
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surface,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
             MySmsBottomNavBar(
                 selectedTab = activeSection.toBottomNavTab(),

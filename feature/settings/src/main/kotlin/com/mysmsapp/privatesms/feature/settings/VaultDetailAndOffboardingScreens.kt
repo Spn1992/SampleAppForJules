@@ -50,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
+import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.HiddenThreadSummary
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
@@ -65,8 +66,8 @@ import com.mysmsapp.privatesms.core.telephony.HiddenThreadSelectionKey
  * Enforces `FLAG_SECURE`, masks `VAULT_OWNED` thread titles while locked, and blocks
  * selecting or restoring `VAULT_OWNED` conversations until Vault authentication succeeds.
  */
-@Composable
 @Suppress("CyclomaticComplexMethod")
+@Composable
 fun DefaultSmsOffboardingScreen(
     inventory: VaultTrashInventory,
     onNavigateBack: () -> Unit,
@@ -210,8 +211,8 @@ fun DefaultSmsOffboardingScreen(
  * and requiring biometric/PIN unlock (`SPEC.md` Section 4.15), matching the approved Stitch design
  * (`eaecdb59cc4e4a50ae9c8183eddf5b25`).
  */
-@Composable
 @Suppress("CyclomaticComplexMethod")
+@Composable
 fun PrivateVaultManagementScreen(
     isUnlocked: Boolean,
     vaultMessages: List<MessageMetaRecord>,
@@ -408,8 +409,8 @@ private fun LockedPrivateVaultContent(
                 )
             }
             Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = stringResource(R.string.vault_detail_locked_title),
+            SectionHeader(
+                title = stringResource(R.string.vault_detail_locked_title),
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,

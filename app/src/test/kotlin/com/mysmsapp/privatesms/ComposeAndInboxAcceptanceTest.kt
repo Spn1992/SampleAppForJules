@@ -567,6 +567,8 @@ class ComposeAndInboxAcceptanceTest {
     fun `OfflineSearchTab routes through MessageSearchRepository and excludes VAULT_OWNED and TRASH_OWNED messages`() {
         val db = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
             .allowMainThreadQueries()
+            .setQueryExecutor(Runnable::run)
+            .setTransactionExecutor(Runnable::run)
             .build()
         try {
             val dao = db.vaultTrashDao()
@@ -670,6 +672,7 @@ class ComposeAndInboxAcceptanceTest {
                 composeRule.waitForIdle()
 
                 composeRule.onNodeWithTag(InboxTestTags.OFFLINE_SEARCH_INPUT).performTextInput("invoice")
+                composeRule.waitForIdle()
                 composeRule.waitUntil(timeoutMillis = 3_000L) {
                     composeRule.onAllNodesWithText("AD-ACME-T").fetchSemanticsNodes().isNotEmpty()
                 }

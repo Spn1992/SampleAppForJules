@@ -91,6 +91,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
@@ -105,6 +107,7 @@ import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
+import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
@@ -130,12 +133,15 @@ import kotlin.math.max
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private const val COMPOSE_DRAFT_DEBOUNCE_MS = 400L
 
 object ComposeTestTags {
     const val RECIPIENTS_INPUT = "compose_recipients_input"
@@ -247,6 +253,7 @@ data class ComposeUiState(
     val showScheduleSheet: Boolean = false,
     val selectedPreset: SchedulePresetOption = SchedulePresetOption.TOMORROW_MORNING,
     val customScheduledEpochMillis: Long? = null,
+    val isDraftSaved: Boolean = false,
 ) {
     val parsedRecipients: List<String>
         get() = recipients
@@ -298,6 +305,8 @@ class ComposeViewModel(
     private val mmsAttachmentPreparer: MmsAttachmentPreparer = MmsAttachmentPreparer(),
     private val scheduledSmsRadioDispatcher: ScheduledSmsRadioDispatcher? = null,
     private val scheduledMessageLedgerDao: ScheduledMessageLedgerDao? = null,
+    private val appMetadataDao: AppMetadataDao? = null,
+    private val telephonyThreadRepository: TelephonyThreadRepository? = null,
     private val contactsResolver: ContactsResolver = EmptyContactsResolver,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
@@ -315,6 +324,8 @@ class ComposeViewModel(
         mmsAttachmentPreparer: MmsAttachmentPreparer,
         scheduledSmsRadioDispatcher: ScheduledSmsRadioDispatcher,
         scheduledMessageLedgerDao: ScheduledMessageLedgerDao,
+        appMetadataDao: AppMetadataDao,
+        telephonyThreadRepository: TelephonyThreadRepository,
         contactsResolver: ContactsResolver,
     ) : this(
         savedStateHandle = savedStateHandle,
@@ -327,6 +338,8 @@ class ComposeViewModel(
         mmsAttachmentPreparer = mmsAttachmentPreparer,
         scheduledSmsRadioDispatcher = scheduledSmsRadioDispatcher,
         scheduledMessageLedgerDao = scheduledMessageLedgerDao,
+        appMetadataDao = appMetadataDao,
+        telephonyThreadRepository = telephonyThreadRepository,
         contactsResolver = contactsResolver,
         ioDispatcher = Dispatchers.IO,
     )
@@ -342,34 +355,47 @@ class ComposeViewModel(
 
     private val _uiState = MutableStateFlow(buildInitialUiState())
     val uiState: StateFlow<ComposeUiState> = _uiState.asStateFlow()
+    private val draftStorage = ComposeDraftStorage(
+        appMetadataDao = appMetadataDao,
+        telephonyThreadRepository = telephonyThreadRepository,
+        ioDispatcher = ioDispatcher,
+    )
+    private var draftPersistJob: Job? = null
 
     init {
         if (initialScheduleUuid != null) {
             loadScheduledMessageForEdit(initialScheduleUuid)
+        } else if (initialRecipients.isEmpty() && initialBody.isEmpty()) {
+            restorePersistedDraft()
         }
     }
 
-    private fun buildInitialUiState(): ComposeUiState {
-        val hasPerm = activeSimProvider.hasReadPhoneStatePermission()
-        val sims = if (hasPerm) activeSimProvider.getActiveSims() else emptyList()
-        val defaultSubId = sims.firstOrNull { it.isDefaultSms }?.subscriptionId
-            ?: sims.firstOrNull()?.subscriptionId
-            ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
-        val canOpenSheetImmediately = initialOpenScheduleSheet &&
-            initialRecipients.isNotBlank() &&
-            initialBody.isNotBlank()
-        return ComposeUiState(
-            recipients = initialRecipients,
-            body = initialBody,
-            isSmsRoleHeld = smsRoleController.isSmsRoleHeld(),
-            availableSims = sims,
-            selectedSubscriptionId = defaultSubId,
-            hasReadPhoneStatePermission = hasPerm,
-            hasReadContactsPermission = contactsResolver.hasReadContactsPermission(),
-            editingScheduleUuid = initialScheduleUuid,
-            showScheduleSheet = canOpenSheetImmediately,
-        )
+    private fun restorePersistedDraft() {
+        viewModelScope.launch {
+            val restored = draftStorage.restore() ?: return@launch
+            _uiState.update { current ->
+                if (current.recipients.isEmpty() && current.body.isEmpty() && !current.isEditingScheduledSms) {
+                    current.copy(
+                        recipients = restored.recipients,
+                        body = restored.body,
+                        isDraftSaved = true,
+                    )
+                } else {
+                    current
+                }
+            }
+        }
     }
+
+    private fun buildInitialUiState(): ComposeUiState = ComposeViewModelHelpers.buildInitialUiState(
+        activeSimProvider = activeSimProvider,
+        smsRoleController = smsRoleController,
+        contactsResolver = contactsResolver,
+        initialRecipients = initialRecipients,
+        initialBody = initialBody,
+        initialScheduleUuid = initialScheduleUuid,
+        initialOpenScheduleSheet = initialOpenScheduleSheet,
+    )
 
     private fun loadScheduledMessageForEdit(scheduleUuid: String) {
         val dao = scheduledMessageLedgerDao ?: return
@@ -453,8 +479,9 @@ class ComposeViewModel(
     }
 
     fun onRecipientsChanged(next: String) {
-        _uiState.update { it.copy(recipients = next, statusMessage = null) }
+        _uiState.update { it.copy(recipients = next, statusMessage = null, isDraftSaved = false) }
         refreshContactSuggestions(next)
+        scheduleDraftPersist()
     }
 
     fun onRequestContactsPermissionRationale() {
@@ -482,12 +509,18 @@ class ComposeViewModel(
         contactSearchJob?.cancel()
         _uiState.update { current ->
             current.copy(
-                recipients = mergeRecipientNumber(current.recipients, contact.phoneNumber, replaceTrailingToken = true),
+                recipients = ComposeRecipientHelpers.mergeRecipientNumber(
+                    current.recipients,
+                    contact.phoneNumber,
+                    replaceTrailingToken = true,
+                ),
                 contactSuggestions = emptyList(),
                 multiNumberContactChoices = emptyList(),
                 statusMessage = null,
+                isDraftSaved = false,
             )
         }
+        scheduleDraftPersist()
     }
 
     fun onPickedContactUri(contactUri: Uri?) {
@@ -505,9 +538,9 @@ class ComposeViewModel(
                 matches.size == 1 -> {
                     val chosen = matches.first()
                     _uiState.update { current ->
-                        val replaceTrailing = activeRecipientToken(current.recipients).any { ch -> ch.isLetter() }
+                        val replaceTrailing = ComposeRecipientHelpers.activeRecipientToken(current.recipients).any { ch -> ch.isLetter() }
                         current.copy(
-                            recipients = mergeRecipientNumber(
+                            recipients = ComposeRecipientHelpers.mergeRecipientNumber(
                                 currentRecipients = current.recipients,
                                 newNumber = chosen.phoneNumber,
                                 replaceTrailingToken = replaceTrailing,
@@ -515,8 +548,10 @@ class ComposeViewModel(
                             contactSuggestions = emptyList(),
                             multiNumberContactChoices = emptyList(),
                             statusMessage = null,
+                            isDraftSaved = false,
                         )
                     }
+                    scheduleDraftPersist()
                 }
                 else -> {
                     _uiState.update {
@@ -533,9 +568,9 @@ class ComposeViewModel(
 
     fun onSelectMultiNumberContact(contact: ContactSummary) {
         _uiState.update { current ->
-            val replaceTrailing = activeRecipientToken(current.recipients).any { ch -> ch.isLetter() }
+            val replaceTrailing = ComposeRecipientHelpers.activeRecipientToken(current.recipients).any { ch -> ch.isLetter() }
             current.copy(
-                recipients = mergeRecipientNumber(
+                recipients = ComposeRecipientHelpers.mergeRecipientNumber(
                     currentRecipients = current.recipients,
                     newNumber = contact.phoneNumber,
                     replaceTrailingToken = replaceTrailing,
@@ -543,8 +578,10 @@ class ComposeViewModel(
                 multiNumberContactChoices = emptyList(),
                 contactSuggestions = emptyList(),
                 statusMessage = null,
+                isDraftSaved = false,
             )
         }
+        scheduleDraftPersist()
     }
 
     fun dismissMultiNumberContactDialog() {
@@ -553,7 +590,7 @@ class ComposeViewModel(
 
     private fun refreshContactSuggestions(recipientsText: String) {
         contactSearchJob?.cancel()
-        val activeToken = activeRecipientToken(recipientsText)
+        val activeToken = ComposeRecipientHelpers.activeRecipientToken(recipientsText)
         if (activeToken.isEmpty() || !contactsResolver.hasReadContactsPermission()) {
             _uiState.update { it.copy(contactSuggestions = emptyList()) }
             return
@@ -563,7 +600,7 @@ class ComposeViewModel(
                 contactsResolver.searchContacts(activeToken, limit = ContactsResolver.DEFAULT_SEARCH_LIMIT)
             }
             _uiState.update { current ->
-                if (activeRecipientToken(current.recipients) == activeToken) {
+                if (ComposeRecipientHelpers.activeRecipientToken(current.recipients) == activeToken) {
                     current.copy(contactSuggestions = suggestions)
                 } else {
                     current
@@ -572,54 +609,63 @@ class ComposeViewModel(
         }
     }
 
-    private fun activeRecipientToken(recipientsText: String): String {
-        val lastDelimiter = recipientsText.lastIndexOfAny(charArrayOf(',', ';'))
-        val tail = if (lastDelimiter >= 0) {
-            recipientsText.substring(lastDelimiter + 1)
-        } else {
-            recipientsText
-        }
-        return tail.trim()
-    }
-
-    private fun mergeRecipientNumber(
-        currentRecipients: String,
-        newNumber: String,
-        replaceTrailingToken: Boolean,
-    ): String {
-        val cleanedNew = newNumber.trim()
-        if (cleanedNew.isEmpty()) return currentRecipients
-        val existingTokens = currentRecipients
-            .split(',', ';')
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .toMutableList()
-
-        if (replaceTrailingToken && existingTokens.isNotEmpty()) {
-            existingTokens.removeAt(existingTokens.lastIndex)
-        }
-
-        val normalizedNew = normalizeRecipientForDedupe(cleanedNew)
-        val alreadyPresent = existingTokens.any { normalizeRecipientForDedupe(it) == normalizedNew }
-        if (!alreadyPresent) {
-            existingTokens += cleanedNew
-        }
-        return existingTokens.joinToString(", ")
-    }
-
-    private fun normalizeRecipientForDedupe(value: String): String {
-        val digits = value.filter { it.isDigit() }
-        return if (digits.length >= 7) digits.takeLast(10) else value.trim().lowercase(Locale.ROOT)
-    }
-
     fun onBodyChanged(next: String) {
         _uiState.update { current ->
             current.copy(
                 body = next,
                 mmsBudget = current.mmsBudget?.withTextBody(next),
                 statusMessage = null,
+                isDraftSaved = false,
             )
         }
+        scheduleDraftPersist()
+    }
+
+    fun persistDraftImmediately() {
+        draftPersistJob?.cancel()
+        val snapshot = _uiState.value
+        if (snapshot.sentSuccessfully || snapshot.scheduledSuccessfully || snapshot.isEditingScheduledSms) {
+            return
+        }
+        viewModelScope.launch {
+            persistDraftSnapshot(snapshot)
+        }
+    }
+
+    private fun scheduleDraftPersist() {
+        if (_uiState.value.isEditingScheduledSms) return
+        draftPersistJob?.cancel()
+        draftPersistJob = viewModelScope.launch {
+            delay(COMPOSE_DRAFT_DEBOUNCE_MS)
+            persistDraftSnapshot(_uiState.value)
+        }
+    }
+
+    private suspend fun persistDraftSnapshot(snapshot: ComposeUiState) {
+        if (snapshot.sentSuccessfully || snapshot.scheduledSuccessfully || snapshot.isEditingScheduledSms) {
+            return
+        }
+        val hasContent = draftStorage.persist(
+            recipients = snapshot.recipients,
+            parsedRecipients = snapshot.parsedRecipients,
+            body = snapshot.body,
+            roleHeld = smsRoleController.isSmsRoleHeld(),
+        )
+        _uiState.update { current ->
+            if (current.recipients == snapshot.recipients && current.body == snapshot.body) {
+                current.copy(isDraftSaved = hasContent)
+            } else {
+                current
+            }
+        }
+    }
+
+    private suspend fun clearPersistedDraft(recipientSnapshot: List<String>) {
+        draftPersistJob?.cancel()
+        draftStorage.clear(
+            recipientSnapshot = recipientSnapshot,
+            roleHeld = smsRoleController.isSmsRoleHeld(),
+        )
     }
 
     fun onAddAttachment(uri: Uri) {
@@ -730,19 +776,7 @@ class ComposeViewModel(
     fun onAdjustCustomSchedule(deltaDays: Long = 0L, deltaMinutes: Long = 0L) {
         val now = System.currentTimeMillis()
         _uiState.update { current ->
-            val baseMillis = current.customScheduledEpochMillis
-                ?: SchedulePresetCalculator.computePresetEpochMillis(SchedulePresetOption.CUSTOM, now)
-            val baseZdt = Instant.ofEpochMilli(baseMillis).atZone(ZoneId.systemDefault())
-            val adjusted = baseZdt
-                .plusDays(deltaDays)
-                .plusMinutes(deltaMinutes)
-                .toInstant()
-                .toEpochMilli()
-                .coerceAtLeast(now + 60_000L)
-            current.copy(
-                selectedPreset = SchedulePresetOption.CUSTOM,
-                customScheduledEpochMillis = adjusted,
-            )
+            ComposeViewModelHelpers.adjustCustomSchedule(current, now, deltaDays, deltaMinutes)
         }
     }
 
@@ -798,40 +832,20 @@ class ComposeViewModel(
                     )
                 }
             }
-            applyScheduleOutcome(outcome.isSuccess, scheduledEpochMillis, snapshot.isEditingScheduledSms)
+            if (outcome.isSuccess) {
+                clearPersistedDraft(recipientList)
+            }
+            _uiState.update {
+                ComposeViewModelHelpers.applyScheduleOutcome(
+                    current = it,
+                    succeeded = outcome.isSuccess,
+                    scheduledEpochMillis = scheduledEpochMillis,
+                    isEditing = snapshot.isEditingScheduledSms,
+                )
+            }
         }
     }
 
-    private fun applyScheduleOutcome(
-        succeeded: Boolean,
-        scheduledEpochMillis: Long,
-        isEditing: Boolean,
-    ) {
-        if (succeeded) {
-            val formatted = SchedulePresetCalculator.formatScheduleTime(scheduledEpochMillis)
-            val confirmation = if (isEditing) {
-                "Updated scheduled SMS for $formatted."
-            } else {
-                "Scheduled SMS for $formatted."
-            }
-            _uiState.update {
-                it.copy(
-                    isSending = false,
-                    scheduledSuccessfully = true,
-                    scheduledConfirmationMessage = confirmation,
-                    statusMessage = confirmation,
-                )
-            }
-        } else {
-            _uiState.update {
-                it.copy(
-                    isSending = false,
-                    scheduledSuccessfully = false,
-                    statusMessage = "Unable to schedule SMS. Please try again.",
-                )
-            }
-        }
-    }
     fun onSendClicked() {
         val snapshot = _uiState.value
         val roleHeld = smsRoleController.isSmsRoleHeld()
@@ -867,26 +881,10 @@ class ComposeViewModel(
                     subId = snapshot.selectedSubscriptionId,
                 )
             }
-            when (result) {
-                is OutboundSmsResult.Sent -> {
-                    _uiState.update {
-                        it.copy(
-                            isSending = false,
-                            sentSuccessfully = true,
-                            statusMessage = "Message queued in outbox for sending.",
-                        )
-                    }
-                }
-                is OutboundSmsResult.Failed -> {
-                    _uiState.update {
-                        it.copy(
-                            isSending = false,
-                            sentSuccessfully = false,
-                            statusMessage = "Message failed to send. Saved in failed messages for retry.",
-                        )
-                    }
-                }
+            if (result is OutboundSmsResult.Sent) {
+                clearPersistedDraft(recipientList)
             }
+            _uiState.update { ComposeViewModelHelpers.applySmsSubmissionResult(it, result) }
         }
     }
 
@@ -897,12 +895,111 @@ class ComposeViewModel(
             val result = withContext(ioDispatcher) {
                 ComposeViewModelHelpers.dispatchComposeMms(coordinator, mmsAttachmentUriLoader, snapshot, recipientList)
             }
+            if (result is MmsSubmissionResult.InFlight) {
+                clearPersistedDraft(recipientList)
+            }
             _uiState.update { ComposeViewModelHelpers.applyMmsSubmissionResult(it, result) }
         }
     }
 }
 
 private object ComposeViewModelHelpers {
+    @Suppress("LongParameterList")
+    fun buildInitialUiState(
+        activeSimProvider: ActiveSimProvider,
+        smsRoleController: SmsRoleController,
+        contactsResolver: ContactsResolver,
+        initialRecipients: String,
+        initialBody: String,
+        initialScheduleUuid: String?,
+        initialOpenScheduleSheet: Boolean,
+    ): ComposeUiState {
+        val hasPerm = activeSimProvider.hasReadPhoneStatePermission()
+        val sims = if (hasPerm) activeSimProvider.getActiveSims() else emptyList()
+        val defaultSubId = sims.firstOrNull { it.isDefaultSms }?.subscriptionId
+            ?: sims.firstOrNull()?.subscriptionId
+            ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
+        val canOpenSheetImmediately = initialOpenScheduleSheet &&
+            initialRecipients.isNotBlank() &&
+            initialBody.isNotBlank()
+        return ComposeUiState(
+            recipients = initialRecipients,
+            body = initialBody,
+            isSmsRoleHeld = smsRoleController.isSmsRoleHeld(),
+            availableSims = sims,
+            selectedSubscriptionId = defaultSubId,
+            hasReadPhoneStatePermission = hasPerm,
+            hasReadContactsPermission = contactsResolver.hasReadContactsPermission(),
+            editingScheduleUuid = initialScheduleUuid,
+            showScheduleSheet = canOpenSheetImmediately,
+        )
+    }
+
+    fun adjustCustomSchedule(
+        current: ComposeUiState,
+        nowEpochMillis: Long,
+        deltaDays: Long,
+        deltaMinutes: Long,
+    ): ComposeUiState {
+        val baseMillis = current.customScheduledEpochMillis
+            ?: SchedulePresetCalculator.computePresetEpochMillis(SchedulePresetOption.CUSTOM, nowEpochMillis)
+        val adjusted = Instant.ofEpochMilli(baseMillis)
+            .atZone(ZoneId.systemDefault())
+            .plusDays(deltaDays)
+            .plusMinutes(deltaMinutes)
+            .toInstant()
+            .toEpochMilli()
+            .coerceAtLeast(nowEpochMillis + 60_000L)
+        return current.copy(
+            selectedPreset = SchedulePresetOption.CUSTOM,
+            customScheduledEpochMillis = adjusted,
+        )
+    }
+
+    fun applyScheduleOutcome(
+        current: ComposeUiState,
+        succeeded: Boolean,
+        scheduledEpochMillis: Long,
+        isEditing: Boolean,
+    ): ComposeUiState = if (succeeded) {
+        val formatted = SchedulePresetCalculator.formatScheduleTime(scheduledEpochMillis)
+        val confirmation = if (isEditing) {
+            "Updated scheduled SMS for $formatted."
+        } else {
+            "Scheduled SMS for $formatted."
+        }
+        current.copy(
+            isSending = false,
+            scheduledSuccessfully = true,
+            isDraftSaved = false,
+            scheduledConfirmationMessage = confirmation,
+            statusMessage = confirmation,
+        )
+    } else {
+        current.copy(
+            isSending = false,
+            scheduledSuccessfully = false,
+            statusMessage = "Unable to schedule SMS. Please try again.",
+        )
+    }
+
+    fun applySmsSubmissionResult(
+        current: ComposeUiState,
+        result: OutboundSmsResult,
+    ): ComposeUiState = when (result) {
+        is OutboundSmsResult.Sent -> current.copy(
+            isSending = false,
+            sentSuccessfully = true,
+            isDraftSaved = false,
+            statusMessage = "Message queued in outbox for sending.",
+        )
+        is OutboundSmsResult.Failed -> current.copy(
+            isSending = false,
+            sentSuccessfully = false,
+            statusMessage = "Message failed to send. Saved in failed messages for retry.",
+        )
+    }
+
     @Suppress("LongParameterList")
     fun estimateComposeMmsBudget(
         attachments: List<DraftMmsAttachment>,
@@ -1007,6 +1104,7 @@ private object ComposeViewModelHelpers {
         is MmsSubmissionResult.InFlight -> current.copy(
             isSending = false,
             sentSuccessfully = true,
+            isDraftSaved = false,
             pendingAttachments = emptyList(),
             mmsBudget = null,
             statusMessage = "MMS queued in outbox for sending.",
@@ -1042,7 +1140,9 @@ fun ComposeRoute(
 
     LifecycleResumeEffect(Unit) {
         viewModel.refreshRoleState()
-        onPauseOrDispose { }
+        onPauseOrDispose {
+            viewModel.persistDraftImmediately()
+        }
     }
 
     LaunchedEffect(uiState.sentSuccessfully) {
