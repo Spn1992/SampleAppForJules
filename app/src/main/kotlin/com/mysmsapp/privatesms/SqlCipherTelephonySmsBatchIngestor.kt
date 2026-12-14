@@ -5,7 +5,6 @@ import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MessageLabel
-import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.IngestedTelephonyMessage
 import com.mysmsapp.privatesms.core.telephony.TelephonySmsBatchIngestor
@@ -17,12 +16,12 @@ import javax.inject.Singleton
 /**
  * Bridges batched Android Telephony SMS/MMS ingestion into the encrypted SQLCipher stores:
  * 1. Scores each batch with [ScopedInboxRepository] (running `JointSmsScorer` with persisted
- *    `ScopedMoveRule` and `SingleMessageOverride` rows).
- * 2. Persists message metadata rows into [OfflinePassbookRepository] (`sms_message_meta`).
- * 3. Reconciles externally deleted Telephony IDs in chunks.
- * 4. On sync completion, recomputes the live multi-state Passbook ledger and AutoPay reminders
- *    using [PassbookLedgerEngine] ONLY when financial messages changed, querying only financial
- *    messages instead of loading the entire corpus into memory.
+ *    `ScopedMoveRule` and `SingleMessageOverride` rows) and upserts `sms_message_meta` once.
+ * 2. Reconciles externally deleted Telephony IDs in chunks.
+ * 3. On sync completion, recomputes the live multi-state Passbook ledger and AutoPay reminders
+ *    using [PassbookLedgerEngine] ONLY when financial messages changed, querying only
+ *    financial-eligible rows (`passbookEligible = 1 AND phishingFlagged = 0`) with
+ *    `alreadyGated = true` and persisting only derived ledger tables.
  */
 @Singleton
 class SqlCipherTelephonySmsBatchIngestor(
@@ -55,6 +54,7 @@ class SqlCipherTelephonySmsBatchIngestor(
                 body = msg.body,
                 timestampEpochMs = msg.timestampEpochMs,
                 formattedTime = msg.formattedTime,
+                simSlot = msg.simSlot,
             )
         }
         val evaluated = scopedInboxRepository.evaluateAndPersistBatch(
@@ -62,30 +62,7 @@ class SqlCipherTelephonySmsBatchIngestor(
             nowEpochMs = nowMs,
         )
         val decisionById = evaluated.associate { it.sms.messageId to it.decision }
-
-        var batchHasFinancial = false
-        val records = messages.map { msg ->
-            val decision = decisionById[msg.smsId]
-            val isFinancial = decision != null && isFinancialDecision(decision)
-            if (isFinancial) {
-                batchHasFinancial = true
-            }
-            val categoryName = if (isFinancial) {
-                SmsCategory.TRANSACTIONS.name
-            } else {
-                decision?.category?.name ?: SmsCategory.GENERAL.name
-            }
-            PassbookSmsRecord(
-                smsId = msg.smsId,
-                senderAddress = msg.senderAddress,
-                body = msg.body,
-                timestampEpochMillis = msg.timestampEpochMs,
-                simSlot = msg.simSlot,
-                category = categoryName,
-            )
-        }
-        offlinePassbookRepository.upsertSmsMessages(records, nowMillis = nowMs)
-        if (batchHasFinancial) {
+        if (evaluated.any { isFinancialDecision(it.decision) }) {
             passbookDirty.set(true)
         }
         return decisionById
@@ -110,9 +87,7 @@ class SqlCipherTelephonySmsBatchIngestor(
         if (!passbookDirty.compareAndSet(true, false)) {
             return
         }
-        val financialMessages = offlinePassbookRepository.getFinancialMessagesSnapshot(
-            financialCategory = SmsCategory.TRANSACTIONS.name,
-        )
+        val financialMessages = offlinePassbookRepository.getFinancialEligibleMessagesSnapshot()
         val overrides = offlinePassbookRepository.getUserOverridesSnapshot()
         val nowMs = System.currentTimeMillis()
         val referenceTime = financialMessages.maxOfOrNull { it.timestampEpochMillis } ?: nowMs
@@ -120,9 +95,9 @@ class SqlCipherTelephonySmsBatchIngestor(
             messages = financialMessages,
             userOverrides = overrides,
             referenceTimeEpochMillis = referenceTime,
+            alreadyGated = true,
         )
-        offlinePassbookRepository.persistComputedLedger(
-            messages = emptyList(),
+        offlinePassbookRepository.persistDerivedLedgerOnly(
             summary = summary,
             nowMillis = nowMs,
             clearExistingDerived = true,
@@ -130,6 +105,7 @@ class SqlCipherTelephonySmsBatchIngestor(
     }
 
     private fun isFinancialDecision(decision: ClassificationDecision): Boolean {
+        if (decision.passbookEligible && decision.phishingBanner == null) return true
         if (decision.category == SmsCategory.TRANSACTIONS) return true
         return decision.labels.any { it in FINANCIAL_LABELS }
     }

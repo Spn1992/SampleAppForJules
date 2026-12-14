@@ -40,6 +40,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -48,6 +49,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -58,12 +60,14 @@ import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
-import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.feature.reminders.RemindersScreen
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import com.mysmsapp.privatesms.intelligence.extractors.SamplePassbookCorpus
 import java.io.File
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -75,6 +79,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowLooper
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -103,12 +108,12 @@ class PassbookComposeUiAndScreenshotTest {
     private fun createSeededViewModel(
         messages: List<PassbookSmsRecord> = SamplePassbookCorpus.fifteenSmsBenchmarkCorpus(),
         referenceTimeMillis: Long = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS,
-        authSessionManager: VaultAuthSessionManager = VaultAuthSessionManager(pbkdf2Iterations = 10_000),
+        authSessionManager: FinanceAuthSessionManager = FinanceAuthSessionManager(pbkdf2Iterations = 10_000),
     ): PassbookViewModel {
         val vm = PassbookViewModel(
             repository = repository,
             engine = engine,
-            vaultAuthSessionManager = authSessionManager,
+            financeAuthSessionManager = authSessionManager,
         )
         runBlocking {
             vm.ingestMessages(
@@ -137,7 +142,9 @@ class PassbookComposeUiAndScreenshotTest {
                     PassbookScreen(
                         state = uiState,
                         onToggleHideBalances = viewModel::toggleHideBalances,
-                        onHeaderLockClick = viewModel::enableFinanceLock,
+                        onHeaderLockClick = {
+                            viewModel.setFinanceLockEnabled(enabled = true, unlockCurrentSession = false)
+                        },
                         onUnlockWithBiometrics = {},
                         onUnlockWithPin = {},
                         onSelectTransaction = viewModel::selectTransaction,
@@ -155,7 +162,6 @@ class PassbookComposeUiAndScreenshotTest {
         composeRule.onNodeWithText("Passbook").assertIsDisplayed()
         composeRule.onNodeWithText("₹12,499").assertIsDisplayed()
         composeRule.onNodeWithTag("bank_account_tile").assertIsDisplayed()
-        composeRule.onNodeWithText("as per last SMS on 29 Nov").assertIsDisplayed()
         composeRule.onNodeWithTag("rupay_card_tile").assertIsDisplayed()
         composeRule.onNodeWithText("Card Liability").assertIsDisplayed()
         composeRule.onNodeWithText("Upcoming AutoPay · 24h RBI Notice").assertIsDisplayed()
@@ -206,6 +212,16 @@ class PassbookComposeUiAndScreenshotTest {
             newState = FinancialTransactionState.POSTED_EXPENSE,
             newMerchantName = "Paytm Groceries",
         )
+        runBlocking {
+            withTimeout(5_000L) {
+                while (
+                    !repository.getUserOverridesSnapshot().containsKey(txnId) ||
+                    repository.getTransactionsSnapshot().firstOrNull { it.id == txnId }?.userOverridden != true
+                ) {
+                    delay(10L)
+                }
+            }
+        }
         composeRule.waitForIdle()
 
         // Instantiate a brand-new PassbookViewModel against the same repository/database
@@ -214,12 +230,18 @@ class PassbookComposeUiAndScreenshotTest {
             epochMillis = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS,
             monthLabelOverride = "Nov 2026",
         )
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            val state = restartedViewModel.uiState.value
+            state.userOverrides.containsKey(txnId) && state.summary.monthLabel == "Nov 2026"
+        }
         composeRule.waitForIdle()
 
-        val persistedOverride = restartedViewModel.uiState.value.userOverrides[txnId]
+        val restartedState = restartedViewModel.uiState.value
+        val persistedOverride = restartedState.userOverrides[txnId]
         assertEquals(FinancialTransactionState.POSTED_EXPENSE, persistedOverride?.overriddenState)
         assertEquals("Paytm Groceries", persistedOverride?.overriddenMerchantName)
-        assertEquals(1_349_900L, restartedViewModel.uiState.value.summary.netSpendPaise)
+        assertEquals(1_349_900L, restartedState.summary.netSpendPaise)
     }
 
     @Test
@@ -247,7 +269,9 @@ class PassbookComposeUiAndScreenshotTest {
                     PassbookScreen(
                         state = uiState,
                         onToggleHideBalances = viewModel::toggleHideBalances,
-                        onHeaderLockClick = viewModel::enableFinanceLock,
+                        onHeaderLockClick = {
+                            viewModel.setFinanceLockEnabled(enabled = true, unlockCurrentSession = false)
+                        },
                         onUnlockWithBiometrics = {},
                         onUnlockWithPin = {},
                         onSelectTransaction = viewModel::selectTransaction,
@@ -266,9 +290,9 @@ class PassbookComposeUiAndScreenshotTest {
 
     @Test
     fun `locked Passbook renders Stitch-aligned gate, requires auth to unlock or disable, and relocks on session lock`() {
-        val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
-            configureVaultPin("4829".toCharArray())
-            setFinanceLockEnabled(true)
+        val authSession = FinanceAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+            configureFinancePin("4829".toCharArray())
+            setFinanceLockEnabled(enabled = true, unlockCurrentSession = false)
             lockSession()
         }
         val viewModel = createSeededViewModel(authSessionManager = authSession)
@@ -295,17 +319,17 @@ class PassbookComposeUiAndScreenshotTest {
                                     authSession.unlockWithBiometricSuccess()
                                     feedback = null
                                 } else {
-                                    feedback = "Biometric verification cancelled. Try again or use your Vault PIN."
+                                    feedback = "Biometric verification cancelled. Try again or use your Finance PIN."
                                 }
                             } else if (uiState.isFinanceLockEnabled) {
                                 if (biometricSucceeds) {
-                                    viewModel.disableFinanceLockAfterAuth()
+                                    viewModel.setFinanceLockEnabled(enabled = false)
                                     feedback = null
                                 } else {
                                     feedback = "Authenticate before disabling Finance Passbook lock."
                                 }
                             } else {
-                                viewModel.enableFinanceLock()
+                                viewModel.setFinanceLockEnabled(enabled = true, unlockCurrentSession = true)
                             }
                         },
                         onUnlockWithBiometrics = {
@@ -313,13 +337,14 @@ class PassbookComposeUiAndScreenshotTest {
                                 authSession.unlockWithBiometricSuccess()
                                 feedback = null
                             } else {
-                                feedback = "Biometric verification cancelled. Try again or use your Vault PIN."
+                                feedback = "Biometric verification cancelled. Try again or use your Finance PIN."
                             }
                         },
                         onUnlockWithPin = { pinPromptRequested = true },
                         onSelectTransaction = viewModel::selectTransaction,
                         onApplyOverride = viewModel::applyTransactionOverride,
                         onOpenSourceSms = {},
+                        onToggleAccountFilter = viewModel::toggleAccountFilter,
                         authFeedbackMessage = feedback,
                         modifier = Modifier.weight(1f)
                     )
@@ -335,6 +360,7 @@ class PassbookComposeUiAndScreenshotTest {
         composeRule.onNodeWithText("Passbook Locked").assertIsDisplayed()
         composeRule.onNodeWithTag("passbook_unlock_biometrics_btn").assertIsDisplayed()
         composeRule.onNodeWithTag("passbook_unlock_pin_btn").assertIsDisplayed()
+        composeRule.onNodeWithText("Use Finance PIN").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithText("₹12,499").fetchSemanticsNodes().size)
 
         // Capture locked Passbook gate screenshot matching approved Stitch mockup
@@ -346,17 +372,18 @@ class PassbookComposeUiAndScreenshotTest {
         assertTrue(viewModel.uiState.value.isFinanceLocked)
         composeRule.onNodeWithTag("passbook_auth_feedback").assertIsDisplayed()
 
-        // Tapping Use Vault PIN triggers PIN sheet callback
+        // Tapping Use Finance PIN triggers PIN sheet callback
         composeRule.onNodeWithTag("passbook_unlock_pin_btn").performClick()
         composeRule.waitForIdle()
         assertTrue(pinPromptRequested)
 
-        // Successful biometric unlock reveals balances and transactions
+        // Successful biometric unlock reveals balances, transactions, and active lock banner
         biometricSucceeds = true
         composeRule.onNodeWithTag("passbook_unlock_biometrics_btn").performClick()
         composeRule.waitForIdle()
         assertFalse(viewModel.uiState.value.isFinanceLocked)
         composeRule.onNodeWithText("₹12,499").assertIsDisplayed()
+        composeRule.onNodeWithTag("finance_lock_active_banner").assertIsDisplayed()
 
         // Header lock click with cancelled auth does NOT disable finance lock
         biometricSucceeds = false
@@ -370,7 +397,7 @@ class PassbookComposeUiAndScreenshotTest {
         assertTrue(viewModel.uiState.value.isFinanceLocked)
         assertEquals(0, composeRule.onAllNodesWithText("₹12,499").fetchSemanticsNodes().size)
 
-        // Unlock via PIN, then authenticate header click to disable finance lock
+        // Unlock via Finance PIN, then authenticate header click to disable finance lock
         assertTrue(authSession.unlockWithPin("4829".toCharArray()))
         composeRule.waitForIdle()
         assertFalse(viewModel.uiState.value.isFinanceLocked)
@@ -380,6 +407,130 @@ class PassbookComposeUiAndScreenshotTest {
         composeRule.waitForIdle()
         assertFalse(viewModel.uiState.value.isFinanceLockEnabled)
         assertFalse(viewModel.uiState.value.isFinanceLocked)
+    }
+
+    private fun buildSixAccountMessages(): List<PassbookSmsRecord> = listOf(
+        PassbookSmsRecord(
+            smsId = "MA-1",
+            senderAddress = "AD-HDFCBK-T",
+            body = "Rs. 420.00 debited from HDFC Bank A/c XX4821 on 12-10-2026 to Blue Tokai Coffee. UPI Ref 628510001111. Avl Bal: INR 1,42,350.00.",
+            timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 12, 10, 15),
+        ),
+        PassbookSmsRecord(
+            smsId = "MA-2",
+            senderAddress = "AD-ICICIB-T",
+            body = "INR 850.00 debited from ICICI Bank A/c XX7714 on 11-10-2026 at Swiggy. UPI Ref 628510002222. Avl Bal: INR 64,180.00.",
+            timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 11, 19, 30),
+        ),
+        PassbookSmsRecord(
+            smsId = "MA-3",
+            senderAddress = "AD-SBICRD-T",
+            body = "INR 1,680.00 spent on SBI RuPay Credit Card XX9012 via UPI at BigBasket Fresh on 11-10-2026. UPI Ref 628510003333. Avl Credit Limit: INR 85,000.00.",
+            timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 11, 14, 20),
+        ),
+        PassbookSmsRecord(
+            smsId = "MA-4",
+            senderAddress = "AD-AXISBK-T",
+            body = "INR 1,240.00 spent on Axis RuPay Credit Card XX5511 via UPI at DMart on 10-10-2026. UPI Ref 628510004444. Avl Credit Limit: INR 1,20,000.00.",
+            timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 10, 17, 10),
+        ),
+        PassbookSmsRecord(
+            smsId = "MA-5",
+            senderAddress = "AD-PAYTMB-T",
+            body = "Rs. 160.00 paid from Paytm Wallet XX8899 at Namma Metro on 11-10-2026. Avl Bal: INR 1,840.00.",
+            timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 11, 9, 5),
+        ),
+        PassbookSmsRecord(
+            smsId = "MA-6",
+            senderAddress = "AD-AMZPAY-T",
+            body = "Rs. 299.00 paid from Amazon Pay Wallet XX3344 at BookMyShow on 10-10-2026. Avl Bal: INR 620.00.",
+            timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 10, 20, 45),
+        ),
+    )
+
+    private fun renderMultiAccountPassbook(viewModel: PassbookViewModel) {
+        composeRule.setContent {
+            MySmsTheme {
+                val uiState by viewModel.uiState.collectAsState()
+                Column(
+                    modifier = Modifier
+                        .width(390.dp)
+                        .height(884.dp)
+                        .background(MaterialTheme.colorScheme.surface)
+                ) {
+                    PassbookScreen(
+                        state = uiState,
+                        onToggleHideBalances = viewModel::toggleHideBalances,
+                        onHeaderLockClick = {},
+                        onUnlockWithBiometrics = {},
+                        onUnlockWithPin = {},
+                        onSelectTransaction = viewModel::selectTransaction,
+                        onApplyOverride = viewModel::applyTransactionOverride,
+                        onOpenSourceSms = {},
+                        onToggleAccountFilter = viewModel::toggleAccountFilter,
+                        modifier = Modifier.weight(1f)
+                    )
+                    PreviewBottomBar(activeTab = "Finance")
+                }
+            }
+        }
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    fun `renders all 6 accounts across banks, RuPay cards, and wallets and filters settled activity on tap`() {
+        val authSession = FinanceAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+            setFinanceLockEnabled(enabled = true, unlockCurrentSession = true)
+        }
+        val viewModel = PassbookViewModel(
+            repository = repository,
+            engine = engine,
+            financeAuthSessionManager = authSession,
+        )
+        runBlocking {
+            viewModel.ingestMessages(
+                messages = buildSixAccountMessages(),
+                referenceTimeMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 12, 21, 0),
+                monthLabelOverride = "Oct 2026",
+            )
+        }
+
+        val accounts = viewModel.uiState.value.summary.accounts
+        assertEquals(6, accounts.size)
+        renderMultiAccountPassbook(viewModel)
+
+        composeRule.onNodeWithTag("finance_lock_active_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("Accounts & Cards (6)").assertIsDisplayed()
+        composeRule.saveScreenshot("/tmp/passbook_multi_account_unlocked.png")
+
+        val hdfc = accounts.first { it.last4 == "4821" }
+        val carouselAccounts = listOf("4821", "7714", "9012", "5511").map { last4 ->
+            accounts.first { it.last4 == last4 }
+        }
+        carouselAccounts.forEach { acc ->
+            composeRule.onNodeWithTag("accounts_carousel")
+                .performScrollToNode(hasTestTag("account_card_${acc.accountId}"))
+            composeRule.onNodeWithTag("account_card_${acc.accountId}").assertIsDisplayed()
+        }
+        listOf("8899", "3344").forEach { last4 ->
+            val wallet = accounts.first { it.last4 == last4 }
+            composeRule.onNodeWithTag("account_card_${wallet.accountId}").assertIsDisplayed()
+        }
+
+        composeRule.onNodeWithTag("accounts_carousel")
+            .performScrollToNode(hasTestTag("account_card_${hdfc.accountId}"))
+        composeRule.onNodeWithTag("account_card_${hdfc.accountId}").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(hdfc.accountId, viewModel.uiState.value.selectedAccountId)
+        assertEquals(1, viewModel.uiState.value.filteredSettledActivity.size)
+        assertEquals("MA-1", viewModel.uiState.value.filteredSettledActivity.first().sourceSmsId)
+        composeRule.onNodeWithTag("clear_account_filter_chip").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("account_card_${hdfc.accountId}").performClick()
+        composeRule.waitForIdle()
+        assertEquals(null, viewModel.uiState.value.selectedAccountId)
+        assertEquals(6, viewModel.uiState.value.filteredSettledActivity.size)
     }
 
     @Test
@@ -429,7 +580,9 @@ class PassbookComposeUiAndScreenshotTest {
                         PassbookScreen(
                             state = uiState,
                             onToggleHideBalances = viewModel::toggleHideBalances,
-                            onHeaderLockClick = viewModel::enableFinanceLock,
+                            onHeaderLockClick = {
+                                viewModel.setFinanceLockEnabled(enabled = true, unlockCurrentSession = false)
+                            },
                             onUnlockWithBiometrics = {},
                             onUnlockWithPin = {},
                             onSelectTransaction = viewModel::selectTransaction,

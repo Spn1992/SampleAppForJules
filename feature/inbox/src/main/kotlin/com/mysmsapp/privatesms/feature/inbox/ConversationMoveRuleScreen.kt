@@ -1306,12 +1306,20 @@ private fun ConversationReplyBar(
                     Box {
                         SimSelectorChip(
                             label = selectedSimLabel,
+                            onClickLabel = if (!hasReadPhoneStatePermission) {
+                                "Request SIM permission"
+                            } else {
+                                "Switch SIM"
+                            },
                             onClick = {
                                 when {
                                     !hasReadPhoneStatePermission -> onRequestSimPermissionRationale()
                                     availableSims.size > 1 -> simMenuExpanded = true
                                 }
                             },
+                            borderColor = colors.primary.copy(alpha = 0.5f),
+                            contentColor = colors.onSecondaryContainer,
+                            labelStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                             modifier = Modifier.testTag("conversation_sim_chip"),
                         )
 
@@ -1440,6 +1448,7 @@ private fun ConversationReplyBar(
                             .heightIn(min = 48.dp)
                             .testTag("conversation_reply_input"),
                         textStyle = MaterialTheme.typography.bodyLarge,
+                        label = { Text("Reply") },
                         placeholder = {
                             Text(
                                 text = "Write a reply",

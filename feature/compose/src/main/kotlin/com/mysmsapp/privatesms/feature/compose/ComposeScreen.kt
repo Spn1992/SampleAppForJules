@@ -1018,6 +1018,7 @@ fun ComposeRoute(
 }
 
 @Composable
+@Suppress("CyclomaticComplexMethod")
 fun ComposeScreen(
     uiState: ComposeUiState,
     onRecipientsChanged: (String) -> Unit,
@@ -1161,12 +1162,20 @@ fun ComposeScreen(
                         Box {
                             SimSelectorChip(
                                 label = uiState.selectedSimChipLabel,
+                                onClickLabel = if (!uiState.hasReadPhoneStatePermission) {
+                                    "Request SIM permission"
+                                } else {
+                                    "Switch SIM"
+                                },
                                 onClick = {
                                     when {
                                         !uiState.hasReadPhoneStatePermission -> onRequestSimPermissionRationale()
                                         uiState.availableSims.size > 1 -> simMenuExpanded = true
                                     }
                                 },
+                                borderColor = MaterialTheme.colorScheme.outlineVariant,
+                                contentColor = MaterialTheme.colorScheme.primary,
+                                labelStyle = MaterialTheme.typography.labelMedium,
                                 modifier = Modifier.testTag(ComposeTestTags.SIM_CHIP),
                             )
 
@@ -1278,7 +1287,7 @@ fun ComposeScreen(
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         ),
                     ) {
                         Text(if (uiState.isMmsMode) "Send MMS" else "Send SMS")
@@ -1571,7 +1580,7 @@ private fun ScheduleSendBottomSheet(
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 ),
             ) {
                 Text(if (isEditing) "Update schedule" else "Confirm schedule")

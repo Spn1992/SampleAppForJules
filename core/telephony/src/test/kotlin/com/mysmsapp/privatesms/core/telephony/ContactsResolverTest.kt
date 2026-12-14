@@ -132,24 +132,20 @@ class ContactsResolverTest {
         val smsProvider = Robolectric.setupContentProvider(FakeSmsProvider::class.java, "sms")
         val now = 1_765_000_000_000L
         smsProvider.addSmsRow(
-            FakeSmsRow(
-                id = 1L,
-                threadId = 10L,
-                address = "+91 98201 44510",
-                body = "See you at 6 PM!",
-                date = now,
-                read = 0,
-            ),
+            id = 1L,
+            threadId = 10L,
+            address = "+91 98201 44510",
+            body = "See you at 6 PM!",
+            date = now,
+            read = 0,
         )
         smsProvider.addSmsRow(
-            FakeSmsRow(
-                id = 2L,
-                threadId = 11L,
-                address = "VM-HDFCBK-T",
-                body = "482910 is your OTP for HDFC Bank login.",
-                date = now - 60_000L,
-                read = 1,
-            ),
+            id = 2L,
+            threadId = 11L,
+            address = "VM-HDFCBK-T",
+            body = "482910 is your OTP for HDFC Bank login.",
+            date = now - 60_000L,
+            read = 1,
         )
 
         val fakeContactsResolver = object : ContactsResolver {
@@ -238,12 +234,10 @@ class ContactsResolverTest {
             queryCount += 1
             val uriStr = uri.toString()
             return when {
-                uriStr.startsWith(ContactsContract.PhoneLookup.CONTENT_FILTER_URI.toString()) ->
-                    queryPhoneLookup(uri)
+                uriStr.startsWith(ContactsContract.PhoneLookup.CONTENT_FILTER_URI.toString()) -> queryPhoneLookup(uri)
                 uriStr.startsWith(ContactsContract.CommonDataKinds.Phone.CONTENT_URI.toString()) ->
-                    queryPhoneRows(selection, selectionArgs)
-                uriStr.startsWith(ContactsContract.Contacts.CONTENT_URI.toString()) ->
-                    queryContactById(uri)
+                    queryPhoneData(selection, selectionArgs)
+                uriStr.startsWith(ContactsContract.Contacts.CONTENT_URI.toString()) -> queryContactById(uri)
                 else -> MatrixCursor(projection ?: arrayOf("_id"))
             }
         }
@@ -267,7 +261,7 @@ class ContactsResolverTest {
             return cursor
         }
 
-        private fun queryPhoneRows(selection: String?, selectionArgs: Array<out String>?): Cursor {
+        private fun queryPhoneData(selection: String?, selectionArgs: Array<out String>?): Cursor {
             val cursor = MatrixCursor(
                 arrayOf(
                     ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
@@ -314,30 +308,19 @@ class ContactsResolverTest {
         override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
     }
 
-    data class FakeSmsRow(
-        val id: Long,
-        val threadId: Long,
-        val address: String,
-        val body: String,
-        val date: Long,
-        val read: Int,
-    )
-
     class FakeSmsProvider : ContentProvider() {
         private val rows = ArrayList<Array<Any?>>()
 
-        fun addSmsRow(row: FakeSmsRow) {
-            rows += arrayOf(
-                row.id,
-                row.threadId,
-                row.address,
-                row.body,
-                row.date,
-                row.date,
-                row.read,
-                Telephony.Sms.MESSAGE_TYPE_INBOX,
-                -1,
-            )
+        @Suppress("LongParameterList")
+        fun addSmsRow(
+            id: Long,
+            threadId: Long,
+            address: String,
+            body: String,
+            date: Long,
+            read: Int,
+        ) {
+            rows += arrayOf(id, threadId, address, body, date, date, read, Telephony.Sms.MESSAGE_TYPE_INBOX, -1)
         }
 
         override fun onCreate(): Boolean = true
