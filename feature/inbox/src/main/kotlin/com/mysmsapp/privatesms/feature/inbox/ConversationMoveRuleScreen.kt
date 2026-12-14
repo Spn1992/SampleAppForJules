@@ -1,16 +1,23 @@
 package com.mysmsapp.privatesms.feature.inbox
 
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Build
+import android.os.PersistableBundle
 import android.telephony.SubscriptionManager
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,11 +48,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
+import androidx.compose.material.icons.automirrored.outlined.Forward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.Block
@@ -64,6 +73,7 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Report
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -139,6 +149,7 @@ import kotlinx.coroutines.withContext
 
 enum class ActiveSheetMode {
     NONE,
+    MESSAGE_ACTION_BAR,
     MESSAGE_ACTIONS,
     MOVE_AND_SET_RULE,
     WHY_IS_THIS_HERE
@@ -192,7 +203,9 @@ data class ConversationMoveUiState(
     val actionFeedbackMessage: String? = null,
     val outboundMetaByMessageId: Map<String, OutboundMessageMeta> = emptyMap(),
     val mmsMetaByMessageId: Map<String, MmsMessageMeta> = emptyMap(),
+    val starredMessageIds: Set<String> = emptySet(),
     val replyDraft: String = "",
+    val isDraftSaved: Boolean = false,
     val pendingAttachments: List<DraftMmsAttachment> = emptyList(),
     val mmsBudget: MmsDraftBudgetState? = null,
     val mmsStatusMessage: String? = null,
@@ -264,8 +277,13 @@ fun ConversationMoveRuleScreen(
     onDismissSimPermissionRationale: () -> Unit = {},
     onLockConversationToVault: () -> Unit = {},
     onMoveConversationToTrash: () -> Unit = {},
+    onLongPressMessage: (String) -> Unit = {},
     onCopyOtp: (String) -> Unit = {},
     onCopyMessage: (String) -> Unit = {},
+    onForwardMessage: (EvaluatedSmsMessage) -> Unit = {},
+    onToggleStarMessage: (String) -> Unit = {},
+    onDeleteMessage: (EvaluatedSmsMessage) -> Unit = {},
+    onMoveSelectedMessage: () -> Unit = {},
     onOpenMoveAndSetRuleFromActions: () -> Unit = {},
     onBlockSender: () -> Unit = {},
     onReportSpam1909: () -> Unit = {},
@@ -275,6 +293,7 @@ fun ConversationMoveRuleScreen(
     modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
     val selectedItem = state.selectedItem
 
     if (state.showSimPermissionRationale) {
@@ -355,18 +374,63 @@ fun ConversationMoveRuleScreen(
                 }
 
                 items(
-                    items = messageListState.entries,
-                    key = { it.item.sms.messageId },
-                ) { entry ->
-                    ConversationMessageListItem(
-                        entry = entry,
-                        state = state,
-                        selectedItem = selectedItem,
-                        onSelectMessage = onSelectMessage,
-                        onRetryFailedMessage = onRetryFailedMessage,
-                        onRetryMmsDownload = onRetryMmsDownload,
-                    )
+                    items = messageListState.timelineItems,
+                    key = { it.key },
+                ) { timelineItem ->
+                    when (timelineItem) {
+                        is ConversationTimelineItem.DayHeader -> {
+                            ConversationDateSeparator(
+                                label = timelineItem.label,
+                                modifier = Modifier.padding(
+                                    top = if (timelineItem.isFirst) 2.dp else 16.dp,
+                                    bottom = 10.dp,
+                                ),
+                            )
+                        }
+
+                        is ConversationTimelineItem.MessageItem -> {
+                            ConversationMessageListItem(
+                                entry = timelineItem.entry,
+                                state = state,
+                                selectedItem = selectedItem,
+                                onSelectMessage = onSelectMessage,
+                                onLongPressMessage = onLongPressMessage,
+                                onCopyOtp = { otpCode ->
+                                    copyTextToClipboard(
+                                        context = context,
+                                        label = "Verification code",
+                                        text = otpCode,
+                                        isSensitive = true,
+                                    )
+                                    onCopyOtp(otpCode)
+                                },
+                                onRetryFailedMessage = onRetryFailedMessage,
+                                onRetryMmsDownload = onRetryMmsDownload,
+                            )
+                        }
+                    }
                 }
+            }
+
+            if (state.activeSheetMode == ActiveSheetMode.MESSAGE_ACTION_BAR && selectedItem != null) {
+                val isSelectedStarred = selectedItem.sms.messageId in state.starredMessageIds
+                MessageActionBar(
+                    isStarred = isSelectedStarred,
+                    onCopyClick = {
+                        val isOtp = MessageLabel.OTP in selectedItem.decision.labels
+                        copyTextToClipboard(
+                            context = context,
+                            label = if (isOtp) "Verification code" else "SMS message",
+                            text = selectedItem.sms.body,
+                            isSensitive = isOtp,
+                        )
+                        onCopyMessage(selectedItem.sms.body)
+                    },
+                    onForwardClick = { onForwardMessage(selectedItem) },
+                    onStarClick = { onToggleStarMessage(selectedItem.sms.messageId) },
+                    onDeleteClick = { onDeleteMessage(selectedItem) },
+                    onMoveToClick = onMoveSelectedMessage,
+                )
             }
 
             state.actionFeedbackMessage?.let { feedback ->
@@ -433,6 +497,7 @@ fun ConversationMoveRuleScreen(
 
             ConversationReplyBar(
                 draft = state.replyDraft,
+                isDraftSaved = state.isDraftSaved,
                 pendingAttachments = state.pendingAttachments,
                 mmsBudget = state.mmsBudget,
                 selectedSimLabel = state.selectedSimChipLabel,
@@ -450,77 +515,25 @@ fun ConversationMoveRuleScreen(
             )
         }
 
-        if (state.activeSheetMode != ActiveSheetMode.NONE && selectedItem != null) {
-            // Dimmed Scrim Overlay
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(colors.onSurface.copy(alpha = 0.40f))
-                    .clickable(onClick = onDismissSheet)
-                    .testTag("sheet_scrim")
-            )
-
-            when (state.activeSheetMode) {
-                ActiveSheetMode.MESSAGE_ACTIONS -> {
-                    val detectedOtp = remember(selectedItem.sms.body) {
-                        OtpCodeExtractor.extractOtpCode(selectedItem.sms.body)
-                    }
-                    MessageActionsBottomSheetContent(
-                        detectedOtp = detectedOtp,
-                        selectedCustomFolderName = state.selectedCustomFolderName,
-                        onCopyOtp = {
-                            if (detectedOtp != null) {
-                                onCopyOtp(detectedOtp)
-                            }
-                        },
-                        onCopyMessage = { onCopyMessage(selectedItem.sms.body) },
-                        onMoveAndSetRuleClick = onOpenMoveAndSetRuleFromActions,
-                        onBlockSenderClick = {
-                            onDismissSheet()
-                            onBlockSender()
-                        },
-                        onReportSpam1909Click = {
-                            onDismissSheet()
-                            onReportSpam1909()
-                        },
-                        onMoveToTrashClick = {
-                            onDismissSheet()
-                            onMoveConversationToTrash()
-                        },
-                        modifier = Modifier.align(Alignment.BottomCenter),
-                    )
-                }
-
-                ActiveSheetMode.MOVE_AND_SET_RULE -> {
-                    MoveMessageBottomSheetContent(
-                        senderDisplay = state.threadHeader.rawSender,
-                        decision = selectedItem.decision,
-                        selectedDestination = state.selectedDestination,
-                        selectedScope = state.selectedScope,
-                        selectedCustomFolderName = state.selectedCustomFolderName,
-                        onWhyCardClick = onOpenWhyIsThisHere,
-                        onSelectDestination = onSelectDestination,
-                        onSelectScope = onSelectScope,
-                        onPrimaryMoveClick = onApplyScopedMove,
-                        onJustThisMessageClick = onJustThisMessageClick,
-                        modifier = Modifier.align(Alignment.BottomCenter)
-                    )
-                }
-
-                ActiveSheetMode.WHY_IS_THIS_HERE -> {
-                    WhyIsThisHereSheetContent(
-                        senderDisplay = state.threadHeader.rawSender,
-                        decision = selectedItem.decision,
-                        onEditRuleClick = onEditRuleFromWhySheet,
-                        onRemoveRuleClick = { ruleId -> onDeleteActiveRule(ruleId) },
-                        onCloseClick = onDismissSheet,
-                        modifier = Modifier.align(Alignment.BottomCenter)
-                    )
-                }
-
-                ActiveSheetMode.NONE -> Unit
-            }
-        }
+        ConversationModalSheetOverlay(
+            state = state,
+            selectedItem = selectedItem,
+            onDismissSheet = onDismissSheet,
+            onOpenWhyIsThisHere = onOpenWhyIsThisHere,
+            onSelectDestination = onSelectDestination,
+            onSelectScope = onSelectScope,
+            onApplyScopedMove = onApplyScopedMove,
+            onJustThisMessageClick = onJustThisMessageClick,
+            onEditRuleFromWhySheet = onEditRuleFromWhySheet,
+            onDeleteActiveRule = onDeleteActiveRule,
+            onCopyOtp = onCopyOtp,
+            onCopyMessage = onCopyMessage,
+            onOpenMoveAndSetRuleFromActions = onOpenMoveAndSetRuleFromActions,
+            onBlockSender = onBlockSender,
+            onReportSpam1909 = onReportSpam1909,
+            onMoveConversationToTrash = onMoveConversationToTrash,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
 
         if (state.showCustomFolderDialog) {
             CustomFolderPickerOverlay(
@@ -533,6 +546,105 @@ fun ConversationMoveRuleScreen(
     }
 }
 
+@Composable
+private fun ConversationModalSheetOverlay(
+    state: ConversationMoveUiState,
+    selectedItem: EvaluatedSmsMessage?,
+    onDismissSheet: () -> Unit,
+    onOpenWhyIsThisHere: () -> Unit,
+    onSelectDestination: (SmsCategory) -> Unit,
+    onSelectScope: (RuleScope) -> Unit,
+    onApplyScopedMove: () -> Unit,
+    onJustThisMessageClick: () -> Unit,
+    onEditRuleFromWhySheet: () -> Unit,
+    onDeleteActiveRule: (String) -> Unit,
+    onCopyOtp: (String) -> Unit,
+    onCopyMessage: (String) -> Unit,
+    onOpenMoveAndSetRuleFromActions: () -> Unit,
+    onBlockSender: () -> Unit,
+    onReportSpam1909: () -> Unit,
+    onMoveConversationToTrash: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (state.activeSheetMode == ActiveSheetMode.NONE ||
+        state.activeSheetMode == ActiveSheetMode.MESSAGE_ACTION_BAR ||
+        selectedItem == null
+    ) {
+        return
+    }
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.onSurface.copy(alpha = 0.40f))
+            .clickable(onClick = onDismissSheet)
+            .testTag("sheet_scrim")
+    )
+
+    when (state.activeSheetMode) {
+        ActiveSheetMode.MESSAGE_ACTIONS -> {
+            val detectedOtp = remember(selectedItem.sms.body) {
+                OtpCodeExtractor.extractOtpCode(selectedItem.sms.body)
+            }
+            MessageActionsBottomSheetContent(
+                detectedOtp = detectedOtp,
+                selectedCustomFolderName = state.selectedCustomFolderName,
+                onCopyOtp = {
+                    if (detectedOtp != null) {
+                        onCopyOtp(detectedOtp)
+                    }
+                },
+                onCopyMessage = { onCopyMessage(selectedItem.sms.body) },
+                onMoveAndSetRuleClick = onOpenMoveAndSetRuleFromActions,
+                onBlockSenderClick = {
+                    onDismissSheet()
+                    onBlockSender()
+                },
+                onReportSpam1909Click = {
+                    onDismissSheet()
+                    onReportSpam1909()
+                },
+                onMoveToTrashClick = {
+                    onDismissSheet()
+                    onMoveConversationToTrash()
+                },
+                modifier = modifier,
+            )
+        }
+
+        ActiveSheetMode.MOVE_AND_SET_RULE -> {
+            MoveMessageBottomSheetContent(
+                senderDisplay = state.threadHeader.rawSender,
+                decision = selectedItem.decision,
+                selectedDestination = state.selectedDestination,
+                selectedScope = state.selectedScope,
+                selectedCustomFolderName = state.selectedCustomFolderName,
+                onWhyCardClick = onOpenWhyIsThisHere,
+                onSelectDestination = onSelectDestination,
+                onSelectScope = onSelectScope,
+                onPrimaryMoveClick = onApplyScopedMove,
+                onJustThisMessageClick = onJustThisMessageClick,
+                modifier = modifier,
+            )
+        }
+
+        ActiveSheetMode.WHY_IS_THIS_HERE -> {
+            WhyIsThisHereSheetContent(
+                senderDisplay = state.threadHeader.rawSender,
+                decision = selectedItem.decision,
+                onEditRuleClick = onEditRuleFromWhySheet,
+                onRemoveRuleClick = { ruleId -> onDeleteActiveRule(ruleId) },
+                onCloseClick = onDismissSheet,
+                modifier = modifier,
+            )
+        }
+
+        ActiveSheetMode.MESSAGE_ACTION_BAR,
+        ActiveSheetMode.NONE,
+        -> Unit
+    }
+}
+
 private data class ConversationMessageEntry(
     val item: EvaluatedSmsMessage,
     val outboundMeta: OutboundMessageMeta?,
@@ -542,9 +654,27 @@ private data class ConversationMessageEntry(
     val isFirstInGroup: Boolean,
 )
 
+private sealed interface ConversationTimelineItem {
+    val key: String
+
+    data class DayHeader(
+        val dateKey: String,
+        val label: String,
+        val isFirst: Boolean,
+    ) : ConversationTimelineItem {
+        override val key: String = "day_header_$dateKey"
+    }
+
+    data class MessageItem(
+        val entry: ConversationMessageEntry,
+    ) : ConversationTimelineItem {
+        override val key: String = entry.item.sms.messageId
+    }
+}
+
 private data class ConversationMessageListState(
     val usePerDaySeparators: Boolean,
-    val entries: List<ConversationMessageEntry>,
+    val timelineItems: List<ConversationTimelineItem>,
 )
 
 private fun buildConversationMessageEntries(
@@ -559,7 +689,8 @@ private fun buildConversationMessageEntries(
     var previousDate: LocalDate? = null
     var previousWasOutbound: Boolean? = null
 
-    val entries = messages.mapIndexed { index, item ->
+    val timelineItems = ArrayList<ConversationTimelineItem>(messages.size + distinctDates.size)
+    messages.forEachIndexed { index, item ->
         val outboundMeta = outboundMetaByMessageId[item.sms.messageId]
         val isOutbound = outboundMeta != null
         val currentDate = item.sms.timestampEpochMs.takeIf { it > 0L }?.toLocalDateOrNull()
@@ -568,6 +699,13 @@ private fun buildConversationMessageEntries(
             formatThreadDateSeparator(checkNotNull(currentDate))
         } else {
             null
+        }
+        if (dateSeparatorLabel != null && currentDate != null) {
+            timelineItems += ConversationTimelineItem.DayHeader(
+                dateKey = currentDate.toString(),
+                label = dateSeparatorLabel,
+                isFirst = index == 0,
+            )
         }
         val topGapDp = when {
             isNewDay || index == 0 -> 0
@@ -581,19 +719,21 @@ private fun buildConversationMessageEntries(
         }
         previousWasOutbound = isOutbound
 
-        ConversationMessageEntry(
-            item = item,
-            outboundMeta = outboundMeta,
-            dateSeparatorLabel = dateSeparatorLabel,
-            isFirstMessage = index == 0,
-            topGapDp = topGapDp,
-            isFirstInGroup = isFirstInGroup,
+        timelineItems += ConversationTimelineItem.MessageItem(
+            ConversationMessageEntry(
+                item = item,
+                outboundMeta = outboundMeta,
+                dateSeparatorLabel = dateSeparatorLabel,
+                isFirstMessage = index == 0,
+                topGapDp = topGapDp,
+                isFirstInGroup = isFirstInGroup,
+            ),
         )
     }
 
     return ConversationMessageListState(
         usePerDaySeparators = usePerDaySeparators,
-        entries = entries,
+        timelineItems = timelineItems,
     )
 }
 
@@ -838,13 +978,17 @@ fun PromotionalPhishingWarningBanner(
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun IncomingSmsBubble(
     item: EvaluatedSmsMessage,
     mmsMeta: MmsMessageMeta? = null,
     isHighlighted: Boolean,
+    isStarred: Boolean = false,
     isFirstInGroup: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
+    onCopyOtp: (String) -> Unit = {},
     onRetryMmsDownload: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
@@ -855,110 +999,19 @@ private fun IncomingSmsBubble(
         bottomStart = 18.dp,
     )
 
-    if (mmsMeta != null &&
+    val isPendingOrFailedMms = mmsMeta != null &&
         (mmsMeta.downloadState == MmsDownloadState.RETRYABLE_FAILURE ||
             mmsMeta.downloadState == MmsDownloadState.DOWNLOADING)
-    ) {
-        val isDownloading = mmsMeta.downloadState == MmsDownloadState.DOWNLOADING
-        val errorState = mmsMeta.errorState
-        val canRetry = !isDownloading && (errorState?.canRetry ?: true)
-        val sizeText = formatAttachmentSizeText(mmsMeta.messageSizeBytes)
-        val simText = if (mmsMeta.subscriptionId >= 0) "SIM ${mmsMeta.subscriptionId}" else "your SIM"
-        val cardTitle = when {
-            isDownloading -> "Downloading MMS…"
-            errorState != null -> errorState.title
-            else -> "MMS download incomplete"
-        }
-        val cardDescription = when {
-            isDownloading -> if (sizeText != null) {
-                "Retrieving $sizeText attachment over mobile data…"
-            } else {
-                "Retrieving attachment over mobile data…"
-            }
-            errorState != null -> errorState.userMessage
-            sizeText != null -> "Enable Mobile Data on $simText to retrieve this $sizeText attachment"
-            else -> "Enable Mobile Data on $simText to retrieve this MMS attachment"
-        }
-        val buttonLabel = when {
-            isDownloading -> "Downloading…"
-            errorState != null -> "Retry"
-            else -> "Retry"
-        }
-
-        Surface(
-            color = colors.errorContainer,
+    if (isPendingOrFailedMms) {
+        IncomingMmsDownloadStatusCard(
+            mmsMeta = mmsMeta,
             shape = shape,
-            border = BorderStroke(1.dp, colors.error.copy(alpha = 0.25f)),
-            modifier = Modifier
-                .widthIn(max = 315.dp)
-                .testTag("mms_download_failed_bubble_${mmsMeta.mmsId}")
-                .semantics { liveRegion = LiveRegionMode.Polite },
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.WarningAmber,
-                        contentDescription = cardTitle,
-                        tint = colors.error,
-                        modifier = Modifier
-                            .size(22.dp)
-                            .padding(top = 1.dp),
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(
-                            text = cardTitle,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.onErrorContainer,
-                        )
-                        Text(
-                            text = cardDescription,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.onErrorContainer.copy(alpha = 0.92f),
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    OutlinedButton(
-                        onClick = onRetryMmsDownload,
-                        enabled = canRetry,
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, colors.error.copy(alpha = 0.45f)),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = colors.surfaceContainerLowest.copy(alpha = 0.85f),
-                            contentColor = colors.error,
-                            disabledContentColor = colors.onErrorContainer.copy(alpha = 0.7f),
-                        ),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .widthIn(min = 84.dp)
-                            .testTag("retry_mms_download_${mmsMeta.mmsId}"),
-                    ) {
-                        Text(
-                            text = buttonLabel,
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        )
-                    }
-                }
-            }
-        }
+            onRetryMmsDownload = onRetryMmsDownload,
+        )
         return
     }
 
-    val bgColor = if (isHighlighted) {
-        colors.secondaryContainer
-    } else {
-        colors.surfaceContainerHigh
-    }
+    val bgColor = if (isHighlighted) colors.secondaryContainer else colors.surfaceContainerHigh
     val textColor = if (isHighlighted) colors.onSecondaryContainer else colors.onSurface
     val metaColor = if (isHighlighted) {
         colors.onSecondaryContainer.copy(alpha = 0.80f)
@@ -976,13 +1029,21 @@ private fun IncomingSmsBubble(
         contentAlignment = Alignment.CenterStart,
     ) {
         val hasMmsParts = mmsMeta != null && mmsMeta.parts.isNotEmpty()
+        val isOtpMessage = MessageLabel.OTP in item.decision.labels
+        val extractedOtpCode = remember(item.sms.body, isOtpMessage) {
+            if (isOtpMessage) extractOtpCodeForBubble(item.sms.body) else null
+        }
+        var otpCopied by remember(item.sms.messageId, extractedOtpCode) { mutableStateOf(false) }
         Surface(
             color = bgColor,
             shape = shape,
             border = borderStroke,
             modifier = Modifier
                 .widthIn(max = 288.dp)
-                .clickable(onClick = onClick)
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = onLongClick,
+                )
                 .testTag("sms_bubble_${item.sms.messageId}"),
         ) {
             Column(
@@ -992,10 +1053,7 @@ private fun IncomingSmsBubble(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (hasMmsParts) {
-                    MmsPartsBlock(
-                        parts = mmsMeta.parts,
-                        isOutbound = false,
-                    )
+                    MmsPartsBlock(parts = mmsMeta.parts, isOutbound = false)
                 }
 
                 if (item.sms.body.isNotBlank()) {
@@ -1006,52 +1064,34 @@ private fun IncomingSmsBubble(
                     )
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = if (isHighlighted) {
-                        Arrangement.End
-                    } else {
-                        Arrangement.SpaceBetween
+                IncomingBubbleFooter(
+                    item = item,
+                    isHighlighted = isHighlighted,
+                    isStarred = isStarred,
+                    isOtpMessage = isOtpMessage,
+                    extractedOtpCode = extractedOtpCode,
+                    otpCopied = otpCopied,
+                    metaColor = metaColor,
+                    onCopyOtpClick = { code ->
+                        otpCopied = true
+                        onCopyOtp(code)
                     },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (!isHighlighted) {
-                        Surface(
-                            color = colors.surfaceContainerLowest.copy(alpha = 0.85f),
-                            shape = CircleShape,
-                            border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.6f)),
-                        ) {
-                            Text(
-                                text = item.decision.category.displayName,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            )
-                        }
-                        if (item.sms.formattedTime.isNotBlank()) {
-                            Spacer(modifier = Modifier.width(12.dp))
-                        }
-                    }
-
-                    if (item.sms.formattedTime.isNotBlank()) {
-                        Text(
-                            text = item.sms.formattedTime,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = metaColor,
-                        )
-                    }
-                }
+                )
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun OutboundSmsBubble(
     item: EvaluatedSmsMessage,
     meta: OutboundMessageMeta,
     mmsMeta: MmsMessageMeta? = null,
+    isHighlighted: Boolean = false,
+    isStarred: Boolean = false,
     isFirstInGroup: Boolean,
+    onLongClick: () -> Unit = {},
     onRetryClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -1065,7 +1105,8 @@ private fun OutboundSmsBubble(
     val bgColor = if (isFailed) colors.errorContainer else colors.primaryContainer
     val bodyColor = if (isFailed) colors.onErrorContainer else colors.onPrimaryContainer
     val metaColor = colors.onPrimaryContainer.copy(alpha = 0.78f)
-    val borderStroke = if (isFailed) BorderStroke(1.dp, colors.error) else null
+    val borderStroke = outboundBubbleBorder(isHighlighted, isFailed, colors)
+    val columnWidthModifier = outboundBubbleWidthModifier(isFailed, hasMmsParts = mmsMeta != null && mmsMeta.parts.isNotEmpty())
 
     Box(
         modifier = Modifier.fillMaxWidth(),
@@ -1077,26 +1118,19 @@ private fun OutboundSmsBubble(
             border = borderStroke,
             modifier = Modifier
                 .widthIn(max = if (isFailed) 296.dp else 288.dp)
+                .combinedClickable(
+                    onClick = {},
+                    onLongClick = onLongClick,
+                )
                 .testTag("outbound_sms_bubble_${item.sms.messageId}"),
         ) {
             val hasMmsParts = mmsMeta != null && mmsMeta.parts.isNotEmpty()
             Column(
-                modifier = Modifier
-                    .then(
-                        when {
-                            isFailed -> Modifier
-                            hasMmsParts -> Modifier.fillMaxWidth()
-                            else -> Modifier.width(IntrinsicSize.Max)
-                        },
-                    )
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                modifier = columnWidthModifier.padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (hasMmsParts) {
-                    MmsPartsBlock(
-                        parts = mmsMeta.parts,
-                        isOutbound = true,
-                    )
+                    MmsPartsBlock(parts = mmsMeta.parts, isOutbound = true)
                 }
 
                 if (item.sms.body.isNotBlank()) {
@@ -1108,88 +1142,19 @@ private fun OutboundSmsBubble(
                 }
 
                 if (isFailed) {
-                    val mmsError = mmsMeta?.errorState
-                    if (mmsError != null) {
-                        Text(
-                            text = mmsError.userMessage,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onErrorContainer,
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.ErrorOutline,
-                                contentDescription = "Failed to send",
-                                tint = colors.error,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            val failedLabel = buildString {
-                                append(mmsError?.title ?: "Failed to send")
-                                if (!meta.simLabel.isNullOrBlank()) {
-                                    append(" · ")
-                                    append(meta.simLabel)
-                                }
-                            }
-                            Text(
-                                text = failedLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.onErrorContainer,
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(8.dp))
-
-                        OutlinedButton(
-                            onClick = onRetryClick,
-                            enabled = mmsError?.canRetry ?: true,
-                            shape = CircleShape,
-                            border = BorderStroke(1.dp, colors.error),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = colors.surfaceContainerLowest.copy(alpha = 0.85f),
-                                contentColor = colors.error,
-                            ),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .widthIn(min = 64.dp)
-                                .testTag("retry_sms_${item.sms.messageId}"),
-                        ) {
-                            Text(
-                                text = "Retry",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            )
-                        }
-                    }
+                    OutboundFailedFooter(
+                        messageId = item.sms.messageId,
+                        meta = meta,
+                        mmsMeta = mmsMeta,
+                        onRetryClick = onRetryClick,
+                    )
                 } else {
-                    val statusWord = when (meta.status) {
-                        OutboundMessageStatus.SENDING -> "Sending…"
-                        OutboundMessageStatus.SENT -> "Sent"
-                        OutboundMessageStatus.FAILED -> "Failed to send"
-                    }
-                    val metaParts = buildList {
-                        if (item.sms.formattedTime.isNotBlank()) add(item.sms.formattedTime)
-                        if (!meta.simLabel.isNullOrBlank()) add(meta.simLabel)
-                        add(statusWord)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                    ) {
-                        Text(
-                            text = metaParts.joinToString(separator = " · "),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = metaColor,
-                        )
-                    }
+                    OutboundSentFooter(
+                        item = item,
+                        meta = meta,
+                        isStarred = isStarred,
+                        metaColor = metaColor,
+                    )
                 }
             }
         }
@@ -1690,7 +1655,7 @@ private fun decodeSampledLocalImage(
     }.getOrNull()
 }
 
-private fun formatAttachmentSizeText(sizeBytes: Long): String? = when {
+internal fun formatAttachmentSizeText(sizeBytes: Long): String? = when {
     sizeBytes >= 1024L -> "${sizeBytes / 1024L} KB"
     sizeBytes > 0L -> "$sizeBytes B"
     else -> null
@@ -1702,43 +1667,44 @@ private fun ConversationMessageListItem(
     state: ConversationMoveUiState,
     selectedItem: EvaluatedSmsMessage?,
     onSelectMessage: (String) -> Unit,
+    onLongPressMessage: (String) -> Unit,
+    onCopyOtp: (String) -> Unit,
     onRetryFailedMessage: (String) -> Unit,
     onRetryMmsDownload: (Long) -> Unit,
 ) {
+    val messageId = entry.item.sms.messageId
+    val isHighlighted = messageId == state.highlightedMessageId ||
+        (state.activeSheetMode != ActiveSheetMode.NONE &&
+            messageId == selectedItem?.sms?.messageId)
+    val isStarred = messageId in state.starredMessageIds
     Column(modifier = Modifier.fillMaxWidth()) {
-        val dateSeparatorLabel = entry.dateSeparatorLabel
-        if (dateSeparatorLabel != null) {
-            ConversationDateSeparator(
-                label = dateSeparatorLabel,
-                modifier = Modifier.padding(
-                    top = if (entry.isFirstMessage) 2.dp else 16.dp,
-                    bottom = 10.dp,
-                ),
-            )
-        } else if (entry.topGapDp > 0) {
+        if (entry.topGapDp > 0) {
             Spacer(modifier = Modifier.height(entry.topGapDp.dp))
         }
 
         val outboundMeta = entry.outboundMeta
-        val mmsMeta = state.mmsMetaByMessageId[entry.item.sms.messageId]
+        val mmsMeta = state.mmsMetaByMessageId[messageId]
         if (outboundMeta != null) {
             OutboundSmsBubble(
                 item = entry.item,
                 meta = outboundMeta,
                 mmsMeta = mmsMeta,
+                isHighlighted = isHighlighted,
+                isStarred = isStarred,
                 isFirstInGroup = entry.isFirstInGroup,
+                onLongClick = { onLongPressMessage(messageId) },
                 onRetryClick = { onRetryFailedMessage(outboundMeta.providerUri) },
             )
         } else {
-            val isHighlighted = entry.item.sms.messageId == state.highlightedMessageId ||
-                (state.activeSheetMode != ActiveSheetMode.NONE &&
-                    entry.item.sms.messageId == selectedItem?.sms?.messageId)
             IncomingSmsBubble(
                 item = entry.item,
                 mmsMeta = mmsMeta,
                 isHighlighted = isHighlighted,
+                isStarred = isStarred,
                 isFirstInGroup = entry.isFirstInGroup,
-                onClick = { onSelectMessage(entry.item.sms.messageId) },
+                onClick = { onSelectMessage(messageId) },
+                onLongClick = { onLongPressMessage(messageId) },
+                onCopyOtp = onCopyOtp,
                 onRetryMmsDownload = {
                     if (mmsMeta != null) onRetryMmsDownload(mmsMeta.mmsId)
                 },
@@ -1748,8 +1714,144 @@ private fun ConversationMessageListItem(
 }
 
 @Composable
+private fun MessageActionBar(
+    isStarred: Boolean,
+    onCopyClick: () -> Unit,
+    onForwardClick: () -> Unit,
+    onStarClick: () -> Unit,
+    onDeleteClick: () -> Unit,
+    onMoveToClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        color = colors.surfaceContainerLow,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("message_action_bar"),
+    ) {
+        Surface(
+            color = colors.surfaceContainerLowest,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.65f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MessageActionButton(
+                    icon = Icons.Outlined.ContentCopy,
+                    label = "Copy",
+                    tint = colors.onSurfaceVariant,
+                    testTag = "message_action_copy",
+                    onClick = onCopyClick,
+                    modifier = Modifier.weight(1f),
+                )
+                MessageActionButton(
+                    icon = Icons.AutoMirrored.Outlined.Forward,
+                    label = "Forward",
+                    tint = colors.onSurfaceVariant,
+                    testTag = "message_action_forward",
+                    onClick = onForwardClick,
+                    modifier = Modifier.weight(1f),
+                )
+                MessageActionButton(
+                    icon = if (isStarred) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                    label = "Star",
+                    tint = if (isStarred) colors.primary else colors.onSurfaceVariant,
+                    testTag = "message_action_star",
+                    onClick = onStarClick,
+                    modifier = Modifier.weight(1f),
+                )
+                MessageActionButton(
+                    icon = Icons.Outlined.Delete,
+                    label = "Delete",
+                    tint = colors.onSurfaceVariant,
+                    testTag = "message_action_delete",
+                    onClick = onDeleteClick,
+                    modifier = Modifier.weight(1f),
+                )
+                MessageActionButton(
+                    icon = Icons.AutoMirrored.Outlined.DriveFileMove,
+                    label = "Move to",
+                    tint = colors.onSurfaceVariant,
+                    testTag = "message_action_move_to",
+                    onClick = onMoveToClick,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MessageActionButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    tint: Color,
+    testTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp, horizontal = 2.dp)
+            .testTag(testTag),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = tint,
+            modifier = Modifier.size(20.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun rememberReplyBarStatus(
+    draft: String,
+    isDraftSaved: Boolean,
+    pendingAttachments: List<DraftMmsAttachment>,
+    mmsBudget: MmsDraftBudgetState?,
+): Pair<String, Color> {
+    val colors = MaterialTheme.colorScheme
+    val segmentMetrics = remember(draft) { SmsSegmentCounter.calculate(draft) }
+    val effectiveMmsBudget = if (pendingAttachments.isNotEmpty()) {
+        mmsBudget ?: remember(pendingAttachments, draft) {
+            MmsDraftBudgetState.fromFallbackSizes(
+                attachments = pendingAttachments,
+                textBody = draft,
+            )
+        }
+    } else {
+        null
+    }
+    val baseStatusText = effectiveMmsBudget?.formatBudgetLabel() ?: segmentMetrics.formatSummary()
+    val statusColor = if (effectiveMmsBudget?.isOverBudget == true) colors.error else colors.onSurfaceVariant
+    val statusText = if (isDraftSaved && draft.isNotBlank()) "Draft saved · $baseStatusText" else baseStatusText
+    return statusText to statusColor
+}
+
+@Composable
 private fun ConversationReplyBar(
     draft: String,
+    isDraftSaved: Boolean = false,
     pendingAttachments: List<DraftMmsAttachment>,
     mmsBudget: MmsDraftBudgetState?,
     selectedSimLabel: String,
@@ -1768,23 +1870,12 @@ private fun ConversationReplyBar(
     val colors = MaterialTheme.colorScheme
     var attachMenuExpanded by remember { mutableStateOf(false) }
     val isMms = pendingAttachments.isNotEmpty()
-    val segmentMetrics = remember(draft) { SmsSegmentCounter.calculate(draft) }
-    val effectiveMmsBudget = if (isMms) {
-        mmsBudget ?: remember(pendingAttachments, draft) {
-            MmsDraftBudgetState.fromFallbackSizes(
-                attachments = pendingAttachments,
-                textBody = draft,
-            )
-        }
-    } else {
-        null
-    }
-    val statusText = effectiveMmsBudget?.formatBudgetLabel() ?: segmentMetrics.formatSummary()
-    val statusColor = if (effectiveMmsBudget?.isOverBudget == true) {
-        colors.error
-    } else {
-        colors.onSurfaceVariant
-    }
+    val (statusText, statusColor) = rememberReplyBarStatus(
+        draft = draft,
+        isDraftSaved = isDraftSaved,
+        pendingAttachments = pendingAttachments,
+        mmsBudget = mmsBudget,
+    )
 
     Surface(
         color = colors.surfaceContainerLowest,
@@ -3011,6 +3102,28 @@ private fun buildSimilarSubtitle(labels: Set<MessageLabel>): String {
     } else {
         "Matches similar message templates. Keeps OTPs, debits & balance alerts in Transactions."
     }
+}
+
+private val OTP_CODE_CANDIDATE_REGEX = Regex("(?<![A-Za-z0-9.,])(\\d{4,8})(?![A-Za-z0-9.,])")
+
+internal fun extractOtpCodeForBubble(body: String): String? {
+    return OTP_CODE_CANDIDATE_REGEX.find(body)?.groupValues?.getOrNull(1)
+}
+
+internal fun copyTextToClipboard(
+    context: Context,
+    label: String,
+    text: String,
+    isSensitive: Boolean,
+) {
+    val clipboardManager = context.getSystemService(ClipboardManager::class.java) ?: return
+    val clip = ClipData.newPlainText(label, text)
+    if (isSensitive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        clip.description.extras = PersistableBundle().apply {
+            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+        }
+    }
+    clipboardManager.setPrimaryClip(clip)
 }
 
 private val THREAD_DATE_SAME_YEAR_FORMATTER: DateTimeFormatter =

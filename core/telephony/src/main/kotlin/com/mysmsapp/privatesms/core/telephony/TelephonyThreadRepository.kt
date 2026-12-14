@@ -134,6 +134,22 @@ interface TelephonyThreadRepository {
         threadId: Long,
         fallbackAddress: String? = null,
     ): PendingMmsNotificationMeta? = null
+
+    suspend fun loadDraftForThread(
+        threadId: Long,
+        fallbackAddress: String? = null,
+    ): String? = null
+
+    suspend fun saveDraft(
+        threadId: Long,
+        address: String,
+        body: String,
+    ): Boolean = false
+
+    suspend fun clearDraft(
+        threadId: Long,
+        fallbackAddress: String? = null,
+    ): Int = 0
 }
 
 @Singleton
@@ -355,6 +371,29 @@ class AndroidTelephonyThreadRepository(
         )
     }
 
+    private val draftStore = TelephonyDraftStore(
+        context = context,
+        accessGuard = accessGuard,
+        ioDispatcher = ioDispatcher,
+        normalizeAddress = ::normalizeAddressForMatch,
+    )
+
+    override suspend fun loadDraftForThread(
+        threadId: Long,
+        fallbackAddress: String?,
+    ): String? = draftStore.loadDraftForThread(threadId, fallbackAddress)
+
+    override suspend fun saveDraft(
+        threadId: Long,
+        address: String,
+        body: String,
+    ): Boolean = draftStore.saveDraft(threadId, address, body)
+
+    override suspend fun clearDraft(
+        threadId: Long,
+        fallbackAddress: String?,
+    ): Int = draftStore.clearDraft(threadId, fallbackAddress)
+
     private fun querySmsRowsByAddressWithFallback(address: String): List<ThreadSmsRecord> {
         val exact = querySmsRows(
             selection = "${Telephony.Sms.ADDRESS} = ?",
@@ -406,16 +445,9 @@ class AndroidTelephonyThreadRepository(
                     val rowAddress = if (addrIdx >= 0 && !cursor.isNull(addrIdx)) cursor.getString(addrIdx).orEmpty().trim() else ""
                     val rowBody = if (bodyIdx >= 0 && !cursor.isNull(bodyIdx)) cursor.getString(bodyIdx).orEmpty() else ""
                     val timestamps = cursor.readSmsTimestamps()
-                    val effectiveDate = if (timestamps.date.value > 0L) {
-                        timestamps.date.value
-                    } else {
-                        timestamps.dateSent.value
-                    }
-                    val rowType = if (typeIdx >= 0 && !cursor.isNull(typeIdx)) {
-                        cursor.getInt(typeIdx)
-                    } else {
-                        Telephony.Sms.MESSAGE_TYPE_INBOX
-                    }
+                    val effectiveDate = if (timestamps.date.value > 0L) timestamps.date.value else timestamps.dateSent.value
+                    val rowType = if (typeIdx >= 0 && !cursor.isNull(typeIdx)) cursor.getInt(typeIdx) else Telephony.Sms.MESSAGE_TYPE_INBOX
+                    if (rowType == Telephony.Sms.MESSAGE_TYPE_DRAFT) continue
                     val rowSubId = if (subIdx >= 0 && !cursor.isNull(subIdx)) cursor.getInt(subIdx) else -1
                     val rowRead = if (readIdx >= 0 && !cursor.isNull(readIdx)) cursor.getInt(readIdx) != 0 else true
 

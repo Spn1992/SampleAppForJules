@@ -1,0 +1,45 @@
+package com.mysmsapp.privatesms.core.database
+
+import androidx.room.ColumnInfo
+import androidx.room.Dao
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
+
+/**
+ * Persists message IDs explicitly starred by the user (`SPEC.md` Section 4.2 & 4.4).
+ * Uses canonical message IDs (`sms:<providerId>`, `mms:<providerId>`, or logical ID) so
+ * starred status survives thread reloads and protects starred OTPs from auto-delete.
+ */
+@Entity(
+    tableName = "starred_messages",
+    indices = [Index(value = ["starred_at_epoch_millis"])],
+)
+data class StarredMessageEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "message_id")
+    val messageId: String,
+    @ColumnInfo(name = "starred_at_epoch_millis")
+    val starredAtEpochMillis: Long,
+)
+
+@Dao
+interface StarredMessageDao {
+    @Query("SELECT message_id FROM starred_messages ORDER BY starred_at_epoch_millis DESC")
+    fun observeStarredMessageIds(): Flow<List<String>>
+
+    @Query("SELECT message_id FROM starred_messages ORDER BY starred_at_epoch_millis DESC")
+    suspend fun getStarredMessageIds(): List<String>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM starred_messages WHERE message_id = :messageId)")
+    suspend fun isStarred(messageId: String): Boolean
+
+    @Upsert
+    suspend fun star(entity: StarredMessageEntity)
+
+    @Query("DELETE FROM starred_messages WHERE message_id = :messageId")
+    suspend fun unstar(messageId: String)
+}

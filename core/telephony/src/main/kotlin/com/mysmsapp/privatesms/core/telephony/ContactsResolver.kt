@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.core.telephony
 
 import android.Manifest
+import android.content.ContentResolver
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Resources
@@ -484,7 +485,12 @@ private fun Cursor.resolvePhoneLookupTypeLabel(resources: Resources): String? {
     }.getOrNull()
 }
 
-private fun android.content.ContentResolver.safeQuery(
+private fun Cursor.readStringOrEmpty(columnName: String): String {
+    val index = getColumnIndex(columnName)
+    return if (index >= 0 && !isNull(index)) getString(index).orEmpty() else ""
+}
+
+private fun ContentResolver.safeQuery(
     uri: Uri,
     projection: Array<String>?,
     selection: String?,
@@ -498,9 +504,4 @@ private fun android.content.ContentResolver.safeQuery(
     null
 } catch (_: RuntimeException) {
     null
-}
-
-private fun Cursor.readStringOrEmpty(columnName: String): String {
-    val index = getColumnIndex(columnName)
-    return if (index >= 0 && !isNull(index)) getString(index).orEmpty() else ""
 }
