@@ -10,7 +10,7 @@ import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.SmartReminderItem
 import com.mysmsapp.privatesms.core.model.UserTransactionOverride
-import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -35,12 +35,30 @@ data class PassbookUiState(
     val hideBalances: Boolean = false,
     val isFinanceLockEnabled: Boolean = false,
     val isFinanceLocked: Boolean = false,
+    val selectedAccountId: String? = null,
     val selectedTransactionId: String? = null,
     val highlightedSmsId: String? = null,
     val referenceTimeMillis: Long = System.currentTimeMillis(),
     val userOverrides: Map<String, UserTransactionOverride> = emptyMap(),
     val loadedSelectedSourceSms: PassbookSmsRecord? = null,
 ) {
+    val selectedAccount: FinancialAccountRef?
+        get() = summary.accounts.firstOrNull { it.accountId == selectedAccountId }
+
+    val filteredSettledActivity: List<FinancialTransaction>
+        get() = if (selectedAccountId == null) {
+            summary.settledActivity
+        } else {
+            summary.settledActivity.filter { it.accountId == selectedAccountId }
+        }
+
+    val filteredMandateCaps: List<FinancialTransaction>
+        get() = if (selectedAccountId == null) {
+            summary.mandateRegistrations
+        } else {
+            summary.mandateRegistrations.filter { it.accountId == selectedAccountId }
+        }
+
     val selectedTransaction: FinancialTransaction?
         get() = summary.allTransactions.firstOrNull { it.id == selectedTransactionId }
 
@@ -85,12 +103,12 @@ data class PassbookUiState(
 }
 
 @HiltViewModel
+@Suppress("LongParameterList")
 class PassbookViewModel(
-    initialMessages: List<PassbookSmsRecord> = emptyList(),
     initialReferenceTimeMillis: Long? = null,
     private val engine: PassbookLedgerEngine = PassbookLedgerEngine(),
     private val repository: OfflinePassbookRepository? = null,
-    private val vaultAuthSessionManager: VaultAuthSessionManager = VaultAuthSessionManager(),
+    private val financeAuthSessionManager: FinanceAuthSessionManager = FinanceAuthSessionManager(),
     private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
@@ -99,13 +117,12 @@ class PassbookViewModel(
     constructor(
         repository: OfflinePassbookRepository,
         engine: PassbookLedgerEngine,
-        vaultAuthSessionManager: VaultAuthSessionManager,
+        financeAuthSessionManager: FinanceAuthSessionManager,
     ) : this(
-        initialMessages = emptyList(),
         initialReferenceTimeMillis = null,
         engine = engine,
         repository = repository,
-        vaultAuthSessionManager = vaultAuthSessionManager,
+        financeAuthSessionManager = financeAuthSessionManager,
         defaultDispatcher = Dispatchers.Default,
         ioDispatcher = Dispatchers.IO,
     )
@@ -126,30 +143,14 @@ class PassbookViewModel(
 
     private val _uiState: MutableStateFlow<PassbookUiState> = MutableStateFlow(
         run {
-            val initialLockEnabled = vaultAuthSessionManager.isFinanceLockEnabled.value
-            val initialLocked = initialLockEnabled && !vaultAuthSessionManager.isFinanceUnlocked.value
-            val effectiveRefTime = initialReferenceTimeMillis
-                ?: initialMessages.maxOfOrNull { it.timestampEpochMillis }
-                ?: System.currentTimeMillis()
-            if (initialMessages.isEmpty()) {
-                PassbookUiState.empty(
-                    referenceTimeMillis = effectiveRefTime,
-                    isFinanceLockEnabled = initialLockEnabled,
-                    isFinanceLocked = initialLocked,
-                )
-            } else {
-                PassbookUiState(
-                    messages = initialMessages,
-                    summary = engine.processCorpus(
-                        messages = initialMessages,
-                        userOverrides = emptyMap(),
-                        referenceTimeEpochMillis = effectiveRefTime,
-                    ),
-                    isFinanceLockEnabled = initialLockEnabled,
-                    isFinanceLocked = initialLocked,
-                    referenceTimeMillis = effectiveRefTime,
-                )
-            }
+            val initialLockEnabled = financeAuthSessionManager.isFinanceLockEnabled.value
+            val initialLocked = initialLockEnabled && !financeAuthSessionManager.isFinanceUnlocked.value
+            val effectiveRefTime = initialReferenceTimeMillis ?: System.currentTimeMillis()
+            PassbookUiState.empty(
+                referenceTimeMillis = effectiveRefTime,
+                isFinanceLockEnabled = initialLockEnabled,
+                isFinanceLocked = initialLocked,
+            )
         },
     )
     val uiState: StateFlow<PassbookUiState> = _uiState.asStateFlow()
@@ -157,8 +158,8 @@ class PassbookViewModel(
     init {
         viewModelScope.launch {
             combine(
-                vaultAuthSessionManager.isFinanceLockEnabled,
-                vaultAuthSessionManager.isFinanceUnlocked,
+                financeAuthSessionManager.isFinanceLockEnabled,
+                financeAuthSessionManager.isFinanceUnlocked,
             ) { lockEnabled, unlocked ->
                 lockEnabled to (lockEnabled && !unlocked)
             }.collect { (lockEnabled, locked) ->
@@ -215,8 +216,12 @@ class PassbookViewModel(
                     .flowOn(defaultDispatcher)
                     .collectLatest { update ->
                         _uiState.update { current ->
+                            val stillValidAccountId = current.selectedAccountId?.takeIf { selectedId ->
+                                update.summary.accounts.any { it.accountId == selectedId }
+                            }
                             current.copy(
                                 summary = update.summary,
+                                selectedAccountId = stillValidAccountId,
                                 referenceTimeMillis = update.referenceTimeMillis,
                                 userOverrides = update.overrides,
                             )
@@ -249,16 +254,21 @@ class PassbookViewModel(
         _uiState.update { it.copy(hideBalances = !it.hideBalances) }
     }
 
-    fun enableFinanceLock() {
-        vaultAuthSessionManager.setFinanceLockEnabled(true)
+    fun toggleAccountFilter(accountId: String) {
+        _uiState.update { current ->
+            val next = if (current.selectedAccountId == accountId) null else accountId
+            current.copy(selectedAccountId = next)
+        }
     }
 
-    fun disableFinanceLockAfterAuth() {
-        vaultAuthSessionManager.setFinanceLockEnabled(false)
-    }
-
-    fun lockFinanceIfEnabled() {
-        vaultAuthSessionManager.lockFinanceSession()
+    fun setFinanceLockEnabled(
+        enabled: Boolean,
+        unlockCurrentSession: Boolean = false,
+    ) {
+        financeAuthSessionManager.setFinanceLockEnabled(
+            enabled = enabled,
+            unlockCurrentSession = unlockCurrentSession,
+        )
     }
 
     fun selectTransaction(transactionId: String?) {
@@ -399,17 +409,27 @@ class PassbookViewModel(
             )
             val nextOverrides = current.userOverrides + (transactionId to override)
             val repo = repository
-            val nextSummary = computeOverriddenSummary(
-                repo = repo,
-                engine = engine,
-                ioDispatcher = ioDispatcher,
-                snapshot = latestPersistedSnapshot,
-                current = current,
-                nextOverrides = nextOverrides,
-                now = now,
-                monthLabelOverride = monthLabelOverrideFlow.value,
-            )
-            if (repo != null && nextSummary.allTransactions.isNotEmpty()) {
+            val nextSummary = if (repo != null) {
+                val snapshot = latestPersistedSnapshot?.takeIf {
+                    it.transactions.isNotEmpty() || current.summary.allTransactions.isEmpty()
+                }
+                engine.buildSummaryFromPersistedRows(
+                    transactions = snapshot?.transactions ?: current.summary.allTransactions,
+                    accounts = snapshot?.accounts ?: current.summary.accounts,
+                    reminders = snapshot?.reminders ?: current.summary.syncedReminders,
+                    userOverrides = nextOverrides,
+                    referenceTimeEpochMillis = now,
+                    monthLabelOverride = monthLabelOverrideFlow.value,
+                )
+            } else {
+                engine.processCorpus(
+                    messages = current.messages,
+                    userOverrides = nextOverrides,
+                    referenceTimeEpochMillis = now,
+                    monthLabelOverride = monthLabelOverrideFlow.value,
+                )
+            }
+            if (repo != null) {
                 latestPersistedSnapshot = PersistedLedgerSnapshot(
                     transactions = nextSummary.allTransactions,
                     accounts = nextSummary.accounts,
