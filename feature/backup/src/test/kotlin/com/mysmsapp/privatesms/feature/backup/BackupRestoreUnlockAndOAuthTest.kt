@@ -389,25 +389,6 @@ class BackupRestoreUnlockAndOAuthTest {
         }
     }
 
-    private fun createCorruptedCredentialStore(noBackupDir: File): KeystoreBackupCredentialStore {
-        val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
-        val initialStore = KeystoreBackupCredentialStore(
-            noBackupDir = noBackupDir,
-            wrappingKeyProvider = { wrappingKey },
-        )
-        initialStore.setPassphraseChars("old-passphrase".toCharArray())
-        initialStore.setPrintableRecoveryKey("OLD1-OLD2-OLD3-OLD4")
-        initialStore.setDriveAccessToken("ya29.old_token")
-        File(noBackupDir, KeystoreBackupCredentialStore.WRAPPED_KEYSET_FILE_NAME)
-            .writeBytes("corrupted-keyset".toByteArray(StandardCharsets.UTF_8))
-        File(noBackupDir, KeystoreBackupCredentialStore.ENCRYPTED_SECRETS_FILE_NAME)
-            .writeBytes("corrupted-secrets".toByteArray(StandardCharsets.UTF_8))
-        return KeystoreBackupCredentialStore(
-            noBackupDir = noBackupDir,
-            wrappingKeyProvider = { wrappingKey },
-        )
-    }
-
     @Test
     fun corruptedCredentialFiles_recoverInKeystoreStoreAndViewModelWithoutCrashing() = runTest {
         val mainDispatcher = StandardTestDispatcher(testScheduler)
@@ -415,9 +396,7 @@ class BackupRestoreUnlockAndOAuthTest {
         Dispatchers.setMain(mainDispatcher)
         try {
             val application = ApplicationProvider.getApplicationContext<Application>()
-            val recoveredStore = createCorruptedCredentialStore(tempFolder.newFolder("corrupted_no_backup"))
-            val prefs = application.getSharedPreferences("corrupted_recovery_prefs", Context.MODE_PRIVATE)
-            val repo = SharedPrefsBackupConfigRepository(application, prefs, recoveredStore)
+            val repo = createCorruptedCredentialRepository(application)
             val logger = PrivacySafeLogger()
             val safDir = tempFolder.newFolder("recovery_saf")
 
@@ -455,6 +434,38 @@ class BackupRestoreUnlockAndOAuthTest {
         } finally {
             Dispatchers.resetMain()
         }
+    }
+
+    private fun createCorruptedCredentialRepository(
+        application: Application,
+    ): SharedPrefsBackupConfigRepository {
+        val noBackupDir = tempFolder.newFolder("corrupted_no_backup")
+        val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+
+        // Seed valid credentials then corrupt both encrypted files.
+        val initialStore = KeystoreBackupCredentialStore(
+            noBackupDir = noBackupDir,
+            wrappingKeyProvider = { wrappingKey },
+        )
+        initialStore.setPassphraseChars("old-passphrase".toCharArray())
+        initialStore.setPrintableRecoveryKey("OLD1-OLD2-OLD3-OLD4")
+        initialStore.setDriveAccessToken("ya29.old_token")
+
+        File(noBackupDir, KeystoreBackupCredentialStore.WRAPPED_KEYSET_FILE_NAME)
+            .writeBytes("corrupted-keyset".toByteArray(StandardCharsets.UTF_8))
+        File(noBackupDir, KeystoreBackupCredentialStore.ENCRYPTED_SECRETS_FILE_NAME)
+            .writeBytes("corrupted-secrets".toByteArray(StandardCharsets.UTF_8))
+
+        val recoveredStore = KeystoreBackupCredentialStore(
+            noBackupDir = noBackupDir,
+            wrappingKeyProvider = { wrappingKey },
+        )
+        val prefs = application.getSharedPreferences("corrupted_recovery_prefs", Context.MODE_PRIVATE)
+        return SharedPrefsBackupConfigRepository(
+            context = application,
+            prefs = prefs,
+            credentialStore = recoveredStore,
+        )
     }
 
     private fun createEncryptedArchive(

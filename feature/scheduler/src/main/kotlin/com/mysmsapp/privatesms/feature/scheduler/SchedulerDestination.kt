@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.scheduler
 
 import android.content.Context
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -25,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Schedule
@@ -40,6 +42,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -76,6 +80,15 @@ import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
  */
 object SchedulerDestination {
     const val ROUTE = "messages/scheduler"
+    const val ARG_SCHEDULE_UUID = "scheduleUuid"
+    const val ROUTE_PATTERN = "$ROUTE?$ARG_SCHEDULE_UUID={$ARG_SCHEDULE_UUID}"
+
+    fun createRoute(selectedScheduleUuid: String? = null): String =
+        if (selectedScheduleUuid.isNullOrBlank()) {
+            ROUTE
+        } else {
+            "$ROUTE?$ARG_SCHEDULE_UUID=${Uri.encode(selectedScheduleUuid)}"
+        }
 }
 
 data class ScheduledQueueItemUiModel(
@@ -105,6 +118,7 @@ data class SchedulerUiState(
     val scheduledItems: List<ScheduledQueueItemUiModel> = emptyList(),
     val sentItems: List<ScheduledQueueItemUiModel> = emptyList(),
     val editableMetaByUuid: Map<String, EditableScheduledMessageMeta> = emptyMap(),
+    val editableDetailsByUuid: Map<String, ScheduledMessageActionSheetTarget> = emptyMap(),
     val statusMessage: String? = null,
 ) {
     companion object {
@@ -153,6 +167,24 @@ data class SchedulerUiState(
                     timingSubtitle = "Tomorrow, 8:30 AM · Approximate window (±10 min)",
                 ),
             ),
+            editableDetailsByUuid = mapOf(
+                "11111111-2222-4333-8444-555555555555" to ScheduledMessageActionSheetTarget(
+                    scheduleUuid = "11111111-2222-4333-8444-555555555555",
+                    recipientTitle = "Maa (+91 98201 44120)",
+                    scheduleSubtitle = "Today, 6:00 AM",
+                    bodyText = "सुप्रभात माँ, मैं सुरक्षित पहुँच गया हूँ।",
+                    scheduledForEpochMillis = 0L,
+                    sentPartCount = 2,
+                ),
+                "22222222-3333-4444-8555-666666666666" to ScheduledMessageActionSheetTarget(
+                    scheduleUuid = "22222222-3333-4444-8555-666666666666",
+                    recipientTitle = "Rohan Sharma",
+                    scheduleSubtitle = "Tomorrow, 8:30 AM",
+                    bodyText = "See you at the station tomorrow morning.",
+                    scheduledForEpochMillis = 0L,
+                    sentPartCount = 0,
+                ),
+            ),
         )
     }
 }
@@ -165,6 +197,7 @@ fun SchedulerRoute(
     onScheduleSmsClick: () -> Unit = {},
     onEditScheduledSmsClick: (String) -> Unit = {},
     onNavigateBottomTab: (PrimaryBottomNavTab) -> Unit = {},
+    initialSelectedScheduleUuid: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -208,12 +241,15 @@ fun SchedulerRoute(
             onBackClick = onBackClick,
             onScheduleSmsClick = onScheduleSmsClick,
             onEditScheduledSmsClick = ::openInlineEdit,
+            onSaveScheduledSmsEdit = viewModel::onUpdateScheduledMessage,
             onCancelScheduledSmsClick = { uuid -> pendingCancelUuid = uuid },
             onAllowExactTimingClick = { launchExactAlarmSettings(context, viewModel) },
             onRetryFailedPartsClick = viewModel::onRetryFailedParts,
             onEditOrCancelClick = { uuid -> needsAttentionSheetUuid = uuid },
             onDismissStatusMessage = viewModel::onDismissStatusMessage,
             onSelectBottomTab = onNavigateBottomTab,
+            initialSelectedScheduleUuid = initialSelectedScheduleUuid,
+            useInternalActionSheetOnCardTap = false,
         )
 
         val attentionUuid = needsAttentionSheetUuid
@@ -481,42 +517,59 @@ fun SchedulerScreen(
     onBackClick: () -> Unit = {},
     onScheduleSmsClick: () -> Unit = {},
     onEditScheduledSmsClick: (String) -> Unit = {},
+    onSaveScheduledSmsEdit: ((scheduleUuid: String, bodyText: String, scheduledForEpochMillis: Long) -> Unit)? = null,
     onCancelScheduledSmsClick: ((String) -> Unit)? = null,
     onAllowExactTimingClick: () -> Unit = {},
     onRetryFailedPartsClick: (String) -> Unit = {},
-    onEditOrCancelClick: (String) -> Unit = {},
+    onEditOrCancelClick: ((String) -> Unit)? = null,
     onDismissStatusMessage: () -> Unit = {},
     onSelectBottomTab: (PrimaryBottomNavTab) -> Unit = {},
+    initialSelectedScheduleUuid: String? = null,
     showBottomNavBar: Boolean = true,
+    useInternalActionSheetOnCardTap: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.surface,
-        floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = onScheduleSmsClick,
-                shape = CircleShape,
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("scheduler_new_sms_button")
-                    .semantics { contentDescription = "Schedule SMS" },
-                icon = {
-                    Icon(
-                        imageVector = Icons.Outlined.Schedule,
-                        contentDescription = null,
-                    )
-                },
-                text = {
-                    Text(
-                        text = "Schedule SMS",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    )
-                },
-            )
-        },
+    var activeSheetUuid by remember { mutableStateOf(initialSelectedScheduleUuid?.takeIf { it.isNotBlank() }) }
+
+    LaunchedEffect(initialSelectedScheduleUuid) {
+        val candidate = initialSelectedScheduleUuid?.takeIf { it.isNotBlank() }
+        if (candidate != null) {
+            activeSheetUuid = candidate
+        }
+    }
+
+    val activeSheetTarget = activeSheetUuid?.let { uuid ->
+        resolveActionSheetTarget(state, uuid)
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = MaterialTheme.colorScheme.surface,
+            floatingActionButton = {
+                ExtendedFloatingActionButton(
+                    onClick = onScheduleSmsClick,
+                    shape = CircleShape,
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("scheduler_new_sms_button")
+                        .semantics { contentDescription = "Schedule SMS" },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Schedule,
+                            contentDescription = null,
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = "Schedule SMS",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        )
+                    },
+                )
+            },
         topBar = {
             Row(
                 modifier = Modifier
@@ -638,7 +691,12 @@ fun SchedulerScreen(
                     PerSegmentNeedsAttentionCard(
                         item = attentionItem,
                         onRetryFailedPartsClick = onRetryFailedPartsClick,
-                        onEditOrCancelClick = onEditOrCancelClick,
+                        onEditOrCancelClick = { uuid ->
+                            onEditOrCancelClick?.invoke(uuid)
+                            if (useInternalActionSheetOnCardTap) {
+                                activeSheetUuid = uuid
+                            }
+                        },
                     )
                 }
             }
@@ -660,13 +718,22 @@ fun SchedulerScreen(
                 ) { scheduled ->
                     ScheduledQueueCard(
                         item = scheduled,
+                        onClick = if (useInternalActionSheetOnCardTap) {
+                            { activeSheetUuid = scheduled.scheduleUuid }
+                        } else {
+                            null
+                        },
                         onEditClick = if (scheduled.isEditable) {
                             { onEditScheduledSmsClick(scheduled.scheduleUuid) }
                         } else {
                             null
                         },
                         onCancelClick = if (scheduled.isEditable) {
-                            { (onCancelScheduledSmsClick ?: onEditOrCancelClick)(scheduled.scheduleUuid) }
+                            {
+                                (onCancelScheduledSmsClick ?: onEditOrCancelClick)?.invoke(
+                                    scheduled.scheduleUuid,
+                                )
+                            }
                         } else {
                             null
                         },
@@ -729,95 +796,184 @@ fun SchedulerScreen(
                 }
             }
         }
+        }
+
+        if (activeSheetTarget != null) {
+            ScheduledMessageActionSheet(
+                target = activeSheetTarget,
+                onDismiss = { activeSheetUuid = null },
+                onConfirmCancel = { uuid ->
+                    onCancelScheduledSmsClick?.invoke(uuid)
+                },
+                onEditInComposer = onEditScheduledSmsClick,
+                onSaveEdit = onSaveScheduledSmsEdit,
+            )
+        }
     }
+}
+
+private fun resolveActionSheetTarget(
+    state: SchedulerUiState,
+    scheduleUuid: String,
+): ScheduledMessageActionSheetTarget? {
+    state.editableDetailsByUuid[scheduleUuid]?.let { return it }
+    state.needsAttentionItems.firstOrNull { it.scheduleUuid == scheduleUuid }?.let { item ->
+        return ScheduledMessageActionSheetTarget(
+            scheduleUuid = item.scheduleUuid,
+            recipientTitle = item.recipientTitle,
+            scheduleSubtitle = item.scheduleSubtitle.substringBefore(" · "),
+            sentPartCount = item.segments.count { it.state == ScheduledMessagePartState.SENT },
+        )
+    }
+    state.scheduledItems.firstOrNull { it.scheduleUuid == scheduleUuid }?.let { item ->
+        return ScheduledMessageActionSheetTarget(
+            scheduleUuid = item.scheduleUuid,
+            recipientTitle = item.recipientTitle,
+            scheduleSubtitle = item.timingSubtitle.substringBefore(" · "),
+        )
+    }
+    return null
 }
 
 @Composable
 private fun ScheduledQueueCard(
     item: ScheduledQueueItemUiModel,
+    onClick: (() -> Unit)? = null,
     onEditClick: (() -> Unit)? = null,
     onCancelClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("scheduled_queue_card_${item.scheduleUuid}"),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(
-            width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-        ),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+    val manageDescription = stringResource(
+        R.string.scheduler_queue_card_manage_cd_format,
+        item.recipientTitle,
+    )
+    val cardModifier = modifier
+        .fillMaxWidth()
+        .heightIn(min = 64.dp)
+        .testTag("scheduled_queue_card_${item.scheduleUuid}")
+        .semantics {
+            if (onClick != null) {
+                contentDescription = "$manageDescription. ${item.timingSubtitle}"
+            }
+        }
+    val shape = RoundedCornerShape(16.dp)
+    val border = BorderStroke(
+        width = 1.dp,
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+    )
+
+    if (onClick != null) {
+        Surface(
+            onClick = onClick,
+            modifier = cardModifier,
+            shape = shape,
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            border = border,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            ScheduledQueueCardContent(
+                item = item,
+                isInteractive = true,
+                onEditClick = onEditClick,
+                onCancelClick = onCancelClick,
+            )
+        }
+    } else {
+        Surface(
+            modifier = cardModifier,
+            shape = shape,
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            border = border,
+        ) {
+            ScheduledQueueCardContent(
+                item = item,
+                isInteractive = false,
+                onEditClick = onEditClick,
+                onCancelClick = onCancelClick,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ScheduledQueueCardContent(
+    item: ScheduledQueueItemUiModel,
+    isInteractive: Boolean,
+    onEditClick: (() -> Unit)? = null,
+    onCancelClick: (() -> Unit)? = null,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = item.recipientTitle,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = item.timingSubtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Icon(
-                    imageVector = Icons.Outlined.Schedule,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
+                Text(
+                    text = item.recipientTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = item.timingSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (onEditClick != null || onCancelClick != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (onEditClick != null) {
-                        OutlinedButton(
-                            onClick = onEditClick,
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("scheduled_edit_${item.scheduleUuid}")
-                                .semantics {
-                                    contentDescription = "Edit scheduled message for ${item.recipientTitle}"
-                                },
-                        ) {
-                            Text("Edit")
-                        }
+            Icon(
+                imageVector = if (isInteractive) {
+                    Icons.AutoMirrored.Outlined.KeyboardArrowRight
+                } else {
+                    Icons.Outlined.Schedule
+                },
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+        if (onEditClick != null || onCancelClick != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (onEditClick != null) {
+                    OutlinedButton(
+                        onClick = onEditClick,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("scheduled_edit_${item.scheduleUuid}")
+                            .semantics {
+                                contentDescription = "Edit scheduled message for ${item.recipientTitle}"
+                            },
+                    ) {
+                        Text("Edit")
                     }
-                    if (onCancelClick != null) {
-                        TextButton(
-                            onClick = onCancelClick,
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("scheduled_cancel_${item.scheduleUuid}")
-                                .semantics {
-                                    contentDescription = "Cancel scheduled message for ${item.recipientTitle}"
-                                },
-                        ) {
-                            Text(
-                                text = "Cancel",
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
+                }
+                if (onCancelClick != null) {
+                    TextButton(
+                        onClick = onCancelClick,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("scheduled_cancel_${item.scheduleUuid}")
+                            .semantics {
+                                contentDescription = "Cancel scheduled message for ${item.recipientTitle}"
+                            },
+                    ) {
+                        Text(
+                            text = "Cancel",
+                            color = MaterialTheme.colorScheme.error,
+                        )
                     }
                 }
             }
