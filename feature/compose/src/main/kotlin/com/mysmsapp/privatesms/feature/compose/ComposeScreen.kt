@@ -285,6 +285,7 @@ class ComposeViewModel(
 ) : ViewModel() {
 
     @Inject
+    @Suppress("LongParameterList")
     constructor(
         savedStateHandle: SavedStateHandle,
         smsRoleController: SmsRoleController,
