@@ -4,10 +4,8 @@ import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.io.File
-import java.security.KeyStore
 import java.security.SecureRandom
 import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
@@ -76,28 +74,14 @@ interface MasterKeyWrapper {
 class AndroidKeystoreMasterKeyWrapper(
     private val alias: String = KeystoreMasterKeyPolicy.SQLCIPHER_WRAPPER_ALIAS,
 ) : MasterKeyWrapper {
-    private val keyStoreType = "AndroidKeyStore"
-
-    private fun getOrCreateSecretKey(): SecretKey {
-        val ks = KeyStore.getInstance(keyStoreType).apply { load(null) }
-        val existing = ks.getEntry(alias, null) as? KeyStore.SecretKeyEntry
-        if (existing != null) return existing.secretKey
-
-        val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, keyStoreType)
-        return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                keyGenerator.init(KeystoreMasterKeyPolicy.buildKeyGenParameterSpec(alias, preferStrongBox = true))
-                keyGenerator.generateKey()
-            } else {
-                keyGenerator.init(KeystoreMasterKeyPolicy.buildKeyGenParameterSpec(alias, preferStrongBox = false))
-                keyGenerator.generateKey()
-            }
-        } catch (_: Exception) {
-            // StrongBox may be unavailable on mid-range devices; fall back to TEE-backed Keystore.
-            keyGenerator.init(KeystoreMasterKeyPolicy.buildKeyGenParameterSpec(alias, preferStrongBox = false))
-            keyGenerator.generateKey()
-        }
-    }
+    private fun getOrCreateSecretKey(): SecretKey =
+        KeystoreAesGcmHelper.getOrCreateWrappingKey(
+            alias = alias,
+            keySizeBits = 256,
+            preferStrongBoxWhenAvailable = true,
+            context = null,
+            allowJvmFallback = false,
+        )
 
     override fun wrap(plaintextKey: ByteArray, associatedData: ByteArray): ByteArray {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -172,16 +156,7 @@ class SqlCipherPassphraseManager(
         }
         val rawKey = ByteArray(32).also { secureRandom.nextBytes(it) }
         val wrapped = keyWrapper.wrap(rawKey, associatedData)
-        val tempFile = File(storageDirectory, "sqlcipher_db_key_v1.bin.tmp")
-        tempFile.outputStream().use { fos ->
-            fos.write(wrapped)
-            fos.flush()
-            fos.fd.sync()
-        }
-        if (!tempFile.renameTo(wrappedKeyFile)) {
-            tempFile.copyTo(wrappedKeyFile, overwrite = true)
-            tempFile.delete()
-        }
+        writeBytesAtomically(wrappedKeyFile, wrapped, syncFd = true)
         return rawKey
     }
 }
