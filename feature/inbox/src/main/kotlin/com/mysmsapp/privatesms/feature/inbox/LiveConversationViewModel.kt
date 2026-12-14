@@ -193,13 +193,13 @@ class LiveConversationViewModel(
 
             // Fallback to SQLCipher passbook cache when TelephonyProvider has no rows (e.g. demo/offline preview)
             if (!loadedFromTelephony && normalized.isNotEmpty()) {
-                observePassbookFallback(normalized)
+                observeFallbackPassbookMessages(normalized)
             }
         }
     }
 
-    private suspend fun observePassbookFallback(senderAddress: String) {
-        offlinePassbookRepository.observeMessagesBySender(senderAddress).collect { records ->
+    private suspend fun observeFallbackPassbookMessages(normalized: String) {
+        offlinePassbookRepository.observeMessagesBySender(normalized).collect { records ->
             if (records.isEmpty()) return@collect
             val evaluated = withContext(ioDispatcher) {
                 val incoming = records.map { rec ->
@@ -221,7 +221,7 @@ class LiveConversationViewModel(
                 val selected = evaluated.firstOrNull { it.sms.messageId == current.selectedMessageId }
                     ?: evaluated.lastOrNull()
                 current.copy(
-                    threadHeader = TraiHeaderParser.parse(senderAddress),
+                    threadHeader = TraiHeaderParser.parse(normalized),
                     dateLabel = latestDateLabel,
                     messages = evaluated,
                     outboundMetaByMessageId = emptyMap(),

@@ -79,7 +79,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import com.mysmsapp.privatesms.core.designsystem.component.SimSelectorChip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
@@ -89,6 +88,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
+import com.mysmsapp.privatesms.core.designsystem.component.SimSelectorChip
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
@@ -1048,7 +1048,7 @@ fun ComposeScreen(
 ) {
     var simMenuExpanded by remember { mutableStateOf(false) }
 
-    ComposeDialogsHost(
+    ComposeScreenDialogs(
         uiState = uiState,
         onConfirmSimPermissionRequest = onConfirmSimPermissionRequest,
         onDismissSimPermissionRationale = onDismissSimPermissionRationale,
