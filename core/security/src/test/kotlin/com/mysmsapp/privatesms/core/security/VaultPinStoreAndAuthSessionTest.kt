@@ -201,7 +201,7 @@ class VaultPinStoreAndAuthSessionTest {
             override val policy: VaultPinKeyPolicy = delegate.policy
             override fun read(): VaultPinRecord {
                 if (shouldThrowOnRead) {
-                    throw RuntimeException("Simulated Keystore or I/O read failure")
+                    throw IllegalStateException("Simulated Keystore or I/O read failure")
                 }
                 return delegate.read()
             }

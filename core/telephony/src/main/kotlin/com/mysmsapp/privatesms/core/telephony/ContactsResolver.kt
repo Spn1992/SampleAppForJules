@@ -488,3 +488,19 @@ private fun Cursor.readStringOrEmpty(columnName: String): String {
     val index = getColumnIndex(columnName)
     return if (index >= 0 && !isNull(index)) getString(index).orEmpty() else ""
 }
+
+private fun android.content.ContentResolver.safeQuery(
+    uri: Uri,
+    projection: Array<String>?,
+    selection: String?,
+    selectionArgs: Array<String>?,
+    sortOrder: String?,
+): Cursor? = try {
+    query(uri, projection, selection, selectionArgs, sortOrder)
+} catch (_: SecurityException) {
+    null
+} catch (_: IllegalArgumentException) {
+    null
+} catch (_: RuntimeException) {
+    null
+}
