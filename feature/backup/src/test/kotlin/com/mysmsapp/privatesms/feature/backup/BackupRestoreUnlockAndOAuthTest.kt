@@ -277,6 +277,7 @@ class BackupRestoreUnlockAndOAuthTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun corruptedCredentialFiles_recoverInKeystoreStoreAndViewModelWithoutCrashing() = runTest {
         val mainDispatcher = StandardTestDispatcher(testScheduler)
         val ioDispatcher = StandardTestDispatcher(testScheduler)
@@ -326,7 +327,7 @@ class BackupRestoreUnlockAndOAuthTest {
                 restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),
                 ioDispatcher = ioDispatcher,
             )
-            // Before IO finishes, printableRecoveryKey is not loaded synchronously on main.
+            // Printable recovery key must not be exposed in UI state before authentication.
             assertEquals("", viewModel.uiState.value.printableRecoveryKey)
 
             advanceUntilIdle()

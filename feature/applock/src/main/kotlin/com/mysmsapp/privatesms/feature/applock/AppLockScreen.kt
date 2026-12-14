@@ -98,6 +98,7 @@ private enum class AppLockPinSheetPurpose {
 }
 
 @Composable
+@Suppress("CyclomaticComplexMethod")
 fun AppLockRoute(
     authSessionManager: VaultAuthSessionManager,
     biometricAuthenticator: VaultBiometricAuthenticator = remember { AndroidXVaultBiometricAuthenticator() },

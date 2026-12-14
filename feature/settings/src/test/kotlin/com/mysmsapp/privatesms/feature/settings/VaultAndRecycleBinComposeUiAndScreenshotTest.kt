@@ -78,6 +78,7 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = RobolectricDeviceQualifiers.Pixel7)
+@Suppress("LargeClass")
 class VaultAndRecycleBinComposeUiAndScreenshotTest {
 
     private val tempFolder = TemporaryFolder()
@@ -794,6 +795,7 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun defaultSmsOffboardingSetupPinWhileLocked_gatesCreateSheetBehindBiometricVerification() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val provider = UiTestTelephonyProvider()
@@ -869,6 +871,7 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun pinStorageReadError_failsClosedDisplaysRecoveryPromptAndRecoversAfterBiometric() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val provider = UiTestTelephonyProvider()
@@ -882,7 +885,7 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         val failingStore = object : VaultPinStore {
             override val policy: VaultPinKeyPolicy = backingStore.policy
             override fun read(): VaultPinRecord {
-                if (failRead) throw RuntimeException("Keystore read error")
+                if (failRead) throw IllegalStateException("Keystore read error")
                 return backingStore.read()
             }
 

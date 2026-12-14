@@ -103,6 +103,7 @@ open class PassbookLedgerEngine(
         )
     }
 
+    @Suppress("LongMethod", "CyclomaticComplexMethod")
     open fun processCorpus(
         messages: List<PassbookSmsRecord>,
         userOverrides: Map<String, UserTransactionOverride> = emptyMap(),
@@ -228,6 +229,7 @@ open class PassbookLedgerEngine(
      * (`financial_transactions`, `financial_accounts`, `smart_reminders`, and
      * `user_transaction_overrides`) without re-scanning or reclassifying raw `sms_message_meta`.
      */
+    @Suppress("LongParameterList")
     open fun buildSummaryFromPersistedRows(
         transactions: List<FinancialTransaction>,
         accounts: List<FinancialAccountRef> = emptyList(),
@@ -271,6 +273,7 @@ open class PassbookLedgerEngine(
         }
     }
 
+    @Suppress("CyclomaticComplexMethod")
     private fun applyUserOverrides(
         rows: List<FinancialTransaction>,
         userOverrides: Map<String, UserTransactionOverride>
@@ -356,6 +359,7 @@ open class PassbookLedgerEngine(
         )
     }
 
+    @Suppress("LongMethod", "CyclomaticComplexMethod")
     private fun buildMonthlySummary(
         rows: List<FinancialTransaction>,
         referenceTimeEpochMillis: Long,
@@ -485,6 +489,7 @@ open class PassbookLedgerEngine(
         return sortAccountRefs(refs)
     }
 
+    @Suppress("CyclomaticComplexMethod")
     private fun mergePersistedAccounts(
         derivedAccounts: List<FinancialAccountRef>,
         persistedAccounts: List<FinancialAccountRef>?
