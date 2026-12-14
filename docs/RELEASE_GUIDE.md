@@ -27,7 +27,14 @@ Per the official [Android Guide for App Modules](https://developer.android.com/b
    ```bash
    keytool -list -v -keystore ~/secrets/privatesms-release.jks -alias privatesms_upload | grep "SHA256:"
    ```
-3. Supply signing credentials at release build time via environment variables (`ORG_GRADLE_PROJECT_RELEASE_STORE_FILE`, `ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD`, `ORG_GRADLE_PROJECT_RELEASE_KEY_ALIAS`, `ORG_GRADLE_PROJECT_RELEASE_KEY_PASSWORD`) or an untracked `signing.properties` file wired in `AndroidApplicationConventionPlugin`.
+3. Supply signing credentials at release build time:
+   - **Local builds**: Set environment variables (`ORG_GRADLE_PROJECT_RELEASE_STORE_FILE`, `ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD`, `ORG_GRADLE_PROJECT_RELEASE_KEY_ALIAS`, `ORG_GRADLE_PROJECT_RELEASE_KEY_PASSWORD`) or an untracked `signing.properties` file wired in `AndroidApplicationConventionPlugin`.
+   - **Automated GitHub Releases (`.github/workflows/release.yml`)**: Configure all four repository secrets in GitHub Actions:
+     - `RELEASE_KEYSTORE_BASE64` (`base64 -w 0 ~/secrets/privatesms-release.jks`)
+     - `RELEASE_STORE_PASSWORD`
+     - `RELEASE_KEY_ALIAS`
+     - `RELEASE_KEY_PASSWORD`
+     The release workflow fails immediately if any secret is unset and never falls back to an ephemeral keystore.
 
 ---
 
@@ -53,12 +60,51 @@ Before producing any release APK or AAB:
 
 ---
 
-## 4. Distribution Paths
+## 4. Automated Tag-Triggered GitHub Releases (`.github/workflows/release.yml`)
+1. Update `versionName` and `versionCode` in `gradle.properties` and commit the change.
+2. Push a semantic version tag matching `v<versionName>` (for example, `v0.1.0` when `versionName=0.1.0`):
+   ```bash
+   git tag -a v0.1.0 -m "Release v0.1.0"
+   git push origin v0.1.0
+   ```
+   You can also trigger `.github/workflows/release.yml` manually via `workflow_dispatch`.
+3. The workflow validates that the Git tag matches `gradle.properties`, requires all four production signing secrets, runs the full verification and security suite (Gradle isolation checks, `apksigner`, `zipalign`, `aapt2`, R8 Tink `seeds.txt`, unit/Robolectric tests, Lint, Detekt, Licensee, `generateReleaseCycloneDxSbom`, and `osv-scanner`), generates `SHA256SUMS.txt`, attests build provenance via `actions/attest-build-provenance`, and publishes a GitHub Release containing:
+   - `app-standard-release.apk`
+   - `app-offline-release.apk`
+   - `standardRelease.cdx.json`
+   - `offlineRelease.cdx.json`
+   - `SHA256SUMS.txt`
+   - Release notes with the production signing certificate SHA-256 fingerprint.
+
+> **Note on Pull Request CI Artifacts**: Runs of `.github/workflows/ci.yml` without production signing secrets sign test APKs with an ephemeral verification keystore and upload them as `apk-standard-ci-ephemeral` and `apk-offline-ci-ephemeral` (with a `sha256sums-ci-ephemeral` manifest). Only GitHub Releases published by `.github/workflows/release.yml` are production-signed.
+
+---
+
+## 5. Distribution Paths
 
 ### Path A: Personal Sideload (Primary Mode in `SPEC.md` Section 0)
-1. Copy the verified `app-standard-release.apk` (or `app-offline-release.apk` if you only want local SAF backups) to your Android 14 phone.
-2. Install via `adb install app-offline-release.apk` or your file manager.
-3. Note on Android 13–15 Restricted Settings for sideloaded APKs:
+1. Download `app-standard-release.apk` (or `app-offline-release.apk` if you only want local SAF backups) and `SHA256SUMS.txt` from the official GitHub Release.
+2. **Verify SHA-256 checksums** before installing:
+   ```bash
+   sha256sum -c SHA256SUMS.txt
+   ```
+   If you downloaded only a single flavor APK alongside `SHA256SUMS.txt`, pass `--ignore-missing`:
+   ```bash
+   sha256sum -c --ignore-missing SHA256SUMS.txt
+   ```
+3. **Verify GitHub build provenance attestations** using the [GitHub CLI (`gh`)](https://cli.github.com/):
+   ```bash
+   gh attestation verify app-standard-release.apk --repo Spn1992/SampleAppForJules
+   gh attestation verify app-offline-release.apk --repo Spn1992/SampleAppForJules
+   gh attestation verify standardRelease.cdx.json --repo Spn1992/SampleAppForJules
+   gh attestation verify offlineRelease.cdx.json --repo Spn1992/SampleAppForJules
+   ```
+4. **Verify APK signature and signing certificate fingerprint** against the SHA-256 fingerprint published in the GitHub Release notes:
+   ```bash
+   $ANDROID_HOME/build-tools/35.0.0/apksigner verify --verbose --print-certs app-standard-release.apk
+   ```
+5. Copy the verified APK to your Android 14 phone and install via `adb install app-offline-release.apk` or your file manager.
+6. Note on Android 13–15 Restricted Settings for sideloaded APKs:
    - If Android greys out special permissions on a sideloaded APK, `MySMSApp`'s guided Restricted Settings onboarding (`:feature:onboarding`) walks you through **System Settings → Apps → MySMSApp → top-right `⋮` menu → Allow restricted settings** and automatically resumes `RoleManager.ROLE_SMS` setup.
 
 ### Path B: Optional Google Play Publishing (`SPEC.md` Section 5.5)
