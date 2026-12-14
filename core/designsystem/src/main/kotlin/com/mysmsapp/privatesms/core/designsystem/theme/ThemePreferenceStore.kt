@@ -13,6 +13,7 @@ import dagger.Module
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
@@ -24,6 +25,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.launch
 
 data class ThemePreferenceState(
@@ -84,18 +87,27 @@ class DataStoreThemePreferenceStore(
 
     init {
         scope.launch {
-            dataStore.data.collect { prefs ->
-                val modeName = prefs[KEY_THEME_PREFERENCE]
-                val preference = ThemePreference.entries.firstOrNull { it.name == modeName }
-                    ?: ThemePreference.SYSTEM
-                val dynamicColor = prefs[KEY_DYNAMIC_COLOR] ?: false
-                val resolved = ThemePreferenceState(
-                    themePreference = preference,
-                    dynamicColor = dynamicColor,
-                )
-                stateAtomic.set(resolved)
-                _themeState.value = resolved
-            }
+            dataStore.data
+                .retryWhen { cause, attempt ->
+                    cause is IOException && attempt < MAX_DATASTORE_READ_RETRIES
+                }
+                .catch { error ->
+                    if (error !is IOException) {
+                        throw error
+                    }
+                }
+                .collect { prefs ->
+                    val modeName = prefs[KEY_THEME_PREFERENCE]
+                    val preference = ThemePreference.entries.firstOrNull { it.name == modeName }
+                        ?: ThemePreference.SYSTEM
+                    val dynamicColor = prefs[KEY_DYNAMIC_COLOR] ?: false
+                    val resolved = ThemePreferenceState(
+                        themePreference = preference,
+                        dynamicColor = dynamicColor,
+                    )
+                    stateAtomic.set(resolved)
+                    _themeState.value = resolved
+                }
         }
     }
 
@@ -120,6 +132,7 @@ class DataStoreThemePreferenceStore(
     }
 
     private companion object {
+        const val MAX_DATASTORE_READ_RETRIES = 3L
         val KEY_THEME_PREFERENCE = stringPreferencesKey("theme_preference")
         val KEY_DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
     }
