@@ -51,7 +51,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.designsystem.component.ToggleableChecklistRow
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.HiddenThreadSummary
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
@@ -199,12 +198,7 @@ fun DefaultSmsOffboardingScreen(
                 selectedCount = selectedKeys.size,
                 onSaveEncryptedBackupClick = onSaveEncryptedBackupClick,
                 onConfirmRestoreAndSwitch = {
-                    if (vaultAuthRequired && selectedKeys.isEmpty()) {
-                        blockedRestoreNotice = blockedNoticeText
-                        onRequestBiometricUnlock()
-                    } else {
-                        onRestoreSelectedAndLaunchSystemPicker(selectedKeys)
-                    }
+                    onRestoreSelectedAndLaunchSystemPicker(selectedKeys)
                 },
             )
         }
