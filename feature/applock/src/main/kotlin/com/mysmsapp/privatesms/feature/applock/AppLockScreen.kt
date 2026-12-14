@@ -97,6 +97,7 @@ private enum class AppLockPinSheetPurpose {
     CONFIGURE_PIN,
 }
 
+@Suppress("CyclomaticComplexMethod")
 @Composable
 fun AppLockRoute(
     authSessionManager: VaultAuthSessionManager,
