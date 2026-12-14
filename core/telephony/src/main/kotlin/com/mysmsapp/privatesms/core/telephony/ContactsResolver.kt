@@ -158,13 +158,21 @@ class AndroidContactsResolver @Inject constructor(
         var photoUri: String? = null
         var lookupKey: String? = null
 
-        val cursor = context.contentResolver.safeQuery(
-            uri = contactUri,
-            projection = CONTACT_URI_PROJECTION,
-            selection = null,
-            selectionArgs = null,
-            sortOrder = null,
-        ) ?: return emptyList()
+        val cursor = try {
+            context.contentResolver.query(
+                contactUri,
+                CONTACT_URI_PROJECTION,
+                null,
+                null,
+                null,
+            )
+        } catch (_: SecurityException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: RuntimeException) {
+            null
+        } ?: return emptyList()
 
         cursor.use { c ->
             if (c.moveToFirst()) {
