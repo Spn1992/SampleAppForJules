@@ -1,36 +1,47 @@
 package com.mysmsapp.privatesms.feature.compose
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
+import com.mysmsapp.privatesms.core.designsystem.component.SimSelectorChip
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
+import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
+import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
 
 @Composable
-internal fun ComposeDialogsHost(
+internal fun ComposeScreenDialogs(
     uiState: ComposeUiState,
     onConfirmSimPermissionRequest: () -> Unit,
     onDismissSimPermissionRationale: () -> Unit,
@@ -86,90 +97,228 @@ internal fun ComposeDialogsHost(
         )
     }
     if (uiState.multiNumberContactChoices.isNotEmpty()) {
-        val contactName = uiState.multiNumberContactChoices.first().displayName
-        AlertDialog(
-            onDismissRequest = onDismissMultiNumberContactDialog,
-            modifier = Modifier.testTag(ComposeTestTags.MULTI_NUMBER_PICKER_DIALOG),
-            title = { Text(contactName.ifBlank { "Choose phone number" }) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    uiState.multiNumberContactChoices.forEachIndexed { index, choice ->
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .clickable { onSelectMultiNumberContact(choice) }
-                                .testTag("compose_multi_number_option_$index"),
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text(
-                                    text = choice.phoneNumber,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                choice.phoneTypeLabel?.takeIf { it.isNotBlank() }?.let { typeLabel ->
-                                    Text(
-                                        text = typeLabel,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = onDismissMultiNumberContactDialog) {
-                    Text("Cancel")
-                }
-            },
+        MultiNumberContactPickerDialog(
+            choices = uiState.multiNumberContactChoices,
+            onSelectContact = onSelectMultiNumberContact,
+            onDismiss = onDismissMultiNumberContactDialog,
         )
     }
 }
 
 @Composable
-internal fun ComposeTopBar(
-    isEditingScheduledSms: Boolean,
-    onBackClick: () -> Unit,
+private fun MultiNumberContactPickerDialog(
+    choices: List<ContactSummary>,
+    onSelectContact: (ContactSummary) -> Unit,
+    onDismiss: () -> Unit,
 ) {
+    val contactName = choices.first().displayName
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag(ComposeTestTags.MULTI_NUMBER_PICKER_DIALOG),
+        title = { Text(contactName.ifBlank { "Choose phone number" }) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                choices.forEachIndexed { index, choice ->
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clickable { onSelectContact(choice) }
+                            .testTag("compose_multi_number_option_$index"),
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = choice.phoneNumber,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            choice.phoneTypeLabel?.takeIf { it.isNotBlank() }?.let { typeLabel ->
+                                Text(
+                                    text = typeLabel,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+
+@Composable
+internal fun ComposeControlsAndCounterRow(
+    uiState: ComposeUiState,
+    onSelectSim: (Int) -> Unit,
+    onRequestSimPermissionRationale: () -> Unit,
+    onAttachClick: () -> Unit,
+    onAttachVisualMediaClick: (() -> Unit)?,
+    onAttachDocumentClick: (() -> Unit)?,
+) {
+    var simMenuExpanded by remember { mutableStateOf(false) }
+    var attachMenuExpanded by remember { mutableStateOf(false) }
+
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            IconButton(
-                onClick = onBackClick,
-                modifier = Modifier
-                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                    .testTag(ComposeTestTags.BACK_BUTTON),
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
-                    tint = MaterialTheme.colorScheme.onSurface,
+            Box {
+                SimSelectorChip(
+                    label = uiState.selectedSimChipLabel,
+                    onClickLabel = if (!uiState.hasReadPhoneStatePermission) {
+                        "Request SIM permission"
+                    } else {
+                        "Switch SIM"
+                    },
+                    onClick = {
+                        when {
+                            !uiState.hasReadPhoneStatePermission -> onRequestSimPermissionRationale()
+                            uiState.availableSims.size > 1 -> simMenuExpanded = true
+                        }
+                    },
+                    borderColor = MaterialTheme.colorScheme.outlineVariant,
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    labelStyle = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(ComposeTestTags.SIM_CHIP),
                 )
+
+                DropdownMenu(
+                    expanded = simMenuExpanded,
+                    onDismissRequest = { simMenuExpanded = false },
+                ) {
+                    for (sim in uiState.availableSims) {
+                        DropdownMenuItem(
+                            text = { Text(sim.chipLabel) },
+                            onClick = {
+                                simMenuExpanded = false
+                                onSelectSim(sim.subscriptionId)
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        )
+                    }
+                }
             }
-            Text(
-                text = if (isEditingScheduledSms) "Edit scheduled SMS" else "New message",
-                modifier = Modifier.semantics { heading() },
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
+
+            Box {
+                val hasSplitPickers = onAttachVisualMediaClick != null || onAttachDocumentClick != null
+                OutlinedButton(
+                    onClick = {
+                        if (hasSplitPickers) {
+                            attachMenuExpanded = true
+                        } else {
+                            onAttachClick()
+                        }
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(ComposeTestTags.ATTACH_BUTTON),
+                    shape = CircleShape,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AttachFile,
+                        contentDescription = "Attach media",
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.size(4.dp))
+                    Text("Attach", style = MaterialTheme.typography.labelMedium)
+                }
+
+                if (hasSplitPickers) {
+                    DropdownMenu(
+                        expanded = attachMenuExpanded,
+                        onDismissRequest = { attachMenuExpanded = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Photos & videos") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.PhotoLibrary,
+                                    contentDescription = null,
+                                )
+                            },
+                            onClick = {
+                                attachMenuExpanded = false
+                                (onAttachVisualMediaClick ?: onAttachClick).invoke()
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(ComposeTestTags.ATTACH_MENU_MEDIA),
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Audio & contact card") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Description,
+                                    contentDescription = null,
+                                )
+                            },
+                            onClick = {
+                                attachMenuExpanded = false
+                                (onAttachDocumentClick ?: onAttachClick).invoke()
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(ComposeTestTags.ATTACH_MENU_FILES),
+                        )
+                    }
+                }
+            }
+        }
+
+        ComposeStatusCounter(uiState = uiState)
+    }
+}
+
+@Composable
+private fun ComposeStatusCounter(uiState: ComposeUiState) {
+    val effectiveMmsBudget = if (uiState.pendingAttachments.isNotEmpty()) {
+        uiState.mmsBudget ?: remember(uiState.pendingAttachments, uiState.body) {
+            MmsDraftBudgetState.fromFallbackSizes(
+                attachments = uiState.pendingAttachments,
+                textBody = uiState.body,
             )
         }
-        OfflinePrivateBadge()
+    } else {
+        null
     }
+    val statusCounterText = when {
+        effectiveMmsBudget != null -> effectiveMmsBudget.formatBudgetLabel()
+        uiState.isMmsMode -> "Group MMS"
+        else -> {
+            val segmentMetrics = remember(uiState.body) {
+                SmsSegmentCounter.calculate(uiState.body)
+            }
+            segmentMetrics.formatSummary()
+        }
+    }
+    val counterColor = if (effectiveMmsBudget?.isOverBudget == true) {
+        MaterialTheme.colorScheme.error
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Text(
+        text = statusCounterText,
+        modifier = Modifier.testTag(ComposeTestTags.SEGMENT_COUNTER),
+        style = MaterialTheme.typography.bodySmall,
+        color = counterColor,
+    )
 }

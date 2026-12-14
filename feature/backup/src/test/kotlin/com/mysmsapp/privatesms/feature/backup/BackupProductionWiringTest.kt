@@ -339,7 +339,9 @@ class BackupProductionWiringTest {
                     ),
                     logger = logger,
                 ),
-                clockEpochMs = { 1_764_910_000_000L },
+                options = com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(
+                    clockEpochMs = { 1_764_910_000_000L },
+                ),
             )
 
             viewModel.onTriggerBackupNow()
@@ -665,7 +667,9 @@ class BackupProductionWiringTest {
                         argon2Config = testArgon2Config,
                     ),
                     restoreManager = restoreManager,
-                    ioDispatcher = mainDispatcher,
+                    options = com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(
+                        ioDispatcher = mainDispatcher,
+                    ),
                 )
 
                 viewModel.onRestoreArchiveBytesSelected(archiveBytes)

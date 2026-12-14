@@ -19,6 +19,6 @@ runs:
     - name: Set up Gradle
       uses: gradle/actions/setup-gradle@v4
 
-    - name: Make gradlew executable
+    - name: Make gradlew and verification scripts executable
       shell: bash
-      run: chmod +x gradlew
+      run: chmod +x gradlew scripts/ci/verify_gradle_gates.sh

@@ -12,6 +12,10 @@ import android.graphics.Canvas
 import android.net.Uri
 import android.provider.Telephony
 import android.view.View
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -167,6 +171,18 @@ class ComposeScreenDualSimAndSegmentsTest {
         // 75-char Hindi string displays 2 SMS segments (UCS-2) instead of 1
         composeRule.onNodeWithText("75 chars · 2 SMS (UCS-2)").assertIsDisplayed()
 
+        // Verify SIM selector chip exposes at least 48.dp x 48.dp touch bounds
+        val simChipBounds = composeRule.onNodeWithTag(ComposeTestTags.SIM_CHIP)
+            .fetchSemanticsNode().touchBoundsInRoot
+        val simChipWidthDp = with(composeRule.density) { simChipBounds.width.toDp() }
+        val simChipHeightDp = with(composeRule.density) { simChipBounds.height.toDp() }
+        assertTrue("SIM chip touch width ($simChipWidthDp) must be >= 48.dp", simChipWidthDp >= 48.dp)
+        assertTrue("SIM chip touch height ($simChipHeightDp) must be >= 48.dp", simChipHeightDp >= 48.dp)
+
+        val composeSimPng = File("/tmp/compose_sim_chip_screen.png")
+        saveAllRootViewsScreenshot(composeSimPng)
+        assertTrue("Compose SIM chip screenshot must be non-empty", composeSimPng.length() > 1024)
+
         // Select SIM 2 · Jio via the SIM chip dropdown
         composeRule.onNodeWithTag(ComposeTestTags.SIM_CHIP).performClick()
         composeRule.waitForIdle()
@@ -292,6 +308,34 @@ class ComposeScreenDualSimAndSegmentsTest {
         // Verify ViewModel can toggle schedule sheet without auto-sending
         viewModel.onOpenScheduleSheet()
         assertTrue(viewModel.uiState.value.showScheduleSheet)
+    }
+
+    @Test
+    fun `ComposeScreen role warning banner exposes polite live region when default SMS role is not held`() {
+        composeRule.setContent {
+            MySmsTheme {
+                ComposeScreen(
+                    uiState = ComposeUiState(
+                        isSmsRoleHeld = false,
+                        recipients = "+919820144120",
+                        body = "Draft text",
+                    ),
+                    onBackClick = {},
+                    onRecipientsChanged = {},
+                    onBodyChanged = {},
+                    onSelectSim = {},
+                    onRequestSimPermissionRationale = {},
+                    onAttachClick = {},
+                    onRemoveAttachment = {},
+                    onSendClick = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(ComposeTestTags.ROLE_WARNING_BANNER)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }
 
     @Test

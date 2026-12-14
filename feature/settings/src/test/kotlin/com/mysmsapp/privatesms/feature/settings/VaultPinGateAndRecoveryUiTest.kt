@@ -35,6 +35,7 @@ import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -87,9 +88,9 @@ class VaultPinGateAndRecoveryUiTest {
     fun defaultSmsOffboardingSetupPinWhileLocked_gatesCreateSheetBehindBiometricVerification() {
         val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
         val fakeBiometric = FakeVaultBiometricAuthenticator(nextResult = VaultBiometricAuthResult.Cancelled)
-        mountVaultRouteWithLockedMessage(
+        setUpLockedVaultRoute(
             folderName = "offboard_pin_gate_files",
-            address = "+919866600000",
+            sender = "+919866600000",
             body = "Private message without PIN",
             authSession = authSession,
             fakeBiometric = fakeBiometric,
@@ -100,6 +101,7 @@ class VaultPinGateAndRecoveryUiTest {
             .performClick()
         composeRule.waitForIdle()
 
+        // Tapping "Set up Vault PIN" while locked must prompt biometric/device-credential and deny CREATE sheet on cancel
         composeRule.onNodeWithTag("offboarding_unlock_pin_btn").performClick()
         composeRule.waitForIdle()
         assertEquals(1, fakeBiometric.invocationCount)
@@ -109,13 +111,14 @@ class VaultPinGateAndRecoveryUiTest {
         assertFalse(authSession.isPinConfigured.value)
         composeRule.onNodeWithTag("offboarding_auth_feedback").assertIsDisplayed()
 
+        // When biometric succeeds, CREATE sheet opens and allows saving a new PIN
         fakeBiometric.nextResult = VaultBiometricAuthResult.Succeeded
         composeRule.onNodeWithTag("offboarding_unlock_pin_btn").performClick()
         composeRule.waitForIdle()
         assertTrue(authSession.isUnlocked.value)
         composeRule.onNodeWithText("Create Vault PIN").assertIsDisplayed()
 
-        enterAndConfirmPin(listOf('4', '3', '2', '1'))
+        enterAndConfirmPin("4321")
         composeRule.waitUntil(timeoutMillis = 5_000) { authSession.isPinConfigured.value }
         composeRule.waitForIdle()
 
@@ -130,18 +133,21 @@ class VaultPinGateAndRecoveryUiTest {
         val failingStore = object : VaultPinStore {
             override val policy: VaultPinKeyPolicy = backingStore.policy
             override fun read(): VaultPinRecord {
-                if (failRead) throw IllegalStateException("Keystore read error")
+                if (failRead) throw IOException("Keystore read error")
                 return backingStore.read()
             }
 
             override fun write(record: VaultPinRecord) = backingStore.write(record)
             override fun clear() = backingStore.clear()
         }
-        val authSession = VaultAuthSessionManager(pinStore = failingStore, pbkdf2Iterations = 10_000)
+        val authSession = VaultAuthSessionManager(
+            pinStore = failingStore,
+            pbkdf2Iterations = 10_000,
+        )
         val fakeBiometric = FakeVaultBiometricAuthenticator(nextResult = VaultBiometricAuthResult.Cancelled)
-        mountVaultRouteWithLockedMessage(
+        setUpLockedVaultRoute(
             folderName = "corrupt_pin_files",
-            address = "+919822233333",
+            sender = "+919822233333",
             body = "Corrupted PIN store protected secret",
             authSession = authSession,
             fakeBiometric = fakeBiometric,
@@ -150,6 +156,7 @@ class VaultPinGateAndRecoveryUiTest {
         composeRule.onNodeWithTag("manage_vault_button").performClick()
         composeRule.waitForIdle()
 
+        // Vault stays locked, recovery prompt is displayed, and CREATE PIN sheet is blocked without auth
         assertTrue(authSession.hasPinStorageReadError.value)
         assertTrue(authSession.isPinConfigured.value)
         assertFalse(authSession.isUnlocked.value)
@@ -166,6 +173,7 @@ class VaultPinGateAndRecoveryUiTest {
         assertEquals(0, composeRule.onAllNodesWithText("Create Vault PIN").fetchSemanticsNodes().size)
         assertFalse(authSession.isUnlocked.value)
 
+        // Biometric recovery unlocks Vault and opens Create Vault PIN to persist a fresh PIN
         failRead = false
         fakeBiometric.nextResult = VaultBiometricAuthResult.Succeeded
         composeRule.onNodeWithTag("open_vault_pin_sheet_btn").performClick()
@@ -173,7 +181,7 @@ class VaultPinGateAndRecoveryUiTest {
         assertTrue(authSession.isUnlocked.value)
         composeRule.onNodeWithText("Create Vault PIN").assertIsDisplayed()
 
-        enterAndConfirmPin(listOf('7', '8', '9', '0'))
+        enterAndConfirmPin("7890")
         composeRule.waitUntil(timeoutMillis = 5_000) { !authSession.hasPinStorageReadError.value }
         composeRule.waitForIdle()
 
@@ -181,16 +189,16 @@ class VaultPinGateAndRecoveryUiTest {
         assertTrue(authSession.unlockWithPin("7890".toCharArray()))
     }
 
-    private fun mountVaultRouteWithLockedMessage(
+    private fun setUpLockedVaultRoute(
         folderName: String,
-        address: String,
+        sender: String,
         body: String,
         authSession: VaultAuthSessionManager,
         fakeBiometric: FakeVaultBiometricAuthenticator,
     ) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val provider = UiTestTelephonyProvider()
-        val vaultSmsId = provider.seedSms(address, body)
+        val vaultSmsId = provider.seedSms(sender, body)
         val dao = db.vaultTrashDao()
         val crypto = TinkStreamingAttachmentCrypto(tempFolder.newFolder(folderName), EphemeralAesGcmKeyWrapper())
         val stateMachine = VaultTrashStateMachine(dao, provider, crypto)
@@ -222,15 +230,13 @@ class VaultPinGateAndRecoveryUiTest {
         composeRule.waitForIdle()
     }
 
-    private fun enterAndConfirmPin(digits: List<Char>) {
-        digits.forEach { digit ->
-            composeRule.onNodeWithTag("vault_pin_key_$digit").performScrollTo().performClick()
+    private fun enterAndConfirmPin(pin: String) {
+        repeat(2) {
+            pin.forEach { digit ->
+                composeRule.onNodeWithTag("vault_pin_key_$digit").performScrollTo().performClick()
+            }
+            composeRule.onNodeWithTag("vault_pin_submit_btn").performScrollTo().performClick()
+            composeRule.waitForIdle()
         }
-        composeRule.onNodeWithTag("vault_pin_submit_btn").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        digits.forEach { digit ->
-            composeRule.onNodeWithTag("vault_pin_key_$digit").performScrollTo().performClick()
-        }
-        composeRule.onNodeWithTag("vault_pin_submit_btn").performScrollTo().performClick()
     }
 }
