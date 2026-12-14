@@ -78,6 +78,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
+import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.TabularDisplayStyle
 import kotlin.math.roundToInt
 import com.mysmsapp.privatesms.core.model.AccountKind
@@ -257,30 +259,15 @@ private fun PassbookHeader(
     onToggleHideBalances: () -> Unit,
     onHeaderLockClick: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column {
-            Text(
-                text = "Passbook",
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = "Offline · As per SMS alerts",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
+    ScreenTopBar(
+        title = "Passbook",
+        titleStyle = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+        titleColor = MaterialTheme.colorScheme.onSurface,
+        subtitle = "Offline · As per SMS alerts",
+        subtitleStyle = MaterialTheme.typography.bodySmall,
+        subtitleColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        trailingActionsSpacing = 6.dp,
+        trailingActions = {
             val isLockActive = isLocked || isLockEnabled
             val lockContentDescription = when {
                 isLocked -> "Passbook locked. Authenticate to unlock."
@@ -352,8 +339,9 @@ private fun PassbookHeader(
                     }
                 }
             }
-        }
-    }
+        },
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+    )
 }
 
 @Composable
@@ -663,10 +651,10 @@ private fun UpcomingAutoPayBanner(
                     tint = MaterialTheme.colorScheme.onTertiaryContainer,
                     modifier = Modifier.size(18.dp)
                 )
-                Text(
-                    text = "Upcoming AutoPay · 24h RBI Notice",
+                SectionHeader(
+                    title = "Upcoming AutoPay · 24h RBI Notice",
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
                 )
             }
 
@@ -736,10 +724,10 @@ private fun SettledActivitySection(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "Settled Activity",
+            SectionHeader(
+                title = "Settled Activity",
                 style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
             )
             if (selectedAccount != null) {
                 Surface(
@@ -1009,10 +997,10 @@ private fun TransactionDetailOverlay(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
-                        Text(
-                            text = "Transaction & Ledger State",
+                        SectionHeader(
+                            title = "Transaction & Ledger State",
                             style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
                             text = "${transaction.institution} ··${transaction.last4} · ${InrCurrencyFormatter.formatRupeesFromPaise(transaction.amountPaise)}",

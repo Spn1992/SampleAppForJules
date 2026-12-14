@@ -69,6 +69,7 @@ class VaultSafeguardDialogsAndOffboardingUiTest {
         .around(databaseRule)
         .around(composeRule)
 
+    @Suppress("LongMethod")
     @Test
     fun defaultSmsOffboarding_emptySelectionWithLockedVaultLaunchesPickerImmediately_whileSelectingVaultStillPromptsAuth() {
         val context = ApplicationProvider.getApplicationContext<Context>()

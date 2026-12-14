@@ -660,8 +660,12 @@ class ConversationMoveRuleScreenTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Ananya Sharma").assertIsDisplayed()
-        composeRule.onNodeWithText("+91 98201 44510").assertIsDisplayed()
+        composeRule.onNodeWithText("Ananya Sharma")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule.onNodeWithText("+91 98201 44510")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
         composeRule.onNodeWithText("AS").assertIsDisplayed()
     }
 

@@ -1483,6 +1483,7 @@ private fun emptyVaultTrashInventory(): VaultTrashInventory = VaultTrashInventor
     hiddenThreads = emptyList(),
 )
 
+@Suppress("CyclomaticComplexMethod")
 @Composable
 private fun HighlightedAllMessagesSection(
     highlightedSmsId: String,

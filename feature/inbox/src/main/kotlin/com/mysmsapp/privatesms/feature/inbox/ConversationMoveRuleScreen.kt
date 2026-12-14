@@ -114,7 +114,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -130,6 +129,8 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
+import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
@@ -794,167 +795,125 @@ private fun ConversationTopBar(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.statusBarsPadding()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(64.dp)
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(
-                    onClick = onBackClick,
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        tint = colors.onSurface,
-                    )
-                }
-
-                Surface(
-                    color = colors.secondaryContainer,
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .padding(end = 10.dp)
-                        .size(40.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        val photo = contactBitmap
-                        if (photo != null) {
-                            Image(
-                                bitmap = photo,
-                                contentDescription = displayTitle,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(CircleShape),
-                            )
-                        } else if (avatarInitials != null) {
-                            Text(
-                                text = avatarInitials,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = colors.onSecondaryContainer,
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Outlined.Person,
-                                contentDescription = null,
-                                tint = colors.onSecondaryContainer,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-                }
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(1.dp),
-                ) {
-                    Text(
-                        text = displayTitle,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .testTag("conversation_top_bar_title")
-                            .semantics { heading() },
-                    )
-                    Text(
-                        text = displaySubtitle,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("conversation_top_bar_subtitle"),
-                    )
-                }
-
-                Box {
+            ScreenTopBar(
+                title = displayTitle,
+                titleStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                titleColor = colors.onSurface,
+                titleMaxLines = 1,
+                titleOverflow = TextOverflow.Ellipsis,
+                titleTestTag = "conversation_top_bar_title",
+                subtitle = displaySubtitle,
+                subtitleStyle = MaterialTheme.typography.labelMedium,
+                subtitleColor = colors.onSurfaceVariant,
+                subtitleMaxLines = 1,
+                subtitleOverflow = TextOverflow.Ellipsis,
+                subtitleTestTag = "conversation_top_bar_subtitle",
+                titleSubtitleSpacing = 1.dp,
+                leadingContent = {
                     IconButton(
-                        onClick = { overflowExpanded = true },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("conversation_overflow_menu_button"),
+                        onClick = onBackClick,
+                        modifier = Modifier.size(48.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Default.MoreVert,
-                            contentDescription = "More options",
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
                             tint = colors.onSurface,
                         )
                     }
-                    DropdownMenu(
-                        expanded = overflowExpanded,
-                        onDismissRequest = { overflowExpanded = false },
+
+                    Surface(
+                        color = colors.secondaryContainer,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .padding(end = 10.dp)
+                            .size(40.dp),
                     ) {
-                        DropdownMenuItem(
-                            text = { Text("Lock conversation to Vault") },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Outlined.Lock,
-                                    contentDescription = null,
+                        Box(contentAlignment = Alignment.Center) {
+                            val photo = contactBitmap
+                            if (photo != null) {
+                                Image(
+                                    bitmap = photo,
+                                    contentDescription = displayTitle,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(CircleShape),
                                 )
-                            },
-                            onClick = {
-                                overflowExpanded = false
-                                onLockConversationToVault()
-                            },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("conversation_menu_lock_to_vault"),
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Block sender") },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Outlined.Block,
-                                    contentDescription = null,
+                            } else if (avatarInitials != null) {
+                                Text(
+                                    text = avatarInitials,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = colors.onSecondaryContainer,
                                 )
-                            },
-                            onClick = {
-                                overflowExpanded = false
-                                onBlockSender()
-                            },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("conversation_menu_block_sender"),
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Report spam to 1909") },
-                            leadingIcon = {
+                            } else {
                                 Icon(
-                                    imageVector = Icons.Outlined.Report,
+                                    imageVector = Icons.Outlined.Person,
                                     contentDescription = null,
+                                    tint = colors.onSecondaryContainer,
+                                    modifier = Modifier.size(20.dp),
                                 )
-                            },
-                            onClick = {
-                                overflowExpanded = false
-                                onReportSpam1909()
-                            },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("conversation_menu_report_1909"),
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Move to Trash") },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Outlined.Delete,
-                                    contentDescription = null,
-                                )
-                            },
-                            onClick = {
-                                overflowExpanded = false
-                                onMoveConversationToTrash()
-                            },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("conversation_menu_move_to_trash"),
-                        )
+                            }
+                        }
                     }
-                }
-            }
+                },
+                leadingSpacing = 0.dp,
+                trailingActions = {
+                    Box {
+                        IconButton(
+                            onClick = { overflowExpanded = true },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("conversation_overflow_menu_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "More options",
+                                tint = colors.onSurface,
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = overflowExpanded,
+                            onDismissRequest = { overflowExpanded = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Lock conversation to Vault") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Lock,
+                                        contentDescription = null,
+                                    )
+                                },
+                                onClick = {
+                                    overflowExpanded = false
+                                    onLockConversationToVault()
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("conversation_menu_lock_to_vault"),
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Move to Trash") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Delete,
+                                        contentDescription = null,
+                                    )
+                                },
+                                onClick = {
+                                    overflowExpanded = false
+                                    onMoveConversationToTrash()
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("conversation_menu_move_to_trash"),
+                            )
+                        }
+                    }
+                },
+                modifier = Modifier
+                    .height(64.dp)
+                    .padding(horizontal = 4.dp),
+            )
             HorizontalDivider(
                 thickness = 1.dp,
                 color = colors.outlineVariant.copy(alpha = 0.7f),
@@ -2613,10 +2572,10 @@ fun MoveMessageBottomSheetContent(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            Text(
-                text = "Move message & set rule",
+            SectionHeader(
+                title = "Move message & set rule",
                 style = MaterialTheme.typography.titleLarge,
-                color = colors.onSurface
+                color = colors.onSurface,
             )
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -2939,10 +2898,10 @@ fun WhyIsThisHereSheetContent(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Why is this here?",
+                SectionHeader(
+                    title = "Why is this here?",
                     style = MaterialTheme.typography.titleLarge,
-                    color = colors.onSurface
+                    color = colors.onSurface,
                 )
                 IconButton(
                     onClick = onCloseClick,
