@@ -92,6 +92,8 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.SimSelectorChip
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
@@ -1216,20 +1218,11 @@ fun ComposeScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 if (!uiState.isSmsRoleHeld) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag(ComposeTestTags.ROLE_WARNING_BANNER),
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.errorContainer,
-                    ) {
-                        Text(
-                            text = "Default SMS access is required before sending. Review your draft below; nothing is sent automatically.",
-                            modifier = Modifier.padding(14.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
-                    }
+                    AccessibleStatusBanner(
+                        message = "Default SMS access is required before sending. Review your draft below; nothing is sent automatically.",
+                        severity = AccessibleStatusBannerSeverity.Warning,
+                        modifier = Modifier.testTag(ComposeTestTags.ROLE_WARNING_BANNER),
+                    )
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

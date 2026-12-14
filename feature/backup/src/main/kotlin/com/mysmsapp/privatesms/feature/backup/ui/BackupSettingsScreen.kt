@@ -99,6 +99,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
@@ -516,10 +518,9 @@ fun BackupSettingsScreen(
                 }
 
                 if (state.statusMessage != null) {
-                    Text(
-                        text = state.statusMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    AccessibleStatusBanner(
+                        message = state.statusMessage,
+                        severity = AccessibleStatusBannerSeverity.Info,
                         modifier = Modifier
                             .padding(horizontal = 4.dp)
                             .semantics { liveRegion = LiveRegionMode.Polite }

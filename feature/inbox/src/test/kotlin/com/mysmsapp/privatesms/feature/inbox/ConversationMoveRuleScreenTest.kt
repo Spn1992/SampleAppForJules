@@ -10,11 +10,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
@@ -256,7 +254,9 @@ class ConversationMoveRuleScreenTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("Promotional (-P)").assertIsDisplayed()
-        composeRule.onNodeWithTag("phishing_warning_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("phishing_warning_banner")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
         composeRule.onNodeWithText("Promotions").assertIsDisplayed()
 
         val phishingPng = File("/tmp/phishing_banner_conversation.png")
