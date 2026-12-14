@@ -293,6 +293,8 @@ class ContentResolverTelephonyInboxThreadLoader(
     private val mmsSenderCache = HashMap<MessageCacheKey, String>()
     private val mmsPartsPreviewCache = HashMap<MessageCacheKey, MmsPartsPreview>()
     private val classificationCache = HashMap<MessageCacheKey, ClassificationDecision>()
+    @Volatile
+    private var cachedTriageByThreadKey: Map<String, ThreadTriageStateEntity> = emptyMap()
 
     override fun currentTotalMessageCount(): Int = synchronized(threadCacheLock) {
         trackedMessageIds.size
@@ -309,26 +311,27 @@ class ContentResolverTelephonyInboxThreadLoader(
             ""
         }
         val nowMs = System.currentTimeMillis()
-        var matched = false
-        val snapshot = synchronized(threadCacheLock) {
+        val matched = synchronized(threadCacheLock) {
+            var anyMatched = false
             for (acc in threadAccumulators.values) {
                 if (acc.matchesThread(threadId, normalizedFallback, normalizedKey)) {
                     acc.markReadInPlace()
-                    matched = true
+                    anyMatched = true
                 }
             }
-            if (!matched) {
-                return null
-            }
-            threadAccumulators.values.mapNotNull { it.toSummary(nowMs, contactsResolver) }
+            anyMatched
         }
-        return snapshot.sortedByDescending { it.timestampEpochMs }
+        if (!matched) {
+            return null
+        }
+        return snapshotSortedThreads(nowMs = nowMs, triageByThreadKey = cachedTriageByThreadKey)
     }
 
     override fun invalidateCache() {
         synchronized(threadCacheLock) {
             threadAccumulators.clear()
         }
+        cachedTriageByThreadKey = emptyMap()
         watermarkStore.reset()
     }
 
@@ -410,6 +413,7 @@ class ContentResolverTelephonyInboxThreadLoader(
         val triageByThreadKey = runCatching {
             threadTriageStateDao?.getAll()?.associateBy { it.threadKey }.orEmpty()
         }.getOrDefault(emptyMap())
+        cachedTriageByThreadKey = triageByThreadKey
 
         snapshotSortedThreads(nowMs, triageByThreadKey)
     }
@@ -1679,7 +1683,7 @@ class DefaultBackgroundInboxSorter(
                 return
             }
             activeSortJob = scope.launch {
-                runInitialSortAndDrainPending()
+                runSortLoopAndDrainPending(runInitialFirst = true)
             }
         }
     }
@@ -1752,45 +1756,23 @@ class DefaultBackgroundInboxSorter(
                 return
             }
             activeSortJob = scope.launch {
-                runRefreshAndDrainPending()
+                runSortLoopAndDrainPending(runInitialFirst = false)
             }
         }
     }
 
-    private suspend fun runInitialSortAndDrainPending() {
+    private suspend fun runSortLoopAndDrainPending(runInitialFirst: Boolean) {
         try {
-            var isInitialPass = true
+            var isInitialPass = runInitialFirst
             var shouldContinue = true
             while (shouldContinue) {
-                if (isInitialPass) {
+                val passSucceeded = if (isInitialPass) {
                     isInitialPass = false
-                    if (!executeInitialSortPass()) return
+                    executeInitialSortPass()
                 } else {
-                    if (!executeRefreshPass()) return
+                    executeRefreshPass()
                 }
-                synchronized(refreshLock) {
-                    if (pendingRefresh.compareAndSet(true, false) && accessGuard.canReadHistoricalTelephony()) {
-                        shouldContinue = true
-                    } else {
-                        shouldContinue = false
-                        activeSortJob = null
-                    }
-                }
-            }
-        } finally {
-            synchronized(refreshLock) {
-                if (activeSortJob?.isActive != true) {
-                    activeSortJob = null
-                }
-            }
-        }
-    }
-
-    private suspend fun runRefreshAndDrainPending() {
-        try {
-            var shouldContinue = true
-            while (shouldContinue) {
-                if (!executeRefreshPass()) return
+                if (!passSucceeded) return
                 synchronized(refreshLock) {
                     if (pendingRefresh.compareAndSet(true, false) && accessGuard.canReadHistoricalTelephony()) {
                         shouldContinue = true
