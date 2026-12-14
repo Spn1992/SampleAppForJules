@@ -55,6 +55,7 @@ import kotlinx.coroutines.withContext
  * selection and local attachments, and retries failed outbound messages and inbound MMS downloads.
  */
 @HiltViewModel
+@Suppress("LongParameterList")
 class LiveConversationViewModel(
     private val scopedInboxRepository: ScopedInboxRepository,
     private val offlinePassbookRepository: OfflinePassbookRepository,
@@ -70,6 +71,7 @@ class LiveConversationViewModel(
 ) : ViewModel() {
 
     @Inject
+    @Suppress("LongParameterList")
     constructor(
         scopedInboxRepository: ScopedInboxRepository,
         offlinePassbookRepository: OfflinePassbookRepository,
@@ -120,6 +122,7 @@ class LiveConversationViewModel(
         )
     }
 
+    @Suppress("CyclomaticComplexMethod", "LongMethod")
     fun bindConversation(senderAddress: String, threadId: Long = -1L) {
         val normalized = senderAddress.trim()
         if (boundSenderAddress == normalized && boundThreadId == threadId && observeJob?.isActive == true) {
@@ -190,38 +193,42 @@ class LiveConversationViewModel(
 
             // Fallback to SQLCipher passbook cache when TelephonyProvider has no rows (e.g. demo/offline preview)
             if (!loadedFromTelephony && normalized.isNotEmpty()) {
-                offlinePassbookRepository.observeMessagesBySender(normalized).collect { records ->
-                    if (records.isEmpty()) return@collect
-                    val evaluated = withContext(ioDispatcher) {
-                        val incoming = records.map { rec ->
-                            IncomingSms(
-                                messageId = rec.smsId,
-                                sender = rec.senderAddress,
-                                body = rec.body,
-                                timestampEpochMs = rec.timestampEpochMillis,
-                                formattedTime = SmsDateFormatter.formatDayMonth(rec.timestampEpochMillis),
-                            )
-                        }
-                        currentIncomingMessages = incoming
-                        scopedInboxRepository.evaluateAndPersistBatch(incoming)
-                    }
-                    val latestDateLabel = records.lastOrNull()?.let {
-                        SmsDateFormatter.formatDayMonth(it.timestampEpochMillis)
-                    } ?: "Today"
-                    _uiState.update { current ->
-                        val selected = evaluated.firstOrNull { it.sms.messageId == current.selectedMessageId }
-                            ?: evaluated.lastOrNull()
-                        current.copy(
-                            threadHeader = TraiHeaderParser.parse(normalized),
-                            dateLabel = latestDateLabel,
-                            messages = evaluated,
-                            outboundMetaByMessageId = emptyMap(),
-                            mmsMetaByMessageId = emptyMap(),
-                            selectedMessageId = selected?.sms?.messageId,
-                            selectedDestination = selected?.decision?.category ?: current.selectedDestination,
-                        )
-                    }
+                observePassbookFallback(normalized)
+            }
+        }
+    }
+
+    private suspend fun observePassbookFallback(senderAddress: String) {
+        offlinePassbookRepository.observeMessagesBySender(senderAddress).collect { records ->
+            if (records.isEmpty()) return@collect
+            val evaluated = withContext(ioDispatcher) {
+                val incoming = records.map { rec ->
+                    IncomingSms(
+                        messageId = rec.smsId,
+                        sender = rec.senderAddress,
+                        body = rec.body,
+                        timestampEpochMs = rec.timestampEpochMillis,
+                        formattedTime = SmsDateFormatter.formatDayMonth(rec.timestampEpochMillis),
+                    )
                 }
+                currentIncomingMessages = incoming
+                scopedInboxRepository.evaluateAndPersistBatch(incoming)
+            }
+            val latestDateLabel = records.lastOrNull()?.let {
+                SmsDateFormatter.formatDayMonth(it.timestampEpochMillis)
+            } ?: "Today"
+            _uiState.update { current ->
+                val selected = evaluated.firstOrNull { it.sms.messageId == current.selectedMessageId }
+                    ?: evaluated.lastOrNull()
+                current.copy(
+                    threadHeader = TraiHeaderParser.parse(senderAddress),
+                    dateLabel = latestDateLabel,
+                    messages = evaluated,
+                    outboundMetaByMessageId = emptyMap(),
+                    mmsMetaByMessageId = emptyMap(),
+                    selectedMessageId = selected?.sms?.messageId,
+                    selectedDestination = selected?.decision?.category ?: current.selectedDestination,
+                )
             }
         }
     }
