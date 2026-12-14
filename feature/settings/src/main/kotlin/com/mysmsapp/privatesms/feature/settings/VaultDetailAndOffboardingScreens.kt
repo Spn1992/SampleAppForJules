@@ -199,12 +199,7 @@ fun DefaultSmsOffboardingScreen(
                 selectedCount = selectedKeys.size,
                 onSaveEncryptedBackupClick = onSaveEncryptedBackupClick,
                 onConfirmRestoreAndSwitch = {
-                    if (vaultAuthRequired && selectedKeys.isEmpty()) {
-                        blockedRestoreNotice = blockedNoticeText
-                        onRequestBiometricUnlock()
-                    } else {
-                        onRestoreSelectedAndLaunchSystemPicker(selectedKeys)
-                    }
+                    onRestoreSelectedAndLaunchSystemPicker(selectedKeys)
                 },
             )
         }
