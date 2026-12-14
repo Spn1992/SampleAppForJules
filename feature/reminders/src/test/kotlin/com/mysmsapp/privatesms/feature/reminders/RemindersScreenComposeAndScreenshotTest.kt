@@ -38,6 +38,7 @@ class RemindersScreenComposeAndScreenshotTest {
     fun remindersScreen_surfacesExactAlarmBanner_perSegmentRetryControls_andDirectBootHydratedCards() {
         var allowExactClicked = 0
         var retriedSmsUuid: String? = null
+        var editOrCancelSmsUuid: String? = null
 
         composeRule.setContent {
             MySmsTheme {
@@ -46,6 +47,7 @@ class RemindersScreenComposeAndScreenshotTest {
                     onBackClick = {},
                     onAllowExactTimingClick = { allowExactClicked++ },
                     onRetryFailedSmsPartsClick = { retriedSmsUuid = it },
+                    onEditOrCancelSmsClick = { editOrCancelSmsUuid = it },
                 )
             }
         }
@@ -75,10 +77,12 @@ class RemindersScreenComposeAndScreenshotTest {
 
         composeRule.onNodeWithTag("allow_exact_timing_button").performClick()
         composeRule.onNodeWithTag(retryTag).performClick()
+        composeRule.onNodeWithTag("edit_or_cancel_button_11111111-2222-4333-8444-555555555555").performClick()
         composeRule.waitForIdle()
 
         assertEquals(1, allowExactClicked)
         assertEquals("11111111-2222-4333-8444-555555555555", retriedSmsUuid)
+        assertEquals("11111111-2222-4333-8444-555555555555", editOrCancelSmsUuid)
     }
 
     @Test

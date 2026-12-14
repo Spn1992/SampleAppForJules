@@ -205,6 +205,58 @@ class AospSimulatingTelephonyProvider(
         return mmsPduRows.keys.mapNotNull { readMmsRecord(it) }.sortedByDescending { it.pdu.dateSeconds }
     }
 
+    override fun listSmsMetadata(): List<ProviderMessageMetadata> {
+        totalInteractionsCount += 1
+        return smsRows.values
+            .sortedByDescending { it.dateMillis }
+            .map { sms ->
+                ProviderMessageMetadata(
+                    providerId = sms.originalProviderId,
+                    dateEpochMillis = sms.dateMillis,
+                    isRead = sms.read,
+                    status = sms.status,
+                )
+            }
+    }
+
+    override fun listMmsMetadata(): List<ProviderMessageMetadata> {
+        totalInteractionsCount += 1
+        return mmsPduRows.values
+            .sortedByDescending { it.dateSeconds }
+            .map { pdu ->
+                ProviderMessageMetadata(
+                    providerId = pdu.originalPduId,
+                    dateEpochMillis = EpochMillis.fromMmsProvider(pdu.dateSeconds).value,
+                    isRead = pdu.read,
+                    status = pdu.status,
+                )
+            }
+    }
+
+    override fun readSmsEnvelopesByIds(providerSmsIds: Collection<Long>): List<SmsEnvelope> {
+        val distinctIds = providerSmsIds.distinct()
+        if (distinctIds.isEmpty()) return emptyList()
+        val chunks = distinctIds.chunked(AndroidTelephonyProviderGateway.MAX_IN_CLAUSE_CHUNK_SIZE)
+        totalInteractionsCount += chunks.size
+        return distinctIds.mapNotNull { smsRows[it] }.sortedByDescending { it.dateMillis }
+    }
+
+    override fun readMmsRecordsByIds(providerPduIds: Collection<Long>): List<ProviderMmsRecord> {
+        val distinctIds = providerPduIds.distinct()
+        if (distinctIds.isEmpty()) return emptyList()
+        val chunks = distinctIds.chunked(AndroidTelephonyProviderGateway.MAX_IN_CLAUSE_CHUNK_SIZE)
+        // 1 PDU chunk query + 1 batched /part chunk query + 1 /addr query per MMS row
+        totalInteractionsCount += chunks.size * 2 + distinctIds.size
+        return distinctIds.mapNotNull { id ->
+            val pdu = mmsPduRows[id] ?: return@mapNotNull null
+            ProviderMmsRecord(
+                pdu = pdu,
+                addresses = mmsAddrRows[id].orEmpty(),
+                parts = mmsPartRows[id].orEmpty(),
+            )
+        }.sortedByDescending { it.pdu.dateSeconds }
+    }
+
     override fun deleteSms(providerSmsId: Long): Boolean {
         totalInteractionsCount += 1
         if (failDeletes) return false
