@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.settings
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -386,7 +388,17 @@ private fun OffboardingHiddenThreadRow(
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onToggle)
+            .then(
+                if (isLockedVaultRow) {
+                    Modifier.clickable(onClick = onToggle)
+                } else {
+                    Modifier.toggleable(
+                        value = checked,
+                        role = Role.Checkbox,
+                        onValueChange = { onToggle() },
+                    )
+                },
+            )
             .testTag("offboarding_thread_row_${thread.storageState.name}_${thread.threadId}"),
     ) {
         Row(
@@ -404,7 +416,7 @@ private fun OffboardingHiddenThreadRow(
             } else {
                 Checkbox(
                     checked = checked,
-                    onCheckedChange = { onToggle() },
+                    onCheckedChange = null,
                 )
             }
             Column(modifier = Modifier.weight(1f)) {

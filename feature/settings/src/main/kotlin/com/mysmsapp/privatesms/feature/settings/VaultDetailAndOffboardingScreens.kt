@@ -68,6 +68,7 @@ import com.mysmsapp.privatesms.core.telephony.HiddenThreadSelectionKey
  * selecting or restoring `VAULT_OWNED` conversations until Vault authentication succeeds.
  */
 @Composable
+@Suppress("CyclomaticComplexMethod")
 fun DefaultSmsOffboardingScreen(
     inventory: VaultTrashInventory,
     onNavigateBack: () -> Unit,
@@ -199,12 +200,7 @@ fun DefaultSmsOffboardingScreen(
                 selectedCount = selectedKeys.size,
                 onSaveEncryptedBackupClick = onSaveEncryptedBackupClick,
                 onConfirmRestoreAndSwitch = {
-                    if (vaultAuthRequired && selectedKeys.isEmpty()) {
-                        blockedRestoreNotice = blockedNoticeText
-                        onRequestBiometricUnlock()
-                    } else {
-                        onRestoreSelectedAndLaunchSystemPicker(selectedKeys)
-                    }
+                    onRestoreSelectedAndLaunchSystemPicker(selectedKeys)
                 },
             )
         }
@@ -217,6 +213,7 @@ fun DefaultSmsOffboardingScreen(
  * (`eaecdb59cc4e4a50ae9c8183eddf5b25`).
  */
 @Composable
+@Suppress("CyclomaticComplexMethod")
 fun PrivateVaultManagementScreen(
     isUnlocked: Boolean,
     vaultMessages: List<MessageMetaRecord>,

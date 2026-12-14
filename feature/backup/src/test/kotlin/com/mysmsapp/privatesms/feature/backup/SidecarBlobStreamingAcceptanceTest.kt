@@ -213,6 +213,7 @@ class SidecarBlobStreamingAcceptanceTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun hundredThousandArchivedSmsOntoPopulatedStore_completesUnderXmx256m() {
         val maxHeapBytes = Runtime.getRuntime().maxMemory()
         assertTrue(

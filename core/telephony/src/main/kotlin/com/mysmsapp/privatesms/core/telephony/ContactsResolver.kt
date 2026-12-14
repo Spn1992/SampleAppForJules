@@ -113,7 +113,7 @@ class AndroidContactsResolver @Inject constructor(
         return resolved
     }
 
-    @Suppress("CyclomaticComplexMethod")
+    @Suppress("LongMethod", "CyclomaticComplexMethod", "NestedBlockDepth")
     override fun searchContacts(query: String, limit: Int): List<ContactSummary> {
         if (!hasReadContactsPermission()) {
             return emptyList()
@@ -197,6 +197,7 @@ class AndroidContactsResolver @Inject constructor(
         }
     }
 
+    @Suppress("NestedBlockDepth")
     private fun queryPhoneLookupSafely(address: String): ContactSummary? {
         val lookupUri = Uri.withAppendedPath(
             ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
@@ -219,6 +220,7 @@ class AndroidContactsResolver @Inject constructor(
         }
     }
 
+    @Suppress("NestedBlockDepth")
     private fun queryDirectPhoneDataUri(uri: Uri): List<ContactSummary> {
         return try {
             context.contentResolver.query(
@@ -237,6 +239,7 @@ class AndroidContactsResolver @Inject constructor(
         }
     }
 
+    @Suppress("NestedBlockDepth")
     private fun queryPhonesByContactId(
         contactId: String,
         fallbackDisplayName: String,
@@ -479,6 +482,22 @@ private fun Cursor.resolvePhoneLookupTypeLabel(resources: Resources): String? {
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
     }.getOrNull()
+}
+
+private fun android.content.ContentResolver.safeQuery(
+    uri: Uri,
+    projection: Array<String>?,
+    selection: String?,
+    selectionArgs: Array<String>?,
+    sortOrder: String?,
+): Cursor? = try {
+    query(uri, projection, selection, selectionArgs, sortOrder)
+} catch (_: SecurityException) {
+    null
+} catch (_: IllegalArgumentException) {
+    null
+} catch (_: RuntimeException) {
+    null
 }
 
 private fun Cursor.readStringOrEmpty(columnName: String): String {

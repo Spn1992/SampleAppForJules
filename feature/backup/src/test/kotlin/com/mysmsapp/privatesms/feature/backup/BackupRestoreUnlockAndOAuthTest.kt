@@ -390,6 +390,7 @@ class BackupRestoreUnlockAndOAuthTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun corruptedCredentialFiles_recoverInKeystoreStoreAndViewModelWithoutCrashing() = runTest {
         val mainDispatcher = StandardTestDispatcher(testScheduler)
         val ioDispatcher = StandardTestDispatcher(testScheduler)

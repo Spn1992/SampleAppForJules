@@ -120,6 +120,7 @@ import com.mysmsapp.privatesms.core.database.LegacyDatabaseImporter
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsBottomNavBar
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheet
@@ -163,8 +164,14 @@ import com.mysmsapp.privatesms.domain.GetBootstrapMetadataUseCase
 import com.mysmsapp.privatesms.feature.applock.AppLockGateOverlay
 import com.mysmsapp.privatesms.feature.applock.AppLockRoute
 import com.mysmsapp.privatesms.feature.applock.ApplockDestination
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsRoute
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
+import com.mysmsapp.privatesms.feature.blocking.BlockingDestination
+import com.mysmsapp.privatesms.feature.blocking.BlockingRoute
 import com.mysmsapp.privatesms.feature.compose.ComposeDestination
 import com.mysmsapp.privatesms.feature.compose.ComposeRoute
 import com.mysmsapp.privatesms.feature.compose.ComposeViewModel
@@ -184,6 +191,8 @@ import com.mysmsapp.privatesms.feature.scheduler.SchedulerDestination
 import com.mysmsapp.privatesms.feature.scheduler.SchedulerRoute
 import com.mysmsapp.privatesms.feature.scheduler.SchedulerViewModel
 import com.mysmsapp.privatesms.feature.search.MessageSearchRepository
+import com.mysmsapp.privatesms.feature.search.OfflineSearchRoute
+import com.mysmsapp.privatesms.feature.search.OfflineSearchTab as FeatureOfflineSearchTab
 import com.mysmsapp.privatesms.feature.settings.LostDefaultSmsBanner
 import com.mysmsapp.privatesms.feature.settings.SettingsRoute
 import com.mysmsapp.privatesms.feature.settings.SettingsViewModel
@@ -210,9 +219,11 @@ object AppRoutes {
     const val CONVERSATION = "conversation"
     const val CONVERSATION_ARG_SENDER = "senderAddress"
     const val CONVERSATION_ARG_THREAD_ID = "threadId"
+    const val CONVERSATION_ARG_HIGHLIGHT_SMS_ID = "highlightSmsId"
     const val CONVERSATION_PATTERN =
-        "$CONVERSATION?$CONVERSATION_ARG_SENDER={$CONVERSATION_ARG_SENDER}&$CONVERSATION_ARG_THREAD_ID={$CONVERSATION_ARG_THREAD_ID}"
+        "$CONVERSATION?$CONVERSATION_ARG_SENDER={$CONVERSATION_ARG_SENDER}&$CONVERSATION_ARG_THREAD_ID={$CONVERSATION_ARG_THREAD_ID}&$CONVERSATION_ARG_HIGHLIGHT_SMS_ID={$CONVERSATION_ARG_HIGHLIGHT_SMS_ID}"
     const val COMPOSE = ComposeDestination.ROUTE
+    const val BLOCKING = BlockingDestination.ROUTE
     const val REMINDERS = RemindersDestination.ROUTE
     const val SCHEDULER = SchedulerDestination.ROUTE
     const val SCHEDULER_PATTERN = SchedulerDestination.ROUTE_PATTERN
@@ -221,8 +232,12 @@ object AppRoutes {
     const val VAULT_AND_RECYCLE_BIN = "vault_and_recycle_bin"
     const val BACKUP = "backup"
 
-    fun conversationRoute(senderAddress: String, threadId: Long = -1L): String =
-        "$CONVERSATION?$CONVERSATION_ARG_SENDER=${Uri.encode(senderAddress)}&$CONVERSATION_ARG_THREAD_ID=$threadId"
+    fun conversationRoute(
+        senderAddress: String,
+        threadId: Long = -1L,
+        highlightSmsId: String? = null,
+    ): String =
+        "$CONVERSATION?$CONVERSATION_ARG_SENDER=${Uri.encode(senderAddress)}&$CONVERSATION_ARG_THREAD_ID=$threadId&$CONVERSATION_ARG_HIGHLIGHT_SMS_ID=${Uri.encode(highlightSmsId.orEmpty())}"
 
     fun schedulerRoute(scheduleUuid: String? = null): String =
         SchedulerDestination.createRoute(scheduleUuid)
@@ -510,14 +525,6 @@ class MainActivity : FragmentActivity() {
                                 }
                                 inventoryFlow.collect { value = it }
                             }
-                            val visibleInboxMessagesFlow = remember {
-                                flow {
-                                    val repo = withContext(Dispatchers.IO) {
-                                        inboxMessagesRepository.get()
-                                    }
-                                    emitAll(repo.observeVisibleInboxMessages())
-                                }
-                            }
 
                             FlagSecureScreenEffect(enabled = activeSection == PrimarySectionTab.FINANCE)
 
@@ -636,12 +643,6 @@ class MainActivity : FragmentActivity() {
                                 },
                                 highlightedSmsId = highlightedSmsId,
                                 onHighlightSms = { highlightedSmsId = it },
-                                visibleInboxMessagesFlow = visibleInboxMessagesFlow,
-                                searchInboxMessages = { query ->
-                                    withContext(Dispatchers.IO) {
-                                        messageSearchRepository.get().searchInboxMessages(query)
-                                    }
-                                },
                                 capabilities = capabilities,
                                 financeContent = {
                                     FinancePassbookSection(
@@ -658,6 +659,16 @@ class MainActivity : FragmentActivity() {
                                     HighlightedAllMessagesSection(
                                         highlightedSmsId = smsId,
                                         onBackToInbox = { highlightedSmsId = null },
+                                        onOpenHighlightedMessage = { sender, messageId ->
+                                            navController.navigate(
+                                                AppRoutes.conversationRoute(
+                                                    senderAddress = sender,
+                                                    highlightSmsId = messageId,
+                                                ),
+                                            ) {
+                                                launchSingleTop = true
+                                            }
+                                        },
                                     )
                                 },
                                 onOpenSettingsClick = {
@@ -805,6 +816,10 @@ class MainActivity : FragmentActivity() {
                                     type = NavType.LongType
                                     defaultValue = -1L
                                 },
+                                navArgument(AppRoutes.CONVERSATION_ARG_HIGHLIGHT_SMS_ID) {
+                                    type = NavType.StringType
+                                    defaultValue = ""
+                                },
                             ),
                         ) { backStackEntry ->
                             // Navigation Compose decodes query parameter arguments once automatically.
@@ -814,41 +829,45 @@ class MainActivity : FragmentActivity() {
                             val threadId = backStackEntry.arguments
                                 ?.getLong(AppRoutes.CONVERSATION_ARG_THREAD_ID)
                                 ?: -1L
+                            val highlightSmsId = backStackEntry.arguments
+                                ?.getString(AppRoutes.CONVERSATION_ARG_HIGHLIGHT_SMS_ID)
+                                ?.takeIf { it.isNotBlank() }
                             val conversationViewModel: LiveConversationViewModel = hiltViewModel()
                             val conversationState by conversationViewModel.uiState.collectAsStateWithLifecycle()
                             val conversationScope = rememberCoroutineScope()
 
                             val phoneStatePermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-                                contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+                                contract = ActivityResultContracts.RequestPermission(),
                             ) { granted ->
                                 conversationViewModel.onSimPermissionResult(granted)
                             }
                             val mmsVisualMediaLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-                                contract = androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
+                                contract = ActivityResultContracts.PickVisualMedia(),
                             ) { uri ->
                                 if (uri != null) {
                                     conversationViewModel.onAddAttachment(uri)
                                 }
                             }
                             val mmsDocumentLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-                                contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+                                contract = ActivityResultContracts.OpenDocument(),
                             ) { uri ->
                                 if (uri != null) {
                                     conversationViewModel.onAddAttachment(uri)
                                 }
                             }
 
-                            LaunchedEffect(senderAddress, threadId) {
+                            LaunchedEffect(senderAddress, threadId, highlightSmsId) {
                                 conversationViewModel.bindConversation(
                                     senderAddress = senderAddress,
                                     threadId = threadId,
+                                    highlightedMessageId = highlightSmsId,
                                 )
                             }
 
                             ConversationMoveRuleScreen(
                                 state = conversationState,
                                 onBackClick = { navController.popBackStack() },
-                                onSelectMessage = conversationViewModel::selectMessageForMove,
+                                onSelectMessage = conversationViewModel::openMessageActions,
                                 onSelectDestination = conversationViewModel::selectDestination,
                                 onSelectScope = conversationViewModel::selectScope,
                                 onApplyScopedMove = {
@@ -873,9 +892,7 @@ class MainActivity : FragmentActivity() {
                                 onSendReply = conversationViewModel::onSendReply,
                                 onAttachVisualMediaClick = {
                                     mmsVisualMediaLauncher.launch(
-                                        androidx.activity.result.PickVisualMediaRequest(
-                                            androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageAndVideo,
-                                        ),
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
                                     )
                                 },
                                 onAttachDocumentClick = {
@@ -896,6 +913,40 @@ class MainActivity : FragmentActivity() {
                                     )
                                 },
                                 onDismissSimPermissionRationale = conversationViewModel::dismissSimPermissionRationale,
+                                onCopyOtp = { otpCode ->
+                                    val clipboard = getSystemService(ClipboardManager::class.java)
+                                    clipboard?.setPrimaryClip(ClipData.newPlainText("OTP", otpCode))
+                                    conversationViewModel.dismissSheet()
+                                    conversationViewModel.showActionFeedback("OTP copied to clipboard.")
+                                },
+                                onCopyMessage = { messageBody ->
+                                    val clipboard = getSystemService(ClipboardManager::class.java)
+                                    clipboard?.setPrimaryClip(ClipData.newPlainText("Message", messageBody))
+                                    conversationViewModel.dismissSheet()
+                                    conversationViewModel.showActionFeedback("Message copied to clipboard.")
+                                },
+                                onOpenMoveAndSetRuleFromActions = conversationViewModel::openMoveAndSetRuleFromActions,
+                                onBlockSender = {
+                                    navController.navigate(
+                                        BlockingDestination.createRoute(sender = senderAddress),
+                                    ) {
+                                        launchSingleTop = true
+                                    }
+                                },
+                                onReportSpam1909 = {
+                                    navController.navigate(
+                                        BlockingDestination.createRoute(
+                                            sender = senderAddress,
+                                            reportBody = conversationState.selectedItem?.sms?.body,
+                                            openReport = true,
+                                        ),
+                                    ) {
+                                        launchSingleTop = true
+                                    }
+                                },
+                                onSelectCustomFolder = conversationViewModel::selectCustomFolder,
+                                onDismissCustomFolderDialog = conversationViewModel::dismissCustomFolderDialog,
+                                onDismissActionFeedback = conversationViewModel::dismissActionFeedback,
                                 onLockConversationToVault = {
                                     if (!vaultAuthSessionManager.get().isPinConfigured.value) {
                                         preLockPinError = null
@@ -926,6 +977,40 @@ class MainActivity : FragmentActivity() {
                                         }
                                     }
                                 },
+                            )
+                        }
+
+                        composable(
+                            route = BlockingDestination.ROUTE_PATTERN,
+                            arguments = listOf(
+                                navArgument(BlockingDestination.ARG_SENDER) {
+                                    type = NavType.StringType
+                                    defaultValue = ""
+                                },
+                                navArgument(BlockingDestination.ARG_REPORT_BODY) {
+                                    type = NavType.StringType
+                                    defaultValue = ""
+                                },
+                                navArgument(BlockingDestination.ARG_OPEN_REPORT) {
+                                    type = NavType.BoolType
+                                    defaultValue = false
+                                },
+                            ),
+                        ) { backStackEntry ->
+                            val initialSender = backStackEntry.arguments
+                                ?.getString(BlockingDestination.ARG_SENDER)
+                                ?.takeIf { it.isNotBlank() }
+                            val initialReportBody = backStackEntry.arguments
+                                ?.getString(BlockingDestination.ARG_REPORT_BODY)
+                                ?.takeIf { it.isNotBlank() }
+                            val openReport = backStackEntry.arguments
+                                ?.getBoolean(BlockingDestination.ARG_OPEN_REPORT)
+                                ?: false
+                            BlockingRoute(
+                                initialSender = initialSender,
+                                initialReportBody = initialReportBody,
+                                openReportOnLaunch = openReport,
+                                onBackClick = { navController.popBackStack() },
                             )
                         }
 
@@ -1324,6 +1409,7 @@ private fun emptyVaultTrashInventory(): VaultTrashInventory = VaultTrashInventor
 private fun HighlightedAllMessagesSection(
     highlightedSmsId: String,
     onBackToInbox: () -> Unit,
+    onOpenHighlightedMessage: (String, String) -> Unit = { _, _ -> },
     passbookViewModel: PassbookViewModel = hiltViewModel(),
 ) {
     LaunchedEffect(highlightedSmsId) {
@@ -1357,6 +1443,9 @@ private fun HighlightedAllMessagesSection(
         AllMessagesScreen(
             messages = passbookState.messages,
             highlightedSmsId = highlightedSmsId,
+            onMessageClick = { record ->
+                onOpenHighlightedMessage(record.senderAddress, record.smsId)
+            },
         )
     }
 }
@@ -1370,6 +1459,7 @@ internal fun MainWorkspaceShell(
     onSelectSection: (PrimarySectionTab) -> Unit,
     highlightedSmsId: String? = null,
     onHighlightSms: (String?) -> Unit = {},
+    visibleInboxMessagesFlow: Flow<List<MessageMetaRecord>>? = null,
     financeContent: @Composable () -> Unit = {},
     highlightedAllMessagesContent: @Composable (String) -> Unit = {},
     onOpenSettingsClick: () -> Unit,
@@ -1379,8 +1469,6 @@ internal fun MainWorkspaceShell(
     statusBannerMessage: String? = null,
     onDismissStatusBanner: () -> Unit = {},
     capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
-    visibleInboxMessagesFlow: Flow<List<MessageMetaRecord>> = flowOf(emptyList()),
-    searchInboxMessages: suspend (String) -> List<MessageMetaRecord> = { emptyList() },
     onOpenComposeClick: () -> Unit = {},
     onOpenRemindersClick: () -> Unit = {},
     onOpenSchedulerClick: () -> Unit = {},
@@ -1455,11 +1543,37 @@ internal fun MainWorkspaceShell(
                     showBottomNavBar = false,
                 )
 
-                PrimarySectionTab.SEARCH -> OfflineSearchSection(
-                    visibleInboxMessagesFlow = visibleInboxMessagesFlow,
-                    searchInboxMessages = searchInboxMessages,
-                    onOpenConversation = onOpenSearchConversation,
-                )
+                PrimarySectionTab.SEARCH -> {
+                    if (visibleInboxMessagesFlow != null) {
+                        val visibleMessages by visibleInboxMessagesFlow.collectAsStateWithLifecycle(
+                            initialValue = emptyList(),
+                        )
+                        var query by remember { mutableStateOf("") }
+                        val filtered = remember(visibleMessages, query) {
+                            val trimmed = query.trim()
+                            if (trimmed.isEmpty()) {
+                                visibleMessages
+                            } else {
+                                visibleMessages.filter {
+                                    it.displayTitle.contains(trimmed, ignoreCase = true) ||
+                                        it.previewSummary.contains(trimmed, ignoreCase = true) ||
+                                        it.address.contains(trimmed, ignoreCase = true)
+                                }
+                            }
+                        }
+                        OfflineSearchTab(
+                            results = filtered,
+                            query = query,
+                            onQueryChange = { query = it },
+                            onOpenConversation = { sender -> onOpenSearchConversation(sender, -1L) },
+                            onOpenConversationThread = onOpenSearchConversation,
+                        )
+                    } else {
+                        OfflineSearchRoute(
+                            onOpenConversation = onOpenSearchConversation,
+                        )
+                    }
+                }
             }
         }
     }
@@ -1921,37 +2035,6 @@ private fun InboxCapabilityNoticeCard(
 }
 
 @Composable
-private fun OfflineSearchSection(
-    visibleInboxMessagesFlow: Flow<List<MessageMetaRecord>>,
-    searchInboxMessages: suspend (String) -> List<MessageMetaRecord>,
-    onOpenConversation: (String, Long) -> Unit,
-) {
-    var searchQuery by remember { mutableStateOf("") }
-    val visibleInboxMessages by visibleInboxMessagesFlow.collectAsStateWithLifecycle(
-        initialValue = emptyList(),
-    )
-    var searchResults by remember { mutableStateOf<List<MessageMetaRecord>>(emptyList()) }
-
-    LaunchedEffect(searchQuery, visibleInboxMessages) {
-        searchResults = if (searchQuery.isBlank()) {
-            visibleInboxMessages.filter { it.storageState == MessageStorageState.PROVIDER_BACKED }
-        } else {
-            runCatching { searchInboxMessages(searchQuery) }
-                .getOrDefault(emptyList())
-                .filter { it.storageState == MessageStorageState.PROVIDER_BACKED }
-        }
-    }
-
-    OfflineSearchTab(
-        results = searchResults,
-        query = searchQuery,
-        onQueryChange = { searchQuery = it },
-        onOpenConversation = { sender -> onOpenConversation(sender, -1L) },
-        onOpenConversationThread = onOpenConversation,
-    )
-}
-
-@Composable
 internal fun OfflineSearchTab(
     results: List<MessageMetaRecord>,
     query: String,
@@ -1959,97 +2042,13 @@ internal fun OfflineSearchTab(
     onOpenConversation: (String) -> Unit,
     onOpenConversationThread: ((String, Long) -> Unit)? = null,
 ) {
-    val providerBackedResults = remember(results) {
-        results.filter { it.storageState == MessageStorageState.PROVIDER_BACKED }
-    }
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .imePadding()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = onQueryChange,
-            label = { Text("Offline Search (RRN, UMN, Merchant, Sender)") },
-            singleLine = true,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag(InboxTestTags.OFFLINE_SEARCH_INPUT),
-        )
-        if (providerBackedResults.isEmpty()) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-            ) {
-                Text(
-                    text = if (query.isBlank()) {
-                        "Search visible inbox messages offline. Vault and Recycle Bin items are excluded."
-                    } else {
-                        "No matching inbox messages found."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(16.dp),
-                )
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag(InboxTestTags.OFFLINE_SEARCH_RESULTS),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(
-                    items = providerBackedResults,
-                    key = { it.messageMetaId },
-                ) { record ->
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 56.dp)
-                            .clickable(
-                                role = Role.Button,
-                                onClickLabel = "Open ${record.displayTitle} conversation",
-                                onClick = {
-                                    if (onOpenConversationThread != null) {
-                                        onOpenConversationThread(record.address, record.threadId)
-                                    } else {
-                                        onOpenConversation(record.address)
-                                    }
-                                },
-                            )
-                            .testTag("offline_search_result_${record.messageMetaId}"),
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                text = record.displayTitle.ifBlank { record.address },
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = record.previewSummary,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
+    FeatureOfflineSearchTab(
+        results = results,
+        query = query,
+        onQueryChange = onQueryChange,
+        onOpenConversation = onOpenConversation,
+        onOpenConversationThread = onOpenConversationThread,
+    )
 }
 
 private fun PrimarySectionTab.toBottomNavTab(): PrimaryBottomNavTab = when (this) {
