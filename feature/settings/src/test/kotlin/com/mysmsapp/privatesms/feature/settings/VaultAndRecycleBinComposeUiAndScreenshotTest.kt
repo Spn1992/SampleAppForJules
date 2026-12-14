@@ -74,6 +74,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
+@Suppress("LargeClass")
 @OptIn(ExperimentalRoborazziApi::class)
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -793,6 +794,7 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         composeRule.onNodeWithText("Restore 2 selected & switch SMS app").assertIsDisplayed()
     }
 
+    @Suppress("LongMethod")
     @Test
     fun defaultSmsOffboardingSetupPinWhileLocked_gatesCreateSheetBehindBiometricVerification() {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -868,6 +870,7 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         assertTrue(authSession.unlockWithPin("4321".toCharArray()))
     }
 
+    @Suppress("LongMethod", "TooGenericExceptionThrown")
     @Test
     fun pinStorageReadError_failsClosedDisplaysRecoveryPromptAndRecoversAfterBiometric() {
         val context = ApplicationProvider.getApplicationContext<Context>()
