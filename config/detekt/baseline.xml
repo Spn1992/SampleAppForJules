@@ -104,7 +104,10 @@
     <ID>CyclomaticComplexMethod:VerifyModuleDependencyGraphTask.kt$DependencyIsolationRules$fun evaluateSerializedEdges( modulePath: String, serializedEdges: List&lt;String&gt;, ): List&lt;String&gt;</ID>
     <ID>CyclomaticComplexMethod:WspContentTypeCodec.kt$WspContentTypeCodec$fun encode(writer: WspByteWriter, contentType: WspContentType)</ID>
     <ID>CyclomaticComplexMethod:WspContentTypeCodec.kt$WspContentTypeCodec$private fun parseParameters(slice: BoundedWspReader, mimeType: String): WspContentType</ID>
+    <ID>ImplicitDefaultLocale:ScopedTabObserversAndSyncBenchmarkTest.kt$ScopedTabObserversAndSyncBenchmarkTest$String.format("%04d", idx % 10_000)</ID>
+    <ID>ImplicitDefaultLocale:SidecarBlobStreamingAcceptanceTest.kt$SidecarBlobStreamingAcceptanceTest$String.format("%05d", i % 10_000)</ID>
     <ID>ImplicitDefaultLocale:SidecarBlobStreamingAcceptanceTest.kt$SidecarBlobStreamingAcceptanceTest.&lt;no name provided&gt;$String.format("%05d", i % 10_000)</ID>
+    <ID>ImplicitDefaultLocale:SidecarBlobStreamingAcceptanceTest.kt$SidecarBlobStreamingAcceptanceTest.PopulatedIndexedStreamingRestoreStore.&lt;no name provided&gt;$String.format("%05d", i % 10_000)</ID>
     <ID>LargeClass:BackgroundInboxSorter.kt$ContentResolverTelephonyInboxThreadLoader : TelephonyInboxThreadLoader</ID>
     <ID>LargeClass:BackupProductionWiringTest.kt$BackupProductionWiringTest</ID>
     <ID>LargeClass:EncryptedBackupService.kt$EncryptedBackupService</ID>
@@ -127,7 +130,6 @@
     <ID>LongMethod:BackupEnvelopeHeader.kt$BackupEnvelopeHeader.Companion$@Throws(GeneralSecurityException::class) fun parseRawHeader(rawHeaderBytes: ByteArray): BackupEnvelopeHeader</ID>
     <ID>LongMethod:BackupEnvelopeHeader.kt$BackupEnvelopeHeader.Companion$internal fun assemble( backupId: UUID, createdAtEpochMillis: Long, slot1KdfSpec: Slot1KdfSpec, slot1Salt: ByteArray, slot1WrappedKeyset: ByteArray, slot2KdfAlgorithm: Slot2KdfAlgorithm, slot2Salt: ByteArray, slot2WrappedKeyset: ByteArray, expectedMacTagLength: Int, computeHeaderMac: (headerPrefixBytes: ByteArray) -&gt; ByteArray, ): BackupEnvelopeHeader</ID>
     <ID>LongMethod:BackupOrchestrator.kt$BackupOrchestrator$suspend fun runBackupNow(nowEpochMs: Long): BackupExecutionReport</ID>
-    <ID>LongMethod:BackupPayloadProvider.kt$DeviceBackupPayloadProvider$override fun collectPayload(nowEpochMs: Long): BackupPayload</ID>
     <ID>LongMethod:BackupProductionWiringTest.kt$BackupProductionWiringTest$@Test fun backupWithoutReadSmsPermission_failsWithActionableErrorInsteadOfZeroMessageSuccess()</ID>
     <ID>LongMethod:BackupProductionWiringTest.kt$BackupProductionWiringTest$@Test fun crossDeviceRestore_withOverlappingProviderIds_insertsAll50WithoutOverwritesOrFalseConflicts_andReRestoreSkips100Percent()</ID>
     <ID>LongMethod:BackupProductionWiringTest.kt$BackupProductionWiringTest$@Test fun fullMetadataRoundTrip_preservesCategoriesLabelsRemindersPassbookFieldsReadSeenAndSmsTypesAcrossDbReopen()</ID>
