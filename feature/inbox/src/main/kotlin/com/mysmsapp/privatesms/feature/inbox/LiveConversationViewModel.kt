@@ -122,6 +122,7 @@ class LiveConversationViewModel(
         )
     }
 
+    @Suppress("CyclomaticComplexMethod", "LongMethod")
     fun bindConversation(senderAddress: String, threadId: Long = -1L) {
         val normalized = senderAddress.trim()
         if (boundSenderAddress == normalized && boundThreadId == threadId && observeJob?.isActive == true) {

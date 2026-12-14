@@ -113,6 +113,7 @@ class AndroidContactsResolver @Inject constructor(
         return resolved
     }
 
+    @Suppress("CyclomaticComplexMethod")
     override fun searchContacts(query: String, limit: Int): List<ContactSummary> {
         if (!hasReadContactsPermission()) {
             return emptyList()
@@ -157,30 +158,24 @@ class AndroidContactsResolver @Inject constructor(
         var photoUri: String? = null
         var lookupKey: String? = null
 
-        try {
-            context.contentResolver.query(
-                contactUri,
-                CONTACT_URI_PROJECTION,
-                null,
-                null,
-                null,
-            )?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    contactId = cursor.readStringOrEmpty(ContactsContract.Contacts._ID)
-                        .takeIf { it.isNotBlank() }
-                    displayName = cursor.readStringOrEmpty(ContactsContract.Contacts.DISPLAY_NAME).trim()
-                    photoUri = cursor.readStringOrEmpty(ContactsContract.Contacts.PHOTO_THUMBNAIL_URI)
-                        .takeIf { it.isNotBlank() }
-                    lookupKey = cursor.readStringOrEmpty(ContactsContract.Contacts.LOOKUP_KEY)
-                        .takeIf { it.isNotBlank() }
-                }
+        val cursor = context.contentResolver.safeQuery(
+            uri = contactUri,
+            projection = CONTACT_URI_PROJECTION,
+            selection = null,
+            selectionArgs = null,
+            sortOrder = null,
+        ) ?: return emptyList()
+
+        cursor.use { c ->
+            if (c.moveToFirst()) {
+                contactId = c.readStringOrEmpty(ContactsContract.Contacts._ID)
+                    .takeIf { it.isNotBlank() }
+                displayName = c.readStringOrEmpty(ContactsContract.Contacts.DISPLAY_NAME).trim()
+                photoUri = c.readStringOrEmpty(ContactsContract.Contacts.PHOTO_THUMBNAIL_URI)
+                    .takeIf { it.isNotBlank() }
+                lookupKey = c.readStringOrEmpty(ContactsContract.Contacts.LOOKUP_KEY)
+                    .takeIf { it.isNotBlank() }
             }
-        } catch (_: SecurityException) {
-            return emptyList()
-        } catch (_: IllegalArgumentException) {
-            return emptyList()
-        } catch (_: RuntimeException) {
-            return emptyList()
         }
 
         val resolvedId = contactId ?: return emptyList()

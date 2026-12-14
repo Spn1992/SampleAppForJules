@@ -364,12 +364,11 @@ class ComposeScreenDualSimAndSegmentsTest {
         val contactsResolver = object : ContactsResolver {
             override fun hasReadContactsPermission(): Boolean = true
             override fun lookupByPhoneNumber(address: String): ContactSummary? = null
-            override fun searchContacts(query: String, limit: Int): List<ContactSummary> {
-                return fakeContacts.filter {
+            override fun searchContacts(query: String, limit: Int): List<ContactSummary> =
+                fakeContacts.filter {
                     it.displayName.contains(query, ignoreCase = true) ||
                         it.phoneNumber.contains(query, ignoreCase = true)
                 }.take(limit)
-            }
 
             override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> =
                 listOf(fakeContacts[0], fakeContacts[1])
