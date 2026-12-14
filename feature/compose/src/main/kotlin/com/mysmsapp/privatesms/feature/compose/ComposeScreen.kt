@@ -253,6 +253,7 @@ data class ComposeUiState(
             .split(',', ';')
             .map { it.trim() }
             .filter { it.isNotEmpty() }
+            .distinct()
 
     val isMmsMode: Boolean
         get() = pendingAttachments.isNotEmpty() || parsedRecipients.size > 1
@@ -264,7 +265,7 @@ data class ComposeUiState(
             (body.isNotBlank() || pendingAttachments.isNotEmpty())
 
     val canSchedule: Boolean
-        get() = isSmsRoleHeld && !isSending && recipients.isNotBlank() && body.isNotBlank()
+        get() = isSmsRoleHeld && !isSending && parsedRecipients.isNotEmpty() && body.isNotBlank()
 
     val isEditingScheduledSms: Boolean
         get() = !editingScheduleUuid.isNullOrBlank()
@@ -758,10 +759,7 @@ class ComposeViewModel(
             }
             return
         }
-        val recipientList = snapshot.recipients
-            .split(',', ';')
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
+        val recipientList = snapshot.parsedRecipients
         if (recipientList.isEmpty() || snapshot.body.isBlank() || snapshot.isSending) {
             return
         }

@@ -228,6 +228,7 @@ class ContactsResolverTest {
 
         override fun onCreate(): Boolean = true
 
+        @Suppress("LongMethod")
         override fun query(
             uri: Uri,
             projection: Array<out String>?,
