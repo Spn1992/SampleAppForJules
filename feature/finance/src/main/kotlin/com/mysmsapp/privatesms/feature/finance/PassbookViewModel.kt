@@ -111,13 +111,6 @@ class PassbookViewModel(
         ioDispatcher = Dispatchers.IO,
     )
 
-    private data class PersistedLedgerSnapshot(
-        val transactions: List<FinancialTransaction>,
-        val accounts: List<FinancialAccountRef>,
-        val reminders: List<SmartReminderItem>,
-        val overrides: Map<String, UserTransactionOverride>,
-    )
-
     private data class ComputedLedgerUpdate(
         val summary: MonthlyPassbookSummary,
         val referenceTimeMillis: Long,
@@ -374,6 +367,12 @@ class PassbookViewModel(
                     clearExistingDerived = true,
                 )
             }
+            latestPersistedSnapshot = PersistedLedgerSnapshot(
+                transactions = summary.allTransactions,
+                accounts = summary.accounts,
+                reminders = summary.syncedReminders,
+                overrides = overrides,
+            )
         }
         _uiState.update { current ->
             current.copy(
@@ -401,22 +400,22 @@ class PassbookViewModel(
             )
             val nextOverrides = current.userOverrides + (transactionId to override)
             val repo = repository
-            val nextSummary = if (repo != null) {
-                val snapshot = latestPersistedSnapshot
-                engine.buildSummaryFromPersistedRows(
-                    transactions = snapshot?.transactions ?: current.summary.allTransactions,
-                    accounts = snapshot?.accounts ?: current.summary.accounts,
-                    reminders = snapshot?.reminders ?: current.summary.syncedReminders,
-                    userOverrides = nextOverrides,
-                    referenceTimeEpochMillis = now,
-                    monthLabelOverride = monthLabelOverrideFlow.value,
-                )
-            } else {
-                engine.processCorpus(
-                    messages = current.messages,
-                    userOverrides = nextOverrides,
-                    referenceTimeEpochMillis = now,
-                    monthLabelOverride = monthLabelOverrideFlow.value,
+            val nextSummary = computeOverriddenSummary(
+                repo = repo,
+                engine = engine,
+                ioDispatcher = ioDispatcher,
+                snapshot = latestPersistedSnapshot,
+                current = current,
+                nextOverrides = nextOverrides,
+                now = now,
+                monthLabelOverride = monthLabelOverrideFlow.value,
+            )
+            if (repo != null && nextSummary.allTransactions.isNotEmpty()) {
+                latestPersistedSnapshot = PersistedLedgerSnapshot(
+                    transactions = nextSummary.allTransactions,
+                    accounts = nextSummary.accounts,
+                    reminders = nextSummary.syncedReminders,
+                    overrides = nextOverrides,
                 )
             }
             _uiState.update { state ->
@@ -429,13 +428,58 @@ class PassbookViewModel(
             if (repo != null) {
                 withContext(ioDispatcher) {
                     repo.saveUserOverride(transactionId, newState, newMerchantName, now)
-                    repo.persistDerivedLedgerOnly(
-                        summary = nextSummary,
-                        nowMillis = now,
-                        clearExistingDerived = true,
-                    )
+                    if (nextSummary.allTransactions.isNotEmpty()) {
+                        repo.persistDerivedLedgerOnly(
+                            summary = nextSummary,
+                            nowMillis = now,
+                            clearExistingDerived = true,
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+private data class PersistedLedgerSnapshot(
+    val transactions: List<FinancialTransaction>,
+    val accounts: List<FinancialAccountRef>,
+    val reminders: List<SmartReminderItem>,
+    val overrides: Map<String, UserTransactionOverride>,
+)
+
+@Suppress("LongParameterList")
+private suspend fun computeOverriddenSummary(
+    repo: OfflinePassbookRepository?,
+    engine: PassbookLedgerEngine,
+    ioDispatcher: CoroutineDispatcher,
+    snapshot: PersistedLedgerSnapshot?,
+    current: PassbookUiState,
+    nextOverrides: Map<String, UserTransactionOverride>,
+    now: Long,
+    monthLabelOverride: String?,
+): MonthlyPassbookSummary {
+    if (repo == null) {
+        return engine.processCorpus(
+            messages = current.messages,
+            userOverrides = nextOverrides,
+            referenceTimeEpochMillis = now,
+            monthLabelOverride = monthLabelOverride,
+        )
+    }
+    val sourceTransactions = snapshot?.transactions?.takeIf { it.isNotEmpty() }
+        ?: current.summary.allTransactions.takeIf { it.isNotEmpty() }
+        ?: withContext(ioDispatcher) { repo.getTransactionsSnapshot() }
+    val sourceAccounts = snapshot?.accounts?.takeIf { it.isNotEmpty() }
+        ?: current.summary.accounts
+    val sourceReminders = snapshot?.reminders?.takeIf { it.isNotEmpty() }
+        ?: current.summary.syncedReminders
+    return engine.buildSummaryFromPersistedRows(
+        transactions = sourceTransactions,
+        accounts = sourceAccounts,
+        reminders = sourceReminders,
+        userOverrides = nextOverrides,
+        referenceTimeEpochMillis = now,
+        monthLabelOverride = monthLabelOverride,
+    )
 }

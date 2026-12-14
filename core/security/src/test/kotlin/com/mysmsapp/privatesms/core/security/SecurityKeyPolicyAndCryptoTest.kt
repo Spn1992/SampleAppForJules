@@ -171,7 +171,9 @@ class SecurityKeyPolicyAndCryptoTest {
             inactivityTimeoutMillis = 60_000L,
             pbkdf2Iterations = 20_000,
         )
+        session.unlockWithBiometricSuccess()
         session.configureVaultPin("7391".toCharArray())
+        session.lockSession()
         assertFalse(session.isUnlocked.value)
 
         // Wrong PIN triggers backoff throttle

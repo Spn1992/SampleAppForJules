@@ -35,6 +35,7 @@ import com.mysmsapp.privatesms.core.telephony.TelephonyInboxThreadLoader
 import com.mysmsapp.privatesms.feature.inbox.InboxMessagesRepository
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -295,7 +296,7 @@ class ScopedTabObserversAndSyncBenchmarkTest {
                 IngestedTelephonyMessage(
                     smsId = "sms:nonfin-$idx",
                     threadId = 2000L + (idx % 100),
-                    senderAddress = "+91987654${String.format(java.util.Locale.US, "%04d", idx % 10_000)}",
+                    senderAddress = "+91987654${String.format(Locale.US, "%04d", idx % 10_000)}",
                     body = "Hey friend #$idx, let us catch up for coffee tomorrow evening.",
                     timestampEpochMs = baseTime + idx * 1_000L,
                     formattedTime = "Now",
