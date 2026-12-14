@@ -78,6 +78,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.mysmsapp.privatesms.core.designsystem.component.SimSelectorChip
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -154,6 +155,8 @@ data class MmsMessageMeta(
 
 data class ConversationMoveUiState(
     val threadHeader: TraiHeaderInfo,
+    val contactDisplayName: String? = null,
+    val contactPhotoUri: String? = null,
     val dateLabel: String = "Today",
     val messages: List<EvaluatedSmsMessage>,
     val selectedMessageId: String?,
@@ -172,6 +175,19 @@ data class ConversationMoveUiState(
     val isSendingReply: Boolean = false,
     val isSmsRoleHeld: Boolean = true,
 ) {
+    val headerDisplayTitle: String
+        get() = contactDisplayName?.takeIf { it.isNotBlank() } ?: threadHeader.rawSender
+
+    val headerDisplaySubtitle: String
+        get() {
+            val resolvedName = contactDisplayName?.trim().orEmpty()
+            return if (resolvedName.isNotEmpty() && !resolvedName.equals(threadHeader.rawSender, ignoreCase = true)) {
+                threadHeader.rawSender
+            } else {
+                threadHeader.displaySubtitle
+            }
+        }
+
     val selectedItem: EvaluatedSmsMessage?
         get() = messages.firstOrNull { it.sms.messageId == selectedMessageId }
             ?: messages.lastOrNull()
@@ -254,6 +270,9 @@ fun ConversationMoveRuleScreen(
         Column(modifier = Modifier.fillMaxSize()) {
             ConversationTopBar(
                 header = state.threadHeader,
+                displayTitle = state.headerDisplayTitle,
+                displaySubtitle = state.headerDisplaySubtitle,
+                contactPhotoUri = state.contactPhotoUri,
                 onBackClick = onBackClick,
                 onLockConversationToVault = onLockConversationToVault,
                 onMoveConversationToTrash = onMoveConversationToTrash,
@@ -523,13 +542,26 @@ private fun ConversationDateSeparator(
 @Composable
 private fun ConversationTopBar(
     header: TraiHeaderInfo,
+    displayTitle: String = header.rawSender,
+    displaySubtitle: String = header.displaySubtitle,
+    contactPhotoUri: String? = null,
     onBackClick: () -> Unit,
     onLockConversationToVault: () -> Unit,
     onMoveConversationToTrash: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
     var overflowExpanded by remember { mutableStateOf(false) }
-    val avatarInitials = remember(header.rawSender) { extractSenderInitials(header.rawSender) }
+    val avatarInitials = remember(displayTitle) { extractSenderInitials(displayTitle) }
+    val contactBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = contactPhotoUri) {
+        value = if (contactPhotoUri.isNullOrBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                decodeConversationContactPhoto(context, contactPhotoUri)
+            }
+        }
+    }
 
     Surface(
         color = colors.surfaceContainerLow,
@@ -562,7 +594,17 @@ private fun ConversationTopBar(
                         .size(40.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        if (avatarInitials != null) {
+                        val photo = contactBitmap
+                        if (photo != null) {
+                            Image(
+                                bitmap = photo,
+                                contentDescription = displayTitle,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(CircleShape),
+                            )
+                        } else if (avatarInitials != null) {
                             Text(
                                 text = avatarInitials,
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
@@ -584,19 +626,22 @@ private fun ConversationTopBar(
                     verticalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
                     Text(
-                        text = header.rawSender,
+                        text = displayTitle,
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = colors.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.semantics { heading() },
+                        modifier = Modifier
+                            .testTag("conversation_top_bar_title")
+                            .semantics { heading() },
                     )
                     Text(
-                        text = header.displaySubtitle,
+                        text = displaySubtitle,
                         style = MaterialTheme.typography.labelMedium,
                         color = colors.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("conversation_top_bar_subtitle"),
                     )
                 }
 
@@ -1257,37 +1302,24 @@ private fun ConversationReplyBar(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box {
-                        Surface(
-                            color = colors.secondaryContainer,
-                            shape = CircleShape,
-                            border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.5f)),
-                            modifier = Modifier
-                                .testTag("conversation_sim_chip")
-                                .clickable {
-                                    when {
-                                        !hasReadPhoneStatePermission -> onRequestSimPermissionRationale()
-                                        availableSims.size > 1 -> simMenuExpanded = true
-                                    }
-                                },
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.SimCard,
-                                    contentDescription = "Active SIM",
-                                    tint = colors.onSecondaryContainer,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Text(
-                                    text = selectedSimLabel,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colors.onSecondaryContainer,
-                                )
-                            }
-                        }
+                        SimSelectorChip(
+                            label = selectedSimLabel,
+                            onClickLabel = if (!hasReadPhoneStatePermission) {
+                                "Request SIM permission"
+                            } else {
+                                "Switch SIM"
+                            },
+                            onClick = {
+                                when {
+                                    !hasReadPhoneStatePermission -> onRequestSimPermissionRationale()
+                                    availableSims.size > 1 -> simMenuExpanded = true
+                                }
+                            },
+                            borderColor = colors.primary.copy(alpha = 0.5f),
+                            contentColor = colors.onSecondaryContainer,
+                            labelStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            modifier = Modifier.testTag("conversation_sim_chip"),
+                        )
 
                         DropdownMenu(
                             expanded = simMenuExpanded,
@@ -1414,6 +1446,7 @@ private fun ConversationReplyBar(
                             .heightIn(min = 48.dp)
                             .testTag("conversation_reply_input"),
                         textStyle = MaterialTheme.typography.bodyLarge,
+                        label = { Text("Reply") },
                         placeholder = {
                             Text(
                                 text = "Write a reply",
@@ -1993,6 +2026,18 @@ private fun formatThreadDateSeparator(date: LocalDate): String {
         date.year == today.year -> date.format(THREAD_DATE_SAME_YEAR_FORMATTER)
         else -> date.format(THREAD_DATE_OTHER_YEAR_FORMATTER)
     }
+}
+
+private fun decodeConversationContactPhoto(
+    context: Context,
+    uriString: String,
+): ImageBitmap? {
+    val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
+    return runCatching {
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream)?.asImageBitmap()
+        }
+    }.getOrNull()
 }
 
 private fun extractSenderInitials(rawSender: String): String? {
