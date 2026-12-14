@@ -943,6 +943,7 @@ class BackupProductionWiringTest {
         }
     }
 
+    @Suppress("LongMethod")
     @Test
     fun populatedInboxRestore_2000LocalAnd2000Archived_usesSingleScanBatchedWritesAndBatchedAuditLookups() {
         Shadows.shadowOf(application).grantPermissions(Manifest.permission.READ_SMS)
