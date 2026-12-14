@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 5,
-    "identityHash": "6e035973642d69ca9ccdc2dfcece9c50",
+    "identityHash": "d1d19de40601ff7db6ee583791d30bba",
     "entities": [
       {
         "tableName": "app_metadata",
@@ -2214,18 +2214,42 @@
         ]
       },
       {
-        "tableName": "starred_messages",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`message_id` TEXT NOT NULL, `starred_at_epoch_millis` INTEGER NOT NULL, PRIMARY KEY(`message_id`))",
+        "tableName": "block_rules",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`rule_id` TEXT NOT NULL, `rule_type` TEXT NOT NULL, `pattern` TEXT NOT NULL, `normalized_pattern` TEXT NOT NULL, `created_at_epoch_millis` INTEGER NOT NULL, `updated_at_epoch_millis` INTEGER NOT NULL, PRIMARY KEY(`rule_id`))",
         "fields": [
           {
-            "fieldPath": "messageId",
-            "columnName": "message_id",
+            "fieldPath": "ruleId",
+            "columnName": "rule_id",
             "affinity": "TEXT",
             "notNull": true
           },
           {
-            "fieldPath": "starredAtEpochMillis",
-            "columnName": "starred_at_epoch_millis",
+            "fieldPath": "ruleType",
+            "columnName": "rule_type",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pattern",
+            "columnName": "pattern",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "normalizedPattern",
+            "columnName": "normalized_pattern",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtEpochMillis",
+            "columnName": "created_at_epoch_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtEpochMillis",
+            "columnName": "updated_at_epoch_millis",
             "affinity": "INTEGER",
             "notNull": true
           }
@@ -2233,25 +2257,138 @@
         "primaryKey": {
           "autoGenerate": false,
           "columnNames": [
-            "message_id"
+            "rule_id"
           ]
         },
         "indices": [
           {
-            "name": "index_starred_messages_starred_at_epoch_millis",
-            "unique": false,
+            "name": "index_block_rules_rule_type_normalized_pattern",
+            "unique": true,
             "columnNames": [
-              "starred_at_epoch_millis"
+              "rule_type",
+              "normalized_pattern"
             ],
             "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_starred_messages_starred_at_epoch_millis` ON `${TABLE_NAME}` (`starred_at_epoch_millis`)"
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_block_rules_rule_type_normalized_pattern` ON `${TABLE_NAME}` (`rule_type`, `normalized_pattern`)"
+          },
+          {
+            "name": "index_block_rules_created_at_epoch_millis",
+            "unique": false,
+            "columnNames": [
+              "created_at_epoch_millis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_block_rules_created_at_epoch_millis` ON `${TABLE_NAME}` (`created_at_epoch_millis`)"
+          }
+        ]
+      },
+      {
+        "tableName": "custom_folders",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`folder_id` TEXT NOT NULL, `display_name` TEXT NOT NULL, `normalized_name` TEXT NOT NULL, `created_at_epoch_millis` INTEGER NOT NULL, `updated_at_epoch_millis` INTEGER NOT NULL, PRIMARY KEY(`folder_id`))",
+        "fields": [
+          {
+            "fieldPath": "folderId",
+            "columnName": "folder_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "displayName",
+            "columnName": "display_name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "normalizedName",
+            "columnName": "normalized_name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtEpochMillis",
+            "columnName": "created_at_epoch_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtEpochMillis",
+            "columnName": "updated_at_epoch_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "folder_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_custom_folders_normalized_name",
+            "unique": true,
+            "columnNames": [
+              "normalized_name"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_custom_folders_normalized_name` ON `${TABLE_NAME}` (`normalized_name`)"
+          },
+          {
+            "name": "index_custom_folders_updated_at_epoch_millis",
+            "unique": false,
+            "columnNames": [
+              "updated_at_epoch_millis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_custom_folders_updated_at_epoch_millis` ON `${TABLE_NAME}` (`updated_at_epoch_millis`)"
+          }
+        ]
+      },
+      {
+        "tableName": "recent_search_queries",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`normalized_query` TEXT NOT NULL, `query_text` TEXT NOT NULL, `last_used_epoch_millis` INTEGER NOT NULL, PRIMARY KEY(`normalized_query`))",
+        "fields": [
+          {
+            "fieldPath": "normalizedQuery",
+            "columnName": "normalized_query",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "queryText",
+            "columnName": "query_text",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastUsedEpochMillis",
+            "columnName": "last_used_epoch_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "normalized_query"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_recent_search_queries_last_used_epoch_millis",
+            "unique": false,
+            "columnNames": [
+              "last_used_epoch_millis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_recent_search_queries_last_used_epoch_millis` ON `${TABLE_NAME}` (`last_used_epoch_millis`)"
           }
         ]
       }
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '6e035973642d69ca9ccdc2dfcece9c50')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'd1d19de40601ff7db6ee583791d30bba')"
     ]
   }
 }

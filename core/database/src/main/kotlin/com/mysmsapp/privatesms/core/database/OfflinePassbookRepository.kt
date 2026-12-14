@@ -206,6 +206,7 @@ class OfflinePassbookRepository @Inject constructor(
         logger.info("passbook_snapshot_persisted", mapOf("status" to "ok"))
     }
 
+    @Suppress("LongMethod")
     private fun mapDerivedEntities(
         summary: MonthlyPassbookSummary,
         nowMillis: Long,

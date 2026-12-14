@@ -244,7 +244,7 @@ class ConversationMessageActionsAndOtpTest {
             if (id == "msg-outbound-today") longPressedOutbound = true
             screenState = screenState.copy(
                 selectedMessageId = id,
-                activeSheetMode = ActiveSheetMode.MESSAGE_ACTIONS,
+                activeSheetMode = ActiveSheetMode.MESSAGE_ACTION_BAR,
             )
         }
 

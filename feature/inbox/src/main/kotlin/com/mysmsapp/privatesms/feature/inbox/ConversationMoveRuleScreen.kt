@@ -57,17 +57,21 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.AudioFile
+import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.ContactPage
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Report
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Videocam
@@ -145,6 +149,7 @@ import kotlinx.coroutines.withContext
 
 enum class ActiveSheetMode {
     NONE,
+    MESSAGE_ACTION_BAR,
     MESSAGE_ACTIONS,
     MOVE_AND_SET_RULE,
     WHY_IS_THIS_HERE
@@ -191,6 +196,11 @@ data class ConversationMoveUiState(
     val activeSheetMode: ActiveSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
     val selectedDestination: SmsCategory = SmsCategory.PROMOTIONS,
     val selectedScope: RuleScope = RuleScope.SIMILAR_MESSAGES,
+    val customFolders: List<String> = emptyList(),
+    val selectedCustomFolderName: String? = null,
+    val showCustomFolderDialog: Boolean = false,
+    val highlightedMessageId: String? = null,
+    val actionFeedbackMessage: String? = null,
     val outboundMetaByMessageId: Map<String, OutboundMessageMeta> = emptyMap(),
     val mmsMetaByMessageId: Map<String, MmsMessageMeta> = emptyMap(),
     val starredMessageIds: Set<String> = emptySet(),
@@ -239,6 +249,7 @@ data class ConversationMoveUiState(
 }
 
 @Composable
+@Suppress("CyclomaticComplexMethod")
 fun ConversationMoveRuleScreen(
     state: ConversationMoveUiState,
     onBackClick: () -> Unit = {},
@@ -267,12 +278,18 @@ fun ConversationMoveRuleScreen(
     onLockConversationToVault: () -> Unit = {},
     onMoveConversationToTrash: () -> Unit = {},
     onLongPressMessage: (String) -> Unit = {},
-    onCopyMessage: (EvaluatedSmsMessage) -> Unit = {},
+    onCopyOtp: (String) -> Unit = {},
+    onCopyMessage: (String) -> Unit = {},
     onForwardMessage: (EvaluatedSmsMessage) -> Unit = {},
     onToggleStarMessage: (String) -> Unit = {},
     onDeleteMessage: (EvaluatedSmsMessage) -> Unit = {},
     onMoveSelectedMessage: () -> Unit = {},
-    onCopyOtp: (String) -> Unit = {},
+    onOpenMoveAndSetRuleFromActions: () -> Unit = {},
+    onBlockSender: () -> Unit = {},
+    onReportSpam1909: () -> Unit = {},
+    onSelectCustomFolder: (String) -> Unit = {},
+    onDismissCustomFolderDialog: () -> Unit = {},
+    onDismissActionFeedback: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
@@ -316,6 +333,8 @@ fun ConversationMoveRuleScreen(
                 contactPhotoUri = state.contactPhotoUri,
                 onBackClick = onBackClick,
                 onLockConversationToVault = onLockConversationToVault,
+                onBlockSender = onBlockSender,
+                onReportSpam1909 = onReportSpam1909,
                 onMoveConversationToTrash = onMoveConversationToTrash,
             )
 
@@ -393,7 +412,7 @@ fun ConversationMoveRuleScreen(
                 }
             }
 
-            if (state.activeSheetMode == ActiveSheetMode.MESSAGE_ACTIONS && selectedItem != null) {
+            if (state.activeSheetMode == ActiveSheetMode.MESSAGE_ACTION_BAR && selectedItem != null) {
                 val isSelectedStarred = selectedItem.sms.messageId in state.starredMessageIds
                 MessageActionBar(
                     isStarred = isSelectedStarred,
@@ -405,13 +424,44 @@ fun ConversationMoveRuleScreen(
                             text = selectedItem.sms.body,
                             isSensitive = isOtp,
                         )
-                        onCopyMessage(selectedItem)
+                        onCopyMessage(selectedItem.sms.body)
                     },
                     onForwardClick = { onForwardMessage(selectedItem) },
                     onStarClick = { onToggleStarMessage(selectedItem.sms.messageId) },
                     onDeleteClick = { onDeleteMessage(selectedItem) },
                     onMoveToClick = onMoveSelectedMessage,
                 )
+            }
+
+            state.actionFeedbackMessage?.let { feedback ->
+                Surface(
+                    color = colors.secondaryContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("conversation_action_feedback_banner")
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = feedback,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSecondaryContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = onDismissActionFeedback,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text("OK", color = colors.primary)
+                        }
+                    }
+                }
             }
 
             state.mmsStatusMessage?.let { statusText ->
@@ -476,8 +526,23 @@ fun ConversationMoveRuleScreen(
             onJustThisMessageClick = onJustThisMessageClick,
             onEditRuleFromWhySheet = onEditRuleFromWhySheet,
             onDeleteActiveRule = onDeleteActiveRule,
+            onCopyOtp = onCopyOtp,
+            onCopyMessage = onCopyMessage,
+            onOpenMoveAndSetRuleFromActions = onOpenMoveAndSetRuleFromActions,
+            onBlockSender = onBlockSender,
+            onReportSpam1909 = onReportSpam1909,
+            onMoveConversationToTrash = onMoveConversationToTrash,
             modifier = Modifier.align(Alignment.BottomCenter),
         )
+
+        if (state.showCustomFolderDialog) {
+            CustomFolderPickerOverlay(
+                existingFolders = state.customFolders,
+                selectedFolderName = state.selectedCustomFolderName,
+                onSelectFolder = onSelectCustomFolder,
+                onDismiss = onDismissCustomFolderDialog,
+            )
+        }
     }
 }
 
@@ -493,10 +558,16 @@ private fun ConversationModalSheetOverlay(
     onJustThisMessageClick: () -> Unit,
     onEditRuleFromWhySheet: () -> Unit,
     onDeleteActiveRule: (String) -> Unit,
+    onCopyOtp: (String) -> Unit,
+    onCopyMessage: (String) -> Unit,
+    onOpenMoveAndSetRuleFromActions: () -> Unit,
+    onBlockSender: () -> Unit,
+    onReportSpam1909: () -> Unit,
+    onMoveConversationToTrash: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (state.activeSheetMode == ActiveSheetMode.NONE ||
-        state.activeSheetMode == ActiveSheetMode.MESSAGE_ACTIONS ||
+        state.activeSheetMode == ActiveSheetMode.MESSAGE_ACTION_BAR ||
         selectedItem == null
     ) {
         return
@@ -511,12 +582,43 @@ private fun ConversationModalSheetOverlay(
     )
 
     when (state.activeSheetMode) {
+        ActiveSheetMode.MESSAGE_ACTIONS -> {
+            val detectedOtp = remember(selectedItem.sms.body) {
+                OtpCodeExtractor.extractOtpCode(selectedItem.sms.body)
+            }
+            MessageActionsBottomSheetContent(
+                detectedOtp = detectedOtp,
+                selectedCustomFolderName = state.selectedCustomFolderName,
+                onCopyOtp = {
+                    if (detectedOtp != null) {
+                        onCopyOtp(detectedOtp)
+                    }
+                },
+                onCopyMessage = { onCopyMessage(selectedItem.sms.body) },
+                onMoveAndSetRuleClick = onOpenMoveAndSetRuleFromActions,
+                onBlockSenderClick = {
+                    onDismissSheet()
+                    onBlockSender()
+                },
+                onReportSpam1909Click = {
+                    onDismissSheet()
+                    onReportSpam1909()
+                },
+                onMoveToTrashClick = {
+                    onDismissSheet()
+                    onMoveConversationToTrash()
+                },
+                modifier = modifier,
+            )
+        }
+
         ActiveSheetMode.MOVE_AND_SET_RULE -> {
             MoveMessageBottomSheetContent(
                 senderDisplay = state.threadHeader.rawSender,
                 decision = selectedItem.decision,
                 selectedDestination = state.selectedDestination,
                 selectedScope = state.selectedScope,
+                selectedCustomFolderName = state.selectedCustomFolderName,
                 onWhyCardClick = onOpenWhyIsThisHere,
                 onSelectDestination = onSelectDestination,
                 onSelectScope = onSelectScope,
@@ -537,7 +639,7 @@ private fun ConversationModalSheetOverlay(
             )
         }
 
-        ActiveSheetMode.MESSAGE_ACTIONS,
+        ActiveSheetMode.MESSAGE_ACTION_BAR,
         ActiveSheetMode.NONE,
         -> Unit
     }
@@ -669,6 +771,8 @@ private fun ConversationTopBar(
     contactPhotoUri: String? = null,
     onBackClick: () -> Unit,
     onLockConversationToVault: () -> Unit,
+    onBlockSender: () -> Unit,
+    onReportSpam1909: () -> Unit,
     onMoveConversationToTrash: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -799,6 +903,38 @@ private fun ConversationTopBar(
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .testTag("conversation_menu_lock_to_vault"),
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Block sender") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Block,
+                                    contentDescription = null,
+                                )
+                            },
+                            onClick = {
+                                overflowExpanded = false
+                                onBlockSender()
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("conversation_menu_block_sender"),
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Report spam to 1909") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Report,
+                                    contentDescription = null,
+                                )
+                            },
+                            onClick = {
+                                overflowExpanded = false
+                                onReportSpam1909()
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("conversation_menu_report_1909"),
                         )
                         DropdownMenuItem(
                             text = { Text("Move to Trash") },
@@ -1537,8 +1673,9 @@ private fun ConversationMessageListItem(
     onRetryMmsDownload: (Long) -> Unit,
 ) {
     val messageId = entry.item.sms.messageId
-    val isHighlighted = state.activeSheetMode != ActiveSheetMode.NONE &&
-        messageId == selectedItem?.sms?.messageId
+    val isHighlighted = messageId == state.highlightedMessageId ||
+        (state.activeSheetMode != ActiveSheetMode.NONE &&
+            messageId == selectedItem?.sms?.messageId)
     val isStarred = messageId in state.starredMessageIds
     Column(modifier = Modifier.fillMaxWidth()) {
         if (entry.topGapDp > 0) {
@@ -2074,11 +2211,366 @@ private fun ConversationReplyAttachmentStrip(
 }
 
 @Composable
+fun MessageActionsBottomSheetContent(
+    detectedOtp: String?,
+    selectedCustomFolderName: String?,
+    onCopyOtp: () -> Unit,
+    onCopyMessage: () -> Unit,
+    onMoveAndSetRuleClick: () -> Unit,
+    onBlockSenderClick: () -> Unit,
+    onReportSpam1909Click: () -> Unit,
+    onMoveToTrashClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        color = colors.surfaceContainerLowest,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shadowElevation = 12.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("message_actions_bottom_sheet"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(top = 12.dp, bottom = 18.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .width(32.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(colors.outlineVariant),
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Message actions",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.onSurface,
+                    modifier = Modifier.semantics { heading() },
+                )
+                if (detectedOtp != null) {
+                    Surface(
+                        color = colors.primaryContainer,
+                        shape = CircleShape,
+                        modifier = Modifier.testTag("message_actions_otp_badge"),
+                    ) {
+                        Text(
+                            text = "OTP $detectedOtp",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (detectedOtp != null) {
+                    Button(
+                        onClick = onCopyOtp,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.primary,
+                            contentColor = colors.onPrimary,
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("message_action_copy_otp"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Key,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Copy OTP",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        )
+                    }
+                }
+                OutlinedButton(
+                    onClick = onCopyMessage,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, colors.outline),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("message_action_copy_message"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ContentCopy,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Copy message",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = colors.outlineVariant.copy(alpha = 0.6f),
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+
+            MessageActionRow(
+                icon = Icons.AutoMirrored.Outlined.DriveFileMove,
+                title = "Move & Set Rule",
+                subtitle = selectedCustomFolderName?.let { "Custom folder: $it" }
+                    ?: "Move to category or custom folder",
+                tint = colors.onSurface,
+                testTag = "message_action_move_and_set_rule",
+                onClick = onMoveAndSetRuleClick,
+            )
+            MessageActionRow(
+                icon = Icons.Outlined.Block,
+                title = "Block sender",
+                subtitle = "Suppress future alerts from this sender on device",
+                tint = colors.onSurface,
+                testTag = "message_action_block_sender",
+                onClick = onBlockSenderClick,
+            )
+            MessageActionRow(
+                icon = Icons.Outlined.Report,
+                title = "Report spam to 1909",
+                subtitle = "Prepare TRAI DND complaint with confirmation",
+                tint = colors.onSurface,
+                testTag = "message_action_report_1909",
+                onClick = onReportSpam1909Click,
+            )
+
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = colors.outlineVariant.copy(alpha = 0.6f),
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+            )
+
+            MessageActionRow(
+                icon = Icons.Outlined.Delete,
+                title = "Move to Trash",
+                subtitle = null,
+                tint = colors.error,
+                testTag = "message_action_move_to_trash",
+                onClick = onMoveToTrashClick,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MessageActionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String?,
+    tint: Color,
+    testTag: String,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 10.dp)
+            .testTag(testTag),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(22.dp),
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                color = tint,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomFolderPickerOverlay(
+    existingFolders: List<String>,
+    selectedFolderName: String?,
+    onSelectFolder: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    var newFolderName by remember { mutableStateOf("") }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.onSurface.copy(alpha = 0.45f))
+            .clickable(onClick = onDismiss)
+            .testTag("custom_folder_picker_overlay"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            color = colors.surfaceContainerLowest,
+            shape = RoundedCornerShape(24.dp),
+            shadowElevation = 12.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .clickable(enabled = false, onClick = {})
+                .testTag("custom_folder_picker_card"),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "Choose or create folder",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.onSurface,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(
+                    text = "Pick an existing custom folder or create a new one stored offline on your device.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                )
+
+                if (existingFolders.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (folder in existingFolders) {
+                            val isSelected = folder.equals(selectedFolderName, ignoreCase = true)
+                            Surface(
+                                color = if (isSelected) colors.secondaryContainer else colors.surfaceContainerLow,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isSelected) colors.primary else colors.outlineVariant,
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clickable(role = Role.Button) { onSelectFolder(folder) }
+                                    .testTag("custom_folder_option_$folder"),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Folder,
+                                        contentDescription = null,
+                                        tint = if (isSelected) colors.onSecondaryContainer else colors.primary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Text(
+                                        text = folder,
+                                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                                        color = if (isSelected) colors.onSecondaryContainer else colors.onSurface,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = "Selected",
+                                            tint = colors.onSecondaryContainer,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = newFolderName,
+                    onValueChange = { newFolderName = it },
+                    label = { Text("New folder name") },
+                    placeholder = { Text("e.g., Bills, Travel, Receipts") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("custom_folder_name_input"),
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("custom_folder_cancel_button"),
+                    ) {
+                        Text("Cancel")
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = { onSelectFolder(newFolderName.trim()) },
+                        enabled = newFolderName.trim().isNotEmpty(),
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("custom_folder_save_button"),
+                    ) {
+                        Text("Use folder")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun MoveMessageBottomSheetContent(
     senderDisplay: String,
     decision: ClassificationDecision,
     selectedDestination: SmsCategory,
     selectedScope: RuleScope,
+    selectedCustomFolderName: String? = null,
     onWhyCardClick: () -> Unit,
     onSelectDestination: (SmsCategory) -> Unit,
     onSelectScope: (RuleScope) -> Unit,
@@ -2181,8 +2673,14 @@ fun MoveMessageBottomSheetContent(
             ) {
                 for (dest in destinations) {
                     val isSelected = dest == selectedDestination
+                    val chipLabel = if (dest == SmsCategory.CUSTOM_FOLDER && !selectedCustomFolderName.isNullOrBlank()) {
+                        selectedCustomFolderName
+                    } else {
+                        dest.displayName
+                    }
                     DestinationChip(
                         category = dest,
+                        label = chipLabel,
                         isSelected = isSelected,
                         onClick = { onSelectDestination(dest) }
                     )
@@ -2236,8 +2734,15 @@ fun MoveMessageBottomSheetContent(
                     .heightIn(min = 48.dp)
                     .testTag("primary_move_cta")
             ) {
+                val targetLabel = if (selectedDestination == SmsCategory.CUSTOM_FOLDER &&
+                    !selectedCustomFolderName.isNullOrBlank()
+                ) {
+                    selectedCustomFolderName
+                } else {
+                    selectedDestination.displayName
+                }
                 Text(
-                    text = "Move to ${selectedDestination.displayName}",
+                    text = "Move to $targetLabel",
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
                 )
             }
@@ -2266,6 +2771,7 @@ fun MoveMessageBottomSheetContent(
 @Composable
 private fun DestinationChip(
     category: SmsCategory,
+    label: String,
     isSelected: Boolean,
     onClick: () -> Unit
 ) {
@@ -2275,7 +2781,7 @@ private fun DestinationChip(
         onClick = onClick,
         label = {
             Text(
-                text = category.displayName,
+                text = label,
                 style = MaterialTheme.typography.labelLarge,
             )
         },

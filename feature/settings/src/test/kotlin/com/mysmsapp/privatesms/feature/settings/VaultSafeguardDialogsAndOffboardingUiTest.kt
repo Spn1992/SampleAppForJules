@@ -111,17 +111,14 @@ class VaultSafeguardDialogsAndOffboardingUiTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("restore_or_backup_before_switching_button")
-            .performScrollTo()
-            .performClick()
+        composeRule.onNodeWithTag("restore_or_backup_before_switching_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 
         // Selecting a locked vaulted thread must still prompt biometric unlock
         val vaultMeta = kotlinx.coroutines.runBlocking {
             dao.getMessagesByState(MessageStorageState.VAULT_OWNED).single()
         }
-        composeRule.onNodeWithTag("offboarding_thread_row_VAULT_OWNED_${vaultMeta.threadId}")
-            .performClick()
+        composeRule.onNodeWithTag("offboarding_thread_row_VAULT_OWNED_${vaultMeta.threadId}").performClick()
         composeRule.waitForIdle()
         assertEquals(1, fakeBiometric.invocationCount)
         assertFalse(pickerLaunched)

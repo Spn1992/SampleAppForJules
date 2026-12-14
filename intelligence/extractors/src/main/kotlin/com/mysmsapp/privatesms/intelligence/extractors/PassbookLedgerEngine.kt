@@ -33,7 +33,7 @@ import kotlin.math.abs
  * - Local user state and merchant overrides with immediate chart recalculation
  */
 @Singleton
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "LongMethod", "CyclomaticComplexMethod", "LongParameterList")
 open class PassbookLedgerEngine(
     private val extractor: IndianFinancialSmsExtractor = IndianFinancialSmsExtractor(),
     private val scorer: JointSmsScorer = JointSmsScorer()

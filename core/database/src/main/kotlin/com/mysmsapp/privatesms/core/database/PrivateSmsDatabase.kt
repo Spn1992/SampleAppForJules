@@ -672,10 +672,71 @@ object DatabaseMigrations {
     }
 
     /**
-     * Non-destructive v4 -> v5 migration adding `starred_messages` to persist user-starred
-     * message IDs across sessions (`SPEC.md` Section 4.2 & 4.4).
+     * Non-destructive v4 -> v5 migration adding `block_rules` (sender, header, prefix, keyword),
+     * `custom_folders`, and `recent_search_queries` tables inside the encrypted SQLCipher database.
      */
     val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `block_rules` (
+                    `rule_id` TEXT NOT NULL,
+                    `rule_type` TEXT NOT NULL,
+                    `pattern` TEXT NOT NULL,
+                    `normalized_pattern` TEXT NOT NULL,
+                    `created_at_epoch_millis` INTEGER NOT NULL,
+                    `updated_at_epoch_millis` INTEGER NOT NULL,
+                    PRIMARY KEY(`rule_id`)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS `index_block_rules_rule_type_normalized_pattern` ON `block_rules` (`rule_type`, `normalized_pattern`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_block_rules_created_at_epoch_millis` ON `block_rules` (`created_at_epoch_millis`)",
+            )
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `custom_folders` (
+                    `folder_id` TEXT NOT NULL,
+                    `display_name` TEXT NOT NULL,
+                    `normalized_name` TEXT NOT NULL,
+                    `created_at_epoch_millis` INTEGER NOT NULL,
+                    `updated_at_epoch_millis` INTEGER NOT NULL,
+                    PRIMARY KEY(`folder_id`)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS `index_custom_folders_normalized_name` ON `custom_folders` (`normalized_name`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_custom_folders_updated_at_epoch_millis` ON `custom_folders` (`updated_at_epoch_millis`)",
+            )
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `recent_search_queries` (
+                    `normalized_query` TEXT NOT NULL,
+                    `query_text` TEXT NOT NULL,
+                    `last_used_epoch_millis` INTEGER NOT NULL,
+                    PRIMARY KEY(`normalized_query`)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_recent_search_queries_last_used_epoch_millis` ON `recent_search_queries` (`last_used_epoch_millis`)",
+            )
+        }
+    }
+
+    /**
+     * Non-destructive v5 -> v6 migration adding `starred_messages` to persist user-starred
+     * message IDs across sessions (`SPEC.md` Section 4.2 & 4.4).
+     */
+    val MIGRATION_5_6: Migration = object : Migration(5, 6) {
         override fun migrate(db: SupportSQLiteDatabase) {
             db.execSQL(
                 """
@@ -697,6 +758,7 @@ object DatabaseMigrations {
         MIGRATION_2_3,
         MIGRATION_3_4,
         MIGRATION_4_5,
+        MIGRATION_5_6,
     )
 }
 
@@ -723,12 +785,16 @@ object DatabaseMigrations {
         ReminderScheduleEntity::class,
         ScheduledMessageEntity::class,
         ScheduledMessagePartEntity::class,
+        BlockRuleEntity::class,
+        CustomFolderEntity::class,
+        RecentSearchQueryEntity::class,
         StarredMessageEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
+@Suppress("TooManyFunctions")
 abstract class PrivateSmsDatabase : RoomDatabase() {
     abstract fun appMetadataDao(): AppMetadataDao
     abstract fun scopedMoveRuleDao(): ScopedMoveRuleDao
@@ -739,6 +805,9 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
     abstract fun reminderDao(): ReminderDao
     abstract fun reminderScheduleDao(): ReminderScheduleDao
     abstract fun scheduledMessageLedgerDao(): ScheduledMessageLedgerDao
+    abstract fun blockRuleDao(): BlockRuleDao
+    abstract fun customFolderDao(): CustomFolderDao
+    abstract fun recentSearchQueryDao(): RecentSearchQueryDao
     abstract fun starredMessageDao(): StarredMessageDao
 
     companion object {
@@ -826,6 +895,16 @@ object DatabaseModule {
 
     @Provides
     fun providePassbookDao(database: PrivateSmsDatabase): PassbookDao = database.passbookDao()
+
+    @Provides
+    fun provideBlockRuleDao(database: PrivateSmsDatabase): BlockRuleDao = database.blockRuleDao()
+
+    @Provides
+    fun provideCustomFolderDao(database: PrivateSmsDatabase): CustomFolderDao = database.customFolderDao()
+
+    @Provides
+    fun provideRecentSearchQueryDao(database: PrivateSmsDatabase): RecentSearchQueryDao =
+        database.recentSearchQueryDao()
 
     @Provides
     fun provideStarredMessageDao(database: PrivateSmsDatabase): StarredMessageDao =

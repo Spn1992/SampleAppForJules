@@ -342,6 +342,7 @@ class PrivateSmsDatabaseMigrationTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun `MIGRATION_3_4 adds nullable provider_message_uri without losing existing scheduled_messages rows`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val v3DbName = "migration_v3_to_v4_test.db"
@@ -403,6 +404,38 @@ class PrivateSmsDatabaseMigrationTest {
             )
             val updated = migratedDb.scheduledMessageLedgerDao().getWithParts(existingUuid)
             assertEquals("content://sms/42", updated!!.message.providerMessageUri)
+
+            // Verify v5 tables created cleanly during v3 -> v4 -> v5 upgrade
+            migratedDb.blockRuleDao().upsertRule(
+                BlockRuleEntity(
+                    ruleId = "blk-1",
+                    ruleType = BlockRuleType.HEADER.name,
+                    pattern = "AD-SPAMMY",
+                    normalizedPattern = "ad-spammy",
+                    createdAtEpochMillis = 1_765_092_000_000L,
+                    updatedAtEpochMillis = 1_765_092_000_000L,
+                ),
+            )
+            migratedDb.customFolderDao().upsertFolder(
+                CustomFolderEntity(
+                    folderId = "fld-1",
+                    displayName = "Tax 2026",
+                    normalizedName = "tax 2026",
+                    createdAtEpochMillis = 1_765_092_000_000L,
+                    updatedAtEpochMillis = 1_765_092_000_000L,
+                ),
+            )
+            migratedDb.recentSearchQueryDao().upsertQuery(
+                RecentSearchQueryEntity(
+                    normalizedQuery = "hdfc otp",
+                    queryText = "HDFC OTP",
+                    lastUsedEpochMillis = 1_765_092_000_000L,
+                ),
+            )
+
+            assertEquals(1, migratedDb.blockRuleDao().getAllRules().size)
+            assertEquals("Tax 2026", migratedDb.customFolderDao().getAllFolders().single().displayName)
+            assertEquals("HDFC OTP", migratedDb.recentSearchQueryDao().getRecentQueries().single().queryText)
         } finally {
             migratedDb.close()
             context.deleteDatabase(v3DbName)
@@ -410,7 +443,8 @@ class PrivateSmsDatabaseMigrationTest {
     }
 
     @Test
-    fun `MIGRATION_4_5 adds starred_messages table without losing existing app_metadata rows`() = runTest {
+    @Suppress("LongMethod")
+    fun `MIGRATION_4_5 preserves v4 data and creates block_rules, custom_folders, and recent_search_queries`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val v4DbName = "migration_v4_to_v5_test.db"
         context.deleteDatabase(v4DbName)
@@ -430,7 +464,7 @@ class PrivateSmsDatabaseMigrationTest {
                             db.execSQL(
                                 """
                                 INSERT INTO `app_metadata` (`metadata_key`, `metadata_value`, `created_at_epoch_millis`, `updated_at_epoch_millis`)
-                                VALUES ('v4_seed', 'preserved_across_v5', 1765000000000, 1765000000000)
+                                VALUES ('v4_marker', 'preserved-v4-value', 1765000000000, 1765000000000)
                                 """.trimIndent(),
                             )
                         }
@@ -450,9 +484,113 @@ class PrivateSmsDatabaseMigrationTest {
             .setTransactionExecutor(Runnable::run)
             .build()
         try {
-            val seed = migratedDb.appMetadataDao().getByKey("v4_seed")
+            assertEquals("preserved-v4-value", migratedDb.appMetadataDao().getByKey("v4_marker")?.metadataValue)
+
+            migratedDb.blockRuleDao().upsertRule(
+                BlockRuleEntity(
+                    ruleId = "blk-sender-1",
+                    ruleType = BlockRuleType.SENDER.name,
+                    pattern = "+919800001909",
+                    normalizedPattern = "+919800001909",
+                    createdAtEpochMillis = 1_765_100_000_000L,
+                    updatedAtEpochMillis = 1_765_100_000_000L,
+                ),
+            )
+            migratedDb.blockRuleDao().upsertRule(
+                BlockRuleEntity(
+                    ruleId = "blk-prefix-1",
+                    ruleType = BlockRuleType.PREFIX.name,
+                    pattern = "140",
+                    normalizedPattern = "140",
+                    createdAtEpochMillis = 1_765_100_001_000L,
+                    updatedAtEpochMillis = 1_765_100_001_000L,
+                ),
+            )
+            migratedDb.blockRuleDao().upsertRule(
+                BlockRuleEntity(
+                    ruleId = "blk-keyword-1",
+                    ruleType = BlockRuleType.KEYWORD.name,
+                    pattern = "instant loan",
+                    normalizedPattern = "instant loan",
+                    createdAtEpochMillis = 1_765_100_002_000L,
+                    updatedAtEpochMillis = 1_765_100_002_000L,
+                ),
+            )
+            assertEquals(3, migratedDb.blockRuleDao().getAllRules().size)
+
+            migratedDb.customFolderDao().upsertFolder(
+                CustomFolderEntity(
+                    folderId = "fld-tax",
+                    displayName = "Tax 2026",
+                    normalizedName = "tax 2026",
+                    createdAtEpochMillis = 1_765_100_003_000L,
+                    updatedAtEpochMillis = 1_765_100_003_000L,
+                ),
+            )
+            assertEquals("Tax 2026", migratedDb.customFolderDao().getByNormalizedName("tax 2026")?.displayName)
+
+            migratedDb.recentSearchQueryDao().upsertQuery(
+                RecentSearchQueryEntity(
+                    normalizedQuery = "metro rail",
+                    queryText = "Metro Rail",
+                    lastUsedEpochMillis = 1_765_100_004_000L,
+                ),
+            )
+            assertEquals(1, migratedDb.recentSearchQueryDao().getRecentQueries().size)
+            migratedDb.recentSearchQueryDao().clearAll()
+            assertEquals(0, migratedDb.recentSearchQueryDao().getRecentQueries().size)
+        } finally {
+            migratedDb.close()
+            context.deleteDatabase(v4DbName)
+        }
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `MIGRATION_5_6 adds starred_messages table without losing existing v5 rows`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val v5DbName = "migration_v5_to_v6_test.db"
+        context.deleteDatabase(v5DbName)
+        val dbFile = context.getDatabasePath(v5DbName)
+        dbFile.parentFile?.mkdirs()
+
+        val factory = FrameworkSQLiteOpenHelperFactory()
+        val helper = factory.create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(v5DbName)
+                .callback(
+                    object : SupportSQLiteOpenHelper.Callback(5) {
+                        override fun onCreate(db: SupportSQLiteDatabase) {
+                            DatabaseMigrations.MIGRATION_1_2.migrate(db)
+                            DatabaseMigrations.MIGRATION_2_3.migrate(db)
+                            DatabaseMigrations.MIGRATION_3_4.migrate(db)
+                            DatabaseMigrations.MIGRATION_4_5.migrate(db)
+                            db.execSQL(
+                                """
+                                INSERT INTO `app_metadata` (`metadata_key`, `metadata_value`, `created_at_epoch_millis`, `updated_at_epoch_millis`)
+                                VALUES ('v5_seed', 'preserved_across_v6', 1765000000000, 1765000000000)
+                                """.trimIndent(),
+                            )
+                        }
+
+                        override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                    },
+                )
+                .build(),
+        )
+        helper.writableDatabase.close()
+        helper.close()
+
+        val migratedDb = Room.databaseBuilder(context, PrivateSmsDatabase::class.java, v5DbName)
+            .addMigrations(*DatabaseMigrations.allMigrations)
+            .allowMainThreadQueries()
+            .setQueryExecutor(Runnable::run)
+            .setTransactionExecutor(Runnable::run)
+            .build()
+        try {
+            val seed = migratedDb.appMetadataDao().getByKey("v5_seed")
             assertNotNull(seed)
-            assertEquals("preserved_across_v5", seed?.metadataValue)
+            assertEquals("preserved_across_v6", seed?.metadataValue)
 
             migratedDb.starredMessageDao().star(
                 StarredMessageEntity(
@@ -467,7 +605,7 @@ class PrivateSmsDatabaseMigrationTest {
             assertFalse(migratedDb.starredMessageDao().isStarred("sms:101"))
         } finally {
             migratedDb.close()
-            context.deleteDatabase(v4DbName)
+            context.deleteDatabase(v5DbName)
         }
     }
 }
