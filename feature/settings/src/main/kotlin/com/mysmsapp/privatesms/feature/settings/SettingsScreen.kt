@@ -208,8 +208,8 @@ fun SettingsRoute(
     )
 }
 
-@Suppress("CyclomaticComplexMethod")
 @Composable
+@Suppress("CyclomaticComplexMethod")
 fun SettingsScreen(
     uiState: SettingsUiState,
     onBackClick: (() -> Unit)?,

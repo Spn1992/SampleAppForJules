@@ -670,6 +670,69 @@ class DirectBootAndSmsLedgerAcceptanceTest {
         )
     }
 
+    @Test
+    fun editingPartiallySentScheduledMessage_preservesSentSegments_andDispatchesOnlyUnsentParts() = runTest {
+        val dispatcher = createRadioDispatcher()
+        val now = 1_765_000_000_000L
+        val scheduleUuid = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+        // 3-part Unicode (UCS-2) Hindi message (> 134 chars -> 3 parts of 67/67/remaining)
+        val part1Text = "अ".repeat(67)
+        val part2Text = "ब".repeat(67)
+        val part3Original = "स".repeat(20)
+        val part3Updated = "द".repeat(25)
+
+        dispatcher.scheduleMessage(
+            scheduleUuid = scheduleUuid,
+            conversationId = 20L,
+            recipientAddress = "+919820144120",
+            recipientDisplayName = "Maa",
+            bodyText = part1Text + part2Text + part3Original,
+            subId = 1,
+            simLabel = "Airtel SIM 1",
+            scheduledForEpochMillis = now,
+            nowEpochMillis = now - 60_000L,
+        )
+
+        assertTrue(dispatcher.dispatchDueMessage(scheduleUuid, nowEpochMillis = now))
+        assertEquals(1, smsRadioTransport.multipartCalls.size)
+        assertEquals(3, smsRadioTransport.multipartCalls.single().parts.size)
+
+        // Parts 0 & 1 succeed; Part 2 fails
+        dispatcher.onSegmentRadioResult(scheduleUuid, 0, Activity.RESULT_OK, now + 1_000L)
+        dispatcher.onSegmentRadioResult(scheduleUuid, 1, Activity.RESULT_OK, now + 1_000L)
+        dispatcher.onSegmentRadioResult(scheduleUuid, 2, SmsManager.RESULT_ERROR_NO_SERVICE, now + 1_000L)
+
+        // Edit body and reschedule the partially sent message
+        val rescheduledAt = now + 3_600_000L
+        val updated = dispatcher.scheduleMessage(
+            scheduleUuid = scheduleUuid,
+            conversationId = 20L,
+            recipientAddress = "+919820144120",
+            recipientDisplayName = "Maa",
+            bodyText = part1Text + part2Text + part3Updated,
+            subId = 1,
+            simLabel = "Airtel SIM 1",
+            scheduledForEpochMillis = rescheduledAt,
+            nowEpochMillis = now + 2_000L,
+        )
+
+        assertEquals(ScheduledMessageState.SCHEDULED.name, updated.message.state)
+        assertEquals(ScheduledMessagePartState.SENT.name, updated.orderedParts[0].state)
+        assertEquals(ScheduledMessagePartState.SENT.name, updated.orderedParts[1].state)
+        assertEquals(ScheduledMessagePartState.QUEUED.name, updated.orderedParts[2].state)
+
+        // Dispatch at the new scheduled time -> ONLY Part 2 is transmitted as a single-part SMS!
+        smsRadioTransport.clearRecordedCalls()
+        assertTrue(dispatcher.dispatchDueMessage(scheduleUuid, nowEpochMillis = rescheduledAt))
+        assertEquals("Must not re-send multipart when only 1 part is unsent", 0, smsRadioTransport.multipartCalls.size)
+        assertEquals(
+            "Only the 1 unsent segment should be transmitted; SENT segments must never re-send",
+            1,
+            smsRadioTransport.singlePartCalls.size,
+        )
+        assertEquals(part3Updated, smsRadioTransport.singlePartCalls.single().partText)
+    }
+
     private fun createRadioDispatcher(): ScheduledSmsRadioDispatcher {
         lateinit var dispatcher: ScheduledSmsRadioDispatcher
         lateinit var coordinator: DirectBootScheduleCoordinator

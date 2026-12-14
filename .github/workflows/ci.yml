@@ -26,15 +26,14 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install gitleaks and run secrets scan
+      - name: Install verified security scanners and run secrets scan (gitleaks)
         run: |
-          mkdir -p "$RUNNER_TEMP/security-bin"
-          curl -fsSL -o "$RUNNER_TEMP/gitleaks.tar.gz" \
-            https://github.com/gitleaks/gitleaks/releases/download/v8.24.2/gitleaks_8.24.2_linux_x64.tar.gz
-          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP/security-bin" gitleaks
-          rm -f "$RUNNER_TEMP/gitleaks.tar.gz"
-          chmod +x "$RUNNER_TEMP/security-bin/gitleaks"
+          chmod +x scripts/ci/install_security_scanners.sh
+          ./scripts/ci/install_security_scanners.sh "$RUNNER_TEMP/security-bin"
           "$RUNNER_TEMP/security-bin/gitleaks" git --log-opts="HEAD" --verbose --redact .
+
+      - name: Self-test CI security scanner installer script
+        run: ./scripts/ci/install_security_scanners.sh --self-test
 
       - name: Self-test CI restricted-settings adb orchestration script
         run: |
@@ -93,35 +92,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Verify checksums, architecture boundaries, dependency graphs, bytecode, manifests, 16 KB APK alignment, and assemble signed flavors
-        run: |
-          ./gradlew \
-            --dependency-verification=strict \
-            verifyArchitectureBoundaries \
-            verifyResolvedDependencies \
-            verifyBytecodeIsolation \
-            :app:processOfflineDebugManifest \
-            :app:processOfflineReleaseManifest \
-            :app:processStandardDebugManifest \
-            :app:processStandardReleaseManifest \
-            verifyManifestPermissionsAndIsolation \
-            verifyNetworkIsolation \
-            :app:assembleStandardDebug \
-            :app:assembleOfflineDebug \
-            :app:assembleOfflineDebugAndroidTest \
-            :app:assembleStandardDebugAndroidTest \
-            verifyOfflineManifestNoInternet \
-            --max-workers=2
-          # Serialize release R8 minification tasks so standardRelease and offlineRelease
-          # never run R8 concurrently inside the 2560m Gradle daemon heap on 7 GB CI runners.
-          ./gradlew \
-            --dependency-verification=strict \
-            :app:assembleStandardRelease \
-            --max-workers=2
-          ./gradlew \
-            --dependency-verification=strict \
-            :app:assembleOfflineRelease \
-            verifyNative16KbAlignment \
-            --max-workers=2
+        run: ./scripts/ci/verify_gradle_gates.sh --stage build --max-workers=2
 
       - name: Verify release APK signatures, metadata stripping, offline permissions, and R8 seeds
         run: |
@@ -220,11 +191,7 @@ jobs:
         uses: ./.github/actions/setup-android-gradle
 
       - name: Run debug and release unit, Robolectric, and Compose UI tests
-        run: |
-          ./gradlew \
-            --dependency-verification=strict \
-            test \
-            --max-workers=2
+        run: ./scripts/ci/verify_gradle_gates.sh --stage test --max-workers=2
 
   static-analysis-and-sbom:
     runs-on: ubuntu-latest
@@ -235,24 +202,14 @@ jobs:
       - name: Set up Android SDK and Gradle
         uses: ./.github/actions/setup-android-gradle
 
-      - name: Install osv-scanner
+      - name: Install verified security scanners (osv-scanner)
         run: |
-          mkdir -p "$RUNNER_TEMP/security-bin"
-          curl -fsSL -o "$RUNNER_TEMP/security-bin/osv-scanner" \
-            https://github.com/google/osv-scanner/releases/download/v2.0.2/osv-scanner_linux_amd64
-          chmod +x "$RUNNER_TEMP/security-bin/osv-scanner"
+          chmod +x scripts/ci/install_security_scanners.sh
+          ./scripts/ci/install_security_scanners.sh "$RUNNER_TEMP/security-bin"
 
       - name: Run release Android Lint, Detekt, license reports, and runtime CVE scan (osv-scanner)
         run: |
-          ./gradlew \
-            --dependency-verification=strict \
-            lintRelease \
-            lintStandardRelease \
-            lintOfflineRelease \
-            detekt \
-            :app:licensee \
-            generateReleaseCycloneDxSbom \
-            --max-workers=2
+          ./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2
           test -s app/build/reports/licensee/androidStandardRelease/artifacts.json
           test -s app/build/reports/licensee/androidOfflineRelease/artifacts.json
           "$RUNNER_TEMP/security-bin/osv-scanner" scan source \
