@@ -1,0 +1,163 @@
+package com.mysmsapp.privatesms.feature.blocking
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import com.mysmsapp.privatesms.core.database.BlockRuleDao
+import com.mysmsapp.privatesms.core.database.BlockRuleEntity
+import com.mysmsapp.privatesms.core.database.BlockRuleType
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class BlockingScreenAndViewModelTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private class InMemoryBlockRuleDao : BlockRuleDao {
+        private val rules = MutableStateFlow<List<BlockRuleEntity>>(emptyList())
+
+        override fun observeAllRules(): Flow<List<BlockRuleEntity>> = rules
+
+        override suspend fun getAllRules(): List<BlockRuleEntity> = rules.value
+
+        override suspend fun getRulesByType(ruleType: String): List<BlockRuleEntity> =
+            rules.value.filter { it.ruleType == ruleType }
+
+        override suspend fun upsertRule(entity: BlockRuleEntity) {
+            rules.value = rules.value.filterNot { it.ruleId == entity.ruleId } + entity
+        }
+
+        override suspend fun deleteRuleById(ruleId: String) {
+            rules.value = rules.value.filterNot { it.ruleId == ruleId }
+        }
+
+        override suspend fun deleteByTypeAndPattern(ruleType: String, normalizedPattern: String) {
+            rules.value = rules.value.filterNot {
+                it.ruleType == ruleType && it.normalizedPattern == normalizedPattern
+            }
+        }
+    }
+
+    @Test
+    fun blockingScreen_rendersCarrierHonestyCopyAndAllUiStates() {
+        composeRule.setContent {
+            MySmsTheme {
+                BlockingScreen(
+                    state = BlockingUiState(
+                        contentState = BlockingContentState.Error("Failed to read rules"),
+                    ),
+                )
+            }
+        }
+        composeRule.onNodeWithTag("blocking_carrier_honesty_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("blocking_error_state").assertIsDisplayed()
+        composeRule.onNodeWithTag("blocking_retry_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun blockingScreen_rendersEmptyAndPopulatedRules() {
+        val sampleRule = BlockRuleItem(
+            ruleId = "r1",
+            type = BlockRuleType.HEADER,
+            pattern = "VM-SPAMCO-P",
+            createdAtEpochMillis = 1_700_000_000_000L,
+        )
+        var removedId: String? = null
+        composeRule.setContent {
+            MySmsTheme {
+                BlockingScreen(
+                    state = BlockingUiState(
+                        contentState = BlockingContentState.Populated(listOf(sampleRule)),
+                    ),
+                    onRemoveRule = { removedId = it },
+                )
+            }
+        }
+        composeRule.onNodeWithTag("blocking_rules_list").assertIsDisplayed()
+        composeRule.onNodeWithText("VM-SPAMCO-P").assertIsDisplayed()
+        composeRule.onNodeWithTag("remove_block_rule_r1").performClick()
+        assertEquals("r1", removedId)
+    }
+
+    @Test
+    fun report1909ConfirmationOverlay_requiresExplicitConfirmBeforeDispatch() {
+        var confirmed = false
+        composeRule.setContent {
+            MySmsTheme {
+                BlockingScreen(
+                    state = BlockingUiState(
+                        contentState = BlockingContentState.Empty,
+                        report1909Draft = Report1909Draft(
+                            senderAddress = "VM-LOANSP-P",
+                            messageExcerpt = "Pre-approved instant loan",
+                        ),
+                    ),
+                    onConfirmSendReport1909 = { confirmed = true },
+                )
+            }
+        }
+        composeRule.onNodeWithTag("report_1909_confirmation_card").assertIsDisplayed()
+        composeRule.onNodeWithText("Confirm spam report to 1909").assertIsDisplayed()
+        composeRule.onNodeWithTag("report_1909_confirm_send_button").performClick()
+        assertTrue(confirmed)
+    }
+
+    @Test
+    fun addBlockRuleOverlay_allowsEnteringPatternAndSaving() {
+        var typed = ""
+        var saved = false
+        composeRule.setContent {
+            MySmsTheme {
+                BlockingScreen(
+                    state = BlockingUiState(
+                        contentState = BlockingContentState.Empty,
+                        showAddRuleOverlay = true,
+                        draftRuleType = BlockRuleType.KEYWORD,
+                        draftPattern = "",
+                    ),
+                    onDraftPatternChanged = { typed = it },
+                    onSaveDraftRule = { saved = true },
+                )
+            }
+        }
+        composeRule.onNodeWithTag("add_block_rule_input").performTextInput("lottery")
+        assertEquals("lottery", typed)
+        composeRule.onNodeWithTag("add_block_rule_save").performClick()
+        assertTrue(saved)
+    }
+
+    @Test
+    fun blockingRepository_addsAndRemovesAllRuleTypes() = runTest {
+        val dao = InMemoryBlockRuleDao()
+        val repo = BlockingRepository(dao)
+        val senderRule = repo.addRule(BlockRuleType.SENDER, "+91 98765-43210")
+        val headerRule = repo.addRule(BlockRuleType.HEADER, "VM-SPAMCO-P")
+        val prefixRule = repo.addRule(BlockRuleType.PREFIX, "140")
+        val keywordRule = repo.addRule(BlockRuleType.KEYWORD, "Instant Loan")
+
+        val all = dao.getAllRules()
+        assertEquals(4, all.size)
+        assertTrue(all.any { it.ruleId == senderRule.ruleId })
+        assertTrue(all.any { it.ruleId == headerRule.ruleId })
+        assertTrue(all.any { it.ruleId == prefixRule.ruleId })
+        assertTrue(all.any { it.ruleId == keywordRule.ruleId })
+
+        repo.removeRule(keywordRule.ruleId)
+        assertEquals(3, dao.getAllRules().size)
+    }
+}

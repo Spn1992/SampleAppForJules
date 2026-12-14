@@ -39,7 +39,10 @@ class TelephonyThreadRepositoryEdgeCasesTest {
         mmsProvider = Robolectric.setupContentProvider(ThreadEdgeCaseFakeMmsProvider::class.java, "mms")
     }
 
-    private fun createRepository(dispatcher: kotlinx.coroutines.CoroutineDispatcher): AndroidTelephonyThreadRepository {
+    private fun createRepository(
+        dispatcher: kotlinx.coroutines.CoroutineDispatcher,
+        roleHeld: Boolean = true,
+    ): AndroidTelephonyThreadRepository {
         val onboardingStore = object : OnboardingStateStore {
             override val completionState: StateFlow<OnboardingCompletionState> =
                 MutableStateFlow(OnboardingCompletionState.Completed)
@@ -50,7 +53,7 @@ class TelephonyThreadRepositoryEdgeCasesTest {
             override val packageName: String = context.packageName
             override val sdkInt: Int = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
             override fun isSmsRoleAvailable(): Boolean = true
-            override fun isSmsRoleHeld(): Boolean = true
+            override fun isSmsRoleHeld(): Boolean = roleHeld
             override fun isNotificationsPermissionGranted(): Boolean = true
             override fun createRequestSmsRoleIntent(): android.content.Intent = android.content.Intent()
             override fun createAppInfoSettingsIntent(): android.content.Intent = android.content.Intent()
@@ -145,10 +148,53 @@ class TelephonyThreadRepositoryEdgeCasesTest {
         assertEquals(1, viaNegativeThread.size)
         assertEquals("Formatted number fallback check", viaNegativeThread[0].body)
     }
+
+    @Test
+    fun `saveDraft loadDraftForThread and clearDraft persist MESSAGE_TYPE_DRAFT rows excluded from timeline`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val repo = createRepository(dispatcher, roleHeld = true)
+
+        smsProvider.addRow(
+            id = 20L,
+            threadId = 91L,
+            address = "+919820144120",
+            body = "Received message",
+            dateMs = 1_765_000_000_000L,
+        )
+
+        val saved = repo.saveDraft(threadId = 91L, address = "+919820144120", body = "I will call tomorrow")
+        assertTrue(saved)
+        assertEquals("I will call tomorrow", repo.loadDraftForThread(threadId = 91L, fallbackAddress = "+919820144120"))
+
+        // Draft rows must not appear in the rendered message timeline
+        val timeline = repo.loadMessagesForThread(threadId = 91L, fallbackAddress = "+919820144120")
+        assertEquals(1, timeline.size)
+        assertEquals("Received message", timeline[0].body)
+
+        // Updating draft replaces prior draft row cleanly
+        assertTrue(repo.saveDraft(threadId = 91L, address = "+919820144120", body = "Updated draft reply"))
+        assertEquals("Updated draft reply", repo.loadDraftForThread(threadId = 91L, fallbackAddress = "+919820144120"))
+
+        // Clearing draft removes it
+        val cleared = repo.clearDraft(threadId = 91L, fallbackAddress = "+919820144120")
+        assertTrue(cleared >= 1)
+        assertEquals(null, repo.loadDraftForThread(threadId = 91L, fallbackAddress = "+919820144120"))
+    }
+
+    @Test
+    fun `saveDraft skips Telephony provider writes when ROLE_SMS is not held`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val repo = createRepository(dispatcher, roleHeld = false)
+
+        val saved = repo.saveDraft(threadId = 92L, address = "+919820144120", body = "Should not write")
+        assertEquals(false, saved)
+        assertEquals(null, repo.loadDraftForThread(threadId = 92L, fallbackAddress = "+919820144120"))
+    }
 }
 
 class ThreadEdgeCaseFakeSmsProvider : ContentProvider() {
     private val rows = mutableListOf<ContentValues>()
+    private var nextId = 1000L
 
     fun addRow(id: Long, threadId: Long, address: String, body: String, dateMs: Long) {
         rows += ContentValues().apply {
@@ -216,8 +262,34 @@ class ThreadEdgeCaseFakeSmsProvider : ContentProvider() {
     }
 
     override fun getType(uri: Uri): String? = null
-    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
-    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+
+    override fun insert(uri: Uri, values: ContentValues?): Uri? {
+        if (values == null) return null
+        val id = nextId++
+        val copy = ContentValues(values).apply {
+            if (!containsKey(Telephony.Sms._ID)) put(Telephony.Sms._ID, id)
+            if (!containsKey(Telephony.Sms.DATE_SENT)) put(Telephony.Sms.DATE_SENT, getAsLong(Telephony.Sms.DATE) ?: 0L)
+            if (!containsKey(Telephony.Sms.SUBSCRIPTION_ID)) put(Telephony.Sms.SUBSCRIPTION_ID, -1)
+            if (!containsKey(Telephony.Sms.READ)) put(Telephony.Sms.READ, 1)
+        }
+        rows += copy
+        return ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, id)
+    }
+
+    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int {
+        val before = rows.size
+        rows.removeAll { row ->
+            val matchesThread = selection == null || !selection.contains(Telephony.Sms.THREAD_ID) ||
+                selectionArgs.isNullOrEmpty() ||
+                row.getAsLong(Telephony.Sms.THREAD_ID).toString() == selectionArgs[0]
+            val matchesType = selection == null || !selection.contains(Telephony.Sms.TYPE) ||
+                selectionArgs == null || selectionArgs.size < 2 ||
+                row.getAsInteger(Telephony.Sms.TYPE).toString() == selectionArgs[1]
+            matchesThread && matchesType
+        }
+        return before - rows.size
+    }
+
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
 }
 

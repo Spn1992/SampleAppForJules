@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.core.telephony
 
 import android.Manifest
+import android.content.ContentResolver
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Resources
@@ -113,7 +114,7 @@ class AndroidContactsResolver @Inject constructor(
         return resolved
     }
 
-    @Suppress("CyclomaticComplexMethod")
+    @Suppress("LongMethod", "CyclomaticComplexMethod", "NestedBlockDepth")
     override fun searchContacts(query: String, limit: Int): List<ContactSummary> {
         if (!hasReadContactsPermission()) {
             return emptyList()
@@ -489,7 +490,7 @@ private fun Cursor.readStringOrEmpty(columnName: String): String {
     return if (index >= 0 && !isNull(index)) getString(index).orEmpty() else ""
 }
 
-private fun android.content.ContentResolver.safeQuery(
+private fun ContentResolver.safeQuery(
     uri: Uri,
     projection: Array<String>?,
     selection: String?,

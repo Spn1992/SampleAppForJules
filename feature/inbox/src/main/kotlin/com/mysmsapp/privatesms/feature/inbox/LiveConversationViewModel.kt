@@ -5,8 +5,14 @@ import android.telephony.SubscriptionManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
+import com.mysmsapp.privatesms.core.database.CustomFolderDao
+import com.mysmsapp.privatesms.core.database.CustomFolderEntity
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
+import com.mysmsapp.privatesms.core.database.StarredMessageDao
+import com.mysmsapp.privatesms.core.database.StarredMessageEntity
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.RuleScope
@@ -38,13 +44,16 @@ import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -73,10 +82,14 @@ class LiveConversationViewModel(
     private val backgroundInboxSorter: BackgroundInboxSorter? = null,
     private val mmsTransportCoordinator: MmsTransportCoordinator? = null,
     private val mmsAttachmentUriLoader: MmsAttachmentUriLoader? = null,
+    private val appMetadataDao: AppMetadataDao? = null,
+    private val starredMessageDao: StarredMessageDao? = null,
+    private val customFolderDao: CustomFolderDao? = null,
     private val mmsCarrierConfigResolver: MmsCarrierConfigResolver? = null,
     private val mmsAttachmentPreparer: MmsAttachmentPreparer = MmsAttachmentPreparer(),
     private val contactsResolver: ContactsResolver = EmptyContactsResolver,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val draftSaveDebounceMs: Long = DEFAULT_DRAFT_DEBOUNCE_MS,
 ) : ViewModel() {
 
     @Inject
@@ -91,6 +104,9 @@ class LiveConversationViewModel(
         backgroundInboxSorter: BackgroundInboxSorter,
         mmsTransportCoordinator: MmsTransportCoordinator,
         mmsAttachmentUriLoader: MmsAttachmentUriLoader,
+        appMetadataDao: AppMetadataDao,
+        starredMessageDao: StarredMessageDao,
+        customFolderDao: CustomFolderDao,
         mmsCarrierConfigResolver: MmsCarrierConfigResolver,
         mmsAttachmentPreparer: MmsAttachmentPreparer,
         contactsResolver: ContactsResolver,
@@ -104,6 +120,9 @@ class LiveConversationViewModel(
         backgroundInboxSorter = backgroundInboxSorter,
         mmsTransportCoordinator = mmsTransportCoordinator,
         mmsAttachmentUriLoader = mmsAttachmentUriLoader,
+        appMetadataDao = appMetadataDao,
+        starredMessageDao = starredMessageDao,
+        customFolderDao = customFolderDao,
         mmsCarrierConfigResolver = mmsCarrierConfigResolver,
         mmsAttachmentPreparer = mmsAttachmentPreparer,
         contactsResolver = contactsResolver,
@@ -113,12 +132,26 @@ class LiveConversationViewModel(
     private var observeJob: Job? = null
     private var smsChangesJob: Job? = null
     private var mmsTransferJob: Job? = null
+    private var starredObserveJob: Job? = null
+    private var draftSaveJob: Job? = null
     private var currentIncomingMessages: List<IncomingSms> = emptyList()
     private var boundSenderAddress: String? = null
     private var boundThreadId: Long = -1L
 
     private val _uiState = MutableStateFlow(buildInitialUiState())
     val uiState: StateFlow<ConversationMoveUiState> = _uiState.asStateFlow()
+
+    init {
+        customFolderDao?.let { dao ->
+            viewModelScope.launch {
+                dao.observeAllFolders().collect { folders ->
+                    _uiState.update { current ->
+                        current.copy(customFolders = folders.map { it.displayName })
+                    }
+                }
+            }
+        }
+    }
 
     private fun buildInitialUiState(): ConversationMoveUiState {
         return ConversationMoveUiState(
@@ -135,10 +168,17 @@ class LiveConversationViewModel(
         )
     }
 
-    @Suppress("CyclomaticComplexMethod", "LongMethod")
-    fun bindConversation(senderAddress: String, threadId: Long = -1L) {
+    fun bindConversation(
+        senderAddress: String,
+        threadId: Long = -1L,
+        highlightedMessageId: String? = null,
+    ) {
         val normalized = senderAddress.trim()
+        val normalizedHighlight = highlightedMessageId?.takeIf { it.isNotBlank() }
         if (boundSenderAddress == normalized && boundThreadId == threadId && observeJob?.isActive == true) {
+            if (normalizedHighlight != null) {
+                _uiState.update { it.copy(highlightedMessageId = normalizedHighlight) }
+            }
             return
         }
         boundSenderAddress = normalized
@@ -146,6 +186,8 @@ class LiveConversationViewModel(
         observeJob?.cancel()
         smsChangesJob?.cancel()
         mmsTransferJob?.cancel()
+        starredObserveJob?.cancel()
+        draftSaveJob?.cancel()
 
         val initialHeaderDisplay = normalized.ifBlank { "Unknown sender" }
         _uiState.update { current ->
@@ -154,16 +196,18 @@ class LiveConversationViewModel(
                 contactDisplayName = null,
                 contactPhotoUri = null,
                 activeSheetMode = ActiveSheetMode.NONE,
+                replyDraft = "",
+                isDraftSaved = false,
+                highlightedMessageId = normalizedHighlight,
             )
         }
 
         refreshSimAndRoleState()
+        observeStarredMessages()
 
         observeJob = viewModelScope.launch {
             if (normalized.isNotEmpty()) {
-                launch {
-                    resolveAndApplyContactHeader(normalized)
-                }
+                launch { resolveAndApplyContactHeader(normalized) }
             }
             val resolvedThreadId = if (threadId > 0L) {
                 threadId
@@ -172,13 +216,12 @@ class LiveConversationViewModel(
             }
             boundThreadId = resolvedThreadId
 
-            // Load and display SMS + MMS messages first so conversation opens immediately
             val loadedFromTelephony = refreshThreadFromTelephony(
                 senderAddress = normalized,
                 threadId = resolvedThreadId,
             )
 
-            // Mark unread inbound SMS + MMS rows as READ = 1 concurrently without stalling thread rendering
+            launch { restorePersistedDraft(resolvedThreadId, normalized) }
             launch(ioDispatcher) {
                 telephonyThreadRepository.markThreadAsRead(
                     threadId = resolvedThreadId,
@@ -186,32 +229,58 @@ class LiveConversationViewModel(
                 )
             }
 
-            // Observe TelephonyProvider SMS + MMS updates so Sending -> Sent / Failed / Downloaded updates live
-            smsChangesJob = viewModelScope.launch {
-                telephonyThreadRepository.observeSmsChanges().collect {
-                    refreshThreadFromTelephony(
-                        senderAddress = boundSenderAddress.orEmpty(),
-                        threadId = boundThreadId,
-                    )
-                }
-            }
+            startObservingLiveThreadUpdates(normalized)
 
-            mmsTransportCoordinator?.let { coordinator ->
-                mmsTransferJob = viewModelScope.launch {
-                    coordinator.transferStates.collect { states ->
-                        applyLiveMmsTransferStates(states, normalized)
-                    }
-                }
-            }
-
-            // Fallback to SQLCipher passbook cache when TelephonyProvider has no rows (e.g. demo/offline preview)
             if (!loadedFromTelephony && normalized.isNotEmpty()) {
-                observeFallbackPassbookMessages(normalized)
+                observePassbookFallback(normalized)
             }
         }
     }
 
-    private suspend fun observeFallbackPassbookMessages(normalized: String) {
+    private fun observeStarredMessages() {
+        starredMessageDao?.let { dao ->
+            starredObserveJob = viewModelScope.launch {
+                dao.observeStarredMessageIds().collect { starredIds ->
+                    _uiState.update { it.copy(starredMessageIds = starredIds.toSet()) }
+                }
+            }
+        }
+    }
+
+    private suspend fun restorePersistedDraft(threadId: Long, address: String) {
+        val restoredDraft = loadPersistedDraft(threadId = threadId, address = address)
+        if (!restoredDraft.isNullOrBlank()) {
+            _uiState.update { current ->
+                if (current.replyDraft.isEmpty()) {
+                    current.copy(replyDraft = restoredDraft, isDraftSaved = true)
+                } else {
+                    current
+                }
+            }
+        }
+    }
+
+    private fun startObservingLiveThreadUpdates(normalized: String) {
+        // Observe TelephonyProvider SMS + MMS updates so Sending -> Sent / Failed / Downloaded updates live
+        smsChangesJob = viewModelScope.launch {
+            telephonyThreadRepository.observeSmsChanges().collect {
+                refreshThreadFromTelephony(
+                    senderAddress = boundSenderAddress.orEmpty(),
+                    threadId = boundThreadId,
+                )
+            }
+        }
+
+        mmsTransportCoordinator?.let { coordinator ->
+            mmsTransferJob = viewModelScope.launch {
+                coordinator.transferStates.collect { states ->
+                    applyLiveMmsTransferStates(states, normalized)
+                }
+            }
+        }
+    }
+
+    private suspend fun observePassbookFallback(normalized: String) {
         offlinePassbookRepository.observeMessagesBySender(normalized).collect { records ->
             if (records.isEmpty()) return@collect
             val evaluated = withContext(ioDispatcher) {
@@ -228,7 +297,7 @@ class LiveConversationViewModel(
                 scopedInboxRepository.evaluateAndPersistBatch(incoming)
             }
             val latestDateLabel = records.lastOrNull()?.let {
-                SmsDateFormatter.formatDayMonth(it.timestampEpochMillis)
+                formatDaySeparatorLabel(it.timestampEpochMillis)
             } ?: "Today"
             _uiState.update { current ->
                 val selected = evaluated.firstOrNull { it.sms.messageId == current.selectedMessageId }
@@ -324,7 +393,6 @@ class LiveConversationViewModel(
             outboundMetaByMessageId = updatedOutboundMeta,
         )
     }
-
     private suspend fun applyLiveMmsTransferStates(
         states: Map<String, MmsTransferState>,
         senderAddress: String,
@@ -376,7 +444,7 @@ class LiveConversationViewModel(
         val outboundMeta = buildOutboundMetaMap(threadRecords)
         val mmsMeta = buildMmsMetaMap(threadRecords)
         val latestDateLabel = threadRecords.lastOrNull()?.let {
-            SmsDateFormatter.formatDayMonth(it.timestampEpochMs)
+            formatDaySeparatorLabel(it.timestampEpochMs)
         } ?: "Today"
 
         _uiState.update { current ->
@@ -498,9 +566,94 @@ class LiveConversationViewModel(
         _uiState.update { current ->
             current.copy(
                 replyDraft = next,
+                isDraftSaved = false,
                 mmsBudget = current.mmsBudget?.withTextBody(next),
                 mmsStatusMessage = null,
             )
+        }
+        draftSaveJob?.cancel()
+        val address = boundSenderAddress?.trim().orEmpty()
+        val threadId = boundThreadId
+        draftSaveJob = viewModelScope.launch {
+            if (draftSaveDebounceMs > 0L) {
+                delay(draftSaveDebounceMs)
+            }
+            persistReplyDraft(threadId = threadId, address = address, draft = next)
+        }
+    }
+
+    private suspend fun loadPersistedDraft(threadId: Long, address: String): String? =
+        withContext(ioDispatcher) {
+            val providerDraft = telephonyThreadRepository.loadDraftForThread(
+                threadId = threadId,
+                fallbackAddress = address,
+            )
+            if (!providerDraft.isNullOrBlank()) {
+                return@withContext providerDraft
+            }
+            val key = replyDraftMetadataKey(threadId = threadId, address = address)
+            key?.let { appMetadataDao?.getByKey(it)?.metadataValue }?.takeIf { it.isNotBlank() }
+        }
+
+    private suspend fun persistReplyDraft(threadId: Long, address: String, draft: String) {
+        val key = replyDraftMetadataKey(threadId = threadId, address = address)
+        if (draft.isBlank()) {
+            withContext(ioDispatcher) {
+                telephonyThreadRepository.clearDraft(threadId = threadId, fallbackAddress = address)
+                if (key != null) {
+                    appMetadataDao?.deleteByKey(key)
+                }
+            }
+            _uiState.update { current ->
+                if (current.replyDraft.isBlank()) current.copy(isDraftSaved = false) else current
+            }
+            return
+        }
+
+        val roleHeld = _uiState.value.isSmsRoleHeld && (smsRoleController?.isSmsRoleHeld() ?: true)
+        val persisted = withContext(ioDispatcher) {
+            val savedToProvider = if (roleHeld) {
+                telephonyThreadRepository.saveDraft(
+                    threadId = threadId,
+                    address = address,
+                    body = draft,
+                )
+            } else {
+                false
+            }
+            if (!savedToProvider && key != null && appMetadataDao != null) {
+                val now = System.currentTimeMillis()
+                appMetadataDao.upsert(
+                    AppMetadataEntity(
+                        metadataKey = key,
+                        metadataValue = draft,
+                        createdAtEpochMillis = now,
+                        updatedAtEpochMillis = now,
+                    ),
+                )
+                true
+            } else {
+                if (savedToProvider && key != null) {
+                    appMetadataDao?.deleteByKey(key)
+                }
+                savedToProvider
+            }
+        }
+        if (persisted) {
+            _uiState.update { current ->
+                if (current.replyDraft == draft) current.copy(isDraftSaved = true) else current
+            }
+        }
+    }
+
+    private suspend fun clearPersistedDraft(threadId: Long, address: String) {
+        draftSaveJob?.cancel()
+        val key = replyDraftMetadataKey(threadId = threadId, address = address)
+        withContext(ioDispatcher) {
+            telephonyThreadRepository.clearDraft(threadId = threadId, fallbackAddress = address)
+            if (key != null) {
+                appMetadataDao?.deleteByKey(key)
+            }
         }
     }
 
@@ -641,8 +794,16 @@ class LiveConversationViewModel(
             return
         }
 
-        _uiState.update { it.copy(isSendingReply = true, replyDraft = "", mmsStatusMessage = null) }
+        _uiState.update {
+            it.copy(
+                isSendingReply = true,
+                replyDraft = "",
+                isDraftSaved = false,
+                mmsStatusMessage = null,
+            )
+        }
         viewModelScope.launch {
+            clearPersistedDraft(threadId = boundThreadId, address = recipient)
             withContext(ioDispatcher) {
                 outboundSmsCustodyHandler.sendAndPersistSms(
                     recipients = listOf(recipient),
@@ -716,9 +877,11 @@ class LiveConversationViewModel(
                     }
                 }
                 is MmsSubmissionResult.InFlight -> {
+                    clearPersistedDraft(threadId = boundThreadId, address = recipient)
                     _uiState.update {
                         it.copy(
                             replyDraft = "",
+                            isDraftSaved = false,
                             pendingAttachments = emptyList(),
                             mmsBudget = null,
                             isSendingReply = false,
@@ -823,6 +986,84 @@ class LiveConversationViewModel(
         }
     }
 
+    fun openMessageActionBar(messageId: String) {
+        _uiState.update { current ->
+            val targetItem = current.messages.firstOrNull { it.sms.messageId == messageId }
+            val existingScope = targetItem?.decision?.whyIsThisHere?.appliedScopedRule?.scope
+                ?: RuleScope.SIMILAR_MESSAGES
+            current.copy(
+                selectedMessageId = messageId,
+                selectedDestination = targetItem?.decision?.category ?: SmsCategory.PROMOTIONS,
+                selectedScope = existingScope,
+                selectedCustomFolderName = targetItem?.decision?.customFolderName
+                    ?: current.selectedCustomFolderName,
+                activeSheetMode = ActiveSheetMode.MESSAGE_ACTION_BAR,
+            )
+        }
+    }
+
+    fun openMessageActions(messageId: String) {
+        _uiState.update { current ->
+            val targetItem = current.messages.firstOrNull { it.sms.messageId == messageId }
+            val existingScope = targetItem?.decision?.whyIsThisHere?.appliedScopedRule?.scope
+                ?: RuleScope.SIMILAR_MESSAGES
+            current.copy(
+                selectedMessageId = messageId,
+                selectedDestination = targetItem?.decision?.category ?: SmsCategory.PROMOTIONS,
+                selectedScope = existingScope,
+                selectedCustomFolderName = targetItem?.decision?.customFolderName
+                    ?: current.selectedCustomFolderName,
+                activeSheetMode = ActiveSheetMode.MESSAGE_ACTIONS,
+            )
+        }
+    }
+
+    fun openMoveRuleForSelectedMessage() {
+        val selectedId = _uiState.value.selectedMessageId ?: return
+        selectMessageForMove(selectedId)
+    }
+
+    fun openMoveAndSetRuleFromActions() {
+        _uiState.update { it.copy(activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE) }
+    }
+
+    fun toggleStarMessage(messageId: String) {
+        val currentlyStarred = messageId in _uiState.value.starredMessageIds
+        _uiState.update { current ->
+            val nextSet = if (currentlyStarred) {
+                current.starredMessageIds - messageId
+            } else {
+                current.starredMessageIds + messageId
+            }
+            current.copy(starredMessageIds = nextSet)
+        }
+        val dao = starredMessageDao ?: return
+        viewModelScope.launch(ioDispatcher) {
+            if (currentlyStarred) {
+                dao.unstar(messageId)
+            } else {
+                dao.star(
+                    StarredMessageEntity(
+                        messageId = messageId,
+                        starredAtEpochMillis = System.currentTimeMillis(),
+                    ),
+                )
+            }
+        }
+    }
+
+    fun refreshThreadAfterMutation() {
+        val sender = boundSenderAddress.orEmpty()
+        val tid = boundThreadId
+        _uiState.update { it.copy(activeSheetMode = ActiveSheetMode.NONE) }
+        viewModelScope.launch {
+            val loaded = refreshThreadFromTelephony(senderAddress = sender, threadId = tid)
+            if (!loaded) {
+                _uiState.update { it.copy(messages = emptyList()) }
+            }
+        }
+    }
+
     fun selectMessageForMove(messageId: String) {
         _uiState.update { current ->
             val targetItem = current.messages.firstOrNull { it.sms.messageId == messageId }
@@ -832,13 +1073,62 @@ class LiveConversationViewModel(
                 selectedMessageId = messageId,
                 selectedDestination = targetItem?.decision?.category ?: SmsCategory.PROMOTIONS,
                 selectedScope = existingScope,
+                selectedCustomFolderName = targetItem?.decision?.customFolderName
+                    ?: current.selectedCustomFolderName,
                 activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
             )
         }
     }
 
     fun selectDestination(category: SmsCategory) {
-        _uiState.update { it.copy(selectedDestination = category) }
+        _uiState.update { current ->
+            current.copy(
+                selectedDestination = category,
+                showCustomFolderDialog = category == SmsCategory.CUSTOM_FOLDER,
+            )
+        }
+    }
+
+    fun selectCustomFolder(folderName: String) {
+        val trimmed = folderName.trim()
+        if (trimmed.isEmpty()) return
+        val now = System.currentTimeMillis()
+        _uiState.update { current ->
+            val updatedList = (current.customFolders + trimmed).distinctBy { it.lowercase(Locale.ROOT) }
+            current.copy(
+                selectedDestination = SmsCategory.CUSTOM_FOLDER,
+                selectedCustomFolderName = trimmed,
+                customFolders = updatedList,
+                showCustomFolderDialog = false,
+            )
+        }
+        customFolderDao?.let { dao ->
+            viewModelScope.launch(ioDispatcher) {
+                val normalized = trimmed.lowercase(Locale.ROOT)
+                val existing = dao.getByNormalizedName(normalized)
+                dao.upsertFolder(
+                    CustomFolderEntity(
+                        folderId = existing?.folderId ?: "folder_${UUID.randomUUID().toString().take(8)}",
+                        displayName = trimmed,
+                        normalizedName = normalized,
+                        createdAtEpochMillis = existing?.createdAtEpochMillis ?: now,
+                        updatedAtEpochMillis = now,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun dismissCustomFolderDialog() {
+        _uiState.update { it.copy(showCustomFolderDialog = false) }
+    }
+
+    fun showActionFeedback(message: String) {
+        _uiState.update { it.copy(actionFeedbackMessage = message) }
+    }
+
+    fun dismissActionFeedback() {
+        _uiState.update { it.copy(actionFeedbackMessage = null) }
     }
 
     fun selectScope(scope: RuleScope) {
@@ -858,18 +1148,35 @@ class LiveConversationViewModel(
                     ?: current.selectedItem?.decision?.category
                     ?: SmsCategory.PROMOTIONS,
                 selectedScope = existingRule?.scope ?: RuleScope.SIMILAR_MESSAGES,
+                selectedCustomFolderName = existingRule?.customFolderName
+                    ?: current.selectedCustomFolderName,
                 activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
             )
         }
     }
 
     fun dismissSheet() {
-        _uiState.update { it.copy(activeSheetMode = ActiveSheetMode.NONE) }
+        _uiState.update {
+            it.copy(
+                activeSheetMode = ActiveSheetMode.NONE,
+                showCustomFolderDialog = false,
+            )
+        }
     }
 
     fun applyScopedMove(onRulesUpdated: () -> Unit = {}) {
         val current = _uiState.value
         val anchor = current.selectedItem ?: return
+        val resolvedCustomFolder = if (current.selectedDestination == SmsCategory.CUSTOM_FOLDER) {
+            val chosen = current.selectedCustomFolderName?.trim().orEmpty()
+            if (chosen.isEmpty()) {
+                _uiState.update { it.copy(showCustomFolderDialog = true) }
+                return
+            }
+            chosen
+        } else {
+            null
+        }
         val existingRuleId = anchor.decision.whyIsThisHere.appliedScopedRule?.ruleId
         viewModelScope.launch {
             val evaluated = withContext(ioDispatcher) {
@@ -877,7 +1184,7 @@ class LiveConversationViewModel(
                     anchorSms = anchor.sms,
                     targetCategory = current.selectedDestination,
                     scope = current.selectedScope,
-                    customFolderName = if (current.selectedDestination == SmsCategory.CUSTOM_FOLDER) "Saved" else null,
+                    customFolderName = resolvedCustomFolder,
                     existingRuleIdToUpdate = existingRuleId,
                 )
                 scopedInboxRepository.evaluateAndPersistBatch(currentIncomingMessages)
@@ -886,6 +1193,7 @@ class LiveConversationViewModel(
                 it.copy(
                     messages = evaluated,
                     activeSheetMode = ActiveSheetMode.NONE,
+                    showCustomFolderDialog = false,
                 )
             }
             onRulesUpdated()
@@ -895,13 +1203,23 @@ class LiveConversationViewModel(
     fun applyJustThisMessageMove(onRulesUpdated: () -> Unit = {}) {
         val current = _uiState.value
         val anchor = current.selectedItem ?: return
+        val resolvedCustomFolder = if (current.selectedDestination == SmsCategory.CUSTOM_FOLDER) {
+            val chosen = current.selectedCustomFolderName?.trim().orEmpty()
+            if (chosen.isEmpty()) {
+                _uiState.update { it.copy(showCustomFolderDialog = true) }
+                return
+            }
+            chosen
+        } else {
+            null
+        }
         viewModelScope.launch {
             val evaluated = withContext(ioDispatcher) {
                 scopedInboxRepository.applyMoveDecision(
                     anchorSms = anchor.sms,
                     targetCategory = current.selectedDestination,
                     scope = RuleScope.JUST_THIS_MESSAGE,
-                    customFolderName = if (current.selectedDestination == SmsCategory.CUSTOM_FOLDER) "Saved" else null,
+                    customFolderName = resolvedCustomFolder,
                 )
                 scopedInboxRepository.evaluateAndPersistBatch(currentIncomingMessages)
             }
@@ -909,6 +1227,7 @@ class LiveConversationViewModel(
                 it.copy(
                     messages = evaluated,
                     activeSheetMode = ActiveSheetMode.NONE,
+                    showCustomFolderDialog = false,
                 )
             }
             onRulesUpdated()
@@ -932,8 +1251,26 @@ class LiveConversationViewModel(
     }
 
     companion object {
+        private const val DEFAULT_DRAFT_DEBOUNCE_MS = 350L
+        private const val REPLY_DRAFT_KEY_PREFIX = "reply_draft:"
+
         private val BUBBLE_TIME_FORMATTER: DateTimeFormatter =
             DateTimeFormatter.ofPattern("h:mm a", Locale.US)
+
+        private val DAY_SAME_YEAR_FORMATTER: DateTimeFormatter =
+            DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
+
+        private val DAY_OTHER_YEAR_FORMATTER: DateTimeFormatter =
+            DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
+
+        internal fun replyDraftMetadataKey(threadId: Long, address: String): String? {
+            val trimmed = address.trim()
+            return when {
+                threadId > 0L -> "${REPLY_DRAFT_KEY_PREFIX}thread:$threadId"
+                trimmed.isNotEmpty() -> "${REPLY_DRAFT_KEY_PREFIX}addr:${trimmed.lowercase(Locale.ROOT)}"
+                else -> null
+            }
+        }
 
         private fun formatBubbleTime(timestampEpochMs: Long): String {
             if (timestampEpochMs <= 0L) return ""
@@ -942,6 +1279,24 @@ class LiveConversationViewModel(
                     .atZone(ZoneId.systemDefault())
                     .format(BUBBLE_TIME_FORMATTER)
             }.getOrDefault("")
+        }
+
+        internal fun formatDaySeparatorLabel(
+            timestampEpochMs: Long,
+            today: LocalDate = LocalDate.now(ZoneId.systemDefault()),
+        ): String {
+            if (timestampEpochMs <= 0L) return "Today"
+            val date = runCatching {
+                Instant.ofEpochMilli(timestampEpochMs)
+                    .atZone(ZoneId.systemDefault())
+                    .toLocalDate()
+            }.getOrNull() ?: return "Today"
+            return when {
+                date == today -> "Today"
+                date == today.minusDays(1) -> "Yesterday"
+                date.year == today.year -> date.format(DAY_SAME_YEAR_FORMATTER)
+                else -> date.format(DAY_OTHER_YEAR_FORMATTER)
+            }
         }
     }
 }
