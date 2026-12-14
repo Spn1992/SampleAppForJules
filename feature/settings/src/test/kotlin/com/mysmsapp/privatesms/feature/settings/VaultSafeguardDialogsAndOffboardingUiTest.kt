@@ -80,7 +80,9 @@ class VaultSafeguardDialogsAndOffboardingUiTest {
         val stateMachine = VaultTrashStateMachine(dao, provider, crypto)
         val reconciler = TelephonySyncReconciler(dao, provider, stateMachine)
         val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
+        authSession.unlockWithBiometricSuccess()
         authSession.configureVaultPin("135790".toCharArray())
+        authSession.lockSession()
         val fakeBiometric = FakeVaultBiometricAuthenticator(nextResult = VaultBiometricAuthResult.Cancelled)
         val roleController = DefaultSmsRoleController(context)
 

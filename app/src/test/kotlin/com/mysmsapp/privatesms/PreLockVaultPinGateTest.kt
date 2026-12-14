@@ -82,6 +82,7 @@ class PreLockVaultPinGateTest {
                             onDismiss = { showPreLockGate = false },
                             onRequestBiometricUnlock = {},
                             onConfirmNewPin = { pin ->
+                                authSession.unlockWithBiometricSuccess()
                                 authSession.configureVaultPin(pin)
                                 showPreLockGate = false
                                 lockedCount += 1

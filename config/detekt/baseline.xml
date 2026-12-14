@@ -104,10 +104,7 @@
     <ID>CyclomaticComplexMethod:VerifyModuleDependencyGraphTask.kt$DependencyIsolationRules$fun evaluateSerializedEdges( modulePath: String, serializedEdges: List&lt;String&gt;, ): List&lt;String&gt;</ID>
     <ID>CyclomaticComplexMethod:WspContentTypeCodec.kt$WspContentTypeCodec$fun encode(writer: WspByteWriter, contentType: WspContentType)</ID>
     <ID>CyclomaticComplexMethod:WspContentTypeCodec.kt$WspContentTypeCodec$private fun parseParameters(slice: BoundedWspReader, mimeType: String): WspContentType</ID>
-    <ID>ImplicitDefaultLocale:ScopedTabObserversAndSyncBenchmarkTest.kt$ScopedTabObserversAndSyncBenchmarkTest$String.format("%04d", idx % 10_000)</ID>
-    <ID>ImplicitDefaultLocale:SidecarBlobStreamingAcceptanceTest.kt$SidecarBlobStreamingAcceptanceTest$String.format("%05d", i % 10_000)</ID>
     <ID>ImplicitDefaultLocale:SidecarBlobStreamingAcceptanceTest.kt$SidecarBlobStreamingAcceptanceTest.&lt;no name provided&gt;$String.format("%05d", i % 10_000)</ID>
-    <ID>ImplicitDefaultLocale:SidecarBlobStreamingAcceptanceTest.kt$SidecarBlobStreamingAcceptanceTest.PopulatedIndexedStreamingRestoreStore.&lt;no name provided&gt;$String.format("%05d", i % 10_000)</ID>
     <ID>LargeClass:BackgroundInboxSorter.kt$ContentResolverTelephonyInboxThreadLoader : TelephonyInboxThreadLoader</ID>
     <ID>LargeClass:BackupProductionWiringTest.kt$BackupProductionWiringTest</ID>
     <ID>LargeClass:EncryptedBackupService.kt$EncryptedBackupService</ID>
