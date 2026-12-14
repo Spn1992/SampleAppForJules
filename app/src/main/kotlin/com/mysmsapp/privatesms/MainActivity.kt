@@ -118,6 +118,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.mysmsapp.privatesms.core.database.LegacyDatabaseImporter
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsBottomNavBar
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
@@ -224,6 +226,7 @@ object AppRoutes {
     const val BLOCKING = BlockingDestination.ROUTE
     const val REMINDERS = RemindersDestination.ROUTE
     const val SCHEDULER = SchedulerDestination.ROUTE
+    const val SCHEDULER_PATTERN = SchedulerDestination.ROUTE_PATTERN
     const val SETTINGS = "settings"
     const val APP_LOCK = ApplockDestination.ROUTE
     const val VAULT_AND_RECYCLE_BIN = "vault_and_recycle_bin"
@@ -235,6 +238,9 @@ object AppRoutes {
         highlightSmsId: String? = null,
     ): String =
         "$CONVERSATION?$CONVERSATION_ARG_SENDER=${Uri.encode(senderAddress)}&$CONVERSATION_ARG_THREAD_ID=$threadId&$CONVERSATION_ARG_HIGHLIGHT_SMS_ID=${Uri.encode(highlightSmsId.orEmpty())}"
+
+    fun schedulerRoute(scheduleUuid: String? = null): String =
+        SchedulerDestination.createRoute(scheduleUuid)
 }
 
 object InboxTestTags {
@@ -690,6 +696,11 @@ class MainActivity : FragmentActivity() {
                                         launchSingleTop = true
                                     }
                                 },
+                                onOpenSchedulerForSchedule = { scheduleUuid ->
+                                    navController.navigate(AppRoutes.schedulerRoute(scheduleUuid)) {
+                                        launchSingleTop = true
+                                    }
+                                },
                                 onOpenThreadClick = { thread ->
                                     navController.navigate(
                                         AppRoutes.conversationRoute(
@@ -1030,6 +1041,9 @@ class MainActivity : FragmentActivity() {
                                 viewModel = vm,
                                 onBackClick = { navController.popBackStack() },
                                 onOpenSchedulerClick = { navController.navigate(AppRoutes.SCHEDULER) },
+                                onOpenSchedulerForSchedule = { scheduleUuid ->
+                                    navController.navigate(AppRoutes.schedulerRoute(scheduleUuid))
+                                },
                                 capabilities = capabilities,
                                 onOpenSourceSms = { smsId ->
                                     highlightedSmsId = smsId
@@ -1051,8 +1065,20 @@ class MainActivity : FragmentActivity() {
                             )
                         }
 
-                        composable(AppRoutes.SCHEDULER) {
+                        composable(
+                            route = AppRoutes.SCHEDULER_PATTERN,
+                            arguments = listOf(
+                                navArgument(SchedulerDestination.ARG_SCHEDULE_UUID) {
+                                    type = NavType.StringType
+                                    defaultValue = ""
+                                    nullable = true
+                                },
+                            ),
+                        ) { backStackEntry ->
                             val vm: SchedulerViewModel = hiltViewModel()
+                            val selectedScheduleUuid = backStackEntry.arguments
+                                ?.getString(SchedulerDestination.ARG_SCHEDULE_UUID)
+                                ?.takeIf { it.isNotBlank() }
                             SchedulerRoute(
                                 viewModel = vm,
                                 onBackClick = { navController.popBackStack() },
@@ -1066,6 +1092,7 @@ class MainActivity : FragmentActivity() {
                                         ComposeDestination.createRoute(scheduleUuid = scheduleUuid),
                                     )
                                 },
+                                initialSelectedScheduleUuid = selectedScheduleUuid,
                                 onNavigateBottomTab = { tab ->
                                     when (tab) {
                                         PrimaryBottomNavTab.MESSAGES -> navController.navigate(AppRoutes.INBOX) {
@@ -1445,6 +1472,7 @@ internal fun MainWorkspaceShell(
     onOpenComposeClick: () -> Unit = {},
     onOpenRemindersClick: () -> Unit = {},
     onOpenSchedulerClick: () -> Unit = {},
+    onOpenSchedulerForSchedule: (String) -> Unit = { onOpenSchedulerClick() },
     onOpenThreadClick: (InboxThreadSummary) -> Unit = {},
     onOpenSearchConversation: (String, Long) -> Unit = { _, _ -> },
     onLockThreadsToVault: (List<InboxThreadSummary>) -> Unit = {},
@@ -1506,6 +1534,7 @@ internal fun MainWorkspaceShell(
                     viewModel = hiltViewModel(),
                     onBackClick = null,
                     onOpenSchedulerClick = onOpenSchedulerClick,
+                    onOpenSchedulerForSchedule = onOpenSchedulerForSchedule,
                     capabilities = capabilities,
                     onOpenSourceSms = { smsId ->
                         onHighlightSms(smsId)
@@ -2082,53 +2111,54 @@ private fun InboxCategoryChip(
     }
 }
 
+internal const val SORTING_ANNOUNCEMENT_BATCH_SIZE = 50
+
+internal fun formatInboxSortingStatusText(
+    sortingState: InboxSortingState,
+    batchSize: Int = SORTING_ANNOUNCEMENT_BATCH_SIZE,
+): String = when (sortingState) {
+    InboxSortingState.BlockedUntilOnboardingComplete ->
+        "Setup pending · Inbox sorting waits until default SMS setup completes."
+    InboxSortingState.PausedDefaultSmsRoleLost ->
+        "Background inbox sorting paused · Restore default SMS access in Settings."
+    is InboxSortingState.SortingInBackground -> {
+        val safeProcessed = sortingState.processedMessages.coerceAtLeast(0)
+        val safeTotal = sortingState.totalMessages.coerceAtLeast(0)
+        val safeBatch = batchSize.coerceAtLeast(1)
+        when {
+            safeTotal > 0 && safeProcessed >= safeTotal ->
+                "Sorting inbox on-device · $safeTotal SMS & MMS scanned"
+            else -> {
+                val milestone = (safeProcessed / safeBatch) * safeBatch
+                if (milestone == 0) {
+                    "Sorting inbox on-device"
+                } else {
+                    "Sorting inbox on-device · $milestone+ SMS & MMS scanned"
+                }
+            }
+        }
+    }
+    is InboxSortingState.UpToDate ->
+        "Smart inbox up to date · ${sortingState.categorizedMessages} SMS & MMS stored in Android Telephony"
+}
+
 @Composable
 private fun InboxSortingStatusCard(
     sortingState: InboxSortingState,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag(InboxTestTags.SORTING_STATUS_CARD),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.VerifiedUser,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.primary,
-                )
-                val statusText = when (sortingState) {
-                    InboxSortingState.BlockedUntilOnboardingComplete ->
-                        "Setup pending · Inbox sorting waits until default SMS setup completes."
-                    InboxSortingState.PausedDefaultSmsRoleLost ->
-                        "Background inbox sorting paused · Restore default SMS access in Settings."
-                    is InboxSortingState.SortingInBackground ->
-                        "Sorting inbox on-device · ${sortingState.processedMessages} SMS & MMS scanned"
-                    is InboxSortingState.UpToDate ->
-                        "Smart inbox up to date · ${sortingState.categorizedMessages} SMS & MMS stored in Android Telephony"
-                }
-                Text(
-                    text = statusText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (sortingState is InboxSortingState.SortingInBackground) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
-        }
-    }
+    val statusText = formatInboxSortingStatusText(sortingState)
+    AccessibleStatusBanner(
+        message = statusText,
+        severity = AccessibleStatusBannerSeverity.Progress,
+        leadingIcon = Icons.Filled.VerifiedUser,
+        progressContent = if (sortingState is InboxSortingState.SortingInBackground) {
+            { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
+        } else {
+            null
+        },
+        modifier = modifier.testTag(InboxTestTags.SORTING_STATUS_CARD),
+    )
 }
 
 private fun decodeInboxContactPhoto(
