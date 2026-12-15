@@ -18,8 +18,6 @@ import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.SmartReminderItem
-import java.io.File
-import java.io.FileOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -28,12 +26,13 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.io.FileOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h920dp-xxhdpi")
 class RemindersScreenComposeAndScreenshotTest {
-
     @get:Rule
     val composeRule = createComposeRule()
 
@@ -94,28 +93,30 @@ class RemindersScreenComposeAndScreenshotTest {
         var createdTitle: String? = null
         var createdType: ReminderType? = null
 
-        val autoPay = SmartReminderItem(
-            reminderId = "autopay_1",
-            sourceSmsId = "sms_9001",
-            linkedTransactionId = "txn_9001",
-            title = "Netflix AutoPay",
-            provider = "HDFC Bank",
-            accountLast4 = "4321",
-            amountPaise = 64_900L,
-            dueAtEpochMillis = 1_765_000_000_000L,
-            state = ReminderLifecycleState.ACTIVE,
-            umnOrMandateRef = "UMN98765",
-        )
+        val autoPay =
+            SmartReminderItem(
+                reminderId = "autopay_1",
+                sourceSmsId = "sms_9001",
+                linkedTransactionId = "txn_9001",
+                title = "Netflix AutoPay",
+                provider = "HDFC Bank",
+                accountLast4 = "4321",
+                amountPaise = 64_900L,
+                dueAtEpochMillis = 1_765_000_000_000L,
+                state = ReminderLifecycleState.ACTIVE,
+                umnOrMandateRef = "UMN98765",
+            )
 
         composeRule.setContent {
             MySmsTheme {
                 RemindersScreen(
-                    state = RemindersUiState(
-                        isLoading = false,
-                        canScheduleExactAlarms = true,
-                        isDirectBootReady = true,
-                        autoPayNotices = listOf(autoPay),
-                    ),
+                    state =
+                        RemindersUiState(
+                            isLoading = false,
+                            canScheduleExactAlarms = true,
+                            isDirectBootReady = true,
+                            autoPayNotices = listOf(autoPay),
+                        ),
                     onOpenSourceSms = { openedSmsId = it },
                     onCreateReminder = { title, type, _, _ ->
                         createdTitle = title
@@ -161,10 +162,12 @@ class RemindersScreenComposeAndScreenshotTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Smart Reminders")
+        composeRule
+            .onNodeWithText("Smart Reminders")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
-        composeRule.onNodeWithText("Synced offline from 24h RBI AutoPay pre-debit notices")
+        composeRule
+            .onNodeWithText("Synced offline from 24h RBI AutoPay pre-debit notices")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
     }
@@ -186,12 +189,11 @@ class RemindersScreenComposeAndScreenshotTest {
     }
 
     @Suppress("UNCHECKED_CAST")
-    private fun getWindowRootViews(): List<View> {
-        return runCatching {
+    private fun getWindowRootViews(): List<View> =
+        runCatching {
             val wmgClass = Class.forName("android.view.WindowManagerGlobal")
             val instance = wmgClass.getMethod("getInstance").invoke(null)
             val mViewsField = wmgClass.getDeclaredField("mViews").apply { isAccessible = true }
             (mViewsField.get(instance) as List<View>).filter { it.isShown && it.width > 0 && it.height > 0 }
         }.getOrElse { emptyList() }
-    }
 }

@@ -44,7 +44,6 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
 class LiveConversationViewModelThreadingTest {
-
     private val testDispatcher = StandardTestDispatcher()
     private lateinit var db: PrivateSmsDatabase
 
@@ -62,143 +61,167 @@ class LiveConversationViewModelThreadingTest {
     }
 
     @Test
-    fun `constructor does not invoke synchronous SIM or role IPC and bindConversation displays messages before slow markThreadAsRead finishes`() = runTest(testDispatcher) {
-        var simIpcCalled = false
-        var roleIpcCalled = false
-        val markAsReadGate = CompletableDeferred<Int>()
+    @Suppress("ktlint:standard:max-line-length")
+    fun `constructor does not invoke synchronous SIM or role IPC and bindConversation displays messages before slow markThreadAsRead finishes`() =
+        runTest(testDispatcher) {
+            var simIpcCalled = false
+            var roleIpcCalled = false
+            val markAsReadGate = CompletableDeferred<Int>()
 
-        val simProvider = object : ActiveSimProvider {
-            override fun hasReadPhoneStatePermission(): Boolean {
-                simIpcCalled = true
-                return true
-            }
+            val simProvider =
+                object : ActiveSimProvider {
+                    override fun hasReadPhoneStatePermission(): Boolean {
+                        simIpcCalled = true
+                        return true
+                    }
 
-            override fun getActiveSims(): List<ActiveSimSlot> {
-                simIpcCalled = true
-                return listOf(ActiveSimSlot(1, 0, "Jio", "SIM 1", isDefaultSms = true))
-            }
+                    override fun getActiveSims(): List<ActiveSimSlot> {
+                        simIpcCalled = true
+                        return listOf(ActiveSimSlot(1, 0, "Jio", "SIM 1", isDefaultSms = true))
+                    }
 
-            override fun getDefaultSmsSubscriptionId(): Int = 1
-        }
-        val roleController = object : SmsRoleController {
-            override val packageName: String = "com.mysmsapp.privatesms"
-            override val sdkInt: Int = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
-            override fun isSmsRoleAvailable(): Boolean = true
-            override fun isSmsRoleHeld(): Boolean {
-                roleIpcCalled = true
-                return true
-            }
+                    override fun getDefaultSmsSubscriptionId(): Int = 1
+                }
+            val roleController =
+                object : SmsRoleController {
+                    override val packageName: String = "com.mysmsapp.privatesms"
+                    override val sdkInt: Int = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
 
-            override fun isNotificationsPermissionGranted(): Boolean = true
-            override fun createRequestSmsRoleIntent(): android.content.Intent = android.content.Intent()
-            override fun createAppInfoSettingsIntent(): android.content.Intent = android.content.Intent()
-        }
-        val threadRepo = object : TelephonyThreadRepository {
-            override suspend fun resolveThreadId(address: String): Long? = 42L
-            override suspend fun loadMessagesForThread(threadId: Long, fallbackAddress: String?): List<ThreadSmsRecord> {
-                return listOf(
-                    ThreadSmsRecord(
-                        providerId = 100L,
-                        threadId = 42L,
-                        address = "+919876543210",
-                        body = "Hello from thread 42",
-                        timestampEpochMs = 1_765_000_000_000L,
-                        smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
-                        subId = 1,
-                        isRead = false,
-                    ),
+                    override fun isSmsRoleAvailable(): Boolean = true
+
+                    override fun isSmsRoleHeld(): Boolean {
+                        roleIpcCalled = true
+                        return true
+                    }
+
+                    override fun isNotificationsPermissionGranted(): Boolean = true
+
+                    override fun createRequestSmsRoleIntent(): android.content.Intent = android.content.Intent()
+
+                    override fun createAppInfoSettingsIntent(): android.content.Intent = android.content.Intent()
+                }
+            val threadRepo =
+                object : TelephonyThreadRepository {
+                    override suspend fun resolveThreadId(address: String): Long? = 42L
+
+                    override suspend fun loadMessagesForThread(
+                        threadId: Long,
+                        fallbackAddress: String?,
+                    ): List<ThreadSmsRecord> =
+                        listOf(
+                            ThreadSmsRecord(
+                                providerId = 100L,
+                                threadId = 42L,
+                                address = "+919876543210",
+                                body = "Hello from thread 42",
+                                timestampEpochMs = 1_765_000_000_000L,
+                                smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                                subId = 1,
+                                isRead = false,
+                            ),
+                        )
+
+                    override suspend fun markThreadAsRead(
+                        threadId: Long,
+                        fallbackAddress: String?,
+                    ): Int = markAsReadGate.await()
+                }
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val noOpGateway =
+                object : SmsTransportGateway {
+                    override fun sendTextSms(
+                        subId: Int,
+                        destinationAddress: String,
+                        body: String,
+                        sentIntent: PendingIntent?,
+                    ) = Unit
+
+                    override fun downloadMultimediaMessage(
+                        subId: Int,
+                        contentLocation: String,
+                        destinationContentUri: Uri,
+                        downloadedIntent: PendingIntent?,
+                    ) = Unit
+                }
+            val noOpNotifications =
+                object : SmsNotificationDispatcher {
+                    override fun ensureChannelsRegistered() = Unit
+
+                    override fun notifyIncomingSms(
+                        messageUri: Uri?,
+                        sender: String,
+                        body: String,
+                        subId: Int,
+                        threadId: Long?,
+                    ) = Unit
+
+                    override fun notifyIncomingMms(
+                        mmsUri: Uri?,
+                        sender: String?,
+                        subject: String?,
+                        retryableDownloadPending: Boolean,
+                        subId: Int,
+                        threadId: Long?,
+                    ) = Unit
+
+                    override fun notifyFailedMessage(
+                        messageUri: Uri?,
+                        recipient: String,
+                    ) = Unit
+                }
+            val noOpSorter =
+                object : BackgroundInboxSorter {
+                    override val sortingState: StateFlow<InboxSortingState> =
+                        MutableStateFlow(InboxSortingState.UpToDate(0))
+
+                    override fun syncAuthorizationState() = Unit
+
+                    override fun startInitialSortIfAuthorized() = Unit
+                }
+            val custodyHandler =
+                OutboundSmsCustodyHandler(
+                    context = context,
+                    smsTransportGateway = noOpGateway,
+                    notificationDispatcher = noOpNotifications,
+                    backgroundInboxSorter = noOpSorter,
                 )
-            }
 
-            override suspend fun markThreadAsRead(threadId: Long, fallbackAddress: String?): Int {
-                return markAsReadGate.await()
-            }
+            val passbookRepo = OfflinePassbookRepository(db.passbookDao())
+            val scopedRepo =
+                ScopedInboxRepository(
+                    database = db,
+                    passbookRepository = passbookRepo,
+                    ioDispatcher = testDispatcher,
+                )
+
+            val vm =
+                LiveConversationViewModel(
+                    scopedInboxRepository = scopedRepo,
+                    offlinePassbookRepository = passbookRepo,
+                    telephonyThreadRepository = threadRepo,
+                    outboundSmsCustodyHandler = custodyHandler,
+                    activeSimProvider = simProvider,
+                    smsRoleController = roleController,
+                    ioDispatcher = testDispatcher,
+                )
+
+            // Constructing the ViewModel during navigation must NOT do synchronous Binder IPC
+            assertFalse("Constructor must not call ActiveSimProvider synchronously", simIpcCalled)
+            assertFalse("Constructor must not call SmsRoleController synchronously", roleIpcCalled)
+
+            // Bind with blank sender + valid threadId: messages must load even while markThreadAsRead is still pending
+            vm.bindConversation(senderAddress = "", threadId = 42L)
+            testScheduler.runCurrent()
+
+            val stateBeforeMarkRead = vm.uiState.value
+            assertEquals(1, stateBeforeMarkRead.messages.size)
+            assertEquals("Hello from thread 42", stateBeforeMarkRead.messages[0].sms.body)
+            assertEquals("+919876543210", stateBeforeMarkRead.threadHeader.rawSender)
+            assertTrue("SIM IPC should run asynchronously on bind", simIpcCalled)
+            assertTrue("Role IPC should run asynchronously on bind", roleIpcCalled)
+
+            // Complete markThreadAsRead and settle
+            markAsReadGate.complete(1)
+            advanceUntilIdle()
         }
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val noOpGateway = object : SmsTransportGateway {
-            override fun sendTextSms(
-                subId: Int,
-                destinationAddress: String,
-                body: String,
-                sentIntent: PendingIntent?,
-            ) = Unit
-
-            override fun downloadMultimediaMessage(
-                subId: Int,
-                contentLocation: String,
-                destinationContentUri: Uri,
-                downloadedIntent: PendingIntent?,
-            ) = Unit
-        }
-        val noOpNotifications = object : SmsNotificationDispatcher {
-            override fun ensureChannelsRegistered() = Unit
-            override fun notifyIncomingSms(
-                messageUri: Uri?,
-                sender: String,
-                body: String,
-                subId: Int,
-                threadId: Long?,
-            ) = Unit
-
-            override fun notifyIncomingMms(
-                mmsUri: Uri?,
-                sender: String?,
-                subject: String?,
-                retryableDownloadPending: Boolean,
-                subId: Int,
-                threadId: Long?,
-            ) = Unit
-
-            override fun notifyFailedMessage(messageUri: Uri?, recipient: String) = Unit
-        }
-        val noOpSorter = object : BackgroundInboxSorter {
-            override val sortingState: StateFlow<InboxSortingState> =
-                MutableStateFlow(InboxSortingState.UpToDate(0))
-
-            override fun syncAuthorizationState() = Unit
-            override fun startInitialSortIfAuthorized() = Unit
-        }
-        val custodyHandler = OutboundSmsCustodyHandler(
-            context = context,
-            smsTransportGateway = noOpGateway,
-            notificationDispatcher = noOpNotifications,
-            backgroundInboxSorter = noOpSorter,
-        )
-
-        val passbookRepo = OfflinePassbookRepository(db.passbookDao())
-        val scopedRepo = ScopedInboxRepository(
-            database = db,
-            passbookRepository = passbookRepo,
-            ioDispatcher = testDispatcher,
-        )
-
-        val vm = LiveConversationViewModel(
-            scopedInboxRepository = scopedRepo,
-            offlinePassbookRepository = passbookRepo,
-            telephonyThreadRepository = threadRepo,
-            outboundSmsCustodyHandler = custodyHandler,
-            activeSimProvider = simProvider,
-            smsRoleController = roleController,
-            ioDispatcher = testDispatcher,
-        )
-
-        // Constructing the ViewModel during navigation must NOT do synchronous Binder IPC
-        assertFalse("Constructor must not call ActiveSimProvider synchronously", simIpcCalled)
-        assertFalse("Constructor must not call SmsRoleController synchronously", roleIpcCalled)
-
-        // Bind with blank sender + valid threadId: messages must load even while markThreadAsRead is still pending
-        vm.bindConversation(senderAddress = "", threadId = 42L)
-        testScheduler.runCurrent()
-
-        val stateBeforeMarkRead = vm.uiState.value
-        assertEquals(1, stateBeforeMarkRead.messages.size)
-        assertEquals("Hello from thread 42", stateBeforeMarkRead.messages[0].sms.body)
-        assertEquals("+919876543210", stateBeforeMarkRead.threadHeader.rawSender)
-        assertTrue("SIM IPC should run asynchronously on bind", simIpcCalled)
-        assertTrue("Role IPC should run asynchronously on bind", roleIpcCalled)
-
-        // Complete markThreadAsRead and settle
-        markAsReadGate.complete(1)
-        advanceUntilIdle()
-    }
 }

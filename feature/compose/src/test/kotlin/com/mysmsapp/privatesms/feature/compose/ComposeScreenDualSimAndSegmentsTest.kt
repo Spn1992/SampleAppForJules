@@ -27,8 +27,8 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
-import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
@@ -36,13 +36,8 @@ import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
-import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
-import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
-import com.mysmsapp.privatesms.core.model.InboxSortingState
-import java.io.File
-import java.io.FileOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -56,12 +51,13 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.io.FileOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h920dp-xxhdpi")
 class ComposeScreenDualSimAndSegmentsTest {
-
     @get:Rule
     val composeRule = createComposeRule()
 
@@ -77,87 +73,123 @@ class ComposeScreenDualSimAndSegmentsTest {
     @Test
     fun `ComposeScreen displays 2 UCS-2 segments for 75-char Hindi draft and sends on selected SIM 2`() {
         val dispatchedSubIds = ArrayList<Int>()
-        val gateway = object : SmsTransportGateway {
-            override fun sendTextSms(
-                subId: Int,
-                destinationAddress: String,
-                body: String,
-                sentIntent: PendingIntent?,
-            ) {
-                dispatchedSubIds += subId
-            }
+        val gateway =
+            object : SmsTransportGateway {
+                override fun sendTextSms(
+                    subId: Int,
+                    destinationAddress: String,
+                    body: String,
+                    sentIntent: PendingIntent?,
+                ) {
+                    dispatchedSubIds += subId
+                }
 
-            override fun downloadMultimediaMessage(
-                subId: Int,
-                contentLocation: String,
-                destinationContentUri: Uri,
-                downloadedIntent: PendingIntent?,
-            ) = Unit
-        }
-        val noOpNotifications = object : SmsNotificationDispatcher {
-            override fun ensureChannelsRegistered() = Unit
-            override fun notifyIncomingSms(
-                messageUri: Uri?,
-                sender: String,
-                body: String,
-                subId: Int,
-                threadId: Long?,
-            ) = Unit
-            override fun notifyIncomingMms(
-                mmsUri: Uri?,
-                sender: String?,
-                subject: String?,
-                retryableDownloadPending: Boolean,
-                subId: Int,
-                threadId: Long?,
-            ) = Unit
-            override fun notifyFailedMessage(messageUri: Uri?, recipient: String) = Unit
-        }
-        val noOpSorter = object : BackgroundInboxSorter {
-            override val sortingState: StateFlow<InboxSortingState> =
-                MutableStateFlow(InboxSortingState.UpToDate(0))
-            override fun syncAuthorizationState() = Unit
-            override fun startInitialSortIfAuthorized() = Unit
-        }
-        val simProvider = object : ActiveSimProvider {
-            override fun hasReadPhoneStatePermission(): Boolean = true
-            override fun getActiveSims(): List<ActiveSimSlot> = listOf(
-                ActiveSimSlot(subscriptionId = 1, simSlotIndex = 0, carrierName = "Airtel", displayName = "Airtel", isDefaultSms = true),
-                ActiveSimSlot(subscriptionId = 2, simSlotIndex = 1, carrierName = "Jio", displayName = "Jio", isDefaultSms = false),
-            )
-            override fun getDefaultSmsSubscriptionId(): Int = 1
-        }
-        val roleController = object : SmsRoleController {
-            override val packageName: String = context.packageName
-            override val sdkInt: Int = 34
-            override fun isSmsRoleAvailable(): Boolean = true
-            override fun isSmsRoleHeld(): Boolean = true
-            override fun isNotificationsPermissionGranted(): Boolean = true
-            override fun createRequestSmsRoleIntent(): android.content.Intent = android.content.Intent()
-            override fun createAppInfoSettingsIntent(): android.content.Intent = android.content.Intent()
-        }
+                override fun downloadMultimediaMessage(
+                    subId: Int,
+                    contentLocation: String,
+                    destinationContentUri: Uri,
+                    downloadedIntent: PendingIntent?,
+                ) = Unit
+            }
+        val noOpNotifications =
+            object : SmsNotificationDispatcher {
+                override fun ensureChannelsRegistered() = Unit
+
+                override fun notifyIncomingSms(
+                    messageUri: Uri?,
+                    sender: String,
+                    body: String,
+                    subId: Int,
+                    threadId: Long?,
+                ) = Unit
+
+                override fun notifyIncomingMms(
+                    mmsUri: Uri?,
+                    sender: String?,
+                    subject: String?,
+                    retryableDownloadPending: Boolean,
+                    subId: Int,
+                    threadId: Long?,
+                ) = Unit
+
+                override fun notifyFailedMessage(
+                    messageUri: Uri?,
+                    recipient: String,
+                ) = Unit
+            }
+        val noOpSorter =
+            object : BackgroundInboxSorter {
+                override val sortingState: StateFlow<InboxSortingState> =
+                    MutableStateFlow(InboxSortingState.UpToDate(0))
+
+                override fun syncAuthorizationState() = Unit
+
+                override fun startInitialSortIfAuthorized() = Unit
+            }
+        val simProvider =
+            object : ActiveSimProvider {
+                override fun hasReadPhoneStatePermission(): Boolean = true
+
+                override fun getActiveSims(): List<ActiveSimSlot> =
+                    listOf(
+                        ActiveSimSlot(
+                            subscriptionId = 1,
+                            simSlotIndex = 0,
+                            carrierName = "Airtel",
+                            displayName = "Airtel",
+                            isDefaultSms = true,
+                        ),
+                        ActiveSimSlot(
+                            subscriptionId = 2,
+                            simSlotIndex = 1,
+                            carrierName = "Jio",
+                            displayName = "Jio",
+                            isDefaultSms = false,
+                        ),
+                    )
+
+                override fun getDefaultSmsSubscriptionId(): Int = 1
+            }
+        val roleController =
+            object : SmsRoleController {
+                override val packageName: String = context.packageName
+                override val sdkInt: Int = 34
+
+                override fun isSmsRoleAvailable(): Boolean = true
+
+                override fun isSmsRoleHeld(): Boolean = true
+
+                override fun isNotificationsPermissionGranted(): Boolean = true
+
+                override fun createRequestSmsRoleIntent(): android.content.Intent = android.content.Intent()
+
+                override fun createAppInfoSettingsIntent(): android.content.Intent = android.content.Intent()
+            }
 
         val hindi75 = "नमस्ते आरव, मीटिंग 3 बजे शुरू होगी। कृपया समय पर जुड़ें और सभी नोट्स लाएं।!"
         assertEquals(75, hindi75.length)
 
-        val outboundHandler = OutboundSmsCustodyHandler(
-            context = context,
-            smsTransportGateway = gateway,
-            notificationDispatcher = noOpNotifications,
-            backgroundInboxSorter = noOpSorter,
-        )
-        val viewModel = ComposeViewModel(
-            savedStateHandle = SavedStateHandle(
-                mapOf(
-                    ComposeDestination.ARG_RECIPIENTS to "+919820144120",
-                    ComposeDestination.ARG_BODY to hindi75,
-                ),
-            ),
-            smsRoleController = roleController,
-            outboundSmsCustodyHandler = outboundHandler,
-            activeSimProvider = simProvider,
-            ioDispatcher = Dispatchers.Unconfined,
-        )
+        val outboundHandler =
+            OutboundSmsCustodyHandler(
+                context = context,
+                smsTransportGateway = gateway,
+                notificationDispatcher = noOpNotifications,
+                backgroundInboxSorter = noOpSorter,
+            )
+        val viewModel =
+            ComposeViewModel(
+                savedStateHandle =
+                    SavedStateHandle(
+                        mapOf(
+                            ComposeDestination.ARG_RECIPIENTS to "+919820144120",
+                            ComposeDestination.ARG_BODY to hindi75,
+                        ),
+                    ),
+                smsRoleController = roleController,
+                outboundSmsCustodyHandler = outboundHandler,
+                activeSimProvider = simProvider,
+                ioDispatcher = Dispatchers.Unconfined,
+            )
 
         // Guardrail: external draft must never auto-send without explicit tap
         assertTrue(dispatchedSubIds.isEmpty())
@@ -177,8 +209,11 @@ class ComposeScreenDualSimAndSegmentsTest {
         composeRule.onNodeWithText("75 chars · 2 SMS (UCS-2)").assertIsDisplayed()
 
         // Verify SIM selector chip exposes at least 48.dp x 48.dp touch bounds
-        val simChipBounds = composeRule.onNodeWithTag(ComposeTestTags.SIM_CHIP)
-            .fetchSemanticsNode().touchBoundsInRoot
+        val simChipBounds =
+            composeRule
+                .onNodeWithTag(ComposeTestTags.SIM_CHIP)
+                .fetchSemanticsNode()
+                .touchBoundsInRoot
         val simChipWidthDp = with(composeRule.density) { simChipBounds.width.toDp() }
         val simChipHeightDp = with(composeRule.density) { simChipBounds.height.toDp() }
         assertTrue("SIM chip touch width ($simChipWidthDp) must be >= 48.dp", simChipWidthDp >= 48.dp)
@@ -208,70 +243,132 @@ class ComposeScreenDualSimAndSegmentsTest {
     @Test
     fun `ComposeScreen opens Schedule send sheet with presets and captures Stitch screenshot`() {
         val scheduledRequests = ArrayList<Long>()
-        val simProvider = object : ActiveSimProvider {
-            override fun hasReadPhoneStatePermission(): Boolean = true
-            override fun getActiveSims(): List<ActiveSimSlot> = listOf(
-                ActiveSimSlot(subscriptionId = 1, simSlotIndex = 0, carrierName = "Airtel", displayName = "Airtel", isDefaultSms = true),
-                ActiveSimSlot(subscriptionId = 2, simSlotIndex = 1, carrierName = "Jio", displayName = "Jio", isDefaultSms = false),
+        val simProvider =
+            object : ActiveSimProvider {
+                override fun hasReadPhoneStatePermission(): Boolean = true
+
+                override fun getActiveSims(): List<ActiveSimSlot> =
+                    listOf(
+                        ActiveSimSlot(
+                            subscriptionId = 1,
+                            simSlotIndex = 0,
+                            carrierName = "Airtel",
+                            displayName = "Airtel",
+                            isDefaultSms = true,
+                        ),
+                        ActiveSimSlot(
+                            subscriptionId = 2,
+                            simSlotIndex = 1,
+                            carrierName = "Jio",
+                            displayName = "Jio",
+                            isDefaultSms = false,
+                        ),
+                    )
+
+                override fun getDefaultSmsSubscriptionId(): Int = 1
+            }
+        val roleController =
+            object : SmsRoleController {
+                override val packageName: String = context.packageName
+                override val sdkInt: Int = 34
+
+                override fun isSmsRoleAvailable(): Boolean = true
+
+                override fun isSmsRoleHeld(): Boolean = true
+
+                override fun isNotificationsPermissionGranted(): Boolean = true
+
+                override fun createRequestSmsRoleIntent(): android.content.Intent = android.content.Intent()
+
+                override fun createAppInfoSettingsIntent(): android.content.Intent = android.content.Intent()
+            }
+        val outboundHandler =
+            OutboundSmsCustodyHandler(
+                context = context,
+                smsTransportGateway =
+                    object : SmsTransportGateway {
+                        override fun sendTextSms(
+                            subId: Int,
+                            destinationAddress: String,
+                            body: String,
+                            sentIntent: PendingIntent?,
+                        ) = Unit
+
+                        override fun downloadMultimediaMessage(
+                            subId: Int,
+                            contentLocation: String,
+                            destinationContentUri: Uri,
+                            downloadedIntent: PendingIntent?,
+                        ) = Unit
+                    },
+                notificationDispatcher =
+                    object : SmsNotificationDispatcher {
+                        override fun ensureChannelsRegistered() = Unit
+
+                        override fun notifyIncomingSms(
+                            messageUri: Uri?,
+                            sender: String,
+                            body: String,
+                            subId: Int,
+                            threadId: Long?,
+                        ) = Unit
+
+                        override fun notifyIncomingMms(
+                            mmsUri: Uri?,
+                            sender: String?,
+                            subject: String?,
+                            retryableDownloadPending: Boolean,
+                            subId: Int,
+                            threadId: Long?,
+                        ) = Unit
+
+                        override fun notifyFailedMessage(
+                            messageUri: Uri?,
+                            recipient: String,
+                        ) = Unit
+                    },
+                backgroundInboxSorter =
+                    object : BackgroundInboxSorter {
+                        override val sortingState: StateFlow<InboxSortingState> = MutableStateFlow(InboxSortingState.UpToDate(0))
+
+                        override fun syncAuthorizationState() = Unit
+
+                        override fun startInitialSortIfAuthorized() = Unit
+                    },
             )
-            override fun getDefaultSmsSubscriptionId(): Int = 1
-        }
-        val roleController = object : SmsRoleController {
-            override val packageName: String = context.packageName
-            override val sdkInt: Int = 34
-            override fun isSmsRoleAvailable(): Boolean = true
-            override fun isSmsRoleHeld(): Boolean = true
-            override fun isNotificationsPermissionGranted(): Boolean = true
-            override fun createRequestSmsRoleIntent(): android.content.Intent = android.content.Intent()
-            override fun createAppInfoSettingsIntent(): android.content.Intent = android.content.Intent()
-        }
-        val outboundHandler = OutboundSmsCustodyHandler(
-            context = context,
-            smsTransportGateway = object : SmsTransportGateway {
-                override fun sendTextSms(subId: Int, destinationAddress: String, body: String, sentIntent: PendingIntent?) = Unit
-                override fun downloadMultimediaMessage(subId: Int, contentLocation: String, destinationContentUri: Uri, downloadedIntent: PendingIntent?) = Unit
-            },
-            notificationDispatcher = object : SmsNotificationDispatcher {
-                override fun ensureChannelsRegistered() = Unit
-                override fun notifyIncomingSms(messageUri: Uri?, sender: String, body: String, subId: Int, threadId: Long?) = Unit
-                override fun notifyIncomingMms(mmsUri: Uri?, sender: String?, subject: String?, retryableDownloadPending: Boolean, subId: Int, threadId: Long?) = Unit
-                override fun notifyFailedMessage(messageUri: Uri?, recipient: String) = Unit
-            },
-            backgroundInboxSorter = object : BackgroundInboxSorter {
-                override val sortingState: StateFlow<InboxSortingState> = MutableStateFlow(InboxSortingState.UpToDate(0))
-                override fun syncAuthorizationState() = Unit
-                override fun startInitialSortIfAuthorized() = Unit
-            },
-        )
-        val viewModel = ComposeViewModel(
-            savedStateHandle = SavedStateHandle(
-                mapOf(
-                    ComposeDestination.ARG_RECIPIENTS to "+91 98201 44120",
-                    ComposeDestination.ARG_BODY to "Happy Diwali! Wishing you and your family health and prosperity.",
-                ),
-            ),
-            smsRoleController = roleController,
-            outboundSmsCustodyHandler = outboundHandler,
-            activeSimProvider = simProvider,
-            ioDispatcher = Dispatchers.Unconfined,
-        )
+        val viewModel =
+            ComposeViewModel(
+                savedStateHandle =
+                    SavedStateHandle(
+                        mapOf(
+                            ComposeDestination.ARG_RECIPIENTS to "+91 98201 44120",
+                            ComposeDestination.ARG_BODY to "Happy Diwali! Wishing you and your family health and prosperity.",
+                        ),
+                    ),
+                smsRoleController = roleController,
+                outboundSmsCustodyHandler = outboundHandler,
+                activeSimProvider = simProvider,
+                ioDispatcher = Dispatchers.Unconfined,
+            )
 
         composeRule.setContent {
             MySmsTheme {
                 ComposeScreen(
-                    uiState = ComposeUiState(
-                        recipients = "+91 98201 44120",
-                        body = "Happy Diwali! Wishing you and your family health and prosperity.",
-                        isSmsRoleHeld = true,
-                        availableSims = simProvider.getActiveSims(),
-                        selectedSubscriptionId = 1,
-                        hasReadPhoneStatePermission = true,
-                        showScheduleSheet = true,
-                        selectedPreset = SchedulePresetOption.TOMORROW_MORNING,
-                        customScheduledEpochMillis = SchedulePresetCalculator.computePresetEpochMillis(
-                            SchedulePresetOption.TOMORROW_MORNING,
+                    uiState =
+                        ComposeUiState(
+                            recipients = "+91 98201 44120",
+                            body = "Happy Diwali! Wishing you and your family health and prosperity.",
+                            isSmsRoleHeld = true,
+                            availableSims = simProvider.getActiveSims(),
+                            selectedSubscriptionId = 1,
+                            hasReadPhoneStatePermission = true,
+                            showScheduleSheet = true,
+                            selectedPreset = SchedulePresetOption.TOMORROW_MORNING,
+                            customScheduledEpochMillis =
+                                SchedulePresetCalculator.computePresetEpochMillis(
+                                    SchedulePresetOption.TOMORROW_MORNING,
+                                ),
                         ),
-                    ),
                     onRecipientsChanged = {},
                     onBodyChanged = {},
                     onSelectSim = {},
@@ -297,8 +394,11 @@ class ComposeScreenDualSimAndSegmentsTest {
         composeRule.onNodeWithText("Pick date & time").assertIsDisplayed()
         composeRule.onNodeWithTag(ComposeTestTags.CONFIRM_SCHEDULE_BUTTON).assertIsDisplayed()
 
-        val confirmBounds = composeRule.onNodeWithTag(ComposeTestTags.CONFIRM_SCHEDULE_BUTTON)
-            .fetchSemanticsNode().boundsInRoot
+        val confirmBounds =
+            composeRule
+                .onNodeWithTag(ComposeTestTags.CONFIRM_SCHEDULE_BUTTON)
+                .fetchSemanticsNode()
+                .boundsInRoot
         val confirmHeightDp = with(composeRule.density) { confirmBounds.height.toDp() }
         assertTrue("Confirm schedule button height ($confirmHeightDp) must be >= 48.dp", confirmHeightDp >= 48.dp)
 
@@ -321,11 +421,12 @@ class ComposeScreenDualSimAndSegmentsTest {
         composeRule.setContent {
             MySmsTheme {
                 ComposeScreen(
-                    uiState = ComposeUiState(
-                        isSmsRoleHeld = false,
-                        recipients = "+919820144120",
-                        body = "Draft text",
-                    ),
+                    uiState =
+                        ComposeUiState(
+                            isSmsRoleHeld = false,
+                            recipients = "+919820144120",
+                            body = "Draft text",
+                        ),
                     onBackClick = {},
                     onRecipientsChanged = {},
                     onBodyChanged = {},
@@ -339,7 +440,8 @@ class ComposeScreenDualSimAndSegmentsTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag(ComposeTestTags.ROLE_WARNING_BANNER)
+        composeRule
+            .onNodeWithTag(ComposeTestTags.ROLE_WARNING_BANNER)
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }
@@ -347,23 +449,24 @@ class ComposeScreenDualSimAndSegmentsTest {
     @Test
     @Suppress("LongMethod")
     fun `ComposeScreen shows contact autocomplete suggestions, selects recipient, and captures Stitch screenshot`() {
-        val fakeContacts = listOf(
-            ContactSummary(
-                displayName = "Ananya Sharma",
-                phoneNumber = "+91 98201 44510",
-                phoneTypeLabel = "Mobile",
-            ),
-            ContactSummary(
-                displayName = "Anand Verma",
-                phoneNumber = "+91 98112 77320",
-                phoneTypeLabel = "Work",
-            ),
-            ContactSummary(
-                displayName = "Ananya Mehta",
-                phoneNumber = "+91 99001 23456",
-                phoneTypeLabel = "Mobile",
-            ),
-        )
+        val fakeContacts =
+            listOf(
+                ContactSummary(
+                    displayName = "Ananya Sharma",
+                    phoneNumber = "+91 98201 44510",
+                    phoneTypeLabel = "Mobile",
+                ),
+                ContactSummary(
+                    displayName = "Anand Verma",
+                    phoneNumber = "+91 98112 77320",
+                    phoneTypeLabel = "Work",
+                ),
+                ContactSummary(
+                    displayName = "Ananya Mehta",
+                    phoneNumber = "+91 99001 23456",
+                    phoneTypeLabel = "Mobile",
+                ),
+            )
         val viewModel = buildContactAutocompleteViewModel(fakeContacts)
 
         composeRule.setContent {
@@ -399,7 +502,10 @@ class ComposeScreenDualSimAndSegmentsTest {
         composeRule.waitForIdle()
 
         assertEquals("+91 98201 44510", viewModel.uiState.value.recipients)
-        assertTrue(viewModel.uiState.value.contactSuggestions.isEmpty())
+        assertTrue(
+            viewModel.uiState.value.contactSuggestions
+                .isEmpty(),
+        )
 
         // Picked contact with multiple phone numbers shows chooser dialog and appends chosen number
         viewModel.onPickedContactUri(Uri.parse("content://com.android.contacts/contacts/201"))
@@ -412,52 +518,104 @@ class ComposeScreenDualSimAndSegmentsTest {
     }
 
     private fun buildContactAutocompleteViewModel(fakeContacts: List<ContactSummary>): ComposeViewModel {
-        val contactsResolver = object : ContactsResolver {
-            override fun hasReadContactsPermission(): Boolean = true
-            override fun lookupByPhoneNumber(address: String): ContactSummary? = null
-            override fun searchContacts(query: String, limit: Int): List<ContactSummary> =
-                fakeContacts.filter {
-                    it.displayName.contains(query, ignoreCase = true) ||
-                        it.phoneNumber.contains(query, ignoreCase = true)
-                }.take(limit)
+        val contactsResolver =
+            object : ContactsResolver {
+                override fun hasReadContactsPermission(): Boolean = true
 
-            override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> =
-                listOf(fakeContacts[0], fakeContacts[1])
-        }
-        val simProvider = object : ActiveSimProvider {
-            override fun hasReadPhoneStatePermission(): Boolean = true
-            override fun getActiveSims(): List<ActiveSimSlot> = listOf(
-                ActiveSimSlot(subscriptionId = 1, simSlotIndex = 0, carrierName = "Jio", displayName = "Jio", isDefaultSms = true),
+                override fun lookupByPhoneNumber(address: String): ContactSummary? = null
+
+                override fun searchContacts(
+                    query: String,
+                    limit: Int,
+                ): List<ContactSummary> =
+                    fakeContacts
+                        .filter {
+                            it.displayName.contains(query, ignoreCase = true) ||
+                                it.phoneNumber.contains(query, ignoreCase = true)
+                        }.take(limit)
+
+                override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> = listOf(fakeContacts[0], fakeContacts[1])
+            }
+        val simProvider =
+            object : ActiveSimProvider {
+                override fun hasReadPhoneStatePermission(): Boolean = true
+
+                override fun getActiveSims(): List<ActiveSimSlot> =
+                    listOf(
+                        ActiveSimSlot(subscriptionId = 1, simSlotIndex = 0, carrierName = "Jio", displayName = "Jio", isDefaultSms = true),
+                    )
+
+                override fun getDefaultSmsSubscriptionId(): Int = 1
+            }
+        val roleController =
+            object : SmsRoleController {
+                override val packageName: String = context.packageName
+                override val sdkInt: Int = 34
+
+                override fun isSmsRoleAvailable(): Boolean = true
+
+                override fun isSmsRoleHeld(): Boolean = true
+
+                override fun isNotificationsPermissionGranted(): Boolean = true
+
+                override fun createRequestSmsRoleIntent(): android.content.Intent = android.content.Intent()
+
+                override fun createAppInfoSettingsIntent(): android.content.Intent = android.content.Intent()
+            }
+        val outboundHandler =
+            OutboundSmsCustodyHandler(
+                context = context,
+                smsTransportGateway =
+                    object : SmsTransportGateway {
+                        override fun sendTextSms(
+                            subId: Int,
+                            destinationAddress: String,
+                            body: String,
+                            sentIntent: PendingIntent?,
+                        ) = Unit
+
+                        override fun downloadMultimediaMessage(
+                            subId: Int,
+                            contentLocation: String,
+                            destinationContentUri: Uri,
+                            downloadedIntent: PendingIntent?,
+                        ) = Unit
+                    },
+                notificationDispatcher =
+                    object : SmsNotificationDispatcher {
+                        override fun ensureChannelsRegistered() = Unit
+
+                        override fun notifyIncomingSms(
+                            messageUri: Uri?,
+                            sender: String,
+                            body: String,
+                            subId: Int,
+                            threadId: Long?,
+                        ) = Unit
+
+                        override fun notifyIncomingMms(
+                            mmsUri: Uri?,
+                            sender: String?,
+                            subject: String?,
+                            retryableDownloadPending: Boolean,
+                            subId: Int,
+                            threadId: Long?,
+                        ) = Unit
+
+                        override fun notifyFailedMessage(
+                            messageUri: Uri?,
+                            recipient: String,
+                        ) = Unit
+                    },
+                backgroundInboxSorter =
+                    object : BackgroundInboxSorter {
+                        override val sortingState: StateFlow<InboxSortingState> = MutableStateFlow(InboxSortingState.UpToDate(0))
+
+                        override fun syncAuthorizationState() = Unit
+
+                        override fun startInitialSortIfAuthorized() = Unit
+                    },
             )
-            override fun getDefaultSmsSubscriptionId(): Int = 1
-        }
-        val roleController = object : SmsRoleController {
-            override val packageName: String = context.packageName
-            override val sdkInt: Int = 34
-            override fun isSmsRoleAvailable(): Boolean = true
-            override fun isSmsRoleHeld(): Boolean = true
-            override fun isNotificationsPermissionGranted(): Boolean = true
-            override fun createRequestSmsRoleIntent(): android.content.Intent = android.content.Intent()
-            override fun createAppInfoSettingsIntent(): android.content.Intent = android.content.Intent()
-        }
-        val outboundHandler = OutboundSmsCustodyHandler(
-            context = context,
-            smsTransportGateway = object : SmsTransportGateway {
-                override fun sendTextSms(subId: Int, destinationAddress: String, body: String, sentIntent: PendingIntent?) = Unit
-                override fun downloadMultimediaMessage(subId: Int, contentLocation: String, destinationContentUri: Uri, downloadedIntent: PendingIntent?) = Unit
-            },
-            notificationDispatcher = object : SmsNotificationDispatcher {
-                override fun ensureChannelsRegistered() = Unit
-                override fun notifyIncomingSms(messageUri: Uri?, sender: String, body: String, subId: Int, threadId: Long?) = Unit
-                override fun notifyIncomingMms(mmsUri: Uri?, sender: String?, subject: String?, retryableDownloadPending: Boolean, subId: Int, threadId: Long?) = Unit
-                override fun notifyFailedMessage(messageUri: Uri?, recipient: String) = Unit
-            },
-            backgroundInboxSorter = object : BackgroundInboxSorter {
-                override val sortingState: StateFlow<InboxSortingState> = MutableStateFlow(InboxSortingState.UpToDate(0))
-                override fun syncAuthorizationState() = Unit
-                override fun startInitialSortIfAuthorized() = Unit
-            },
-        )
         return ComposeViewModel(
             savedStateHandle = SavedStateHandle(),
             smsRoleController = roleController,
@@ -470,46 +628,96 @@ class ComposeScreenDualSimAndSegmentsTest {
 
     @Test
     fun `ComposeScreen shows contacts rationale dialog when READ_CONTACTS is denied`() {
-        val deniedResolver = object : ContactsResolver {
-            override fun hasReadContactsPermission(): Boolean = false
-            override fun lookupByPhoneNumber(address: String): ContactSummary? = null
-            override fun searchContacts(query: String, limit: Int): List<ContactSummary> = emptyList()
-            override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> = emptyList()
-        }
-        val roleController = object : SmsRoleController {
-            override val packageName: String = context.packageName
-            override val sdkInt: Int = 34
-            override fun isSmsRoleAvailable(): Boolean = true
-            override fun isSmsRoleHeld(): Boolean = true
-            override fun isNotificationsPermissionGranted(): Boolean = true
-            override fun createRequestSmsRoleIntent(): android.content.Intent = android.content.Intent()
-            override fun createAppInfoSettingsIntent(): android.content.Intent = android.content.Intent()
-        }
-        val outboundHandler = OutboundSmsCustodyHandler(
-            context = context,
-            smsTransportGateway = object : SmsTransportGateway {
-                override fun sendTextSms(subId: Int, destinationAddress: String, body: String, sentIntent: PendingIntent?) = Unit
-                override fun downloadMultimediaMessage(subId: Int, contentLocation: String, destinationContentUri: Uri, downloadedIntent: PendingIntent?) = Unit
-            },
-            notificationDispatcher = object : SmsNotificationDispatcher {
-                override fun ensureChannelsRegistered() = Unit
-                override fun notifyIncomingSms(messageUri: Uri?, sender: String, body: String, subId: Int, threadId: Long?) = Unit
-                override fun notifyIncomingMms(mmsUri: Uri?, sender: String?, subject: String?, retryableDownloadPending: Boolean, subId: Int, threadId: Long?) = Unit
-                override fun notifyFailedMessage(messageUri: Uri?, recipient: String) = Unit
-            },
-            backgroundInboxSorter = object : BackgroundInboxSorter {
-                override val sortingState: StateFlow<InboxSortingState> = MutableStateFlow(InboxSortingState.UpToDate(0))
-                override fun syncAuthorizationState() = Unit
-                override fun startInitialSortIfAuthorized() = Unit
-            },
-        )
-        val viewModel = ComposeViewModel(
-            savedStateHandle = SavedStateHandle(),
-            smsRoleController = roleController,
-            outboundSmsCustodyHandler = outboundHandler,
-            contactsResolver = deniedResolver,
-            ioDispatcher = Dispatchers.Unconfined,
-        )
+        val deniedResolver =
+            object : ContactsResolver {
+                override fun hasReadContactsPermission(): Boolean = false
+
+                override fun lookupByPhoneNumber(address: String): ContactSummary? = null
+
+                override fun searchContacts(
+                    query: String,
+                    limit: Int,
+                ): List<ContactSummary> = emptyList()
+
+                override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> = emptyList()
+            }
+        val roleController =
+            object : SmsRoleController {
+                override val packageName: String = context.packageName
+                override val sdkInt: Int = 34
+
+                override fun isSmsRoleAvailable(): Boolean = true
+
+                override fun isSmsRoleHeld(): Boolean = true
+
+                override fun isNotificationsPermissionGranted(): Boolean = true
+
+                override fun createRequestSmsRoleIntent(): android.content.Intent = android.content.Intent()
+
+                override fun createAppInfoSettingsIntent(): android.content.Intent = android.content.Intent()
+            }
+        val outboundHandler =
+            OutboundSmsCustodyHandler(
+                context = context,
+                smsTransportGateway =
+                    object : SmsTransportGateway {
+                        override fun sendTextSms(
+                            subId: Int,
+                            destinationAddress: String,
+                            body: String,
+                            sentIntent: PendingIntent?,
+                        ) = Unit
+
+                        override fun downloadMultimediaMessage(
+                            subId: Int,
+                            contentLocation: String,
+                            destinationContentUri: Uri,
+                            downloadedIntent: PendingIntent?,
+                        ) = Unit
+                    },
+                notificationDispatcher =
+                    object : SmsNotificationDispatcher {
+                        override fun ensureChannelsRegistered() = Unit
+
+                        override fun notifyIncomingSms(
+                            messageUri: Uri?,
+                            sender: String,
+                            body: String,
+                            subId: Int,
+                            threadId: Long?,
+                        ) = Unit
+
+                        override fun notifyIncomingMms(
+                            mmsUri: Uri?,
+                            sender: String?,
+                            subject: String?,
+                            retryableDownloadPending: Boolean,
+                            subId: Int,
+                            threadId: Long?,
+                        ) = Unit
+
+                        override fun notifyFailedMessage(
+                            messageUri: Uri?,
+                            recipient: String,
+                        ) = Unit
+                    },
+                backgroundInboxSorter =
+                    object : BackgroundInboxSorter {
+                        override val sortingState: StateFlow<InboxSortingState> = MutableStateFlow(InboxSortingState.UpToDate(0))
+
+                        override fun syncAuthorizationState() = Unit
+
+                        override fun startInitialSortIfAuthorized() = Unit
+                    },
+            )
+        val viewModel =
+            ComposeViewModel(
+                savedStateHandle = SavedStateHandle(),
+                smsRoleController = roleController,
+                outboundSmsCustodyHandler = outboundHandler,
+                contactsResolver = deniedResolver,
+                ioDispatcher = Dispatchers.Unconfined,
+            )
 
         composeRule.setContent {
             MySmsTheme {
@@ -525,7 +733,10 @@ class ComposeScreenDualSimAndSegmentsTest {
         // Manual typing works without suggestions when permission is denied
         composeRule.onNodeWithTag(ComposeTestTags.RECIPIENTS_INPUT).performTextInput("+919820144120")
         composeRule.waitForIdle()
-        assertTrue(viewModel.uiState.value.contactSuggestions.isEmpty())
+        assertTrue(
+            viewModel.uiState.value.contactSuggestions
+                .isEmpty(),
+        )
 
         // Tapping trailing picker button opens rationale dialog
         composeRule.onNodeWithTag(ComposeTestTags.PICK_CONTACT_BUTTON).performClick()
@@ -556,25 +767,29 @@ class ComposeScreenDualSimAndSegmentsTest {
     }
 
     @Suppress("UNCHECKED_CAST")
-    private fun getWindowRootViews(): List<View> {
-        return runCatching {
+    private fun getWindowRootViews(): List<View> =
+        runCatching {
             val wmgClass = Class.forName("android.view.WindowManagerGlobal")
             val instance = wmgClass.getMethod("getInstance").invoke(null)
             val mViewsField = wmgClass.getDeclaredField("mViews").apply { isAccessible = true }
             (mViewsField.get(instance) as List<View>).filter { it.isShown && it.width > 0 && it.height > 0 }
         }.getOrElse { emptyList() }
-    }
 
     class RecordingSmsProvider : ContentProvider() {
         private var nextId = 1L
         val insertedRows = ArrayList<ContentValues>()
 
         override fun onCreate(): Boolean = true
-        override fun insert(uri: Uri, values: ContentValues?): Uri {
+
+        override fun insert(
+            uri: Uri,
+            values: ContentValues?,
+        ): Uri {
             val id = nextId++
-            val row = ContentValues(values ?: ContentValues()).apply {
-                put(Telephony.Sms._ID, id)
-            }
+            val row =
+                ContentValues(values ?: ContentValues()).apply {
+                    put(Telephony.Sms._ID, id)
+                }
             insertedRows += row
             return ContentUris.withAppendedId(uri, id)
         }
@@ -588,7 +803,18 @@ class ComposeScreenDualSimAndSegmentsTest {
         ): Cursor = MatrixCursor(projection ?: arrayOf(Telephony.Sms._ID))
 
         override fun getType(uri: Uri): String? = null
-        override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
-        override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
+
+        override fun delete(
+            uri: Uri,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+        ): Int = 0
+
+        override fun update(
+            uri: Uri,
+            values: ContentValues?,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+        ): Int = 0
     }
 }

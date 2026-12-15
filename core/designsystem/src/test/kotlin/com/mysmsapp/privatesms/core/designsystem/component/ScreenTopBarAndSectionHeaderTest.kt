@@ -26,7 +26,6 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ScreenTopBarAndSectionHeaderTest {
-
     @get:Rule
     val composeRule = createComposeRule()
 
@@ -52,11 +51,13 @@ class ScreenTopBarAndSectionHeaderTest {
             }
         }
 
-        composeRule.onNodeWithText("Vault & Recycle Bin")
+        composeRule
+            .onNodeWithText("Vault & Recycle Bin")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
 
-        composeRule.onNodeWithText("Encrypted local storage")
+        composeRule
+            .onNodeWithText("Encrypted local storage")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
 
@@ -88,15 +89,18 @@ class ScreenTopBarAndSectionHeaderTest {
             }
         }
 
-        composeRule.onNodeWithText("Smart Reminders")
+        composeRule
+            .onNodeWithText("Smart Reminders")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
 
-        composeRule.onNodeWithText("Synced offline")
+        composeRule
+            .onNodeWithText("Synced offline")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
 
-        composeRule.onNodeWithText("Settled Activity")
+        composeRule
+            .onNodeWithText("Settled Activity")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
     }

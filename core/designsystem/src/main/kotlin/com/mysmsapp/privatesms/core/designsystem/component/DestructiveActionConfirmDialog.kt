@@ -77,16 +77,18 @@ fun DestructiveActionConfirmDialog(
             Button(
                 onClick = onConfirm,
                 shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError,
-                ),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag(confirmTestTag)
-                    .semantics {
-                        contentDescription = "$confirmLabel: $title"
-                    },
+                colors =
+                    ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(confirmTestTag)
+                        .semantics {
+                            contentDescription = "$confirmLabel: $title"
+                        },
             ) {
                 Text(
                     text = confirmLabel,
@@ -98,12 +100,13 @@ fun DestructiveActionConfirmDialog(
             TextButton(
                 onClick = onDismiss,
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag(dismissTestTag)
-                    .semantics {
-                        contentDescription = cancelLabel
-                    },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(dismissTestTag)
+                        .semantics {
+                            contentDescription = cancelLabel
+                        },
             ) {
                 Text(
                     text = cancelLabel,

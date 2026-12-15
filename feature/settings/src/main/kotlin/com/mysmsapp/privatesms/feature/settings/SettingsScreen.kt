@@ -84,14 +84,11 @@ object SettingsTestTags {
     const val SETTINGS_APPEARANCE_CARD = "settings_appearance_card"
     const val SETTINGS_DYNAMIC_COLOR_SWITCH = "settings_dynamic_color_switch"
 
-    fun leftSwipeOption(action: InboxSwipeAction): String =
-        "settings_left_swipe_${action.name.lowercase()}"
+    fun leftSwipeOption(action: InboxSwipeAction): String = "settings_left_swipe_${action.name.lowercase()}"
 
-    fun rightSwipeOption(action: InboxSwipeAction): String =
-        "settings_right_swipe_${action.name.lowercase()}"
+    fun rightSwipeOption(action: InboxSwipeAction): String = "settings_right_swipe_${action.name.lowercase()}"
 
-    fun themeOption(preference: ThemePreference): String =
-        "settings_theme_option_${preference.name.lowercase()}"
+    fun themeOption(preference: ThemePreference): String = "settings_theme_option_${preference.name.lowercase()}"
 }
 
 /**
@@ -105,10 +102,11 @@ fun LostDefaultSmsBanner(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag(SettingsTestTags.LOST_ROLE_BANNER)
-            .semantics { liveRegion = LiveRegionMode.Polite },
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(SettingsTestTags.LOST_ROLE_BANNER)
+                .semantics { liveRegion = LiveRegionMode.Polite },
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.errorContainer,
     ) {
@@ -134,22 +132,26 @@ fun LostDefaultSmsBanner(
             }
 
             Text(
-                text = "SMS reading, receiving, and background sorting are paused to protect your privacy and obey Android policy. Existing saved rules and local categories remain intact.",
+                text =
+                    "SMS reading, receiving, and background sorting are paused to protect your privacy " +
+                        "and obey Android policy. Existing saved rules and local categories remain intact.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onErrorContainer,
             )
 
             Button(
                 onClick = onRestoreClick,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag(SettingsTestTags.BANNER_RESTORE_BUTTON),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag(SettingsTestTags.BANNER_RESTORE_BUTTON),
                 shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                ),
+                colors =
+                    ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
             ) {
                 Text(
                     text = "Restore Default SMS Access",
@@ -172,11 +174,12 @@ fun SettingsRoute(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
-    val roleLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult(),
-    ) {
-        viewModel.onSmsRoleRequestResult()
-    }
+    val roleLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.StartActivityForResult(),
+        ) {
+            viewModel.onSmsRoleRequestResult()
+        }
 
     LifecycleResumeEffect(viewModel) {
         viewModel.onForegroundResume()
@@ -247,10 +250,11 @@ fun SettingsScreen(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -279,11 +283,12 @@ fun SettingsScreen(
         },
     ) { innerPadding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             // Appearance Card (System / Light / Dark / AMOLED + Android 12+ Dynamic colour)
@@ -324,15 +329,17 @@ fun SettingsScreen(
 
                         Button(
                             onClick = onOpenAppInfoClick,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag(SettingsTestTags.SETTINGS_OPEN_APP_INFO_BUTTON),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag(SettingsTestTags.SETTINGS_OPEN_APP_INFO_BUTTON),
                             shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            ),
+                            colors =
+                                ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                ),
                             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                         ) {
                             Text(
@@ -349,10 +356,11 @@ fun SettingsScreen(
 
                         TextButton(
                             onClick = onRetryRolePromptClick,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag(SettingsTestTags.SETTINGS_RETRY_ROLE_BUTTON),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag(SettingsTestTags.SETTINGS_RETRY_ROLE_BUTTON),
                             shape = CircleShape,
                         ) {
                             Text(
@@ -367,9 +375,10 @@ fun SettingsScreen(
 
             // Inbox Swipe Gestures Card
             Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag(SettingsTestTags.SETTINGS_SWIPE_GESTURES_CARD),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(SettingsTestTags.SETTINGS_SWIPE_GESTURES_CARD),
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
             ) {
@@ -428,15 +437,17 @@ fun SettingsScreen(
                         )
                         Button(
                             onClick = onOpenAppLockClick,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag(SettingsTestTags.SETTINGS_OPEN_APP_LOCK_BUTTON),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag(SettingsTestTags.SETTINGS_OPEN_APP_LOCK_BUTTON),
                             shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            ),
+                            colors =
+                                ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                ),
                         ) {
                             Text(
                                 text = "Configure App Lock",
@@ -463,21 +474,25 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "Manage encrypted Private Conversations, review 30-day Recycle Bin items, or restore hidden messages before switching default SMS apps.",
+                            text =
+                                "Manage encrypted Private Conversations, review 30-day Recycle Bin items, " +
+                                    "or restore hidden messages before switching default SMS apps.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Button(
                             onClick = onOpenVaultAndRecycleBinClick,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("settings_open_vault_recycle_bin_button"),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_open_vault_recycle_bin_button"),
                             shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            ),
+                            colors =
+                                ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                ),
                         ) {
                             Text(
                                 text = "Open Vault & Recycle Bin",
@@ -549,15 +564,17 @@ fun SettingsScreen(
                         )
                         Button(
                             onClick = onOpenBackupClick,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag(SettingsTestTags.SETTINGS_OPEN_BACKUP_BUTTON),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag(SettingsTestTags.SETTINGS_OPEN_BACKUP_BUTTON),
                             shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            ),
+                            colors =
+                                ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                ),
                         ) {
                             Text(
                                 text = "Backup & Restore",
@@ -585,33 +602,37 @@ private fun SwipeActionSelectorRow(
             color = MaterialTheme.colorScheme.onSurface,
         )
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             InboxSwipeAction.entries.forEach { action ->
                 val isSelected = action == selectedAction
                 Surface(
                     onClick = { onSelectAction(action) },
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(tagForAction(action))
-                        .semantics {
-                            role = Role.RadioButton
-                            selected = isSelected
-                        },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(tagForAction(action))
+                            .semantics {
+                                role = Role.RadioButton
+                                selected = isSelected
+                            },
                     shape = CircleShape,
-                    color = if (isSelected) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surface
-                    },
-                    border = if (isSelected) {
-                        null
-                    } else {
-                        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    },
+                    color =
+                        if (isSelected) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        },
+                    border =
+                        if (isSelected) {
+                            null
+                        } else {
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        },
                 ) {
                     Box(
                         modifier = Modifier.padding(horizontal = 14.dp),
@@ -619,14 +640,16 @@ private fun SwipeActionSelectorRow(
                     ) {
                         Text(
                             text = action.label,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                            ),
-                            color = if (isSelected) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
+                            style =
+                                MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                ),
+                            color =
+                                if (isSelected) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                         )
                     }
                 }
@@ -648,9 +671,10 @@ private fun SettingsAppearanceCard(
     val dynamicColorSwitchCd = stringResource(R.string.settings_dynamic_color_switch_cd)
 
     Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag(SettingsTestTags.SETTINGS_APPEARANCE_CARD),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(SettingsTestTags.SETTINGS_APPEARANCE_CARD),
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -674,51 +698,56 @@ private fun SettingsAppearanceCard(
             }
 
             Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .selectableGroup()
-                    .semantics { contentDescription = themeModeGroupCd },
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .selectableGroup()
+                        .semantics { contentDescription = themeModeGroupCd },
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(4.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     ThemePreference.entries.forEach { option ->
                         val isSelected = option == selectedPreference
-                        val label = when (option) {
-                            ThemePreference.SYSTEM -> stringResource(R.string.settings_appearance_mode_system)
-                            ThemePreference.LIGHT -> stringResource(R.string.settings_appearance_mode_light)
-                            ThemePreference.DARK -> stringResource(R.string.settings_appearance_mode_dark)
-                            ThemePreference.AMOLED -> stringResource(R.string.settings_appearance_mode_amoled)
-                        }
+                        val label =
+                            when (option) {
+                                ThemePreference.SYSTEM -> stringResource(R.string.settings_appearance_mode_system)
+                                ThemePreference.LIGHT -> stringResource(R.string.settings_appearance_mode_light)
+                                ThemePreference.DARK -> stringResource(R.string.settings_appearance_mode_dark)
+                                ThemePreference.AMOLED -> stringResource(R.string.settings_appearance_mode_amoled)
+                            }
                         Surface(
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .clip(CircleShape)
-                                .selectable(
-                                    selected = isSelected,
-                                    role = Role.RadioButton,
-                                    onClick = { onSelectThemePreference(option) },
-                                )
-                                .testTag(SettingsTestTags.themeOption(option)),
+                            modifier =
+                                Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(CircleShape)
+                                    .selectable(
+                                        selected = isSelected,
+                                        role = Role.RadioButton,
+                                        onClick = { onSelectThemePreference(option) },
+                                    ).testTag(SettingsTestTags.themeOption(option)),
                             shape = CircleShape,
-                            color = if (isSelected) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                Color.Transparent
-                            },
+                            color =
+                                if (isSelected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    Color.Transparent
+                                },
                         ) {
                             Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 4.dp, vertical = 8.dp),
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 4.dp, vertical = 8.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Row(
@@ -736,11 +765,12 @@ private fun SettingsAppearanceCard(
                                     Text(
                                         text = label,
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = if (isSelected) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
+                                        color =
+                                            if (isSelected) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
                                         maxLines = 1,
                                         softWrap = false,
                                         overflow = TextOverflow.Ellipsis,
@@ -755,16 +785,18 @@ private fun SettingsAppearanceCard(
             if (showDynamicColorToggle) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 12.dp),
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
@@ -781,15 +813,17 @@ private fun SettingsAppearanceCard(
                     Switch(
                         checked = dynamicColor,
                         onCheckedChange = onToggleDynamicColor,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            checkedTrackColor = MaterialTheme.colorScheme.primaryContainer,
-                            uncheckedThumbColor = MaterialTheme.colorScheme.outline,
-                            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        ),
-                        modifier = Modifier
-                            .semantics { contentDescription = dynamicColorSwitchCd }
-                            .testTag(SettingsTestTags.SETTINGS_DYNAMIC_COLOR_SWITCH),
+                        colors =
+                            SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                checkedTrackColor = MaterialTheme.colorScheme.primaryContainer,
+                                uncheckedThumbColor = MaterialTheme.colorScheme.outline,
+                                uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            ),
+                        modifier =
+                            Modifier
+                                .semantics { contentDescription = dynamicColorSwitchCd }
+                                .testTag(SettingsTestTags.SETTINGS_DYNAMIC_COLOR_SWITCH),
                     )
                 }
             }
@@ -805,11 +839,12 @@ private fun SettingsDefaultSmsRoleCard(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
-        color = if (uiState.isSmsRoleHeld) {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        } else {
-            MaterialTheme.colorScheme.errorContainer
-        },
+        color =
+            if (uiState.isSmsRoleHeld) {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            } else {
+                MaterialTheme.colorScheme.errorContainer
+            },
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -820,59 +855,68 @@ private fun SettingsDefaultSmsRoleCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Icon(
-                    imageVector = if (uiState.isSmsRoleHeld) {
-                        Icons.Filled.CheckCircle
-                    } else {
-                        Icons.Filled.WarningAmber
-                    },
+                    imageVector =
+                        if (uiState.isSmsRoleHeld) {
+                            Icons.Filled.CheckCircle
+                        } else {
+                            Icons.Filled.WarningAmber
+                        },
                     contentDescription = null,
-                    tint = if (uiState.isSmsRoleHeld) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onErrorContainer
-                    },
+                    tint =
+                        if (uiState.isSmsRoleHeld) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        },
                 )
                 Text(
-                    text = if (uiState.isSmsRoleHeld) {
-                        "Default SMS app: Active"
-                    } else {
-                        "Default SMS app: Inactive (Paused)"
-                    },
+                    text =
+                        if (uiState.isSmsRoleHeld) {
+                            "Default SMS app: Active"
+                        } else {
+                            "Default SMS app: Inactive (Paused)"
+                        },
                     style = MaterialTheme.typography.titleMedium,
-                    color = if (uiState.isSmsRoleHeld) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onErrorContainer
-                    },
+                    color =
+                        if (uiState.isSmsRoleHeld) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        },
                 )
             }
 
             Text(
-                text = if (uiState.isSmsRoleHeld) {
-                    "${uiState.appName} holds RoleManager.ROLE_SMS and classifies messages offline."
-                } else {
-                    "When another messaging app becomes default, ${uiState.appName} immediately stops reading SMS until you restore default SMS access."
-                },
+                text =
+                    if (uiState.isSmsRoleHeld) {
+                        "${uiState.appName} holds RoleManager.ROLE_SMS and classifies messages offline."
+                    } else {
+                        "When another messaging app becomes default, ${uiState.appName} immediately " +
+                            "stops reading SMS until you restore default SMS access."
+                    },
                 style = MaterialTheme.typography.bodySmall,
-                color = if (uiState.isSmsRoleHeld) {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                } else {
-                    MaterialTheme.colorScheme.onErrorContainer
-                },
+                color =
+                    if (uiState.isSmsRoleHeld) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    },
             )
 
             if (!uiState.isSmsRoleHeld && !uiState.showRestrictedUnlockGuide) {
                 Button(
                     onClick = onRestoreDefaultSmsClick,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag(SettingsTestTags.SETTINGS_RESTORE_ROLE_BUTTON),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag(SettingsTestTags.SETTINGS_RESTORE_ROLE_BUTTON),
                     shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ),
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ),
                 ) {
                     Text(
                         text = "Restore Default SMS",

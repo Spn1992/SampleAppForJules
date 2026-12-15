@@ -11,6 +11,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
@@ -21,7 +22,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.geometry.Offset
 import androidx.fragment.app.FragmentActivity
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -45,44 +45,47 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
 class AppLockScreenAndGateTest {
-
     @get:Rule(order = 0)
-    val registerActivityRule = object : ExternalResource() {
-        override fun before() {
-            val context = ApplicationProvider.getApplicationContext<Context>()
-            val activityInfo = ActivityInfo().apply {
-                name = FragmentActivity::class.java.name
-                packageName = context.packageName
+    val registerActivityRule =
+        object : ExternalResource() {
+            override fun before() {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val activityInfo =
+                    ActivityInfo().apply {
+                        name = FragmentActivity::class.java.name
+                        packageName = context.packageName
+                    }
+                Shadows.shadowOf(context.packageManager).addOrUpdateActivity(activityInfo)
             }
-            Shadows.shadowOf(context.packageManager).addOrUpdateActivity(activityInfo)
         }
-    }
 
     @get:Rule(order = 1)
     val composeRule = createAndroidComposeRule<FragmentActivity>()
 
     @Test
     fun appLockSettings_enablesAndRequiresAuthToDisable() {
-        val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
-            unlockWithBiometricSuccess()
-            configureVaultPin("7391".toCharArray())
-            lockSession()
-        }
-        var biometricResult: VaultBiometricAuthResult = VaultBiometricAuthResult.Cancelled
-        val fakeBiometric = object : VaultBiometricAuthenticator {
-            override fun checkAvailability(
-                context: Context,
-                allowDeviceCredentialFallback: Boolean,
-            ): VaultBiometricAvailability = VaultBiometricAvailability.AVAILABLE
-
-            override fun authenticate(
-                activity: Activity,
-                request: VaultBiometricPromptRequest,
-                onResult: (VaultBiometricAuthResult) -> Unit,
-            ) {
-                onResult(biometricResult)
+        val authSession =
+            VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+                unlockWithBiometricSuccess()
+                configureVaultPin("7391".toCharArray())
+                lockSession()
             }
-        }
+        var biometricResult: VaultBiometricAuthResult = VaultBiometricAuthResult.Cancelled
+        val fakeBiometric =
+            object : VaultBiometricAuthenticator {
+                override fun checkAvailability(
+                    context: Context,
+                    allowDeviceCredentialFallback: Boolean,
+                ): VaultBiometricAvailability = VaultBiometricAvailability.AVAILABLE
+
+                override fun authenticate(
+                    activity: Activity,
+                    request: VaultBiometricPromptRequest,
+                    onResult: (VaultBiometricAuthResult) -> Unit,
+                ) {
+                    onResult(biometricResult)
+                }
+            }
 
         composeRule.setContent {
             MySmsTheme {
@@ -132,30 +135,32 @@ class AppLockScreenAndGateTest {
     @Test
     fun appLockGateOverlay_blocksContentWithFlagSecure_throttlesWrongPin_andRelocksOnLockSession() {
         var now = 50_000_000L
-        val authSession = VaultAuthSessionManager(
-            clockMillis = { now },
-            pbkdf2Iterations = 10_000,
-        ).apply {
-            unlockWithBiometricSuccess()
-            configureVaultPin("2468".toCharArray())
-            setAppLockEnabled(true)
-            lockSession()
-        }
-        var biometricResult: VaultBiometricAuthResult = VaultBiometricAuthResult.Cancelled
-        val fakeBiometric = object : VaultBiometricAuthenticator {
-            override fun checkAvailability(
-                context: Context,
-                allowDeviceCredentialFallback: Boolean,
-            ): VaultBiometricAvailability = VaultBiometricAvailability.AVAILABLE
-
-            override fun authenticate(
-                activity: Activity,
-                request: VaultBiometricPromptRequest,
-                onResult: (VaultBiometricAuthResult) -> Unit,
-            ) {
-                onResult(biometricResult)
+        val authSession =
+            VaultAuthSessionManager(
+                clockMillis = { now },
+                pbkdf2Iterations = 10_000,
+            ).apply {
+                unlockWithBiometricSuccess()
+                configureVaultPin("2468".toCharArray())
+                setAppLockEnabled(true)
+                lockSession()
             }
-        }
+        var biometricResult: VaultBiometricAuthResult = VaultBiometricAuthResult.Cancelled
+        val fakeBiometric =
+            object : VaultBiometricAuthenticator {
+                override fun checkAvailability(
+                    context: Context,
+                    allowDeviceCredentialFallback: Boolean,
+                ): VaultBiometricAvailability = VaultBiometricAvailability.AVAILABLE
+
+                override fun authenticate(
+                    activity: Activity,
+                    request: VaultBiometricPromptRequest,
+                    onResult: (VaultBiometricAuthResult) -> Unit,
+                ) {
+                    onResult(biometricResult)
+                }
+            }
 
         composeRule.setContent {
             MySmsTheme {
@@ -228,20 +233,21 @@ class AppLockScreenAndGateTest {
     @Test
     fun appLockRoute_blocksEnablingWhenNoPinAndBiometricsUnavailable() {
         val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
-        val unavailableBiometric = object : VaultBiometricAuthenticator {
-            override fun checkAvailability(
-                context: Context,
-                allowDeviceCredentialFallback: Boolean,
-            ): VaultBiometricAvailability = VaultBiometricAvailability.NONE_ENROLLED
+        val unavailableBiometric =
+            object : VaultBiometricAuthenticator {
+                override fun checkAvailability(
+                    context: Context,
+                    allowDeviceCredentialFallback: Boolean,
+                ): VaultBiometricAvailability = VaultBiometricAvailability.NONE_ENROLLED
 
-            override fun authenticate(
-                activity: Activity,
-                request: VaultBiometricPromptRequest,
-                onResult: (VaultBiometricAuthResult) -> Unit,
-            ) {
-                onResult(VaultBiometricAuthResult.Unavailable)
+                override fun authenticate(
+                    activity: Activity,
+                    request: VaultBiometricPromptRequest,
+                    onResult: (VaultBiometricAuthResult) -> Unit,
+                ) {
+                    onResult(VaultBiometricAuthResult.Unavailable)
+                }
             }
-        }
 
         composeRule.setContent {
             MySmsTheme {
@@ -266,21 +272,22 @@ class AppLockScreenAndGateTest {
         val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
         var biometricResult: VaultBiometricAuthResult = VaultBiometricAuthResult.Cancelled
         var biometricPromptCount = 0
-        val fakeBiometric = object : VaultBiometricAuthenticator {
-            override fun checkAvailability(
-                context: Context,
-                allowDeviceCredentialFallback: Boolean,
-            ): VaultBiometricAvailability = VaultBiometricAvailability.AVAILABLE
+        val fakeBiometric =
+            object : VaultBiometricAuthenticator {
+                override fun checkAvailability(
+                    context: Context,
+                    allowDeviceCredentialFallback: Boolean,
+                ): VaultBiometricAvailability = VaultBiometricAvailability.AVAILABLE
 
-            override fun authenticate(
-                activity: Activity,
-                request: VaultBiometricPromptRequest,
-                onResult: (VaultBiometricAuthResult) -> Unit,
-            ) {
-                biometricPromptCount += 1
-                onResult(biometricResult)
+                override fun authenticate(
+                    activity: Activity,
+                    request: VaultBiometricPromptRequest,
+                    onResult: (VaultBiometricAuthResult) -> Unit,
+                ) {
+                    biometricPromptCount += 1
+                    onResult(biometricResult)
+                }
             }
-        }
 
         composeRule.setContent {
             MySmsTheme {
@@ -330,26 +337,28 @@ class AppLockScreenAndGateTest {
 
     @Test
     fun appLockGateOverlay_consumesBackgroundTouchesAndInterceptsBackPress() {
-        val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
-            unlockWithBiometricSuccess()
-            configureVaultPin("2468".toCharArray())
-            setAppLockEnabled(true)
-            lockSession()
-        }
-        val fakeBiometric = object : VaultBiometricAuthenticator {
-            override fun checkAvailability(
-                context: Context,
-                allowDeviceCredentialFallback: Boolean,
-            ): VaultBiometricAvailability = VaultBiometricAvailability.AVAILABLE
-
-            override fun authenticate(
-                activity: Activity,
-                request: VaultBiometricPromptRequest,
-                onResult: (VaultBiometricAuthResult) -> Unit,
-            ) {
-                onResult(VaultBiometricAuthResult.Cancelled)
+        val authSession =
+            VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+                unlockWithBiometricSuccess()
+                configureVaultPin("2468".toCharArray())
+                setAppLockEnabled(true)
+                lockSession()
             }
-        }
+        val fakeBiometric =
+            object : VaultBiometricAuthenticator {
+                override fun checkAvailability(
+                    context: Context,
+                    allowDeviceCredentialFallback: Boolean,
+                ): VaultBiometricAvailability = VaultBiometricAvailability.AVAILABLE
+
+                override fun authenticate(
+                    activity: Activity,
+                    request: VaultBiometricPromptRequest,
+                    onResult: (VaultBiometricAuthResult) -> Unit,
+                ) {
+                    onResult(VaultBiometricAuthResult.Cancelled)
+                }
+            }
         var underlyingClicks = 0
 
         composeRule.setContent {
@@ -357,9 +366,10 @@ class AppLockScreenAndGateTest {
                 Box(modifier = Modifier.fillMaxSize()) {
                     Button(
                         onClick = { underlyingClicks += 1 },
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .testTag("underlying_action_btn"),
+                        modifier =
+                            Modifier
+                                .align(Alignment.TopStart)
+                                .testTag("underlying_action_btn"),
                     ) {
                         Text("Secret Action")
                     }

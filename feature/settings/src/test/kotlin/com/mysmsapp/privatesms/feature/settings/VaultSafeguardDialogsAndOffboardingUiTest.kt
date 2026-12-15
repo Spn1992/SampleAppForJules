@@ -44,30 +44,33 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = RobolectricDeviceQualifiers.Pixel7)
 class VaultSafeguardDialogsAndOffboardingUiTest {
-
     private val tempFolder = TemporaryFolder()
     private lateinit var db: PrivateSmsDatabase
 
-    private val databaseRule = object : ExternalResource() {
-        override fun before() {
-            val context = ApplicationProvider.getApplicationContext<Context>()
-            db = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
-                .allowMainThreadQueries()
-                .build()
-        }
+    private val databaseRule =
+        object : ExternalResource() {
+            override fun before() {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                db =
+                    Room
+                        .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                        .allowMainThreadQueries()
+                        .build()
+            }
 
-        override fun after() {
-            db.close()
+            override fun after() {
+                db.close()
+            }
         }
-    }
 
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @get:Rule
-    val ruleChain: RuleChain = RuleChain
-        .outerRule(tempFolder)
-        .around(databaseRule)
-        .around(composeRule)
+    val ruleChain: RuleChain =
+        RuleChain
+            .outerRule(tempFolder)
+            .around(databaseRule)
+            .around(composeRule)
 
     @Suppress("LongMethod")
     @Test
@@ -113,9 +116,10 @@ class VaultSafeguardDialogsAndOffboardingUiTest {
         composeRule.waitForIdle()
 
         // Selecting a locked vaulted thread must still prompt biometric unlock
-        val vaultMeta = kotlinx.coroutines.runBlocking {
-            dao.getMessagesByState(MessageStorageState.VAULT_OWNED).single()
-        }
+        val vaultMeta =
+            kotlinx.coroutines.runBlocking {
+                dao.getMessagesByState(MessageStorageState.VAULT_OWNED).single()
+            }
         composeRule.onNodeWithTag("offboarding_thread_row_VAULT_OWNED_${vaultMeta.threadId}").performClick()
         composeRule.waitForIdle()
         assertEquals(1, fakeBiometric.invocationCount)
@@ -178,7 +182,8 @@ class VaultSafeguardDialogsAndOffboardingUiTest {
         composeRule.onNodeWithTag("bin_review_empty_all_btn").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DIALOG).assertIsDisplayed()
-        composeRule.onNodeWithText("Permanently delete 2 trashed messages? This action cannot be undone.")
+        composeRule
+            .onNodeWithText("Permanently delete 2 trashed messages? This action cannot be undone.")
             .assertIsDisplayed()
 
         // Dismiss -> all items remain intact

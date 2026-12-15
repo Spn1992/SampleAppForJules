@@ -12,6 +12,9 @@ import com.google.crypto.tink.RegistryConfiguration
 import com.google.crypto.tink.TinkProtoKeysetFormat
 import com.google.crypto.tink.aead.PredefinedAeadParameters
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
@@ -19,9 +22,6 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 
 /**
  * Policy invariants for wrapping the Tink AEAD keyset that encrypts the Finance Passbook PIN
@@ -69,8 +69,11 @@ data class FinancePinRecord(
 
 interface FinancePinStore {
     val policy: FinancePinKeyPolicy
+
     fun read(): FinancePinRecord
+
     fun write(record: FinancePinRecord)
+
     fun clear()
 }
 
@@ -82,13 +85,15 @@ class InMemoryFinancePinStore(
 
     override fun read(): FinancePinRecord = synchronized(lock) { current }
 
-    override fun write(record: FinancePinRecord) = synchronized(lock) {
-        current = record
-    }
+    override fun write(record: FinancePinRecord) =
+        synchronized(lock) {
+            current = record
+        }
 
-    override fun clear() = synchronized(lock) {
-        current = FinancePinRecord()
-    }
+    override fun clear() =
+        synchronized(lock) {
+            current = FinancePinRecord()
+        }
 }
 
 /**
@@ -103,7 +108,6 @@ class KeystoreFinancePinStore(
     private val wrappingKeyProvider: () -> SecretKey,
     override val policy: FinancePinKeyPolicy = FinancePinKeyPolicy(),
 ) : FinancePinStore {
-
     @Inject
     constructor(
         @ApplicationContext context: Context,
@@ -119,40 +123,44 @@ class KeystoreFinancePinStore(
     )
 
     private val lock = Any()
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
+    private val json =
+        Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
 
     @Volatile
     private var cachedAead: Aead? = null
 
-    override fun read(): FinancePinRecord = synchronized(lock) {
-        val file = stateFile()
-        if (!file.exists()) {
-            return FinancePinRecord()
+    override fun read(): FinancePinRecord =
+        synchronized(lock) {
+            val file = stateFile()
+            if (!file.exists()) {
+                return FinancePinRecord()
+            }
+            val aead = getOrCreateAead()
+            val plaintext = aead.decrypt(file.readBytes(), FINANCE_PIN_AAD)
+            return try {
+                json.decodeFromString<FinancePinRecord>(
+                    String(plaintext, StandardCharsets.UTF_8),
+                )
+            } finally {
+                SecretMemory.zeroize(plaintext)
+            }
         }
-        val aead = getOrCreateAead()
-        val plaintext = aead.decrypt(file.readBytes(), FINANCE_PIN_AAD)
-        return try {
-            json.decodeFromString<FinancePinRecord>(
-                String(plaintext, StandardCharsets.UTF_8),
-            )
-        } finally {
-            SecretMemory.zeroize(plaintext)
-        }
-    }
 
-    override fun write(record: FinancePinRecord) = synchronized(lock) {
-        val aead = getOrCreateAead()
-        val plaintext = json.encodeToString(record).toByteArray(StandardCharsets.UTF_8)
-        val ciphertext = try {
-            aead.encrypt(plaintext, FINANCE_PIN_AAD)
-        } finally {
-            SecretMemory.zeroize(plaintext)
+    override fun write(record: FinancePinRecord) =
+        synchronized(lock) {
+            val aead = getOrCreateAead()
+            val plaintext = json.encodeToString(record).toByteArray(StandardCharsets.UTF_8)
+            val ciphertext =
+                try {
+                    aead.encrypt(plaintext, FINANCE_PIN_AAD)
+                } finally {
+                    SecretMemory.zeroize(plaintext)
+                }
+            writeAtomically(stateFile(), ciphertext)
         }
-        writeAtomically(stateFile(), ciphertext)
-    }
 
     override fun clear() {
         synchronized(lock) {
@@ -166,36 +174,41 @@ class KeystoreFinancePinStore(
         val wrappingKey = wrappingKeyProvider()
         val keysetFile = File(noBackupDir, WRAPPED_KEYSET_FILE_NAME)
 
-        val handle = if (keysetFile.exists()) {
-            val serializedKeyset = DatabaseMasterKeyPolicy.unwrapWithSecretKey(
-                secretKey = wrappingKey,
-                envelope = keysetFile.readBytes(),
-            )
-            try {
-                TinkProtoKeysetFormat.parseKeyset(serializedKeyset, InsecureSecretKeyAccess.get())
-            } finally {
-                SecretMemory.zeroize(serializedKeyset)
+        val handle =
+            if (keysetFile.exists()) {
+                val serializedKeyset =
+                    DatabaseMasterKeyPolicy.unwrapWithSecretKey(
+                        secretKey = wrappingKey,
+                        envelope = keysetFile.readBytes(),
+                    )
+                try {
+                    TinkProtoKeysetFormat.parseKeyset(serializedKeyset, InsecureSecretKeyAccess.get())
+                } finally {
+                    SecretMemory.zeroize(serializedKeyset)
+                }
+            } else {
+                val freshHandle =
+                    KeysetHandle
+                        .newBuilder()
+                        .addEntry(
+                            KeysetHandle
+                                .generateEntryFromParameters(PredefinedAeadParameters.AES256_GCM)
+                                .withRandomId()
+                                .makePrimary(),
+                        ).build()
+                val serializedKeyset =
+                    TinkProtoKeysetFormat.serializeKeyset(
+                        freshHandle,
+                        InsecureSecretKeyAccess.get(),
+                    )
+                try {
+                    val wrapped = DatabaseMasterKeyPolicy.wrapWithSecretKey(wrappingKey, serializedKeyset)
+                    writeAtomically(keysetFile, wrapped)
+                } finally {
+                    SecretMemory.zeroize(serializedKeyset)
+                }
+                freshHandle
             }
-        } else {
-            val freshHandle = KeysetHandle.newBuilder()
-                .addEntry(
-                    KeysetHandle.generateEntryFromParameters(PredefinedAeadParameters.AES256_GCM)
-                        .withRandomId()
-                        .makePrimary(),
-                )
-                .build()
-            val serializedKeyset = TinkProtoKeysetFormat.serializeKeyset(
-                freshHandle,
-                InsecureSecretKeyAccess.get(),
-            )
-            try {
-                val wrapped = DatabaseMasterKeyPolicy.wrapWithSecretKey(wrappingKey, serializedKeyset)
-                writeAtomically(keysetFile, wrapped)
-            } finally {
-                SecretMemory.zeroize(serializedKeyset)
-            }
-            freshHandle
-        }
 
         return handle.getPrimitive(RegistryConfiguration.get(), Aead::class.java).also {
             cachedAead = it
@@ -204,7 +217,10 @@ class KeystoreFinancePinStore(
 
     private fun stateFile(): File = File(noBackupDir, ENCRYPTED_STATE_FILE_NAME)
 
-    private fun writeAtomically(target: File, bytes: ByteArray) {
+    private fun writeAtomically(
+        target: File,
+        bytes: ByteArray,
+    ) {
         target.parentFile?.mkdirs()
         val tmpFile = File(target.parentFile, "${target.name}.tmp")
         tmpFile.writeBytes(bytes)
@@ -230,9 +246,10 @@ class KeystoreFinancePinStore(
                 return existing
             }
 
-            val canTryStrongBox = policy.preferStrongBoxWhenAvailable &&
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
-                context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
+            val canTryStrongBox =
+                policy.preferStrongBoxWhenAvailable &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                    context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
 
             if (canTryStrongBox) {
                 runCatching { return generateWrappingKey(policy, strongBoxBacked = true) }
@@ -245,16 +262,17 @@ class KeystoreFinancePinStore(
             strongBoxBacked: Boolean,
         ): SecretKey {
             val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-            val specBuilder = KeyGenParameterSpec.Builder(
-                policy.keystoreAlias,
-                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-            )
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(policy.keySizeBits)
-                // CRITICAL: Never require user auth so biometric enrollment changes never trigger
-                // KeyPermanentlyInvalidatedException.
-                .setUserAuthenticationRequired(false)
+            val specBuilder =
+                KeyGenParameterSpec
+                    .Builder(
+                        policy.keystoreAlias,
+                        KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+                    ).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(policy.keySizeBits)
+                    // CRITICAL: Never require user auth so biometric enrollment changes never trigger
+                    // KeyPermanentlyInvalidatedException.
+                    .setUserAuthenticationRequired(false)
 
             if (strongBoxBacked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 specBuilder.setIsStrongBoxBacked(true)

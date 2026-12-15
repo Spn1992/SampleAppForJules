@@ -114,9 +114,10 @@ fun OfflineSearchTab(
     val colors = MaterialTheme.colorScheme
 
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
@@ -129,9 +130,10 @@ fun OfflineSearchTab(
         OutlinedTextField(
             value = query,
             onValueChange = onQueryChange,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("offline_search_input"),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .testTag("offline_search_input"),
             singleLine = true,
             shape = RoundedCornerShape(16.dp),
             leadingIcon = {
@@ -144,16 +146,18 @@ fun OfflineSearchTab(
                 if (isLoading) {
                     CircularProgressIndicator(
                         strokeWidth = 2.dp,
-                        modifier = Modifier
-                            .size(20.dp)
-                            .testTag("offline_search_loading"),
+                        modifier =
+                            Modifier
+                                .size(20.dp)
+                                .testTag("offline_search_loading"),
                     )
                 } else if (query.isNotEmpty()) {
                     IconButton(
                         onClick = onClearQuery,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("offline_search_clear_button"),
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .testTag("offline_search_clear_button"),
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
@@ -168,18 +172,20 @@ fun OfflineSearchTab(
 
         if (isLoading) {
             LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("offline_search_loading_bar"),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag("offline_search_loading_bar"),
             )
         }
 
         // Filter chips: Category, Date, SIM, Attachment, Amount
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .testTag("offline_search_filters_row"),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .testTag("offline_search_filters_row"),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -187,25 +193,28 @@ fun OfflineSearchTab(
                 selected = filters.category == SmsCategory.TRANSACTIONS,
                 onClick = { onToggleCategoryFilter(SmsCategory.TRANSACTIONS) },
                 label = { Text("Transactions") },
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("search_filter_transactions"),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("search_filter_transactions"),
             )
             FilterChip(
                 selected = filters.category == SmsCategory.PROMOTIONS,
                 onClick = { onToggleCategoryFilter(SmsCategory.PROMOTIONS) },
                 label = { Text("Promotions") },
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("search_filter_promotions"),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("search_filter_promotions"),
             )
             FilterChip(
                 selected = filters.category == SmsCategory.PERSONAL,
                 onClick = { onToggleCategoryFilter(SmsCategory.PERSONAL) },
                 label = { Text("Personal") },
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("search_filter_personal"),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("search_filter_personal"),
             )
             FilterChip(
                 selected = filters.dateRange != SearchDateRange.ANY,
@@ -218,9 +227,10 @@ fun OfflineSearchTab(
                     )
                 },
                 label = { Text(filters.dateRange.label) },
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("search_filter_date"),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("search_filter_date"),
             )
             FilterChip(
                 selected = filters.simFilter != SearchSimFilter.ANY,
@@ -233,9 +243,10 @@ fun OfflineSearchTab(
                     )
                 },
                 label = { Text(filters.simFilter.label) },
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("search_filter_sim"),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("search_filter_sim"),
             )
             FilterChip(
                 selected = filters.attachmentsOnly,
@@ -248,9 +259,10 @@ fun OfflineSearchTab(
                     )
                 },
                 label = { Text("Attachments") },
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("search_filter_attachments"),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("search_filter_attachments"),
             )
             FilterChip(
                 selected = filters.amountOnly,
@@ -263,16 +275,18 @@ fun OfflineSearchTab(
                     )
                 },
                 label = { Text("Amounts") },
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("search_filter_amounts"),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("search_filter_amounts"),
             )
             if (filters.hasActiveFilters) {
                 TextButton(
                     onClick = onClearFilters,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("search_clear_filters_button"),
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("search_clear_filters_button"),
                 ) {
                     Text("Reset")
                 }
@@ -283,14 +297,16 @@ fun OfflineSearchTab(
             Surface(
                 color = colors.errorContainer,
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("offline_search_error_state"),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag("offline_search_error_state"),
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -324,18 +340,20 @@ fun OfflineSearchTab(
                     )
                     TextButton(
                         onClick = onClearAllRecentQueries,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("clear_all_recent_searches"),
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("clear_all_recent_searches"),
                     ) {
                         Text("Clear all")
                     }
                 }
                 LazyColumn(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .testTag("recent_searches_list"),
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .testTag("recent_searches_list"),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     items(recentQueries.withIndex().toList(), key = { it.value }) { (idx, recent) ->
@@ -343,16 +361,18 @@ fun OfflineSearchTab(
                             color = colors.surfaceContainerLow,
                             shape = RoundedCornerShape(12.dp),
                             border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.6f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .clickable(role = Role.Button) { onSelectRecentQuery(recent) }
-                                .testTag("recent_search_item_$idx"),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clickable(role = Role.Button) { onSelectRecentQuery(recent) }
+                                    .testTag("recent_search_item_$idx"),
                         ) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
@@ -372,9 +392,10 @@ fun OfflineSearchTab(
                                 )
                                 IconButton(
                                     onClick = { onDeleteRecentQuery(recent) },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("delete_recent_search_$idx"),
+                                    modifier =
+                                        Modifier
+                                            .size(48.dp)
+                                            .testTag("delete_recent_search_$idx"),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Close,
@@ -389,9 +410,10 @@ fun OfflineSearchTab(
                 }
             } else {
                 Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -403,10 +425,11 @@ fun OfflineSearchTab(
             }
         } else if (!isLoading && results.isEmpty()) {
             Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .testTag("offline_search_empty_results"),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .testTag("offline_search_empty_results"),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -417,10 +440,11 @@ fun OfflineSearchTab(
             }
         } else {
             LazyColumn(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .testTag("offline_search_results"),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .testTag("offline_search_results"),
                 contentPadding = PaddingValues(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -429,22 +453,23 @@ fun OfflineSearchTab(
                         color = colors.surfaceContainerLow,
                         shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.65f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .clickable(role = Role.Button) {
-                                if (onOpenConversationThread != null) {
-                                    onOpenConversationThread(item.address, item.threadId)
-                                } else {
-                                    onOpenConversation(item.address)
-                                }
-                            }
-                            .testTag("offline_search_result_${item.messageMetaId}"),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clickable(role = Role.Button) {
+                                    if (onOpenConversationThread != null) {
+                                        onOpenConversationThread(item.address, item.threadId)
+                                    } else {
+                                        onOpenConversation(item.address)
+                                    }
+                                }.testTag("offline_search_result_${item.messageMetaId}"),
                     ) {
                         Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(

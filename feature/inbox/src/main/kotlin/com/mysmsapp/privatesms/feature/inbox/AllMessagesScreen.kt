@@ -37,16 +37,18 @@ fun AllMessagesScreen(
     modifier: Modifier = Modifier,
     onMessageClick: (PassbookSmsRecord) -> Unit = {},
 ) {
-    val ordered = messages.sortedWith(
-        compareByDescending<PassbookSmsRecord> { it.smsId == highlightedSmsId }
-            .thenByDescending { it.timestampEpochMillis }
-    )
+    val ordered =
+        messages.sortedWith(
+            compareByDescending<PassbookSmsRecord> { it.smsId == highlightedSmsId }
+                .thenByDescending { it.timestampEpochMillis },
+        )
 
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        modifier =
+            modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         ScreenTopBar(
             title = "All Messages (${messages.size})",
@@ -59,21 +61,21 @@ fun AllMessagesScreen(
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
                         text = "No matching messages yet",
                         style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
                         text = "Device SMS synced from Android Telephony into your encrypted local database appear here.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -83,65 +85,82 @@ fun AllMessagesScreen(
                     val isHighlighted = sms.smsId == highlightedSmsId
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = if (isHighlighted) {
-                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerLowest
-                        },
-                        border = BorderStroke(
-                            width = if (isHighlighted) 1.5.dp else 1.dp,
-                            color = if (isHighlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .clickable(
-                                role = Role.Button,
-                                onClickLabel = "Open ${sms.senderAddress} conversation",
-                                onClick = { onMessageClick(sms) },
-                            )
-                            .testTag("all_messages_card_${sms.smsId}")
+                        color =
+                            if (isHighlighted) {
+                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLowest
+                            },
+                        border =
+                            BorderStroke(
+                                width = if (isHighlighted) 1.5.dp else 1.dp,
+                                color =
+                                    if (isHighlighted) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                    },
+                            ),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = "Open ${sms.senderAddress} conversation",
+                                    onClick = { onMessageClick(sms) },
+                                ).testTag("all_messages_card_${sms.smsId}"),
                     ) {
                         Column(
                             modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
                                         text = sms.senderAddress,
                                         style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurface
+                                        color = MaterialTheme.colorScheme.onSurface,
                                     )
                                     Surface(
                                         shape = RoundedCornerShape(50),
-                                        color = if (isHighlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer
+                                        color =
+                                            if (isHighlighted) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceContainer
+                                            },
                                     ) {
                                         Text(
                                             text = if (isHighlighted) "Linked Source · ${sms.smsId}" else sms.smsId,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = if (isHighlighted) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            color =
+                                                if (isHighlighted) {
+                                                    MaterialTheme.colorScheme.onPrimary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                         )
                                     }
                                 }
                                 Text(
                                     text = SmsDateFormatter.formatDayMonth(sms.timestampEpochMillis),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                             Text(
                                 text = AccountMaskValidator.redactAccountRuns(sms.body),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }

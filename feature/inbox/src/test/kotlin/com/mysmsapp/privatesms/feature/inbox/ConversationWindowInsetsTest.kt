@@ -22,8 +22,6 @@ import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.IncomingSms
-import kotlin.math.abs
-import kotlin.math.roundToInt
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertTrue
@@ -34,27 +32,29 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
 class ConversationWindowInsetsTest {
-
     @get:Rule
     val composeRule = createComposeRule()
 
     private lateinit var db: PrivateSmsDatabase
     private lateinit var repository: ScopedInboxRepository
 
-    private val sampleMessages = listOf(
-        IncomingSms(
-            messageId = "msg-1",
-            sender = "AX-HDFCBK-S",
-            body = "Your account XX1234 was debited by INR 500.00.",
-            timestampEpochMs = 1_764_920_040_000L,
-            formattedTime = "10:14 AM",
-        ),
-    )
+    private val sampleMessages =
+        listOf(
+            IncomingSms(
+                messageId = "msg-1",
+                sender = "AX-HDFCBK-S",
+                body = "Your account XX1234 was debited by INR 500.00.",
+                timestampEpochMs = 1_764_920_040_000L,
+                formattedTime = "10:14 AM",
+            ),
+        )
 
     @Before
     fun setUp() {
@@ -70,13 +70,14 @@ class ConversationWindowInsetsTest {
 
     @Test
     fun `reply bar clears 3-button nav bar and IME without double-applying bottom padding`() {
-        val controller = InboxMoveRuleController(
-            repository = repository,
-            senderHeader = "AX-HDFCBK-S",
-            initialMessages = sampleMessages,
-            initialSelectedMessageId = "msg-1",
-            initialSheetMode = ActiveSheetMode.NONE,
-        )
+        val controller =
+            InboxMoveRuleController(
+                repository = repository,
+                senderHeader = "AX-HDFCBK-S",
+                initialMessages = sampleMessages,
+                initialSelectedMessageId = "msg-1",
+                initialSheetMode = ActiveSheetMode.NONE,
+            )
         runBlocking { controller.refresh() }
 
         var hostView: View? = null
@@ -104,24 +105,33 @@ class ConversationWindowInsetsTest {
         val imePx = with(dens) { 280.dp.toPx().roundToInt() }
 
         // 1. Baseline (0 insets)
-        val baselineSendBottom = composeRule.onNodeWithTag("conversation_send_button")
-            .getUnclippedBoundsInRoot().bottom
+        val baselineSendBottom =
+            composeRule
+                .onNodeWithTag("conversation_send_button")
+                .getUnclippedBoundsInRoot()
+                .bottom
 
         // 2. Dispatch 3-button navigation bar (48dp) + status bar (24dp), IME closed
         composeRule.runOnIdle {
-            val navOnlyInsets = WindowInsetsCompat.Builder()
-                .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, statusBarPx, 0, 0))
-                .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, navBarPx))
-                .setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE)
-                .build()
+            val navOnlyInsets =
+                WindowInsetsCompat
+                    .Builder()
+                    .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, statusBarPx, 0, 0))
+                    .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, navBarPx))
+                    .setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE)
+                    .build()
             ViewCompat.dispatchApplyWindowInsets(view, navOnlyInsets)
         }
         composeRule.waitForIdle()
 
-        val navReplyInputBounds = composeRule.onNodeWithTag("conversation_reply_input")
-            .getUnclippedBoundsInRoot()
-        val navSendBounds = composeRule.onNodeWithTag("conversation_send_button")
-            .getUnclippedBoundsInRoot()
+        val navReplyInputBounds =
+            composeRule
+                .onNodeWithTag("conversation_reply_input")
+                .getUnclippedBoundsInRoot()
+        val navSendBounds =
+            composeRule
+                .onNodeWithTag("conversation_send_button")
+                .getUnclippedBoundsInRoot()
 
         assertTrue(
             "Reply input bottom (${navReplyInputBounds.bottom}) must sit above 48dp 3-button nav bar (max ${rootHeightDp - 48.dp})",
@@ -139,17 +149,21 @@ class ConversationWindowInsetsTest {
 
         // 3. Dispatch 3-button nav bar (48dp) + IME (280dp) simultaneously
         composeRule.runOnIdle {
-            val navAndImeInsets = WindowInsetsCompat.Builder()
-                .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, statusBarPx, 0, 0))
-                .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, navBarPx))
-                .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, imePx))
-                .build()
+            val navAndImeInsets =
+                WindowInsetsCompat
+                    .Builder()
+                    .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, statusBarPx, 0, 0))
+                    .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, navBarPx))
+                    .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, imePx))
+                    .build()
             ViewCompat.dispatchApplyWindowInsets(view, navAndImeInsets)
         }
         composeRule.waitForIdle()
 
-        val imeSendBounds = composeRule.onNodeWithTag("conversation_send_button")
-            .getUnclippedBoundsInRoot()
+        val imeSendBounds =
+            composeRule
+                .onNodeWithTag("conversation_send_button")
+                .getUnclippedBoundsInRoot()
         assertTrue(
             "Send button bottom (${imeSendBounds.bottom}) must sit above 280dp IME (max ${rootHeightDp - 280.dp})",
             imeSendBounds.bottom <= rootHeightDp - 280.dp + 1.dp,
@@ -163,13 +177,14 @@ class ConversationWindowInsetsTest {
 
     @Test
     fun `move message bottom sheet actions clear 3-button navigation bar`() {
-        val controller = InboxMoveRuleController(
-            repository = repository,
-            senderHeader = "AX-HDFCBK-S",
-            initialMessages = sampleMessages,
-            initialSelectedMessageId = "msg-1",
-            initialSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
-        )
+        val controller =
+            InboxMoveRuleController(
+                repository = repository,
+                senderHeader = "AX-HDFCBK-S",
+                initialMessages = sampleMessages,
+                initialSelectedMessageId = "msg-1",
+                initialSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
+            )
         runBlocking { controller.refresh() }
 
         var hostView: View? = null
@@ -193,15 +208,19 @@ class ConversationWindowInsetsTest {
         val navBarPx = with(dens) { 48.dp.toPx().roundToInt() }
 
         composeRule.runOnIdle {
-            val navOnlyInsets = WindowInsetsCompat.Builder()
-                .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, navBarPx))
-                .build()
+            val navOnlyInsets =
+                WindowInsetsCompat
+                    .Builder()
+                    .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, navBarPx))
+                    .build()
             ViewCompat.dispatchApplyWindowInsets(view, navOnlyInsets)
         }
         composeRule.waitForIdle()
 
-        val ctaBounds = composeRule.onNodeWithTag("just_this_message_cta")
-            .getUnclippedBoundsInRoot()
+        val ctaBounds =
+            composeRule
+                .onNodeWithTag("just_this_message_cta")
+                .getUnclippedBoundsInRoot()
         assertTrue(
             "Bottom sheet CTA bottom (${ctaBounds.bottom}) must sit above 48dp 3-button nav bar (max ${rootHeightDp - 48.dp})",
             ctaBounds.bottom <= rootHeightDp - 48.dp + 1.dp,

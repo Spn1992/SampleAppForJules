@@ -207,7 +207,7 @@ jobs:
           chmod +x scripts/ci/install_security_scanners.sh
           ./scripts/ci/install_security_scanners.sh "$RUNNER_TEMP/security-bin"
 
-      - name: Run release Android Lint, Detekt, license reports, and runtime CVE scan (osv-scanner)
+      - name: Run release Android Lint, Detekt, Spotless, license reports, and runtime CVE scan (osv-scanner)
         run: |
           ./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2
           test -s app/build/reports/licensee/androidStandardRelease/artifacts.json

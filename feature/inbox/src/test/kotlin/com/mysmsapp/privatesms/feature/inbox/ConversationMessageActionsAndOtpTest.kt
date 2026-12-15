@@ -30,7 +30,6 @@ import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
-import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -42,12 +41,12 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
 class ConversationMessageActionsAndOtpTest {
-
     @get:Rule
     val composeRule = createComposeRule()
 
@@ -67,6 +66,7 @@ class ConversationMessageActionsAndOtpTest {
     }
 
     @Test
+    @Suppress("ktlint:standard:max-line-length")
     fun `renders per-day separators, sensitive OTP copy chip, long-press 5-action bar, starred state, Draft saved indicator, and captures screenshot`() {
         val initialState = buildSampleActionBarState()
         val stateHolder = ActionBarTestHarness(initialState)
@@ -81,39 +81,41 @@ class ConversationMessageActionsAndOtpTest {
     private fun buildSampleActionBarState(): ConversationMoveUiState {
         val nowMs = System.currentTimeMillis()
         val yesterdayMs = nowMs - 24L * 60L * 60L * 1000L
-        val threadItems = listOf(
-            IncomingSms(
-                messageId = "msg-otp-yesterday",
-                sender = "AX-HDFCBK-S",
-                body = "482916 is your OTP for HDFC NetBanking login. Valid for 10 mins. Do not share.",
-                timestampEpochMs = yesterdayMs,
-                formattedTime = "6:45 PM",
-            ),
-            IncomingSms(
-                messageId = "msg-debit-today",
-                sender = "AX-HDFCBK-S",
-                body = "HDFC Bank Credit Card XX4821 used for INR 18,450.00 at AMAZON. Avl Lmt: INR 1,42,000.",
-                timestampEpochMs = nowMs - 120_000L,
-                formattedTime = "10:14 AM",
-            ),
-            IncomingSms(
-                messageId = "msg-outbound-today",
-                sender = "AX-HDFCBK-S",
-                body = "Received, thanks!",
-                timestampEpochMs = nowMs - 60_000L,
-                formattedTime = "10:15 AM",
-            ),
-        )
+        val threadItems =
+            listOf(
+                IncomingSms(
+                    messageId = "msg-otp-yesterday",
+                    sender = "AX-HDFCBK-S",
+                    body = "482916 is your OTP for HDFC NetBanking login. Valid for 10 mins. Do not share.",
+                    timestampEpochMs = yesterdayMs,
+                    formattedTime = "6:45 PM",
+                ),
+                IncomingSms(
+                    messageId = "msg-debit-today",
+                    sender = "AX-HDFCBK-S",
+                    body = "HDFC Bank Credit Card XX4821 used for INR 18,450.00 at AMAZON. Avl Lmt: INR 1,42,000.",
+                    timestampEpochMs = nowMs - 120_000L,
+                    formattedTime = "10:14 AM",
+                ),
+                IncomingSms(
+                    messageId = "msg-outbound-today",
+                    sender = "AX-HDFCBK-S",
+                    body = "Received, thanks!",
+                    timestampEpochMs = nowMs - 60_000L,
+                    formattedTime = "10:15 AM",
+                ),
+            )
         val evaluated = runBlocking { repository.evaluateAndPersistBatch(threadItems) }
-        val sims = listOf(
-            ActiveSimSlot(
-                subscriptionId = 1,
-                simSlotIndex = 0,
-                carrierName = "Airtel",
-                displayName = "Airtel",
-                isDefaultSms = true,
-            ),
-        )
+        val sims =
+            listOf(
+                ActiveSimSlot(
+                    subscriptionId = 1,
+                    simSlotIndex = 0,
+                    carrierName = "Airtel",
+                    displayName = "Airtel",
+                    isDefaultSms = true,
+                ),
+            )
         return ConversationMoveUiState(
             threadHeader = TraiHeaderParser.parse("AX-HDFCBK-S"),
             dateLabel = "Today",
@@ -121,14 +123,16 @@ class ConversationMessageActionsAndOtpTest {
             selectedMessageId = null,
             activeSheetMode = ActiveSheetMode.NONE,
             starredMessageIds = setOf("msg-debit-today"),
-            outboundMetaByMessageId = mapOf(
-                "msg-outbound-today" to OutboundMessageMeta(
-                    providerUri = "content://sms/303",
-                    status = OutboundMessageStatus.SENT,
-                    simLabel = "SIM 1",
-                    subscriptionId = 1,
+            outboundMetaByMessageId =
+                mapOf(
+                    "msg-outbound-today" to
+                        OutboundMessageMeta(
+                            providerUri = "content://sms/303",
+                            status = OutboundMessageStatus.SENT,
+                            simLabel = "SIM 1",
+                            subscriptionId = 1,
+                        ),
                 ),
-            ),
             replyDraft = "Thanks, please check my statement",
             isDraftSaved = true,
             availableSims = sims,
@@ -142,9 +146,10 @@ class ConversationMessageActionsAndOtpTest {
         composeRule.setContent {
             MySmsTheme {
                 Box(
-                    modifier = Modifier
-                        .width(390.dp)
-                        .height(844.dp),
+                    modifier =
+                        Modifier
+                            .width(390.dp)
+                            .height(844.dp),
                 ) {
                     ConversationMoveRuleScreen(
                         state = harness.screenState,
@@ -165,8 +170,9 @@ class ConversationMessageActionsAndOtpTest {
     private fun assertSeparatorsAndDraftSaved() {
         composeRule.onNodeWithText("Yesterday").assertIsDisplayed()
         composeRule.onNodeWithText("Today").assertIsDisplayed()
-        val expectedDraftStatus = "Draft saved · " +
-            SmsSegmentCounter.calculate("Thanks, please check my statement").formatSummary()
+        val expectedDraftStatus =
+            "Draft saved · " +
+                SmsSegmentCounter.calculate("Thanks, please check my statement").formatSummary()
         composeRule.onNodeWithText(expectedDraftStatus).assertIsDisplayed()
     }
 
@@ -175,8 +181,10 @@ class ConversationMessageActionsAndOtpTest {
         composeRule.onNodeWithText("Copy 482916").performClick()
         composeRule.waitForIdle()
 
-        val clipboard = ApplicationProvider.getApplicationContext<Context>()
-            .getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val clipboard =
+            ApplicationProvider
+                .getApplicationContext<Context>()
+                .getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val otpClip = clipboard.primaryClip
         assertEquals("482916", otpClip?.getItemAt(0)?.text?.toString())
         assertTrue(
@@ -227,13 +235,19 @@ class ConversationMessageActionsAndOtpTest {
 
     @OptIn(ExperimentalRoborazziApi::class)
     private fun saveRootScreenshot(file: File) {
-        composeRule.onNode(androidx.compose.ui.test.isRoot()).captureRoboImage(
-            file = file,
-            roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record),
-        )
+        composeRule
+            .onNode(
+                androidx.compose.ui.test
+                    .isRoot(),
+            ).captureRoboImage(
+                file = file,
+                roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record),
+            )
     }
 
-    private class ActionBarTestHarness(initialState: ConversationMoveUiState) {
+    private class ActionBarTestHarness(
+        initialState: ConversationMoveUiState,
+    ) {
         var screenState by mutableStateOf(initialState)
         val forwardedBodies = mutableListOf<String>()
         val deletedIds = mutableListOf<String>()
@@ -242,10 +256,11 @@ class ConversationMessageActionsAndOtpTest {
 
         fun onLongPress(id: String) {
             if (id == "msg-outbound-today") longPressedOutbound = true
-            screenState = screenState.copy(
-                selectedMessageId = id,
-                activeSheetMode = ActiveSheetMode.MESSAGE_ACTION_BAR,
-            )
+            screenState =
+                screenState.copy(
+                    selectedMessageId = id,
+                    activeSheetMode = ActiveSheetMode.MESSAGE_ACTION_BAR,
+                )
         }
 
         fun onCopy() {
@@ -258,11 +273,12 @@ class ConversationMessageActionsAndOtpTest {
         }
 
         fun onToggleStar(id: String) {
-            val next = if (id in screenState.starredMessageIds) {
-                screenState.starredMessageIds - id
-            } else {
-                screenState.starredMessageIds + id
-            }
+            val next =
+                if (id in screenState.starredMessageIds) {
+                    screenState.starredMessageIds - id
+                } else {
+                    screenState.starredMessageIds + id
+                }
             screenState = screenState.copy(starredMessageIds = next)
         }
 

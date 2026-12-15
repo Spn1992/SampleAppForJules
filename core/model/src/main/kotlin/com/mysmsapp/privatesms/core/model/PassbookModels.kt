@@ -54,7 +54,7 @@ data class PassbookSmsRecord(
     val body: String,
     val timestampEpochMillis: Long,
     val simSlot: Int = 1,
-    val category: String = "Transactions"
+    val category: String = "Transactions",
 )
 
 data class FinancialAccountRef(
@@ -67,7 +67,7 @@ data class FinancialAccountRef(
     val availableCreditLimitPaise: Long?,
     val cycleUpiSpendPaise: Long = 0L,
     val lastSmsTimestampMillis: Long,
-    val lastSmsId: String
+    val lastSmsId: String,
 ) {
     init {
         AccountMaskValidator.requireMaskedLast4(last4)
@@ -102,7 +102,7 @@ data class FinancialTransaction(
     val reportedBalanceAfterPaise: Long? = null,
     val availableLimitAfterPaise: Long? = null,
     val confidence: Float = 0.98f,
-    val userOverridden: Boolean = false
+    val userOverridden: Boolean = false,
 ) {
     init {
         AccountMaskValidator.requireMaskedLast4(last4)
@@ -120,14 +120,14 @@ data class UserTransactionOverride(
     val transactionId: String,
     val overriddenState: FinancialTransactionState?,
     val overriddenMerchantName: String?,
-    val updatedAtEpochMillis: Long
+    val updatedAtEpochMillis: Long,
 )
 
 enum class ReminderLifecycleState {
     ACTIVE,
     COMPLETED,
     EXPIRED,
-    DISMISSED
+    DISMISSED,
 }
 
 data class SmartReminderItem(
@@ -140,7 +140,7 @@ data class SmartReminderItem(
     val dueAtEpochMillis: Long,
     val umnOrMandateRef: String?,
     val accountLast4: String,
-    val state: ReminderLifecycleState
+    val state: ReminderLifecycleState,
 ) {
     init {
         AccountMaskValidator.requireMaskedLast4(accountLast4)
@@ -151,7 +151,7 @@ data class SpendBreakdownBucket(
     val key: String,
     val label: String,
     val amountPaise: Long,
-    val shareFraction: Float
+    val shareFraction: Float,
 )
 
 data class MonthlyPassbookSummary(
@@ -170,5 +170,5 @@ data class MonthlyPassbookSummary(
     val settledActivity: List<FinancialTransaction>,
     val allTransactions: List<FinancialTransaction>,
     val syncedReminders: List<SmartReminderItem>,
-    val spendChartBuckets: List<SpendBreakdownBucket>
+    val spendChartBuckets: List<SpendBreakdownBucket>,
 )

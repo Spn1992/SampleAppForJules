@@ -25,33 +25,34 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
 class OffboardingSemanticsTest {
-
     @get:Rule
     val composeRule = createComposeRule()
 
     @Test
     fun offboardingHiddenThreadRow_exposesSingleCheckboxToggleableNodePerUnlockedRow() {
-        val trashThread = HiddenThreadSummary(
-            threadId = 42L,
-            storageState = MessageStorageState.TRASH_OWNED,
-            displayTitle = "Old Promo Chat",
-            addressSummary = "+919800000001",
-            messageIds = listOf(1L, 2L, 3L),
-            messageCount = 3,
-            mmsAttachmentCount = 0,
-            latestTimestampMillis = 1_764_500_000_000L,
-            hasVaultOrigin = false,
-        )
-        val inventory = VaultTrashInventory(
-            vaultConversationCount = 0,
-            vaultMessageCount = 0,
-            vaultMmsPhotoCount = 0,
-            isVaultBiometricLocked = false,
-            recycleBinMessageCount = 3,
-            recycleBinMmsCount = 0,
-            recycleBinLeadItemTitle = "Old Promo Chat",
-            hiddenThreads = listOf(trashThread),
-        )
+        val trashThread =
+            HiddenThreadSummary(
+                threadId = 42L,
+                storageState = MessageStorageState.TRASH_OWNED,
+                displayTitle = "Old Promo Chat",
+                addressSummary = "+919800000001",
+                messageIds = listOf(1L, 2L, 3L),
+                messageCount = 3,
+                mmsAttachmentCount = 0,
+                latestTimestampMillis = 1_764_500_000_000L,
+                hasVaultOrigin = false,
+            )
+        val inventory =
+            VaultTrashInventory(
+                vaultConversationCount = 0,
+                vaultMessageCount = 0,
+                vaultMmsPhotoCount = 0,
+                isVaultBiometricLocked = false,
+                recycleBinMessageCount = 3,
+                recycleBinMmsCount = 0,
+                recycleBinLeadItemTitle = "Old Promo Chat",
+                hiddenThreads = listOf(trashThread),
+            )
 
         composeRule.setContent {
             MySmsTheme {
@@ -71,10 +72,12 @@ class OffboardingSemanticsTest {
         row.assertIsOn()
 
         // Ensure there is only ONE ToggleableState node (no second focusable child Checkbox)
-        val toggleableNodes = composeRule.onAllNodes(
-            SemanticsMatcher.keyIsDefined(SemanticsProperties.ToggleableState),
-            useUnmergedTree = true,
-        ).fetchSemanticsNodes()
+        val toggleableNodes =
+            composeRule
+                .onAllNodes(
+                    SemanticsMatcher.keyIsDefined(SemanticsProperties.ToggleableState),
+                    useUnmergedTree = true,
+                ).fetchSemanticsNodes()
         assertEquals(
             "Unlocked offboarding row must expose exactly one Checkbox toggleable node",
             1,

@@ -36,7 +36,6 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class OfflineSearchViewModelAndScreenTest {
-
     @get:Rule
     val composeRule = createComposeRule()
 
@@ -45,8 +44,7 @@ class OfflineSearchViewModelAndScreenTest {
 
         override fun observeRecentQueries(limit: Int): Flow<List<RecentSearchQueryEntity>> = state
 
-        override suspend fun getRecentQueries(limit: Int): List<RecentSearchQueryEntity> =
-            state.value.take(limit)
+        override suspend fun getRecentQueries(limit: Int): List<RecentSearchQueryEntity> = state.value.take(limit)
 
         override suspend fun upsertQuery(entity: RecentSearchQueryEntity) {
             val filtered = state.value.filterNot { it.normalizedQuery == entity.normalizedQuery }
@@ -68,23 +66,24 @@ class OfflineSearchViewModelAndScreenTest {
         var deletedRecent: String? = null
         var clickedThread: Pair<String, Long>? = null
 
-        val sampleResult = MessageMetaRecord(
-            messageMetaId = 10L,
-            threadId = 77L,
-            address = "AX-HDFCBK-S",
-            protocol = MessageProtocol.SMS,
-            providerMessageId = 100L,
-            storageState = MessageStorageState.PROVIDER_BACKED,
-            originBeforeTrash = null,
-            timestampMillis = 1_710_000_000_000L,
-            isRead = true,
-            displayTitle = "AX-HDFCBK-S",
-            previewSummary = "INR 1,250 debited via UPI",
-            attachmentCount = 0,
-            mmsPhotoCount = 0,
-            trashedAtMillis = null,
-            purgeEligibleAtMillis = null,
-        )
+        val sampleResult =
+            MessageMetaRecord(
+                messageMetaId = 10L,
+                threadId = 77L,
+                address = "AX-HDFCBK-S",
+                protocol = MessageProtocol.SMS,
+                providerMessageId = 100L,
+                storageState = MessageStorageState.PROVIDER_BACKED,
+                originBeforeTrash = null,
+                timestampMillis = 1_710_000_000_000L,
+                isRead = true,
+                displayTitle = "AX-HDFCBK-S",
+                previewSummary = "INR 1,250 debited via UPI",
+                attachmentCount = 0,
+                mmsPhotoCount = 0,
+                trashedAtMillis = null,
+                purgeEligibleAtMillis = null,
+            )
 
         composeRule.setContent {
             MySmsTheme {
@@ -144,62 +143,67 @@ class OfflineSearchViewModelAndScreenTest {
     }
 
     @Test
-    fun recentSearchQueries_persistAndDeleteInRepository() = runTest {
-        val recentDao = InMemoryRecentSearchDao()
-        val dummyVaultDao = java.lang.reflect.Proxy.newProxyInstance(
-            VaultTrashDao::class.java.classLoader,
-            arrayOf(VaultTrashDao::class.java),
-        ) { _, _, _ -> emptyList<Any>() } as VaultTrashDao
-        val repo = MessageSearchRepository(dummyVaultDao, recentDao)
+    fun recentSearchQueries_persistAndDeleteInRepository() =
+        runTest {
+            val recentDao = InMemoryRecentSearchDao()
+            val dummyVaultDao =
+                java.lang.reflect.Proxy.newProxyInstance(
+                    VaultTrashDao::class.java.classLoader,
+                    arrayOf(VaultTrashDao::class.java),
+                ) { _, _, _ -> emptyList<Any>() } as VaultTrashDao
+            val repo = MessageSearchRepository(dummyVaultDao, recentDao)
 
-        repo.recordRecentQuery("  HDFC UPI  ", nowMillis = 1000L)
-        repo.recordRecentQuery("invoice", nowMillis = 2000L)
+            repo.recordRecentQuery("  HDFC UPI  ", nowMillis = 1000L)
+            repo.recordRecentQuery("invoice", nowMillis = 2000L)
 
-        val observed = repo.observeRecentQueries().first()
-        assertEquals(listOf("invoice", "HDFC UPI"), observed)
+            val observed = repo.observeRecentQueries().first()
+            assertEquals(listOf("invoice", "HDFC UPI"), observed)
 
-        repo.deleteRecentQuery("hdfc upi")
-        assertEquals(listOf("invoice"), repo.observeRecentQueries().first())
+            repo.deleteRecentQuery("hdfc upi")
+            assertEquals(listOf("invoice"), repo.observeRecentQueries().first())
 
-        repo.clearRecentQueries()
-        assertTrue(repo.observeRecentQueries().first().isEmpty())
-    }
+            repo.clearRecentQueries()
+            assertTrue(repo.observeRecentQueries().first().isEmpty())
+        }
 
     @Test
-    fun viewModel_debouncesSearchBy250ms() = runTest {
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        Dispatchers.setMain(dispatcher)
-        try {
-            val recentDao = InMemoryRecentSearchDao()
-            var queryCount = 0
-            val dummyVaultDao = java.lang.reflect.Proxy.newProxyInstance(
-                VaultTrashDao::class.java.classLoader,
-                arrayOf(VaultTrashDao::class.java),
-            ) { _, method, _ ->
-                if (method.name == "searchProviderBackedMessages") {
-                    queryCount++
-                }
-                emptyList<Any>()
-            } as VaultTrashDao
-            val repo = MessageSearchRepository(dummyVaultDao, recentDao)
-            val vm = OfflineSearchViewModel(
-                repository = repo,
-                ioDispatcher = dispatcher,
-                debounceMillis = 250L,
-            )
+    fun viewModel_debouncesSearchBy250ms() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(dispatcher)
+            try {
+                val recentDao = InMemoryRecentSearchDao()
+                var queryCount = 0
+                val dummyVaultDao =
+                    java.lang.reflect.Proxy.newProxyInstance(
+                        VaultTrashDao::class.java.classLoader,
+                        arrayOf(VaultTrashDao::class.java),
+                    ) { _, method, _ ->
+                        if (method.name == "searchProviderBackedMessages") {
+                            queryCount++
+                        }
+                        emptyList<Any>()
+                    } as VaultTrashDao
+                val repo = MessageSearchRepository(dummyVaultDao, recentDao)
+                val vm =
+                    OfflineSearchViewModel(
+                        repository = repo,
+                        ioDispatcher = dispatcher,
+                        debounceMillis = 250L,
+                    )
 
-            vm.onQueryChange("h")
-            advanceTimeBy(100L)
-            vm.onQueryChange("hd")
-            advanceTimeBy(100L)
-            vm.onQueryChange("hdfc")
-            assertEquals(0, queryCount)
+                vm.onQueryChange("h")
+                advanceTimeBy(100L)
+                vm.onQueryChange("hd")
+                advanceTimeBy(100L)
+                vm.onQueryChange("hdfc")
+                assertEquals(0, queryCount)
 
-            advanceTimeBy(260L)
-            advanceUntilIdle()
-            assertEquals(1, queryCount)
-        } finally {
-            Dispatchers.resetMain()
+                advanceTimeBy(260L)
+                advanceUntilIdle()
+                assertEquals(1, queryCount)
+            } finally {
+                Dispatchers.resetMain()
+            }
         }
-    }
 }

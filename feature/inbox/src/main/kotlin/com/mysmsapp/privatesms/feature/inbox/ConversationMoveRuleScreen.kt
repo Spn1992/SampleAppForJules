@@ -35,7 +35,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -63,7 +62,6 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Info
@@ -78,7 +76,6 @@ import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -104,8 +101,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -124,17 +119,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.mysmsapp.privatesms.core.designsystem.component.SimSelectorChip
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.designsystem.component.SimSelectorChip
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.MessageLabel
@@ -149,16 +143,21 @@ import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
-import kotlin.math.max
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.max
 
 enum class ActiveSheetMode {
     NONE,
     MESSAGE_ACTION_BAR,
     MESSAGE_ACTIONS,
     MOVE_AND_SET_RULE,
-    WHY_IS_THIS_HERE
+    WHY_IS_THIS_HERE,
 }
 
 /**
@@ -242,13 +241,15 @@ data class ConversationMoveUiState(
         }
 
     val selectedItem: EvaluatedSmsMessage?
-        get() = messages.firstOrNull { it.sms.messageId == selectedMessageId }
-            ?: messages.lastOrNull()
+        get() =
+            messages.firstOrNull { it.sms.messageId == selectedMessageId }
+                ?: messages.lastOrNull()
 
     val selectedSim: ActiveSimSlot?
-        get() = availableSims.firstOrNull { it.subscriptionId == selectedSubscriptionId }
-            ?: availableSims.firstOrNull { it.isDefaultSms }
-            ?: availableSims.firstOrNull()
+        get() =
+            availableSims.firstOrNull { it.subscriptionId == selectedSubscriptionId }
+                ?: availableSims.firstOrNull { it.isDefaultSms }
+                ?: availableSims.firstOrNull()
 
     val selectedSimChipLabel: String
         get() = selectedSim?.chipLabel ?: "Default SIM"
@@ -312,7 +313,7 @@ fun ConversationMoveRuleScreen(
     onSelectCustomFolder: (String) -> Unit = {},
     onDismissCustomFolderDialog: () -> Unit = {},
     onDismissActionFeedback: () -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -343,9 +344,10 @@ fun ConversationMoveRuleScreen(
     }
 
     Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(colors.surface)
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(colors.surface),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             ConversationTopBar(
@@ -360,20 +362,23 @@ fun ConversationMoveRuleScreen(
                 onMoveConversationToTrash = onMoveConversationToTrash,
             )
 
-            val activePhishingBanner = remember(state.messages) {
-                state.messages.firstNotNullOfOrNull { it.decision.phishingBanner }
-            }
-            val messageListState = remember(state.messages, state.outboundMetaByMessageId) {
-                buildConversationMessageEntries(
-                    messages = state.messages,
-                    outboundMetaByMessageId = state.outboundMetaByMessageId,
-                )
-            }
+            val activePhishingBanner =
+                remember(state.messages) {
+                    state.messages.firstNotNullOfOrNull { it.decision.phishingBanner }
+                }
+            val messageListState =
+                remember(state.messages, state.outboundMetaByMessageId) {
+                    buildConversationMessageEntries(
+                        messages = state.messages,
+                        outboundMetaByMessageId = state.outboundMetaByMessageId,
+                    )
+                }
 
             LazyColumn(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             ) {
                 if (!messageListState.usePerDaySeparators && state.dateLabel.isNotBlank()) {
@@ -403,10 +408,11 @@ fun ConversationMoveRuleScreen(
                         is ConversationTimelineItem.DayHeader -> {
                             ConversationDateSeparator(
                                 label = timelineItem.label,
-                                modifier = Modifier.padding(
-                                    top = if (timelineItem.isFirst) 2.dp else 16.dp,
-                                    bottom = 10.dp,
-                                ),
+                                modifier =
+                                    Modifier.padding(
+                                        top = if (timelineItem.isFirst) 2.dp else 16.dp,
+                                        bottom = 10.dp,
+                                    ),
                             )
                         }
 
@@ -458,15 +464,17 @@ fun ConversationMoveRuleScreen(
             state.actionFeedbackMessage?.let { feedback ->
                 Surface(
                     color = colors.secondaryContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("conversation_action_feedback_banner")
-                        .semantics { liveRegion = LiveRegionMode.Polite },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("conversation_action_feedback_banner")
+                            .semantics { liveRegion = LiveRegionMode.Polite },
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -489,15 +497,17 @@ fun ConversationMoveRuleScreen(
             state.mmsStatusMessage?.let { statusText ->
                 Surface(
                     color = colors.errorContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("conversation_mms_status_banner")
-                        .semantics { liveRegion = LiveRegionMode.Polite },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("conversation_mms_status_banner")
+                            .semantics { liveRegion = LiveRegionMode.Polite },
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -520,15 +530,17 @@ fun ConversationMoveRuleScreen(
             state.scheduleConfirmationMessage?.let { confirmationText ->
                 Surface(
                     color = colors.secondaryContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("conversation_schedule_confirmation_banner")
-                        .semantics { liveRegion = LiveRegionMode.Polite },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("conversation_schedule_confirmation_banner")
+                            .semantics { liveRegion = LiveRegionMode.Polite },
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -541,9 +553,10 @@ fun ConversationMoveRuleScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             TextButton(
                                 onClick = onOpenSchedulerClick,
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("conversation_open_scheduler_button"),
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("conversation_open_scheduler_button"),
                             ) {
                                 Text("View queue", color = colors.primary)
                             }
@@ -584,11 +597,12 @@ fun ConversationMoveRuleScreen(
             val segmentMetrics = remember(state.replyDraft) { SmsSegmentCounter.calculate(state.replyDraft) }
             val partLabel = if (segmentMetrics.segmentCount == 1) "1 SMS part" else "${segmentMetrics.segmentCount} SMS parts"
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(colors.onSurface.copy(alpha = 0.35f))
-                    .clickable(onClick = onDismissScheduleSheet)
-                    .testTag("conversation_schedule_scrim"),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .background(colors.onSurface.copy(alpha = 0.35f))
+                        .clickable(onClick = onDismissScheduleSheet)
+                        .testTag("conversation_schedule_scrim"),
             )
             ScheduleSendBottomSheet(
                 selectedPreset = state.selectedSchedulePreset,
@@ -620,7 +634,6 @@ fun ConversationMoveRuleScreen(
                 onBlockSender = onBlockSender,
                 onReportSpam1909 = onReportSpam1909,
                 onMoveConversationToTrash = onMoveConversationToTrash,
-                modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
 
@@ -661,14 +674,15 @@ private fun ConversationModalSheetOverlay(
         return
     }
     val colors = MaterialTheme.colorScheme
-    val activeSheetTag = when (state.activeSheetMode) {
-        ActiveSheetMode.MESSAGE_ACTIONS -> "message_actions_bottom_sheet"
-        ActiveSheetMode.MOVE_AND_SET_RULE -> "move_message_bottom_sheet"
-        ActiveSheetMode.WHY_IS_THIS_HERE -> "why_is_this_here_sheet"
-        ActiveSheetMode.MESSAGE_ACTION_BAR,
-        ActiveSheetMode.NONE,
-        -> null
-    }
+    val activeSheetTag =
+        when (state.activeSheetMode) {
+            ActiveSheetMode.MESSAGE_ACTIONS -> "message_actions_bottom_sheet"
+            ActiveSheetMode.MOVE_AND_SET_RULE -> "move_message_bottom_sheet"
+            ActiveSheetMode.WHY_IS_THIS_HERE -> "why_is_this_here_sheet"
+            ActiveSheetMode.MESSAGE_ACTION_BAR,
+            ActiveSheetMode.NONE,
+            -> null
+        }
     @OptIn(ExperimentalMaterial3Api::class)
     MySmsModalBottomSheet(
         onDismissRequest = onDismissSheet,
@@ -678,9 +692,10 @@ private fun ConversationModalSheetOverlay(
     ) {
         when (state.activeSheetMode) {
             ActiveSheetMode.MESSAGE_ACTIONS -> {
-                val detectedOtp = remember(selectedItem.sms.body) {
-                    OtpCodeExtractor.extractOtpCode(selectedItem.sms.body)
-                }
+                val detectedOtp =
+                    remember(selectedItem.sms.body) {
+                        OtpCodeExtractor.extractOtpCode(selectedItem.sms.body)
+                    }
                 MessageActionsBottomSheetContent(
                     detectedOtp = detectedOtp,
                     selectedCustomFolderName = state.selectedCustomFolderName,
@@ -774,9 +789,13 @@ private fun buildConversationMessageEntries(
     messages: List<EvaluatedSmsMessage>,
     outboundMetaByMessageId: Map<String, OutboundMessageMeta>,
 ): ConversationMessageListState {
-    val distinctDates = messages
-        .mapNotNull { it.sms.timestampEpochMs.takeIf { ts -> ts > 0L }?.toLocalDateOrNull() }
-        .distinct()
+    val distinctDates =
+        messages
+            .mapNotNull {
+                it.sms.timestampEpochMs
+                    .takeIf { ts -> ts > 0L }
+                    ?.toLocalDateOrNull()
+            }.distinct()
     val usePerDaySeparators = distinctDates.size > 1
 
     var previousDate: LocalDate? = null
@@ -786,25 +805,31 @@ private fun buildConversationMessageEntries(
     messages.forEachIndexed { index, item ->
         val outboundMeta = outboundMetaByMessageId[item.sms.messageId]
         val isOutbound = outboundMeta != null
-        val currentDate = item.sms.timestampEpochMs.takeIf { it > 0L }?.toLocalDateOrNull()
+        val currentDate =
+            item.sms.timestampEpochMs
+                .takeIf { it > 0L }
+                ?.toLocalDateOrNull()
         val isNewDay = usePerDaySeparators && currentDate != null && currentDate != previousDate
-        val dateSeparatorLabel = if (isNewDay) {
-            formatThreadDateSeparator(checkNotNull(currentDate))
-        } else {
-            null
-        }
+        val dateSeparatorLabel =
+            if (isNewDay) {
+                formatThreadDateSeparator(checkNotNull(currentDate))
+            } else {
+                null
+            }
         if (dateSeparatorLabel != null && currentDate != null) {
-            timelineItems += ConversationTimelineItem.DayHeader(
-                dateKey = currentDate.toString(),
-                label = dateSeparatorLabel,
-                isFirst = index == 0,
-            )
+            timelineItems +=
+                ConversationTimelineItem.DayHeader(
+                    dateKey = currentDate.toString(),
+                    label = dateSeparatorLabel,
+                    isFirst = index == 0,
+                )
         }
-        val topGapDp = when {
-            isNewDay || index == 0 -> 0
-            previousWasOutbound == isOutbound -> 6
-            else -> 14
-        }
+        val topGapDp =
+            when {
+                isNewDay || index == 0 -> 0
+                previousWasOutbound == isOutbound -> 6
+                else -> 14
+            }
         val isFirstInGroup = isNewDay || previousWasOutbound != isOutbound
 
         if (currentDate != null) {
@@ -812,16 +837,17 @@ private fun buildConversationMessageEntries(
         }
         previousWasOutbound = isOutbound
 
-        timelineItems += ConversationTimelineItem.MessageItem(
-            ConversationMessageEntry(
-                item = item,
-                outboundMeta = outboundMeta,
-                dateSeparatorLabel = dateSeparatorLabel,
-                isFirstMessage = index == 0,
-                topGapDp = topGapDp,
-                isFirstInGroup = isFirstInGroup,
-            ),
-        )
+        timelineItems +=
+            ConversationTimelineItem.MessageItem(
+                ConversationMessageEntry(
+                    item = item,
+                    outboundMeta = outboundMeta,
+                    dateSeparatorLabel = dateSeparatorLabel,
+                    isFirstMessage = index == 0,
+                    topGapDp = topGapDp,
+                    isFirstInGroup = isFirstInGroup,
+                ),
+            )
     }
 
     return ConversationMessageListState(
@@ -873,13 +899,14 @@ private fun ConversationTopBar(
     var overflowExpanded by remember { mutableStateOf(false) }
     val avatarInitials = remember(displayTitle) { extractSenderInitials(displayTitle) }
     val contactBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = contactPhotoUri) {
-        value = if (contactPhotoUri.isNullOrBlank()) {
-            null
-        } else {
-            withContext(Dispatchers.IO) {
-                decodeConversationContactPhoto(context, contactPhotoUri)
+        value =
+            if (contactPhotoUri.isNullOrBlank()) {
+                null
+            } else {
+                withContext(Dispatchers.IO) {
+                    decodeConversationContactPhoto(context, contactPhotoUri)
+                }
             }
-        }
     }
 
     Surface(
@@ -916,9 +943,10 @@ private fun ConversationTopBar(
                     Surface(
                         color = colors.secondaryContainer,
                         shape = CircleShape,
-                        modifier = Modifier
-                            .padding(end = 10.dp)
-                            .size(40.dp),
+                        modifier =
+                            Modifier
+                                .padding(end = 10.dp)
+                                .size(40.dp),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             val photo = contactBitmap
@@ -927,9 +955,10 @@ private fun ConversationTopBar(
                                     bitmap = photo,
                                     contentDescription = displayTitle,
                                     contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clip(CircleShape),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxSize()
+                                            .clip(CircleShape),
                                 )
                             } else if (avatarInitials != null) {
                                 Text(
@@ -953,9 +982,10 @@ private fun ConversationTopBar(
                     Box {
                         IconButton(
                             onClick = { overflowExpanded = true },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("conversation_overflow_menu_button"),
+                            modifier =
+                                Modifier
+                                    .size(48.dp)
+                                    .testTag("conversation_overflow_menu_button"),
                         ) {
                             Icon(
                                 imageVector = Icons.Default.MoreVert,
@@ -979,9 +1009,10 @@ private fun ConversationTopBar(
                                     overflowExpanded = false
                                     onLockConversationToVault()
                                 },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("conversation_menu_lock_to_vault"),
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("conversation_menu_lock_to_vault"),
                             )
                             DropdownMenuItem(
                                 text = { Text("Block sender") },
@@ -995,9 +1026,10 @@ private fun ConversationTopBar(
                                     overflowExpanded = false
                                     onBlockSender()
                                 },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("conversation_menu_block_sender"),
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("conversation_menu_block_sender"),
                             )
                             DropdownMenuItem(
                                 text = { Text("Report spam (1909)") },
@@ -1011,9 +1043,10 @@ private fun ConversationTopBar(
                                     overflowExpanded = false
                                     onReportSpam1909()
                                 },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("conversation_menu_report_1909"),
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("conversation_menu_report_1909"),
                             )
                             DropdownMenuItem(
                                 text = { Text("Move to Trash") },
@@ -1027,16 +1060,18 @@ private fun ConversationTopBar(
                                     overflowExpanded = false
                                     onMoveConversationToTrash()
                                 },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("conversation_menu_move_to_trash"),
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("conversation_menu_move_to_trash"),
                             )
                         }
                     }
                 },
-                modifier = Modifier
-                    .height(64.dp)
-                    .padding(horizontal = 4.dp),
+                modifier =
+                    Modifier
+                        .height(64.dp)
+                        .padding(horizontal = 4.dp),
             )
             HorizontalDivider(
                 thickness = 1.dp,
@@ -1049,7 +1084,7 @@ private fun ConversationTopBar(
 @Composable
 fun PromotionalPhishingWarningBanner(
     banner: PhishingBanner,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
     AccessibleStatusBanner(
         title = banner.title,
@@ -1075,16 +1110,20 @@ private fun IncomingSmsBubble(
     onRetryMmsDownload: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(
-        topStart = if (isFirstInGroup) 4.dp else 18.dp,
-        topEnd = 18.dp,
-        bottomEnd = 18.dp,
-        bottomStart = 18.dp,
-    )
+    val shape =
+        RoundedCornerShape(
+            topStart = if (isFirstInGroup) 4.dp else 18.dp,
+            topEnd = 18.dp,
+            bottomEnd = 18.dp,
+            bottomStart = 18.dp,
+        )
 
-    val isPendingOrFailedMms = mmsMeta != null &&
-        (mmsMeta.downloadState == MmsDownloadState.RETRYABLE_FAILURE ||
-            mmsMeta.downloadState == MmsDownloadState.DOWNLOADING)
+    val isPendingOrFailedMms =
+        mmsMeta != null &&
+            (
+                mmsMeta.downloadState == MmsDownloadState.RETRYABLE_FAILURE ||
+                    mmsMeta.downloadState == MmsDownloadState.DOWNLOADING
+            )
     if (isPendingOrFailedMms) {
         IncomingMmsDownloadStatusCard(
             mmsMeta = mmsMeta,
@@ -1096,16 +1135,18 @@ private fun IncomingSmsBubble(
 
     val bgColor = if (isHighlighted) colors.secondaryContainer else colors.surfaceContainerHigh
     val textColor = if (isHighlighted) colors.onSecondaryContainer else colors.onSurface
-    val metaColor = if (isHighlighted) {
-        colors.onSecondaryContainer.copy(alpha = 0.80f)
-    } else {
-        colors.onSurfaceVariant
-    }
-    val borderStroke = if (isHighlighted) {
-        BorderStroke(2.dp, colors.primary)
-    } else {
-        BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.65f))
-    }
+    val metaColor =
+        if (isHighlighted) {
+            colors.onSecondaryContainer.copy(alpha = 0.80f)
+        } else {
+            colors.onSurfaceVariant
+        }
+    val borderStroke =
+        if (isHighlighted) {
+            BorderStroke(2.dp, colors.primary)
+        } else {
+            BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.65f))
+        }
 
     Box(
         modifier = Modifier.fillMaxWidth(),
@@ -1113,26 +1154,28 @@ private fun IncomingSmsBubble(
     ) {
         val hasMmsParts = mmsMeta != null && mmsMeta.parts.isNotEmpty()
         val isOtpMessage = MessageLabel.OTP in item.decision.labels
-        val extractedOtpCode = remember(item.sms.body, isOtpMessage) {
-            if (isOtpMessage) extractOtpCodeForBubble(item.sms.body) else null
-        }
+        val extractedOtpCode =
+            remember(item.sms.body, isOtpMessage) {
+                if (isOtpMessage) extractOtpCodeForBubble(item.sms.body) else null
+            }
         var otpCopied by remember(item.sms.messageId, extractedOtpCode) { mutableStateOf(false) }
         Surface(
             color = bgColor,
             shape = shape,
             border = borderStroke,
-            modifier = Modifier
-                .widthIn(max = 288.dp)
-                .combinedClickable(
-                    onClick = onClick,
-                    onLongClick = onLongClick,
-                )
-                .testTag("sms_bubble_${item.sms.messageId}"),
+            modifier =
+                Modifier
+                    .widthIn(max = 288.dp)
+                    .combinedClickable(
+                        onClick = onClick,
+                        onLongClick = onLongClick,
+                    ).testTag("sms_bubble_${item.sms.messageId}"),
         ) {
             Column(
-                modifier = Modifier
-                    .then(if (hasMmsParts) Modifier.fillMaxWidth() else Modifier.width(IntrinsicSize.Max))
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                modifier =
+                    Modifier
+                        .then(if (hasMmsParts) Modifier.fillMaxWidth() else Modifier.width(IntrinsicSize.Max))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (hasMmsParts) {
@@ -1180,12 +1223,13 @@ private fun OutboundSmsBubble(
     val colors = MaterialTheme.colorScheme
     val outboundColors = LocalPrivateSmsExtendedColors.current.prominentContainer
     val isFailed = meta.status == OutboundMessageStatus.FAILED
-    val shape = RoundedCornerShape(
-        topStart = 18.dp,
-        topEnd = if (isFirstInGroup) 4.dp else 18.dp,
-        bottomEnd = 18.dp,
-        bottomStart = 18.dp,
-    )
+    val shape =
+        RoundedCornerShape(
+            topStart = 18.dp,
+            topEnd = if (isFirstInGroup) 4.dp else 18.dp,
+            bottomEnd = 18.dp,
+            bottomStart = 18.dp,
+        )
     val bgColor = if (isFailed) colors.errorContainer else outboundColors.container
     val bodyColor = if (isFailed) colors.onErrorContainer else outboundColors.content
     val metaColor = outboundColors.content.copy(alpha = 0.85f)
@@ -1200,13 +1244,13 @@ private fun OutboundSmsBubble(
             color = bgColor,
             shape = shape,
             border = borderStroke,
-            modifier = Modifier
-                .widthIn(max = if (isFailed) 296.dp else 288.dp)
-                .combinedClickable(
-                    onClick = {},
-                    onLongClick = onLongClick,
-                )
-                .testTag("outbound_sms_bubble_${item.sms.messageId}"),
+            modifier =
+                Modifier
+                    .widthIn(max = if (isFailed) 296.dp else 288.dp)
+                    .combinedClickable(
+                        onClick = {},
+                        onLongClick = onLongClick,
+                    ).testTag("outbound_sms_bubble_${item.sms.messageId}"),
         ) {
             val hasMmsParts = mmsMeta != null && mmsMeta.parts.isNotEmpty()
             Column(
@@ -1256,32 +1300,38 @@ private fun MmsPartsBlock(
     ) {
         for (part in parts) {
             when {
-                part.isImage -> LocalMmsImageThumbnail(
-                    uriString = part.partUri.toString(),
-                    contentDescription = part.filename ?: "MMS photo",
-                    maxDimensionPx = 640,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(172.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .testTag("mms_image_part_${part.partId}"),
-                )
-                part.isVideo -> MmsVideoPosterTile(
-                    part = part,
-                    isOutbound = isOutbound,
-                )
-                part.isAudio -> MmsAudioPlayerPill(
-                    part = part,
-                    isOutbound = isOutbound,
-                )
-                part.isVCard -> MmsVCardAttachmentCard(
-                    part = part,
-                    isOutbound = isOutbound,
-                )
-                else -> MmsAttachmentFileChip(
-                    part = part,
-                    isOutbound = isOutbound,
-                )
+                part.isImage ->
+                    LocalMmsImageThumbnail(
+                        uriString = part.partUri.toString(),
+                        contentDescription = part.filename ?: "MMS photo",
+                        maxDimensionPx = 640,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .height(172.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .testTag("mms_image_part_${part.partId}"),
+                    )
+                part.isVideo ->
+                    MmsVideoPosterTile(
+                        part = part,
+                        isOutbound = isOutbound,
+                    )
+                part.isAudio ->
+                    MmsAudioPlayerPill(
+                        part = part,
+                        isOutbound = isOutbound,
+                    )
+                part.isVCard ->
+                    MmsVCardAttachmentCard(
+                        part = part,
+                        isOutbound = isOutbound,
+                    )
+                else ->
+                    MmsAttachmentFileChip(
+                        part = part,
+                        isOutbound = isOutbound,
+                    )
             }
         }
     }
@@ -1300,23 +1350,24 @@ private fun MmsVideoPosterTile(
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val videoMeta by produceState(initialValue = VideoPosterMeta(), key1 = part.partUri.toString()) {
-        value = withContext(Dispatchers.IO) {
-            extractVideoPosterMeta(context, part.partUri)
-        }
+        value =
+            withContext(Dispatchers.IO) {
+                extractVideoPosterMeta(context, part.partUri)
+            }
     }
 
     Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(160.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.16f) else colors.surfaceContainerLow)
-            .border(
-                width = 1.dp,
-                color = if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.25f) else colors.outlineVariant,
-                shape = RoundedCornerShape(12.dp),
-            )
-            .testTag("mms_video_part_${part.partId}"),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .height(160.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.16f) else colors.surfaceContainerLow)
+                .border(
+                    width = 1.dp,
+                    color = if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.25f) else colors.outlineVariant,
+                    shape = RoundedCornerShape(12.dp),
+                ).testTag("mms_video_part_${part.partId}"),
     ) {
         val poster = videoMeta.thumbnail
         if (poster != null) {
@@ -1331,9 +1382,10 @@ private fun MmsVideoPosterTile(
                 imageVector = Icons.Outlined.Videocam,
                 contentDescription = part.filename ?: "Video attachment",
                 tint = if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.6f) else colors.onSurfaceVariant,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(36.dp),
+                modifier =
+                    Modifier
+                        .align(Alignment.Center)
+                        .size(36.dp),
             )
         }
 
@@ -1341,9 +1393,10 @@ private fun MmsVideoPosterTile(
         Surface(
             color = colors.inverseSurface.copy(alpha = 0.78f),
             shape = CircleShape,
-            modifier = Modifier
-                .align(Alignment.Center)
-                .size(48.dp),
+            modifier =
+                Modifier
+                    .align(Alignment.Center)
+                    .size(48.dp),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
@@ -1359,9 +1412,10 @@ private fun MmsVideoPosterTile(
         Surface(
             color = colors.inverseSurface.copy(alpha = 0.80f),
             shape = CircleShape,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(8.dp),
+            modifier =
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(8.dp),
         ) {
             Text(
                 text = videoMeta.durationLabel ?: "Video",
@@ -1381,9 +1435,10 @@ private fun MmsAudioPlayerPill(
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val durationLabel by produceState<String?>(initialValue = null, key1 = part.partUri.toString()) {
-        value = withContext(Dispatchers.IO) {
-            extractMediaDurationLabel(context, part.partUri)
-        }
+        value =
+            withContext(Dispatchers.IO) {
+                extractMediaDurationLabel(context, part.partUri)
+            }
     }
     var isPlaying by remember(part.partUri) { mutableStateOf(false) }
     var activePlayer by remember(part.partUri) { mutableStateOf<MediaPlayer?>(null) }
@@ -1406,9 +1461,10 @@ private fun MmsAudioPlayerPill(
         color = pillBg,
         shape = CircleShape,
         border = BorderStroke(1.dp, if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.25f) else colors.outlineVariant),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("mms_audio_part_${part.partId}"),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("mms_audio_part_${part.partId}"),
     ) {
         Row(
             modifier = Modifier.padding(start = 4.dp, end = 14.dp, top = 4.dp, bottom = 4.dp),
@@ -1421,22 +1477,25 @@ private fun MmsAudioPlayerPill(
                         runCatching { activePlayer?.pause() }
                         isPlaying = false
                     } else {
-                        val started = runCatching {
-                            val player = activePlayer ?: MediaPlayer().apply {
-                                setDataSource(context, part.partUri)
-                                setOnCompletionListener { isPlaying = false }
-                                prepare()
-                                activePlayer = this
-                            }
-                            player.start()
-                            true
-                        }.getOrDefault(false)
+                        val started =
+                            runCatching {
+                                val player =
+                                    activePlayer ?: MediaPlayer().apply {
+                                        setDataSource(context, part.partUri)
+                                        setOnCompletionListener { isPlaying = false }
+                                        prepare()
+                                        activePlayer = this
+                                    }
+                                player.start()
+                                true
+                            }.getOrDefault(false)
                         isPlaying = started
                     }
                 },
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("mms_audio_toggle_${part.partId}"),
+                modifier =
+                    Modifier
+                        .size(48.dp)
+                        .testTag("mms_audio_toggle_${part.partId}"),
             ) {
                 Surface(
                     color = if (isOutbound) colors.onPrimaryContainer else colors.primaryContainer,
@@ -1491,9 +1550,10 @@ private fun MmsVCardAttachmentCard(
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val contactDisplayName by produceState<String?>(initialValue = null, key1 = part.partUri.toString()) {
-        value = withContext(Dispatchers.IO) {
-            extractVCardFormattedName(context, part.partUri)
-        }
+        value =
+            withContext(Dispatchers.IO) {
+                extractVCardFormattedName(context, part.partUri)
+            }
     }
     val cardBg = if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.12f) else colors.surfaceContainerLow
     val cardFg = if (isOutbound) colors.onPrimaryContainer else colors.onSurface
@@ -1503,9 +1563,10 @@ private fun MmsVCardAttachmentCard(
         color = cardBg,
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.dp, if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.25f) else colors.outlineVariant),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("mms_attachment_chip_${part.partId}"),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("mms_attachment_chip_${part.partId}"),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1535,9 +1596,11 @@ private fun MmsVCardAttachmentCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = part.filename?.takeIf { contactDisplayName != null && it != contactDisplayName }
-                        ?.let { "Contact card · $it" }
-                        ?: "Contact card · vCard",
+                    text =
+                        part.filename
+                            ?.takeIf { contactDisplayName != null && it != contactDisplayName }
+                            ?.let { "Contact card · $it" }
+                            ?: "Contact card · vCard",
                     style = MaterialTheme.typography.labelSmall,
                     color = subFg,
                     maxLines = 1,
@@ -1548,14 +1611,21 @@ private fun MmsVCardAttachmentCard(
     }
 }
 
-private fun extractVideoPosterMeta(context: Context, uri: Uri): VideoPosterMeta {
+private fun extractVideoPosterMeta(
+    context: Context,
+    uri: Uri,
+): VideoPosterMeta {
     val retriever = MediaMetadataRetriever()
     return try {
         retriever.setDataSource(context, uri)
-        val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-            ?.toLongOrNull()
-        val frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-            ?.asImageBitmap()
+        val durationMs =
+            retriever
+                .extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull()
+        val frame =
+            retriever
+                .getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?.asImageBitmap()
         VideoPosterMeta(
             thumbnail = frame,
             durationLabel = durationMs?.let(::formatMediaDuration),
@@ -1567,11 +1637,15 @@ private fun extractVideoPosterMeta(context: Context, uri: Uri): VideoPosterMeta 
     }
 }
 
-private fun extractMediaDurationLabel(context: Context, uri: Uri): String? {
+private fun extractMediaDurationLabel(
+    context: Context,
+    uri: Uri,
+): String? {
     val retriever = MediaMetadataRetriever()
     return try {
         retriever.setDataSource(context, uri)
-        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+        retriever
+            .extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
             ?.toLongOrNull()
             ?.let(::formatMediaDuration)
     } catch (_: Throwable) {
@@ -1581,7 +1655,10 @@ private fun extractMediaDurationLabel(context: Context, uri: Uri): String? {
     }
 }
 
-private fun extractVCardFormattedName(context: Context, uri: Uri): String? {
+private fun extractVCardFormattedName(
+    context: Context,
+    uri: Uri,
+): String? {
     return runCatching {
         context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
             repeat(40) {
@@ -1613,26 +1690,29 @@ private fun MmsAttachmentFileChip(
     val chipBg = if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.10f) else colors.surfaceContainerLow
     val chipFg = if (isOutbound) colors.onPrimaryContainer else colors.onSurface
     val subFg = if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.78f) else colors.onSurfaceVariant
-    val icon = when {
-        part.isAudio -> Icons.Outlined.AudioFile
-        part.isVideo -> Icons.Outlined.Videocam
-        part.isVCard -> Icons.Outlined.ContactPage
-        else -> Icons.Outlined.Description
-    }
-    val typeLabel = when {
-        part.isAudio -> "Audio attachment"
-        part.isVideo -> "Video attachment"
-        part.isVCard -> "Contact card"
-        else -> part.contentType
-    }
+    val icon =
+        when {
+            part.isAudio -> Icons.Outlined.AudioFile
+            part.isVideo -> Icons.Outlined.Videocam
+            part.isVCard -> Icons.Outlined.ContactPage
+            else -> Icons.Outlined.Description
+        }
+    val typeLabel =
+        when {
+            part.isAudio -> "Audio attachment"
+            part.isVideo -> "Video attachment"
+            part.isVCard -> "Contact card"
+            else -> part.contentType
+        }
 
     Surface(
         color = chipBg,
         shape = RoundedCornerShape(10.dp),
         border = BorderStroke(1.dp, if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.25f) else colors.outlineVariant),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("mms_attachment_chip_${part.partId}"),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("mms_attachment_chip_${part.partId}"),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -1674,9 +1754,10 @@ private fun LocalMmsImageThumbnail(
 ) {
     val context = LocalContext.current
     val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = uriString, key2 = maxDimensionPx) {
-        value = withContext(Dispatchers.IO) {
-            decodeSampledLocalImage(context, uriString, maxDimensionPx)
-        }
+        value =
+            withContext(Dispatchers.IO) {
+                decodeSampledLocalImage(context, uriString, maxDimensionPx)
+            }
     }
 
     val loaded = bitmap
@@ -1714,12 +1795,13 @@ private fun decodeSampledLocalImage(
     val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
     val resolver = context.contentResolver
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    val boundsOk = runCatching {
-        resolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, bounds)
-        }
-        bounds.outWidth > 0 && bounds.outHeight > 0
-    }.getOrDefault(false)
+    val boundsOk =
+        runCatching {
+            resolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+            }
+            bounds.outWidth > 0 && bounds.outHeight > 0
+        }.getOrDefault(false)
     if (!boundsOk) return null
 
     var sampleSize = 1
@@ -1729,9 +1811,10 @@ private fun decodeSampledLocalImage(
         sampleSize *= 2
     }
 
-    val decodeOpts = BitmapFactory.Options().apply {
-        inSampleSize = max(1, sampleSize)
-    }
+    val decodeOpts =
+        BitmapFactory.Options().apply {
+            inSampleSize = max(1, sampleSize)
+        }
     return runCatching {
         resolver.openInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, decodeOpts)?.asImageBitmap()
@@ -1739,11 +1822,12 @@ private fun decodeSampledLocalImage(
     }.getOrNull()
 }
 
-internal fun formatAttachmentSizeText(sizeBytes: Long): String? = when {
-    sizeBytes >= 1024L -> "${sizeBytes / 1024L} KB"
-    sizeBytes > 0L -> "$sizeBytes B"
-    else -> null
-}
+internal fun formatAttachmentSizeText(sizeBytes: Long): String? =
+    when {
+        sizeBytes >= 1024L -> "${sizeBytes / 1024L} KB"
+        sizeBytes > 0L -> "$sizeBytes B"
+        else -> null
+    }
 
 @Composable
 private fun ConversationMessageListItem(
@@ -1757,9 +1841,12 @@ private fun ConversationMessageListItem(
     onRetryMmsDownload: (Long) -> Unit,
 ) {
     val messageId = entry.item.sms.messageId
-    val isHighlighted = messageId == state.highlightedMessageId ||
-        (state.activeSheetMode != ActiveSheetMode.NONE &&
-            messageId == selectedItem?.sms?.messageId)
+    val isHighlighted =
+        messageId == state.highlightedMessageId ||
+            (
+                state.activeSheetMode != ActiveSheetMode.NONE &&
+                    messageId == selectedItem?.sms?.messageId
+            )
     val isStarred = messageId in state.starredMessageIds
     Column(modifier = Modifier.fillMaxWidth()) {
         if (entry.topGapDp > 0) {
@@ -1820,9 +1907,10 @@ private fun ConversationReplyAttachButton(
                         onAttachClick()
                     }
                 },
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("conversation_attach_button"),
+                modifier =
+                    Modifier
+                        .size(48.dp)
+                        .testTag("conversation_attach_button"),
             ) {
                 Icon(
                     imageVector = Icons.Outlined.AttachFile,
@@ -1849,9 +1937,10 @@ private fun ConversationReplyAttachButton(
                         attachMenuExpanded = false
                         (onAttachVisualMediaClick ?: onAttachClick).invoke()
                     },
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("conversation_attach_menu_media"),
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("conversation_attach_menu_media"),
                 )
                 DropdownMenuItem(
                     text = { Text("Audio & contact card") },
@@ -1865,9 +1954,10 @@ private fun ConversationReplyAttachButton(
                         attachMenuExpanded = false
                         (onAttachDocumentClick ?: onAttachClick).invoke()
                     },
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("conversation_attach_menu_files"),
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("conversation_attach_menu_files"),
                 )
             }
         }
@@ -1886,22 +1976,25 @@ private fun MessageActionBar(
     val colors = MaterialTheme.colorScheme
     Surface(
         color = colors.surfaceContainerLow,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("message_action_bar"),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("message_action_bar"),
     ) {
         Surface(
             color = colors.surfaceContainerLowest,
             shape = RoundedCornerShape(14.dp),
             border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.65f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 MessageActionButton(
@@ -1959,12 +2052,13 @@ private fun MessageActionButton(
     modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 6.dp, horizontal = 2.dp)
-            .testTag(testTag),
+        modifier =
+            modifier
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(onClick = onClick)
+                .padding(vertical = 6.dp, horizontal = 2.dp)
+                .testTag(testTag),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
@@ -1993,16 +2087,17 @@ private fun rememberReplyBarStatus(
 ): Pair<String, Color> {
     val colors = MaterialTheme.colorScheme
     val segmentMetrics = remember(draft) { SmsSegmentCounter.calculate(draft) }
-    val effectiveMmsBudget = if (pendingAttachments.isNotEmpty()) {
-        mmsBudget ?: remember(pendingAttachments, draft) {
-            MmsDraftBudgetState.fromFallbackSizes(
-                attachments = pendingAttachments,
-                textBody = draft,
-            )
+    val effectiveMmsBudget =
+        if (pendingAttachments.isNotEmpty()) {
+            mmsBudget ?: remember(pendingAttachments, draft) {
+                MmsDraftBudgetState.fromFallbackSizes(
+                    attachments = pendingAttachments,
+                    textBody = draft,
+                )
+            }
+        } else {
+            null
         }
-    } else {
-        null
-    }
     val baseStatusText = effectiveMmsBudget?.formatBudgetLabel() ?: segmentMetrics.formatSummary()
     val statusColor = if (effectiveMmsBudget?.isOverBudget == true) colors.error else colors.onSurfaceVariant
     val statusText = if (isDraftSaved && draft.isNotBlank()) "Draft saved · $baseStatusText" else baseStatusText
@@ -2032,35 +2127,39 @@ private fun ConversationReplyBar(
 ) {
     val colors = MaterialTheme.colorScheme
     val isMms = pendingAttachments.isNotEmpty()
-    val (statusText, statusColor) = rememberReplyBarStatus(
-        draft = draft,
-        isDraftSaved = isDraftSaved,
-        pendingAttachments = pendingAttachments,
-        mmsBudget = mmsBudget,
-    )
+    val (statusText, statusColor) =
+        rememberReplyBarStatus(
+            draft = draft,
+            isDraftSaved = isDraftSaved,
+            pendingAttachments = pendingAttachments,
+            mmsBudget = mmsBudget,
+        )
 
     Surface(
         color = colors.surfaceContainerLowest,
         shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
         shadowElevation = 6.dp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("conversation_reply_bar"),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("conversation_reply_bar"),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding(),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding(),
         ) {
             HorizontalDivider(
                 thickness = 1.dp,
                 color = colors.outlineVariant.copy(alpha = 0.45f),
             )
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 // Metadata Row: Dual-SIM chip + live GSM-7/UCS-2 segment counter or MMS byte budget
@@ -2108,10 +2207,11 @@ private fun ConversationReplyBar(
                     OutlinedTextField(
                         value = draft,
                         onValueChange = onDraftChanged,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("conversation_reply_input"),
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("conversation_reply_input"),
                         textStyle = MaterialTheme.typography.bodyLarge,
                         label = { Text("Reply") },
                         placeholder = {
@@ -2122,26 +2222,52 @@ private fun ConversationReplyBar(
                         },
                         maxLines = 4,
                         shape = RoundedCornerShape(24.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = colors.onSurface,
-                            unfocusedTextColor = colors.onSurface,
-                            focusedPlaceholderColor = colors.onSurfaceVariant,
-                            unfocusedPlaceholderColor = colors.onSurfaceVariant,
-                            focusedBorderColor = colors.primary,
-                            unfocusedBorderColor = colors.outlineVariant.copy(alpha = 0.6f),
-                            focusedContainerColor = colors.surfaceContainerLow,
-                            unfocusedContainerColor = colors.surfaceContainerLow,
-                        ),
+                        colors =
+                            OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = colors.onSurface,
+                                unfocusedTextColor = colors.onSurface,
+                                focusedPlaceholderColor = colors.onSurfaceVariant,
+                                unfocusedPlaceholderColor = colors.onSurfaceVariant,
+                                focusedBorderColor = colors.primary,
+                                unfocusedBorderColor = colors.outlineVariant.copy(alpha = 0.6f),
+                                focusedContainerColor = colors.surfaceContainerLow,
+                                unfocusedContainerColor = colors.surfaceContainerLow,
+                            ),
                     )
+
+                    Surface(
+                        color = if (canSchedule) colors.secondaryContainer else colors.surfaceContainerHigh,
+                        shape = CircleShape,
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .testTag("conversation_schedule_button")
+                                .clickable(
+                                    enabled = canSchedule,
+                                    role = Role.Button,
+                                    onClickLabel = "Schedule SMS",
+                                    onClick = onScheduleClick,
+                                ),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.Schedule,
+                                contentDescription = "Schedule SMS",
+                                tint = if (canSchedule) colors.primary else colors.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
 
                     val sendColors = LocalPrivateSmsExtendedColors.current.prominentContainer
                     Surface(
                         color = if (canSend) sendColors.container else colors.surfaceContainerHigh,
                         shape = CircleShape,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("conversation_send_button")
-                            .clickable(enabled = canSend, onClick = onSendClick),
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .testTag("conversation_send_button")
+                                .clickable(enabled = canSend, onClick = onSendClick),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
@@ -2172,11 +2298,12 @@ private fun ConversationReplySimChip(
     Box {
         SimSelectorChip(
             label = selectedSimLabel,
-            onClickLabel = if (!hasReadPhoneStatePermission) {
-                "Request SIM permission"
-            } else {
-                "Switch SIM"
-            },
+            onClickLabel =
+                if (!hasReadPhoneStatePermission) {
+                    "Request SIM permission"
+                } else {
+                    "Switch SIM"
+                },
             onClick = {
                 when {
                     !hasReadPhoneStatePermission -> onRequestSimPermissionRationale()
@@ -2186,9 +2313,10 @@ private fun ConversationReplySimChip(
             borderColor = colors.primary.copy(alpha = 0.5f),
             contentColor = colors.onSecondaryContainer,
             labelStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-            modifier = Modifier
-                .heightIn(min = 48.dp)
-                .testTag("conversation_sim_chip"),
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("conversation_sim_chip"),
         )
 
         DropdownMenu(
@@ -2216,11 +2344,12 @@ private fun ConversationReplyAttachmentStrip(
 ) {
     val colors = MaterialTheme.colorScheme
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(vertical = 2.dp)
-            .testTag("conversation_attachment_strip"),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(vertical = 2.dp)
+                .testTag("conversation_attachment_strip"),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -2231,23 +2360,26 @@ private fun ConversationReplyAttachmentStrip(
                         uriString = attachment.uri,
                         contentDescription = attachment.displayName,
                         maxDimensionPx = 192,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(12.dp)),
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(12.dp)),
                     )
                     IconButton(
                         onClick = { onRemoveAttachment(attachment.uri) },
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .offset(x = 12.dp, y = (-12).dp)
-                            .size(48.dp)
-                            .testTag("remove_attachment_$index"),
+                        modifier =
+                            Modifier
+                                .align(Alignment.TopEnd)
+                                .offset(x = 12.dp, y = (-12).dp)
+                                .size(48.dp)
+                                .testTag("remove_attachment_$index"),
                     ) {
                         Box(
-                            modifier = Modifier
-                                .size(22.dp)
-                                .clip(CircleShape)
-                                .background(colors.inverseSurface.copy(alpha = 0.85f)),
+                            modifier =
+                                Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.inverseSurface.copy(alpha = 0.85f)),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
@@ -2260,12 +2392,13 @@ private fun ConversationReplyAttachmentStrip(
                     }
                 }
             } else {
-                val chipIcon = when {
-                    attachment.isVCard -> Icons.Outlined.ContactPage
-                    attachment.isAudio -> Icons.Outlined.AudioFile
-                    attachment.isVideo -> Icons.Outlined.Videocam
-                    else -> Icons.Outlined.Description
-                }
+                val chipIcon =
+                    when {
+                        attachment.isVCard -> Icons.Outlined.ContactPage
+                        attachment.isAudio -> Icons.Outlined.AudioFile
+                        attachment.isVideo -> Icons.Outlined.Videocam
+                        else -> Icons.Outlined.Description
+                    }
                 Surface(
                     color = colors.surfaceContainerLow,
                     shape = RoundedCornerShape(12.dp),
@@ -2293,9 +2426,10 @@ private fun ConversationReplyAttachmentStrip(
                         )
                         IconButton(
                             onClick = { onRemoveAttachment(attachment.uri) },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("remove_attachment_$index"),
+                            modifier =
+                                Modifier
+                                    .size(48.dp)
+                                    .testTag("remove_attachment_$index"),
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
@@ -2325,14 +2459,16 @@ fun MessageActionsBottomSheetContent(
 ) {
     val colors = MaterialTheme.colorScheme
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(bottom = 18.dp),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(bottom = 18.dp),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -2361,18 +2497,20 @@ fun MessageActionsBottomSheetContent(
         Spacer(modifier = Modifier.height(16.dp))
 
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (detectedOtp != null) {
                 PrivateSmsPrimaryButton(
                     onClick = onCopyOtp,
                     shape = CircleShape,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("message_action_copy_otp"),
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .testTag("message_action_copy_otp"),
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Key,
@@ -2390,10 +2528,11 @@ fun MessageActionsBottomSheetContent(
                 onClick = onCopyMessage,
                 shape = CircleShape,
                 border = BorderStroke(1.dp, colors.outline),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .testTag("message_action_copy_message"),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("message_action_copy_message"),
             ) {
                 Icon(
                     imageVector = Icons.Outlined.ContentCopy,
@@ -2418,8 +2557,9 @@ fun MessageActionsBottomSheetContent(
         MessageActionRow(
             icon = Icons.AutoMirrored.Outlined.DriveFileMove,
             title = "Move & Set Rule",
-            subtitle = selectedCustomFolderName?.let { "Custom folder: $it" }
-                ?: "Move to category or custom folder",
+            subtitle =
+                selectedCustomFolderName?.let { "Custom folder: $it" }
+                    ?: "Move to category or custom folder",
             tint = colors.onSurface,
             testTag = "message_action_move_and_set_rule",
             onClick = onMoveAndSetRuleClick,
@@ -2469,12 +2609,13 @@ private fun MessageActionRow(
 ) {
     val colors = MaterialTheme.colorScheme
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 52.dp)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 10.dp)
-            .testTag(testTag),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .clickable(role = Role.Button, onClick = onClick)
+                .padding(horizontal = 20.dp, vertical = 10.dp)
+                .testTag(testTag),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -2512,27 +2653,30 @@ private fun CustomFolderPickerOverlay(
     var newFolderName by remember { mutableStateOf("") }
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.onSurface.copy(alpha = 0.45f))
-            .clickable(onClick = onDismiss)
-            .testTag("custom_folder_picker_overlay"),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(colors.onSurface.copy(alpha = 0.45f))
+                .clickable(onClick = onDismiss)
+                .testTag("custom_folder_picker_overlay"),
         contentAlignment = Alignment.Center,
     ) {
         Surface(
             color = colors.surfaceContainerLowest,
             shape = RoundedCornerShape(24.dp),
             shadowElevation = 12.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .clickable(enabled = false, onClick = {})
-                .testTag("custom_folder_picker_card"),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+                    .clickable(enabled = false, onClick = {})
+                    .testTag("custom_folder_picker_card"),
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
@@ -2554,20 +2698,23 @@ private fun CustomFolderPickerOverlay(
                             Surface(
                                 color = if (isSelected) colors.secondaryContainer else colors.surfaceContainerLow,
                                 shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isSelected) colors.primary else colors.outlineVariant,
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .clickable(role = Role.Button) { onSelectFolder(folder) }
-                                    .testTag("custom_folder_option_$folder"),
+                                border =
+                                    BorderStroke(
+                                        1.dp,
+                                        if (isSelected) colors.primary else colors.outlineVariant,
+                                    ),
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .clickable(role = Role.Button) { onSelectFolder(folder) }
+                                        .testTag("custom_folder_option_$folder"),
                             ) {
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
@@ -2604,9 +2751,10 @@ private fun CustomFolderPickerOverlay(
                     placeholder = { Text("e.g., Bills, Travel, Receipts") },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("custom_folder_name_input"),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("custom_folder_name_input"),
                 )
 
                 Row(
@@ -2616,9 +2764,10 @@ private fun CustomFolderPickerOverlay(
                 ) {
                     TextButton(
                         onClick = onDismiss,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("custom_folder_cancel_button"),
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("custom_folder_cancel_button"),
                     ) {
                         Text("Cancel")
                     }
@@ -2627,8 +2776,9 @@ private fun CustomFolderPickerOverlay(
                         onClick = { onSelectFolder(newFolderName.trim()) },
                         enabled = newFolderName.trim().isNotEmpty(),
                         shape = CircleShape,
-                        modifier = Modifier
-                            .testTag("custom_folder_save_button"),
+                        modifier =
+                            Modifier
+                                .testTag("custom_folder_save_button"),
                     ) {
                         Text("Use folder")
                     }
@@ -2650,21 +2800,23 @@ fun MoveMessageBottomSheetContent(
     onSelectScope: (RuleScope) -> Unit,
     onPrimaryMoveClick: () -> Unit,
     onJustThisMessageClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    val destinations = listOf(
-        SmsCategory.TRANSACTIONS,
-        SmsCategory.PROMOTIONS,
-        SmsCategory.PERSONAL,
-        SmsCategory.CUSTOM_FOLDER
-    )
+    val destinations =
+        listOf(
+            SmsCategory.TRANSACTIONS,
+            SmsCategory.PROMOTIONS,
+            SmsCategory.PERSONAL,
+            SmsCategory.CUSTOM_FOLDER,
+        )
 
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .padding(bottom = 18.dp)
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 18.dp),
     ) {
         SectionHeader(
             title = "Move message & set rule",
@@ -2672,147 +2824,154 @@ fun MoveMessageBottomSheetContent(
             color = colors.onSurface,
         )
 
-            Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
-            // Compact Soft-Slate "Why is this here?" Info Card
-            Surface(
-                color = colors.surfaceContainerLow,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.65f)),
-                modifier = Modifier
+        // Compact Soft-Slate "Why is this here?" Info Card
+        Surface(
+            color = colors.surfaceContainerLow,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.65f)),
+            modifier =
+                Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onWhyCardClick)
-                    .testTag("why_is_this_here_card")
+                    .testTag("why_is_this_here_card"),
+        ) {
+            Row(
+                modifier = Modifier.padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top,
             ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Info,
-                        contentDescription = "Why is this here info",
-                        tint = colors.onSurfaceVariant,
-                        modifier = Modifier
+                Icon(
+                    imageVector = Icons.Outlined.Info,
+                    contentDescription = "Why is this here info",
+                    tint = colors.onSurfaceVariant,
+                    modifier =
+                        Modifier
                             .size(20.dp)
-                            .padding(top = 1.dp)
+                            .padding(top = 1.dp),
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "Why is this here?",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = colors.onSurface,
                     )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = "Why is this here?",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = colors.onSurface
-                        )
-                        Text(
-                            text = decision.whyIsThisHere.compactCardSummary,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant
-                        )
-                    }
+                    Text(
+                        text = decision.whyIsThisHere.compactCardSummary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
                 }
             }
+        }
 
-            Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
-            // Horizontal Destination Chips
-            Row(
-                modifier = Modifier
+        // Horizontal Destination Chips
+        Row(
+            modifier =
+                Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                for (dest in destinations) {
-                    val isSelected = dest == selectedDestination
-                    val chipLabel = if (dest == SmsCategory.CUSTOM_FOLDER && !selectedCustomFolderName.isNullOrBlank()) {
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for (dest in destinations) {
+                val isSelected = dest == selectedDestination
+                val chipLabel =
+                    if (dest == SmsCategory.CUSTOM_FOLDER && !selectedCustomFolderName.isNullOrBlank()) {
                         selectedCustomFolderName
                     } else {
                         dest.displayName
                     }
-                    DestinationChip(
-                        category = dest,
-                        label = chipLabel,
-                        isSelected = isSelected,
-                        onClick = { onSelectDestination(dest) }
-                    )
-                }
+                DestinationChip(
+                    category = dest,
+                    label = chipLabel,
+                    isSelected = isSelected,
+                    onClick = { onSelectDestination(dest) },
+                )
             }
+        }
 
-            Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.height(18.dp))
 
-            // Section Label
-            Text(
-                text = "Apply to future messages from $senderDisplay",
-                style = MaterialTheme.typography.titleSmall,
-                color = colors.onSurfaceVariant
+        // Section Label
+        Text(
+            text = "Apply to future messages from $senderDisplay",
+            style = MaterialTheme.typography.titleSmall,
+            color = colors.onSurfaceVariant,
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Stacked Selectable Radio Cards (Scoped rules only — no whole-sender override)
+        val similarSubtitle = buildSimilarSubtitle(decision.labels)
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            ScopedRuleRadioCard(
+                title = "Only similar messages from $senderDisplay",
+                subtitle = similarSubtitle,
+                isSelected = selectedScope == RuleScope.SIMILAR_MESSAGES,
+                testTag = "radio_card_similar",
+                onClick = { onSelectScope(RuleScope.SIMILAR_MESSAGES) },
             )
 
-            Spacer(modifier = Modifier.height(10.dp))
+            ScopedRuleRadioCard(
+                title = "All non-OTP messages from $senderDisplay",
+                subtitle = "Moves promos & general updates. Protects OTPs and debit alerts.",
+                isSelected = selectedScope == RuleScope.ALL_NON_OTP,
+                testTag = "radio_card_all_non_otp",
+                onClick = { onSelectScope(RuleScope.ALL_NON_OTP) },
+            )
+        }
 
-            // Stacked Selectable Radio Cards (Scoped rules only — no whole-sender override)
-            val similarSubtitle = buildSimilarSubtitle(decision.labels)
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                ScopedRuleRadioCard(
-                    title = "Only similar messages from $senderDisplay",
-                    subtitle = similarSubtitle,
-                    isSelected = selectedScope == RuleScope.SIMILAR_MESSAGES,
-                    testTag = "radio_card_similar",
-                    onClick = { onSelectScope(RuleScope.SIMILAR_MESSAGES) }
-                )
+        Spacer(modifier = Modifier.height(18.dp))
 
-                ScopedRuleRadioCard(
-                    title = "All non-OTP messages from $senderDisplay",
-                    subtitle = "Moves promos & general updates. Protects OTPs and debit alerts.",
-                    isSelected = selectedScope == RuleScope.ALL_NON_OTP,
-                    testTag = "radio_card_all_non_otp",
-                    onClick = { onSelectScope(RuleScope.ALL_NON_OTP) }
-                )
-            }
-
-            Spacer(modifier = Modifier.height(18.dp))
-
-            // Primary Action CTA
-            PrivateSmsPrimaryButton(
-                onClick = onPrimaryMoveClick,
-                shape = CircleShape,
-                contentPadding = PaddingValues(vertical = 12.dp, horizontal = 20.dp),
-                modifier = Modifier
+        // Primary Action CTA
+        PrivateSmsPrimaryButton(
+            onClick = onPrimaryMoveClick,
+            shape = CircleShape,
+            contentPadding = PaddingValues(vertical = 12.dp, horizontal = 20.dp),
+            modifier =
+                Modifier
                     .fillMaxWidth()
-                    .testTag("primary_move_cta")
-            ) {
-                val targetLabel = if (selectedDestination == SmsCategory.CUSTOM_FOLDER &&
+                    .testTag("primary_move_cta"),
+        ) {
+            val targetLabel =
+                if (selectedDestination == SmsCategory.CUSTOM_FOLDER &&
                     !selectedCustomFolderName.isNullOrBlank()
                 ) {
                     selectedCustomFolderName
                 } else {
                     selectedDestination.displayName
                 }
-                Text(
-                    text = "Move to $targetLabel",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
-                )
-            }
+            Text(
+                text = "Move to $targetLabel",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            )
+        }
 
-            Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(4.dp))
 
-            // Secondary Action CTA
-            TextButton(
-                onClick = onJustThisMessageClick,
-                shape = CircleShape,
-                modifier = Modifier
+        // Secondary Action CTA
+        TextButton(
+            onClick = onJustThisMessageClick,
+            shape = CircleShape,
+            modifier =
+                Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
-                    .testTag("just_this_message_cta")
-            ) {
-                Text(
-                    text = "Just this message",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.primary
-                )
-            }
+                    .testTag("just_this_message_cta"),
+        ) {
+            Text(
+                text = "Just this message",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.primary,
+            )
         }
+    }
 }
 
 @Composable
@@ -2820,7 +2979,7 @@ private fun DestinationChip(
     category: SmsCategory,
     label: String,
     isSelected: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     FilterChip(
@@ -2832,40 +2991,43 @@ private fun DestinationChip(
                 style = MaterialTheme.typography.labelLarge,
             )
         },
-        leadingIcon = if (isSelected) {
-            {
-                Icon(
-                    imageVector = Icons.Default.Check,
-                    contentDescription = null,
-                    modifier = Modifier.size(FilterChipDefaults.IconSize),
-                )
-            }
-        } else {
-            null
-        },
+        leadingIcon =
+            if (isSelected) {
+                {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(FilterChipDefaults.IconSize),
+                    )
+                }
+            } else {
+                null
+            },
         shape = CircleShape,
-        colors = FilterChipDefaults.filterChipColors(
-            containerColor = colors.surfaceContainerLow,
-            labelColor = colors.onSurfaceVariant,
-            iconColor = colors.onSurfaceVariant,
-            selectedContainerColor = colors.secondaryContainer,
-            selectedLabelColor = colors.onSecondaryContainer,
-            selectedLeadingIconColor = colors.onSecondaryContainer,
-        ),
-        border = FilterChipDefaults.filterChipBorder(
-            enabled = true,
-            selected = isSelected,
-            borderColor = colors.outlineVariant.copy(alpha = 0.65f),
-            selectedBorderColor = Color.Transparent,
-            selectedBorderWidth = 0.dp,
-        ),
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .semantics {
-                role = Role.RadioButton
-                selected = isSelected
-            }
-            .testTag("dest_chip_${category.name}")
+        colors =
+            FilterChipDefaults.filterChipColors(
+                containerColor = colors.surfaceContainerLow,
+                labelColor = colors.onSurfaceVariant,
+                iconColor = colors.onSurfaceVariant,
+                selectedContainerColor = colors.secondaryContainer,
+                selectedLabelColor = colors.onSecondaryContainer,
+                selectedLeadingIconColor = colors.onSecondaryContainer,
+            ),
+        border =
+            FilterChipDefaults.filterChipBorder(
+                enabled = true,
+                selected = isSelected,
+                borderColor = colors.outlineVariant.copy(alpha = 0.65f),
+                selectedBorderColor = Color.Transparent,
+                selectedBorderWidth = 0.dp,
+            ),
+        modifier =
+            Modifier
+                .minimumInteractiveComponentSize()
+                .semantics {
+                    role = Role.RadioButton
+                    selected = isSelected
+                }.testTag("dest_chip_${category.name}"),
     )
 }
 
@@ -2875,50 +3037,55 @@ private fun ScopedRuleRadioCard(
     subtitle: String,
     isSelected: Boolean,
     testTag: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val bgColor = if (isSelected) {
-        colors.secondaryContainer.copy(alpha = 0.25f)
-    } else {
-        colors.surfaceContainerLowest
-    }
-    val border = if (isSelected) {
-        BorderStroke(2.dp, colors.primary)
-    } else {
-        BorderStroke(1.dp, colors.outlineVariant)
-    }
+    val bgColor =
+        if (isSelected) {
+            colors.secondaryContainer.copy(alpha = 0.25f)
+        } else {
+            colors.surfaceContainerLowest
+        }
+    val border =
+        if (isSelected) {
+            BorderStroke(2.dp, colors.primary)
+        } else {
+            BorderStroke(1.dp, colors.outlineVariant)
+        }
     val ringColor = if (isSelected) colors.primary else colors.onSurfaceVariant
 
     Surface(
         color = bgColor,
         shape = RoundedCornerShape(16.dp),
         border = border,
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clickable(role = Role.RadioButton, onClick = onClick)
-            .semantics { selected = isSelected }
-            .testTag(testTag)
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable(role = Role.RadioButton, onClick = onClick)
+                .semantics { selected = isSelected }
+                .testTag(testTag),
     ) {
         Row(
             modifier = Modifier.padding(14.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.Top
+            verticalAlignment = Alignment.Top,
         ) {
             Box(
-                modifier = Modifier
-                    .padding(top = 2.dp)
-                    .size(20.dp)
-                    .border(width = 2.dp, color = ringColor, shape = CircleShape),
-                contentAlignment = Alignment.Center
+                modifier =
+                    Modifier
+                        .padding(top = 2.dp)
+                        .size(20.dp)
+                        .border(width = 2.dp, color = ringColor, shape = CircleShape),
+                contentAlignment = Alignment.Center,
             ) {
                 if (isSelected) {
                     Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(colors.primary)
+                        modifier =
+                            Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(colors.primary),
                     )
                 }
             }
@@ -2927,12 +3094,12 @@ private fun ScopedRuleRadioCard(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleSmall,
-                    color = colors.onSurface
+                    color = colors.onSurface,
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant
+                    color = colors.onSurfaceVariant,
                 )
             }
         }
@@ -2951,135 +3118,139 @@ fun WhyIsThisHereSheetContent(
     onEditRuleClick: () -> Unit,
     onRemoveRuleClick: (String) -> Unit,
     onCloseClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
     val why = decision.whyIsThisHere
 
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .padding(bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             SectionHeader(
                 title = "Why is this here?",
                 style = MaterialTheme.typography.titleLarge,
                 color = colors.onSurface,
             )
-                IconButton(
-                    onClick = onCloseClick,
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Close",
-                        tint = colors.onSurfaceVariant
-                    )
-                }
+            IconButton(
+                onClick = onCloseClick,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Close",
+                    tint = colors.onSurfaceVariant,
+                )
             }
+        }
 
-            // 1. Parsed TRAI Suffix Prior Signal
-            WhySignalDetailRow(
-                label = "TRAI Header Signal",
-                primaryValue = "$senderDisplay • ${why.traiSignalSummary}",
-                secondaryValue = "Parsed suffix: ${decision.traiHeader.displaySubtitle}",
-                testTag = "why_trai_signal_row"
-            )
+        // 1. Parsed TRAI Suffix Prior Signal
+        WhySignalDetailRow(
+            label = "TRAI Header Signal",
+            primaryValue = "$senderDisplay • ${why.traiSignalSummary}",
+            secondaryValue = "Parsed suffix: ${decision.traiHeader.displaySubtitle}",
+            testTag = "why_trai_signal_row",
+        )
 
-            // 2. Winning Content Anchor or Scoped User Rule
-            val ruleHeading = if (why.appliedScopedRule != null) {
+        // 2. Winning Content Anchor or Scoped User Rule
+        val ruleHeading =
+            if (why.appliedScopedRule != null) {
                 "Winning Scoped User Rule"
             } else {
                 "Winning Content Intent / Anchor"
             }
-            WhySignalDetailRow(
-                label = ruleHeading,
-                primaryValue = why.winningSignalSummary,
-                secondaryValue = "Rule ID: ${decision.winningRuleId} • Pack v${decision.rulePackVersion}",
-                testTag = "why_winning_rule_row"
-            )
+        WhySignalDetailRow(
+            label = ruleHeading,
+            primaryValue = why.winningSignalSummary,
+            secondaryValue = "Rule ID: ${decision.winningRuleId} • Pack v${decision.rulePackVersion}",
+            testTag = "why_winning_rule_row",
+        )
 
-            // 3. Passbook Ledger Gate Status
-            Surface(
-                color = colors.surfaceContainerLow,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.6f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Shield,
-                        contentDescription = null,
-                        tint = colors.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Passbook & Alert Gate",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = colors.onSurface
-                        )
-                        Text(
-                            text = "Placed in ${decision.category.displayName} • ${why.passbookNote}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            // Edit Rule Action (Acceptance Criterion 5)
-            OutlinedButton(
-                onClick = onEditRuleClick,
-                shape = CircleShape,
-                border = BorderStroke(1.5.dp, colors.primary),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("why_edit_rule_button")
+        // 3. Passbook Ledger Gate Status
+        Surface(
+            color = colors.surfaceContainerLow,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.6f)),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier.padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.Edit,
+                    imageVector = Icons.Outlined.Shield,
                     contentDescription = null,
                     tint = colors.primary,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(20.dp),
                 )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = if (why.appliedScopedRule != null) "Edit rule" else "Set or edit rule",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.primary
-                )
-            }
-
-            if (why.appliedScopedRule != null) {
-                TextButton(
-                    onClick = { onRemoveRuleClick(why.appliedScopedRule!!.ruleId) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("why_remove_rule_button")
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "Remove scoped rule",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.error
+                        text = "Passbook & Alert Gate",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = colors.onSurface,
+                    )
+                    Text(
+                        text = "Placed in ${decision.category.displayName} • ${why.passbookNote}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
                     )
                 }
             }
         }
+
+        Spacer(modifier = Modifier.height(4.dp))
+
+        // Edit Rule Action (Acceptance Criterion 5)
+        OutlinedButton(
+            onClick = onEditRuleClick,
+            shape = CircleShape,
+            border = BorderStroke(1.5.dp, colors.primary),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("why_edit_rule_button"),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Edit,
+                contentDescription = null,
+                tint = colors.primary,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = if (why.appliedScopedRule != null) "Edit rule" else "Set or edit rule",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.primary,
+            )
+        }
+
+        if (why.appliedScopedRule != null) {
+            TextButton(
+                onClick = { onRemoveRuleClick(why.appliedScopedRule!!.ruleId) },
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("why_remove_rule_button"),
+            ) {
+                Text(
+                    text = "Remove scoped rule",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.error,
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -3087,42 +3258,43 @@ private fun WhySignalDetailRow(
     label: String,
     primaryValue: String,
     secondaryValue: String,
-    testTag: String
+    testTag: String,
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(
         color = colors.surfaceContainerLow,
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.6f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag(testTag)
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(testTag),
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                color = colors.primary
+                color = colors.primary,
             )
             Text(
                 text = primaryValue,
                 style = MaterialTheme.typography.titleSmall,
-                color = colors.onSurface
+                color = colors.onSurface,
             )
             Text(
                 text = secondaryValue,
                 style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant
+                color = colors.onSurfaceVariant,
             )
         }
     }
 }
 
-private fun buildSimilarSubtitle(labels: Set<MessageLabel>): String {
-    return if (labels.contains(MessageLabel.LOAN) && labels.contains(MessageLabel.OFFER)) {
+private fun buildSimilarSubtitle(labels: Set<MessageLabel>): String =
+    if (labels.contains(MessageLabel.LOAN) && labels.contains(MessageLabel.OFFER)) {
         "Matches Loan & Offer templates. Keeps OTPs, debits & balance alerts in Transactions."
     } else if (labels.isNotEmpty()) {
         val labelSummary = labels.take(2).joinToString(" & ") { it.displayName }
@@ -3130,13 +3302,10 @@ private fun buildSimilarSubtitle(labels: Set<MessageLabel>): String {
     } else {
         "Matches similar message templates. Keeps OTPs, debits & balance alerts in Transactions."
     }
-}
 
 private val OTP_CODE_CANDIDATE_REGEX = Regex("(?<![A-Za-z0-9.,])(\\d{4,8})(?![A-Za-z0-9.,])")
 
-internal fun extractOtpCodeForBubble(body: String): String? {
-    return OTP_CODE_CANDIDATE_REGEX.find(body)?.groupValues?.getOrNull(1)
-}
+internal fun extractOtpCodeForBubble(body: String): String? = OTP_CODE_CANDIDATE_REGEX.find(body)?.groupValues?.getOrNull(1)
 
 internal fun copyTextToClipboard(
     context: Context,
@@ -3147,9 +3316,10 @@ internal fun copyTextToClipboard(
     val clipboardManager = context.getSystemService(ClipboardManager::class.java) ?: return
     val clip = ClipData.newPlainText(label, text)
     if (isSensitive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        clip.description.extras = PersistableBundle().apply {
-            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-        }
+        clip.description.extras =
+            PersistableBundle().apply {
+                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+            }
     }
     clipboardManager.setPrimaryClip(clip)
 }
@@ -3195,9 +3365,11 @@ private fun extractSenderInitials(rawSender: String): String? {
 
     // Handle TRAI-style hyphenated headers like "AX-HDFCBK-S" -> "HD"
     if (trimmed.contains('-')) {
-        val coreSegment = trimmed.split('-')
-            .filter { segment -> segment.length >= 3 && segment.any { it.isLetter() } }
-            .maxByOrNull { it.length }
+        val coreSegment =
+            trimmed
+                .split('-')
+                .filter { segment -> segment.length >= 3 && segment.any { it.isLetter() } }
+                .maxByOrNull { it.length }
         if (!coreSegment.isNullOrBlank()) {
             return coreSegment.filter { it.isLetterOrDigit() }.take(2).uppercase(Locale.ENGLISH)
         }

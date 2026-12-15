@@ -28,8 +28,6 @@ import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
-import java.io.File
-import java.io.FileOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -40,23 +38,26 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.io.FileOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h844dp-xxhdpi")
 class InboxTriageAndSwipeAcceptanceTest {
-
     @get:Rule(order = 0)
-    val registerActivityRule = object : ExternalResource() {
-        override fun before() {
-            val context = ApplicationProvider.getApplicationContext<Context>()
-            val activityInfo = ActivityInfo().apply {
-                name = ComponentActivity::class.java.name
-                packageName = context.packageName
+    val registerActivityRule =
+        object : ExternalResource() {
+            override fun before() {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val activityInfo =
+                    ActivityInfo().apply {
+                        name = ComponentActivity::class.java.name
+                        packageName = context.packageName
+                    }
+                Shadows.shadowOf(context.packageManager).addOrUpdateActivity(activityInfo)
             }
-            Shadows.shadowOf(context.packageManager).addOrUpdateActivity(activityInfo)
         }
-    }
 
     @get:Rule(order = 1)
     val composeRule = createAndroidComposeRule<ComponentActivity>()
@@ -65,73 +66,74 @@ class InboxTriageAndSwipeAcceptanceTest {
     @Suppress("LongMethod")
     fun `numeric unread badge, pin and star indicators, unread chip, archived Golden Rule, and screenshot capture`() {
         val now = 1_765_500_000_000L
-        val sampleThreads = listOf(
-            InboxThreadSummary(
-                threadKey = "thread:101",
-                threadId = 101L,
-                senderAddress = "+919820144120",
-                displayTitle = "Maa",
-                avatarInitials = "M",
-                snippet = "Did you reach home safely? Let me know.",
-                timestampEpochMs = now - 120_000L,
-                formattedTimestamp = "2m",
-                unreadCount = 3,
-                isMms = false,
-                category = SmsCategory.PERSONAL,
-                isPinned = true,
-                pinnedAtMillis = now,
-                isStarred = true,
-                isArchived = false,
-            ),
-            InboxThreadSummary(
-                threadKey = "thread:102",
-                threadId = 102L,
-                senderAddress = "AD-HDFCBK-T",
-                displayTitle = "HDFC Bank",
-                avatarInitials = "HB",
-                snippet = "Rs. 1,450.00 debited from A/c XX4821 for Swiggy.",
-                timestampEpochMs = now - 60_000L,
-                formattedTimestamp = "1m",
-                unreadCount = 124,
-                isMms = false,
-                category = SmsCategory.TRANSACTIONS,
-                isPinned = false,
-                isStarred = false,
-                isArchived = false,
-            ),
-            InboxThreadSummary(
-                threadKey = "thread:103",
-                threadId = 103L,
-                senderAddress = "+919811122233",
-                displayTitle = "Rohan Sharma",
-                avatarInitials = "RS",
-                snippet = "See you at 7pm for dinner!",
-                timestampEpochMs = now - 30_000L,
-                formattedTimestamp = "Just now",
-                unreadCount = 0,
-                isMms = false,
-                category = SmsCategory.PERSONAL,
-                isPinned = false,
-                isStarred = false,
-                isArchived = false,
-            ),
-            InboxThreadSummary(
-                threadKey = "thread:104",
-                threadId = 104L,
-                senderAddress = "JD-OFFERS-P",
-                displayTitle = "Myntra Offers",
-                avatarInitials = "MO",
-                snippet = "End of season sale: flat 50% off.",
-                timestampEpochMs = now - 10_000L,
-                formattedTimestamp = "Just now",
-                unreadCount = 1,
-                isMms = false,
-                category = SmsCategory.PROMOTIONS,
-                isPinned = false,
-                isStarred = true,
-                isArchived = true,
-            ),
-        )
+        val sampleThreads =
+            listOf(
+                InboxThreadSummary(
+                    threadKey = "thread:101",
+                    threadId = 101L,
+                    senderAddress = "+919820144120",
+                    displayTitle = "Maa",
+                    avatarInitials = "M",
+                    snippet = "Did you reach home safely? Let me know.",
+                    timestampEpochMs = now - 120_000L,
+                    formattedTimestamp = "2m",
+                    unreadCount = 3,
+                    isMms = false,
+                    category = SmsCategory.PERSONAL,
+                    isPinned = true,
+                    pinnedAtMillis = now,
+                    isStarred = true,
+                    isArchived = false,
+                ),
+                InboxThreadSummary(
+                    threadKey = "thread:102",
+                    threadId = 102L,
+                    senderAddress = "AD-HDFCBK-T",
+                    displayTitle = "HDFC Bank",
+                    avatarInitials = "HB",
+                    snippet = "Rs. 1,450.00 debited from A/c XX4821 for Swiggy.",
+                    timestampEpochMs = now - 60_000L,
+                    formattedTimestamp = "1m",
+                    unreadCount = 124,
+                    isMms = false,
+                    category = SmsCategory.TRANSACTIONS,
+                    isPinned = false,
+                    isStarred = false,
+                    isArchived = false,
+                ),
+                InboxThreadSummary(
+                    threadKey = "thread:103",
+                    threadId = 103L,
+                    senderAddress = "+919811122233",
+                    displayTitle = "Rohan Sharma",
+                    avatarInitials = "RS",
+                    snippet = "See you at 7pm for dinner!",
+                    timestampEpochMs = now - 30_000L,
+                    formattedTimestamp = "Just now",
+                    unreadCount = 0,
+                    isMms = false,
+                    category = SmsCategory.PERSONAL,
+                    isPinned = false,
+                    isStarred = false,
+                    isArchived = false,
+                ),
+                InboxThreadSummary(
+                    threadKey = "thread:104",
+                    threadId = 104L,
+                    senderAddress = "JD-OFFERS-P",
+                    displayTitle = "Myntra Offers",
+                    avatarInitials = "MO",
+                    snippet = "End of season sale: flat 50% off.",
+                    timestampEpochMs = now - 10_000L,
+                    formattedTimestamp = "Just now",
+                    unreadCount = 1,
+                    isMms = false,
+                    category = SmsCategory.PROMOTIONS,
+                    isPinned = false,
+                    isStarred = true,
+                    isArchived = true,
+                ),
+            )
 
         composeRule.setContent {
             MySmsTheme {
@@ -188,22 +190,23 @@ class InboxTriageAndSwipeAcceptanceTest {
     }
 
     @Test
-    @Suppress("LongMethod")
+    @Suppress("LongMethod", "ktlint:standard:max-line-length")
     fun `bulk selection bar triggers Pin, Star, Archive, Move To sheet, disables Mark Read when ROLE_SMS lost, and exposes TalkBack customActions`() {
         val now = 1_765_500_000_000L
-        val thread = InboxThreadSummary(
-            threadKey = "thread:201",
-            threadId = 201L,
-            senderAddress = "AD-HDFCBK-T",
-            displayTitle = "HDFC Bank",
-            avatarInitials = "HB",
-            snippet = "Your statement is ready",
-            timestampEpochMs = now,
-            formattedTimestamp = "Just now",
-            unreadCount = 2,
-            isMms = false,
-            category = SmsCategory.TRANSACTIONS,
-        )
+        val thread =
+            InboxThreadSummary(
+                threadKey = "thread:201",
+                threadId = 201L,
+                senderAddress = "AD-HDFCBK-T",
+                displayTitle = "HDFC Bank",
+                avatarInitials = "HB",
+                snippet = "Your statement is ready",
+                timestampEpochMs = now,
+                formattedTimestamp = "Just now",
+                unreadCount = 2,
+                isMms = false,
+                category = SmsCategory.TRANSACTIONS,
+            )
 
         var pinnedCount = 0
         var starredCount = 0

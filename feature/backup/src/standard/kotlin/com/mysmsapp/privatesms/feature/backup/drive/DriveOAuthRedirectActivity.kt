@@ -9,7 +9,6 @@ import android.os.Bundle
  * Delivers the authorization callback URI to [DriveOAuthRedirectBridge] and finishes immediately.
  */
 class DriveOAuthRedirectActivity : Activity() {
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         handleIntent(intent)

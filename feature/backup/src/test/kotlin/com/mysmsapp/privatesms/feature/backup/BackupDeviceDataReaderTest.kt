@@ -31,8 +31,6 @@ import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.feature.backup.restore.PersistentSmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.worker.DeviceBackupPayloadProvider
-import java.util.concurrent.atomic.AtomicInteger
-import javax.inject.Provider
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -48,11 +46,12 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.util.concurrent.atomic.AtomicInteger
+import javax.inject.Provider
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class BackupDeviceDataReaderTest {
-
     private lateinit var application: Application
     private lateinit var database: PrivateSmsDatabase
 
@@ -69,10 +68,11 @@ class BackupDeviceDataReaderTest {
 
     @Test
     fun readTelephonySmsMessages_fallsBackToNullProjectionOnIllegalArgumentException() {
-        val provider = Robolectric.setupContentProvider(
-            FallbackTelephonySmsProvider::class.java,
-            Telephony.Sms.CONTENT_URI.authority,
-        )
+        val provider =
+            Robolectric.setupContentProvider(
+                FallbackTelephonySmsProvider::class.java,
+                Telephony.Sms.CONTENT_URI.authority,
+            )
         provider.mode = FallbackTelephonySmsProvider.Mode.THROW_IAE_ON_PROJECTION
 
         val messages = BackupDeviceDataReader.readTelephonySmsMessages(application.contentResolver)
@@ -107,10 +107,11 @@ class BackupDeviceDataReaderTest {
 
     @Test
     fun securityExceptionHandling_propagatesInReaderAndBackupProvider_butReturnsEmptyInRestoreStore() {
-        val provider = Robolectric.setupContentProvider(
-            FallbackTelephonySmsProvider::class.java,
-            Telephony.Sms.CONTENT_URI.authority,
-        )
+        val provider =
+            Robolectric.setupContentProvider(
+                FallbackTelephonySmsProvider::class.java,
+                Telephony.Sms.CONTENT_URI.authority,
+            )
         provider.mode = FallbackTelephonySmsProvider.Mode.THROW_SECURITY_EXCEPTION
 
         assertThrows(SecurityException::class.java) {
@@ -118,16 +119,18 @@ class BackupDeviceDataReaderTest {
         }
 
         val dbProviderCalls = AtomicInteger(0)
-        val countingDbProvider = Provider {
-            dbProviderCalls.incrementAndGet()
-            database
-        }
+        val countingDbProvider =
+            Provider {
+                dbProviderCalls.incrementAndGet()
+                database
+            }
 
         Shadows.shadowOf(application).denyPermissions(Manifest.permission.READ_SMS)
-        val payloadProvider = DeviceBackupPayloadProvider(
-            context = application,
-            databaseProvider = countingDbProvider,
-        )
+        val payloadProvider =
+            DeviceBackupPayloadProvider(
+                context = application,
+                databaseProvider = countingDbProvider,
+            )
         assertThrows(SecurityException::class.java) {
             runBlocking { payloadProvider.collectPayload(1_765_000_000_000L) }
         }
@@ -137,49 +140,52 @@ class BackupDeviceDataReaderTest {
             dbProviderCalls.get(),
         )
 
-        val restoreStore = PersistentSmsRestoreStore(
-            context = application,
-            databaseProvider = Provider { database },
-            smsRoleController = ReaderTestSmsRoleController(held = true),
-            logger = PrivacySafeLogger(),
-        )
+        val restoreStore =
+            PersistentSmsRestoreStore(
+                context = application,
+                databaseProvider = Provider { database },
+                smsRoleController = ReaderTestSmsRoleController(held = true),
+                logger = PrivacySafeLogger(),
+            )
         assertEquals(emptyList<SmsMessageRecord>(), runBlocking { restoreStore.currentMessages() })
     }
 
     @Test
     fun senderRuleAndReminderMappers_handleEdgeCasesAccurately() {
-        val ruleEntity = ScopedMoveRuleEntity(
-            ruleId = "rule-edge",
-            normalizedSender = "HDFCBK",
-            displaySender = "AX-HDFCBK-S",
-            scope = RuleScope.ALL_NON_OTP.name,
-            targetCategory = SmsCategory.TRANSACTIONS.name,
-            customFolderName = null,
-            normalizedTemplateHash = "",
-            scopedCompositeKey = "ALL_NON_OTP:HDFCBK",
-            intentLabelsCsv = "",
-            createdAtEpochMs = 1_765_000_000_000L,
-            updatedAtEpochMs = 1_765_000_500_000L,
-        )
+        val ruleEntity =
+            ScopedMoveRuleEntity(
+                ruleId = "rule-edge",
+                normalizedSender = "HDFCBK",
+                displaySender = "AX-HDFCBK-S",
+                scope = RuleScope.ALL_NON_OTP.name,
+                targetCategory = SmsCategory.TRANSACTIONS.name,
+                customFolderName = null,
+                normalizedTemplateHash = "",
+                scopedCompositeKey = "ALL_NON_OTP:HDFCBK",
+                intentLabelsCsv = "",
+                createdAtEpochMs = 1_765_000_000_000L,
+                updatedAtEpochMs = 1_765_000_500_000L,
+            )
         val ruleRecord = ruleEntity.toSenderRuleRecord()
         assertEquals("HDFCBK", ruleRecord.senderPattern)
         assertEquals(SmsCategory.TRANSACTIONS.name, ruleRecord.targetCategory)
         assertEquals(1_765_000_500_000L, ruleRecord.updatedAtEpochMs)
 
-        val reminderEntity = ReminderEntity(
-            reminderId = "rem-1",
-            sourceMessageId = null,
-            reminderType = ReminderType.BILL.name,
-            title = "Pay Electricity Bill",
-            providerName = "BESCOM",
-            eventEpochMillis = 1_765_200_000_000L,
-            amountPaise = 150_000L,
-            referenceCode = "ref-elec-1",
-            status = ReminderStatus.ACTIVE.name,
-            recurrenceRule = "FREQ=MONTHLY",
-            createdAtEpochMillis = 1_765_000_000_000L,
-            updatedAtEpochMillis = 1_765_000_000_000L,
-        )
+        val reminderEntity =
+            ReminderEntity(
+                reminderId = "rem-1",
+                sourceMessageId = null,
+                reminderType = ReminderType.BILL.name,
+                title = "Pay Electricity Bill",
+                providerName = "BESCOM",
+                eventEpochMillis = 1_765_200_000_000L,
+                amountPaise = 150_000L,
+                referenceCode = "ref-elec-1",
+                status = ReminderStatus.ACTIVE.name,
+                recurrenceRule = "FREQ=MONTHLY",
+                createdAtEpochMillis = 1_765_000_000_000L,
+                updatedAtEpochMillis = 1_765_000_000_000L,
+            )
         val bareReminder = reminderEntity.toReminderRecord()
         assertEquals("rem-1", bareReminder.id)
         assertEquals("Pay Electricity Bill", bareReminder.title)
@@ -190,17 +196,18 @@ class BackupDeviceDataReaderTest {
         assertEquals("FREQ=MONTHLY", bareReminder.recurrenceRule)
         assertTrue(bareReminder.schedules.isEmpty())
 
-        val scheduleEntity = ReminderScheduleEntity(
-            scheduleId = "sched-1",
-            reminderId = "rem-1",
-            triggerEpochMillis = 1_765_196_400_000L,
-            exactAlarmGranted = true,
-            firedAtEpochMillis = 1_765_196_401_000L,
-            firedInDirectBoot = false,
-            snoozedUntilMillis = 1_765_197_000_000L,
-            createdAtEpochMillis = 1_765_000_000_000L,
-            updatedAtEpochMillis = 1_765_000_000_000L,
-        )
+        val scheduleEntity =
+            ReminderScheduleEntity(
+                scheduleId = "sched-1",
+                reminderId = "rem-1",
+                triggerEpochMillis = 1_765_196_400_000L,
+                exactAlarmGranted = true,
+                firedAtEpochMillis = 1_765_196_401_000L,
+                firedInDirectBoot = false,
+                snoozedUntilMillis = 1_765_197_000_000L,
+                createdAtEpochMillis = 1_765_000_000_000L,
+                updatedAtEpochMillis = 1_765_000_000_000L,
+            )
         val bundledReminder = ReminderWithSchedules(reminderEntity, listOf(scheduleEntity)).toReminderRecord()
         assertEquals(1, bundledReminder.schedules.size)
         assertEquals("sched-1", bundledReminder.schedules[0].scheduleId)
@@ -211,38 +218,39 @@ class BackupDeviceDataReaderTest {
 
     @Test
     fun financeMapper_fallbackMerchantAndMandateFields_mapAccurately() {
-        val fallbackFinance = FinancialTransactionEntity(
-            id = "tx-1",
-            sourceSmsId = "sms-1",
-            pairedSourceSmsId = null,
-            accountId = "acc-1",
-            counterpartyAccountId = null,
-            institution = "HDFC",
-            accountKind = AccountKind.RUPAY_CREDIT_CARD,
-            last4 = "4821",
-            counterpartyLast4 = "9999",
-            state = FinancialTransactionState.UPCOMING_MANDATE,
-            mandateStatus = MandateLifecycleStatus.OPEN,
-            supersededByTransactionId = null,
-            matchedMandateId = null,
-            umnOrMandateRef = "UMN-12345",
-            rrn = null,
-            merchantRaw = "NETFLIX",
-            merchantNormalized = "netflix",
-            merchantDisplayName = "   ",
-            amountPaise = 64_900L,
-            maxMandateCapPaise = 1_500_000L,
-            scheduledDebitEpochMillis = 1_765_300_000_000L,
-            occurredAtEpochMillis = 1_765_000_000_000L,
-            paymentRail = PaymentRail.UPI_AUTOPAY,
-            direction = TransactionDirection.NOTICE,
-            reportedBalanceAfterPaise = null,
-            availableLimitAfterPaise = 5_000_000L,
-            confidence = 0.95f,
-            userOverridden = true,
-            createdAt = 1_765_000_000_000L,
-            updatedAt = 1_765_000_000_000L,
-        ).toFinanceTransactionRecord()
+        val fallbackFinance =
+            FinancialTransactionEntity(
+                id = "tx-1",
+                sourceSmsId = "sms-1",
+                pairedSourceSmsId = null,
+                accountId = "acc-1",
+                counterpartyAccountId = null,
+                institution = "HDFC",
+                accountKind = AccountKind.RUPAY_CREDIT_CARD,
+                last4 = "4821",
+                counterpartyLast4 = "9999",
+                state = FinancialTransactionState.UPCOMING_MANDATE,
+                mandateStatus = MandateLifecycleStatus.OPEN,
+                supersededByTransactionId = null,
+                matchedMandateId = null,
+                umnOrMandateRef = "UMN-12345",
+                rrn = null,
+                merchantRaw = "NETFLIX",
+                merchantNormalized = "netflix",
+                merchantDisplayName = "   ",
+                amountPaise = 64_900L,
+                maxMandateCapPaise = 1_500_000L,
+                scheduledDebitEpochMillis = 1_765_300_000_000L,
+                occurredAtEpochMillis = 1_765_000_000_000L,
+                paymentRail = PaymentRail.UPI_AUTOPAY,
+                direction = TransactionDirection.NOTICE,
+                reportedBalanceAfterPaise = null,
+                availableLimitAfterPaise = 5_000_000L,
+                confidence = 0.95f,
+                userOverridden = true,
+                createdAt = 1_765_000_000_000L,
+                updatedAt = 1_765_000_000_000L,
+            ).toFinanceTransactionRecord()
         assertFalse(fallbackFinance.isCredit)
         assertEquals("INR", fallbackFinance.currency)
         assertEquals("NETFLIX", fallbackFinance.merchantOrPayee)
@@ -260,38 +268,39 @@ class BackupDeviceDataReaderTest {
 
     @Test
     fun financeMapper_blankMerchantCredit_mapsAccurately() {
-        val blankMerchantCredit = FinancialTransactionEntity(
-            id = "tx-2",
-            sourceSmsId = "sms-2",
-            pairedSourceSmsId = null,
-            accountId = "acc-2",
-            counterpartyAccountId = null,
-            institution = "ICICI",
-            accountKind = AccountKind.BANK_ACCOUNT,
-            last4 = "1234",
-            counterpartyLast4 = null,
-            state = FinancialTransactionState.POSTED_EXPENSE,
-            mandateStatus = MandateLifecycleStatus.NONE,
-            supersededByTransactionId = null,
-            matchedMandateId = null,
-            umnOrMandateRef = null,
-            rrn = "RRN999",
-            merchantRaw = "  ",
-            merchantNormalized = "",
-            merchantDisplayName = "",
-            amountPaise = 100_000L,
-            maxMandateCapPaise = null,
-            scheduledDebitEpochMillis = null,
-            occurredAtEpochMillis = 1_765_000_100_000L,
-            paymentRail = PaymentRail.IMPS,
-            direction = TransactionDirection.CREDIT,
-            reportedBalanceAfterPaise = 9_900_000L,
-            availableLimitAfterPaise = null,
-            confidence = 1.0f,
-            userOverridden = false,
-            createdAt = 1_765_000_100_000L,
-            updatedAt = 1_765_000_100_000L,
-        ).toFinanceTransactionRecord()
+        val blankMerchantCredit =
+            FinancialTransactionEntity(
+                id = "tx-2",
+                sourceSmsId = "sms-2",
+                pairedSourceSmsId = null,
+                accountId = "acc-2",
+                counterpartyAccountId = null,
+                institution = "ICICI",
+                accountKind = AccountKind.BANK_ACCOUNT,
+                last4 = "1234",
+                counterpartyLast4 = null,
+                state = FinancialTransactionState.POSTED_EXPENSE,
+                mandateStatus = MandateLifecycleStatus.NONE,
+                supersededByTransactionId = null,
+                matchedMandateId = null,
+                umnOrMandateRef = null,
+                rrn = "RRN999",
+                merchantRaw = "  ",
+                merchantNormalized = "",
+                merchantDisplayName = "",
+                amountPaise = 100_000L,
+                maxMandateCapPaise = null,
+                scheduledDebitEpochMillis = null,
+                occurredAtEpochMillis = 1_765_000_100_000L,
+                paymentRail = PaymentRail.IMPS,
+                direction = TransactionDirection.CREDIT,
+                reportedBalanceAfterPaise = 9_900_000L,
+                availableLimitAfterPaise = null,
+                confidence = 1.0f,
+                userOverridden = false,
+                createdAt = 1_765_000_100_000L,
+                updatedAt = 1_765_000_100_000L,
+            ).toFinanceTransactionRecord()
         assertTrue(blankMerchantCredit.isCredit)
         assertNull(blankMerchantCredit.merchantOrPayee)
         assertEquals("RRN999", blankMerchantCredit.referenceId)
@@ -300,33 +309,37 @@ class BackupDeviceDataReaderTest {
 
     @Test
     fun mergeSmsBatch_overwriteConfirmed_updatesRowIndexAndMetadataAndPreventsSubsequentDuplicate() {
-        val smsProvider = Robolectric.setupContentProvider(
-            InMemoryTelephonySmsProvider::class.java,
-            Telephony.Sms.CONTENT_URI.authority,
-        )
-        val existingId = smsProvider.seedRow(
-            address = "+919876543210",
-            body = "Original body at conflicting slot",
-            date = 1_765_000_555_000L,
-            type = Telephony.Sms.MESSAGE_TYPE_INBOX,
-        )
-        val store = PersistentSmsRestoreStore(
-            context = application,
-            databaseProvider = Provider { database },
-            smsRoleController = ReaderTestSmsRoleController(held = true),
-            logger = PrivacySafeLogger(),
-        )
+        val smsProvider =
+            Robolectric.setupContentProvider(
+                InMemoryTelephonySmsProvider::class.java,
+                Telephony.Sms.CONTENT_URI.authority,
+            )
+        val existingId =
+            smsProvider.seedRow(
+                address = "+919876543210",
+                body = "Original body at conflicting slot",
+                date = 1_765_000_555_000L,
+                type = Telephony.Sms.MESSAGE_TYPE_INBOX,
+            )
+        val store =
+            PersistentSmsRestoreStore(
+                context = application,
+                databaseProvider = Provider { database },
+                smsRoleController = ReaderTestSmsRoleController(held = true),
+                logger = PrivacySafeLogger(),
+            )
         store.beginRestoreSession()
         try {
-            val conflictingIncoming = SmsMessageRecord(
-                address = "+919876543210",
-                timestampEpochMs = 1_765_000_555_000L,
-                body = "Overwritten body from backup",
-                isIncoming = true,
-                smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
-                category = SmsCategory.TRANSACTIONS.name,
-                labels = listOf("BANKING", "ALERT"),
-            )
+            val conflictingIncoming =
+                SmsMessageRecord(
+                    address = "+919876543210",
+                    timestampEpochMs = 1_765_000_555_000L,
+                    body = "Overwritten body from backup",
+                    isIncoming = true,
+                    smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                    category = SmsCategory.TRANSACTIONS.name,
+                    labels = listOf("BANKING", "ALERT"),
+                )
 
             val preservedStats = runBlocking { store.mergeSmsBatch(listOf(conflictingIncoming), ConflictResolutionPolicy.KEEP_EXISTING) }
             assertEquals(0, preservedStats.inserted)
@@ -334,7 +347,8 @@ class BackupDeviceDataReaderTest {
             assertEquals(1, preservedStats.conflictsPreserved)
             assertEquals("Original body at conflicting slot", smsProvider.allRows().single().body)
 
-            val overwriteStats = runBlocking { store.mergeSmsBatch(listOf(conflictingIncoming), ConflictResolutionPolicy.OVERWRITE_CONFIRMED) }
+            val overwriteStats =
+                runBlocking { store.mergeSmsBatch(listOf(conflictingIncoming), ConflictResolutionPolicy.OVERWRITE_CONFIRMED) }
             assertEquals(0, overwriteStats.inserted)
             assertEquals(1, overwriteStats.conflictsOverwritten)
             assertEquals(0, overwriteStats.conflictsPreserved)
@@ -346,7 +360,8 @@ class BackupDeviceDataReaderTest {
             assertEquals(SmsCategory.TRANSACTIONS.name, savedAudit!!.category)
             assertEquals("ALERT,BANKING", savedAudit.labelsCsv)
 
-            val duplicateStats = runBlocking { store.mergeSmsBatch(listOf(conflictingIncoming), ConflictResolutionPolicy.OVERWRITE_CONFIRMED) }
+            val duplicateStats =
+                runBlocking { store.mergeSmsBatch(listOf(conflictingIncoming), ConflictResolutionPolicy.OVERWRITE_CONFIRMED) }
             assertEquals(0, duplicateStats.inserted)
             assertEquals(0, duplicateStats.conflictsOverwritten)
             assertEquals(1, duplicateStats.duplicatesSkipped)
@@ -356,13 +371,20 @@ class BackupDeviceDataReaderTest {
     }
 }
 
-private class ReaderTestSmsRoleController(private val held: Boolean) : SmsRoleController {
+private class ReaderTestSmsRoleController(
+    private val held: Boolean,
+) : SmsRoleController {
     override val packageName: String = "com.mysmsapp.privatesms"
     override val sdkInt: Int = 34
+
     override fun isSmsRoleAvailable(): Boolean = true
+
     override fun isSmsRoleHeld(): Boolean = held
+
     override fun isNotificationsPermissionGranted(): Boolean = true
+
     override fun createRequestSmsRoleIntent(): Intent = Intent()
+
     override fun createAppInfoSettingsIntent(): Intent = Intent()
 }
 
@@ -391,18 +413,19 @@ class FallbackTelephonySmsProvider : ContentProvider() {
                 require(projection == null) { "Unsupported column in projection" }
             }
         }
-        val cols = arrayOf(
-            Telephony.Sms._ID,
-            Telephony.Sms.ADDRESS,
-            Telephony.Sms.BODY,
-            Telephony.Sms.DATE,
-            Telephony.Sms.DATE_SENT,
-            Telephony.Sms.TYPE,
-            Telephony.Sms.READ,
-            Telephony.Sms.SEEN,
-            Telephony.Sms.SUBSCRIPTION_ID,
-            Telephony.Sms.LOCKED,
-        )
+        val cols =
+            arrayOf(
+                Telephony.Sms._ID,
+                Telephony.Sms.ADDRESS,
+                Telephony.Sms.BODY,
+                Telephony.Sms.DATE,
+                Telephony.Sms.DATE_SENT,
+                Telephony.Sms.TYPE,
+                Telephony.Sms.READ,
+                Telephony.Sms.SEEN,
+                Telephony.Sms.SUBSCRIPTION_ID,
+                Telephony.Sms.LOCKED,
+            )
         return MatrixCursor(cols).apply {
             addRow(
                 arrayOf<Any>(
@@ -436,8 +459,18 @@ class FallbackTelephonySmsProvider : ContentProvider() {
     }
 
     override fun getType(uri: Uri): String = "vnd.android.cursor.dir/sms"
-    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
-    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+
+    override fun insert(
+        uri: Uri,
+        values: ContentValues?,
+    ): Uri? = null
+
+    override fun delete(
+        uri: Uri,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = 0
+
     override fun update(
         uri: Uri,
         values: ContentValues?,

@@ -68,13 +68,14 @@ fun ScreenTopBar(
         if (leadingContent != null) {
             leadingContent()
         } else if (onNavigateBack != null) {
-            val buttonModifier = if (backButtonTestTag != null) {
-                Modifier
-                    .size(48.dp)
-                    .testTag(backButtonTestTag)
-            } else {
-                Modifier.size(48.dp)
-            }
+            val buttonModifier =
+                if (backButtonTestTag != null) {
+                    Modifier
+                        .size(48.dp)
+                        .testTag(backButtonTestTag)
+                } else {
+                    Modifier.size(48.dp)
+                }
             IconButton(
                 onClick = onNavigateBack,
                 modifier = buttonModifier,
@@ -95,13 +96,14 @@ fun ScreenTopBar(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(titleSubtitleSpacing),
         ) {
-            val titleModifier = if (titleTestTag != null) {
-                Modifier
-                    .testTag(titleTestTag)
-                    .semantics { heading() }
-            } else {
-                Modifier.semantics { heading() }
-            }
+            val titleModifier =
+                if (titleTestTag != null) {
+                    Modifier
+                        .testTag(titleTestTag)
+                        .semantics { heading() }
+                } else {
+                    Modifier.semantics { heading() }
+                }
             Text(
                 text = title,
                 style = titleStyle,
@@ -113,11 +115,12 @@ fun ScreenTopBar(
             if (subtitleContent != null) {
                 subtitleContent()
             } else if (subtitle != null) {
-                val subtitleModifier = if (subtitleTestTag != null) {
-                    Modifier.testTag(subtitleTestTag)
-                } else {
-                    Modifier
-                }
+                val subtitleModifier =
+                    if (subtitleTestTag != null) {
+                        Modifier.testTag(subtitleTestTag)
+                    } else {
+                        Modifier
+                    }
                 Text(
                     text = subtitle,
                     style = subtitleStyle,

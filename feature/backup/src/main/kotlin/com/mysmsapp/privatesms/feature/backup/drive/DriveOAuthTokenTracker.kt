@@ -48,10 +48,11 @@ object DriveOAuthTokenTracker {
         }
 
         if (status.publishingMode == OAuthPublishingMode.TESTING) {
-            val issuedAt = status.tokenIssuedAtEpochMs ?: return DriveBannerAlert(
-                healthState = DriveTokenHealthState.AUTH_ERROR,
-                message = "Drive OAuth connection required for mirror uploads",
-            )
+            val issuedAt =
+                status.tokenIssuedAtEpochMs ?: return DriveBannerAlert(
+                    healthState = DriveTokenHealthState.AUTH_ERROR,
+                    message = "Drive OAuth connection required for mirror uploads",
+                )
             val elapsedMs = (nowEpochMs - issuedAt).coerceAtLeast(0L)
             val expiryWindowMs = TESTING_MODE_EXPIRY_DAYS * MILLIS_PER_DAY
             if (elapsedMs >= expiryWindowMs) {
@@ -64,9 +65,10 @@ object DriveOAuthTokenTracker {
             val warningStartMs = WARNING_THRESHOLD_DAY * MILLIS_PER_DAY
             if (elapsedMs >= warningStartMs) {
                 val remainingMs = expiryWindowMs - elapsedMs
-                val remainingDays = ceil(remainingMs.toDouble() / MILLIS_PER_DAY.toDouble())
-                    .toInt()
-                    .coerceAtLeast(1)
+                val remainingDays =
+                    ceil(remainingMs.toDouble() / MILLIS_PER_DAY.toDouble())
+                        .toInt()
+                        .coerceAtLeast(1)
                 val dayWord = if (remainingDays == 1) "day" else "days"
                 return DriveBannerAlert(
                     healthState = DriveTokenHealthState.EXPIRING_SOON,
@@ -78,7 +80,10 @@ object DriveOAuthTokenTracker {
         return null
     }
 
-    fun classifyOAuthErrorPayload(httpStatus: Int, responseBody: String): DriveOAuthErrorType {
+    fun classifyOAuthErrorPayload(
+        httpStatus: Int,
+        responseBody: String,
+    ): DriveOAuthErrorType {
         val lower = responseBody.lowercase()
         return when {
             lower.contains("invalid_grant") -> DriveOAuthErrorType.INVALID_GRANT

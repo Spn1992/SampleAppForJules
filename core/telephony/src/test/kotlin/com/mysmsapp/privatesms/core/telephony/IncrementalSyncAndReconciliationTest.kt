@@ -13,7 +13,6 @@ import android.provider.Telephony
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
-import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,12 +28,12 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
 class IncrementalSyncAndReconciliationTest {
-
     @Test
     fun `loadThreadsReadOnly streams in bounded 250-row keyset pages and only reads new rows after watermark`() =
         runTest {
@@ -46,37 +45,38 @@ class IncrementalSyncAndReconciliationTest {
 
             val nowMs = System.currentTimeMillis()
             for (i in 1..600) {
-                smsProvider.rows[i.toLong()] = PagedSmsRow(
-                    id = i.toLong(),
-                    threadId = (i % 5 + 1).toLong(),
-                    address = "+91980000000${i % 5}",
-                    body = "Message number $i",
-                    dateMs = nowMs - (1000 - i) * 1000L,
-                )
+                smsProvider.rows[i.toLong()] =
+                    PagedSmsRow(
+                        id = i.toLong(),
+                        threadId = (i % 5 + 1).toLong(),
+                        address = "+91980000000${i % 5}",
+                        body = "Message number $i",
+                        dateMs = nowMs - (1000 - i) * 1000L,
+                    )
             }
 
             val guard = authorizedGuard()
             val watermarkStore = InMemoryTelephonySyncWatermarkStore()
             val ingestedBatchSizes = mutableListOf<Int>()
             val storedIds = linkedSetOf<String>()
-            val ingestor = object : TelephonySmsBatchIngestor {
-                override suspend fun ingestBatch(
-                    messages: List<IngestedTelephonyMessage>,
-                ): Map<String, ClassificationDecision> {
-                    ingestedBatchSizes += messages.size
-                    messages.forEach { storedIds += it.smsId }
-                    return emptyMap()
+            val ingestor =
+                object : TelephonySmsBatchIngestor {
+                    override suspend fun ingestBatch(messages: List<IngestedTelephonyMessage>): Map<String, ClassificationDecision> {
+                        ingestedBatchSizes += messages.size
+                        messages.forEach { storedIds += it.smsId }
+                        return emptyMap()
+                    }
                 }
-            }
 
-            val loader = ContentResolverTelephonyInboxThreadLoader(
-                context = context,
-                accessGuard = guard,
-                ioDispatcher = StandardTestDispatcher(testScheduler),
-                batchIngestor = ingestor,
-                batchSize = 250,
-                watermarkStore = watermarkStore,
-            )
+            val loader =
+                ContentResolverTelephonyInboxThreadLoader(
+                    context = context,
+                    accessGuard = guard,
+                    ioDispatcher = StandardTestDispatcher(testScheduler),
+                    batchIngestor = ingestor,
+                    batchSize = 250,
+                    watermarkStore = watermarkStore,
+                )
 
             val initialThreads = loader.loadThreadsReadOnly()
             assertEquals(5, initialThreads.size)
@@ -89,13 +89,14 @@ class IncrementalSyncAndReconciliationTest {
             ingestedBatchSizes.clear()
             smsProvider.querySelections.clear()
             for (i in 601..603) {
-                smsProvider.rows[i.toLong()] = PagedSmsRow(
-                    id = i.toLong(),
-                    threadId = 99L,
-                    address = "+919911223344",
-                    body = "Fresh arrival $i",
-                    dateMs = nowMs + i * 1000L,
-                )
+                smsProvider.rows[i.toLong()] =
+                    PagedSmsRow(
+                        id = i.toLong(),
+                        threadId = 99L,
+                        address = "+919911223344",
+                        body = "Fresh arrival $i",
+                        dateMs = nowMs + i * 1000L,
+                    )
             }
 
             val updatedThreads = loader.loadThreadsReadOnly()
@@ -120,40 +121,45 @@ class IncrementalSyncAndReconciliationTest {
             val nowSec = System.currentTimeMillis() / 1000L
             for (i in 1..10) {
                 val mmsId = i.toLong()
-                mmsProvider.mmsRows[mmsId] = BatchedMmsRow(
-                    id = mmsId,
-                    threadId = (100 + i).toLong(),
-                    dateSec = nowSec - (20 - i),
-                    subject = "Photo $i",
-                    size = 2048L,
-                )
-                mmsProvider.addrRows += BatchedAddrRow(
-                    msgId = mmsId,
-                    type = 137,
-                    address = "+9198765432${10 + i}",
-                )
-                mmsProvider.partRows += BatchedPartRow(
-                    msgId = mmsId,
-                    seq = 0,
-                    contentType = "image/jpeg",
-                    text = "",
-                )
-                mmsProvider.partRows += BatchedPartRow(
-                    msgId = mmsId,
-                    seq = 1,
-                    contentType = "text/plain",
-                    text = "Caption $i",
-                )
+                mmsProvider.mmsRows[mmsId] =
+                    BatchedMmsRow(
+                        id = mmsId,
+                        threadId = (100 + i).toLong(),
+                        dateSec = nowSec - (20 - i),
+                        subject = "Photo $i",
+                        size = 2048L,
+                    )
+                mmsProvider.addrRows +=
+                    BatchedAddrRow(
+                        msgId = mmsId,
+                        type = 137,
+                        address = "+9198765432${10 + i}",
+                    )
+                mmsProvider.partRows +=
+                    BatchedPartRow(
+                        msgId = mmsId,
+                        seq = 0,
+                        contentType = "image/jpeg",
+                        text = "",
+                    )
+                mmsProvider.partRows +=
+                    BatchedPartRow(
+                        msgId = mmsId,
+                        seq = 1,
+                        contentType = "text/plain",
+                        text = "Caption $i",
+                    )
             }
 
             val guard = authorizedGuard()
-            val loader = ContentResolverTelephonyInboxThreadLoader(
-                context = context,
-                accessGuard = guard,
-                ioDispatcher = StandardTestDispatcher(testScheduler),
-                batchSize = 250,
-                watermarkStore = InMemoryTelephonySyncWatermarkStore(),
-            )
+            val loader =
+                ContentResolverTelephonyInboxThreadLoader(
+                    context = context,
+                    accessGuard = guard,
+                    ioDispatcher = StandardTestDispatcher(testScheduler),
+                    batchSize = 250,
+                    watermarkStore = InMemoryTelephonySyncWatermarkStore(),
+                )
 
             val threads = loader.loadThreadsReadOnly()
             assertEquals(10, threads.size)
@@ -176,31 +182,34 @@ class IncrementalSyncAndReconciliationTest {
             val releaseFirstPass = CompletableDeferred<Unit>()
             val loadCount = AtomicInteger(0)
 
-            val loader = object : TelephonyInboxThreadLoader {
-                override suspend fun loadThreadsReadOnly(
-                    onBatchProgress: (processed: Int, total: Int) -> Unit,
-                ): List<InboxThreadSummary> {
-                    val runNumber = loadCount.incrementAndGet()
-                    if (runNumber == 1) {
-                        firstPassStarted.complete(Unit)
-                        releaseFirstPass.await()
+            val loader =
+                object : TelephonyInboxThreadLoader {
+                    override suspend fun loadThreadsReadOnly(
+                        onBatchProgress: (processed: Int, total: Int) -> Unit,
+                    ): List<InboxThreadSummary> {
+                        val runNumber = loadCount.incrementAndGet()
+                        if (runNumber == 1) {
+                            firstPassStarted.complete(Unit)
+                            releaseFirstPass.await()
+                        }
+                        return emptyList()
                     }
-                    return emptyList()
                 }
-            }
-            val counter = object : TelephonyInboxCounter {
-                override suspend fun countInboxMessagesReadOnly(): Int = loadCount.get()
-            }
+            val counter =
+                object : TelephonyInboxCounter {
+                    override suspend fun countInboxMessagesReadOnly(): Int = loadCount.get()
+                }
 
-            val sorter = DefaultBackgroundInboxSorter(
-                onboardingStateStore = onboardingStore,
-                smsRoleController = roleController,
-                accessGuard = guard,
-                inboxCounter = counter,
-                ioDispatcher = testDispatcher,
-                threadLoader = loader,
-                refreshDebounceMs = 200L,
-            )
+            val sorter =
+                DefaultBackgroundInboxSorter(
+                    onboardingStateStore = onboardingStore,
+                    smsRoleController = roleController,
+                    accessGuard = guard,
+                    inboxCounter = counter,
+                    ioDispatcher = testDispatcher,
+                    threadLoader = loader,
+                    refreshDebounceMs = 200L,
+                )
 
             // Start active sync #1
             sorter.refreshInboxIfAuthorized()
@@ -243,13 +252,14 @@ class IncrementalSyncAndReconciliationTest {
 
             val nowMs = System.currentTimeMillis()
             for (i in 1..15) {
-                smsProvider.rows[i.toLong()] = PagedSmsRow(
-                    id = i.toLong(),
-                    threadId = i.toLong(),
-                    address = "+919800000$i",
-                    body = "Hello $i",
-                    dateMs = nowMs - i * 1000L,
-                )
+                smsProvider.rows[i.toLong()] =
+                    PagedSmsRow(
+                        id = i.toLong(),
+                        threadId = i.toLong(),
+                        address = "+919800000$i",
+                        body = "Hello $i",
+                        dateMs = nowMs - i * 1000L,
+                    )
             }
 
             val onboardingStore = TestOnboardingStore(OnboardingCompletionState.Completed)
@@ -257,26 +267,26 @@ class IncrementalSyncAndReconciliationTest {
             val guard = TelephonyAccessGuard(onboardingStore, roleController)
             val ingestedPages = AtomicInteger(0)
 
-            val ingestor = object : TelephonySmsBatchIngestor {
-                override suspend fun ingestBatch(
-                    messages: List<IngestedTelephonyMessage>,
-                ): Map<String, ClassificationDecision> {
-                    if (ingestedPages.incrementAndGet() == 1) {
-                        // Revoke ROLE_SMS after page 1
-                        roleController.held = false
+            val ingestor =
+                object : TelephonySmsBatchIngestor {
+                    override suspend fun ingestBatch(messages: List<IngestedTelephonyMessage>): Map<String, ClassificationDecision> {
+                        if (ingestedPages.incrementAndGet() == 1) {
+                            // Revoke ROLE_SMS after page 1
+                            roleController.held = false
+                        }
+                        return emptyMap()
                     }
-                    return emptyMap()
                 }
-            }
 
-            val loader = ContentResolverTelephonyInboxThreadLoader(
-                context = context,
-                accessGuard = guard,
-                ioDispatcher = StandardTestDispatcher(testScheduler),
-                batchIngestor = ingestor,
-                batchSize = 5,
-                watermarkStore = InMemoryTelephonySyncWatermarkStore(),
-            )
+            val loader =
+                ContentResolverTelephonyInboxThreadLoader(
+                    context = context,
+                    accessGuard = guard,
+                    ioDispatcher = StandardTestDispatcher(testScheduler),
+                    batchIngestor = ingestor,
+                    batchSize = 5,
+                    watermarkStore = InMemoryTelephonySyncWatermarkStore(),
+                )
 
             val threads = loader.loadThreadsReadOnly()
             assertTrue("Must return empty when role revoked mid-sync", threads.isEmpty())
@@ -296,34 +306,34 @@ class IncrementalSyncAndReconciliationTest {
             smsProvider.rows[2L] = PagedSmsRow(2L, 20L, "+919811112222", "Keep me", nowMs - 1000L)
 
             val storedIds = linkedSetOf<String>()
-            val ingestor = object : TelephonySmsBatchIngestor {
-                override suspend fun ingestBatch(
-                    messages: List<IngestedTelephonyMessage>,
-                ): Map<String, ClassificationDecision> {
-                    messages.forEach { storedIds += it.smsId }
-                    return emptyMap()
+            val ingestor =
+                object : TelephonySmsBatchIngestor {
+                    override suspend fun ingestBatch(messages: List<IngestedTelephonyMessage>): Map<String, ClassificationDecision> {
+                        messages.forEach { storedIds += it.smsId }
+                        return emptyMap()
+                    }
+
+                    override suspend fun reconcileDeletedTelephonyIds(
+                        pageSize: Int,
+                        findPresentIds: suspend (chunk: List<String>) -> Set<String>?,
+                    ): Int {
+                        val snapshot = storedIds.toList()
+                        val present = findPresentIds(snapshot) ?: return 0
+                        val missing = snapshot.filter { it !in present }
+                        storedIds.removeAll(missing.toSet())
+                        return missing.size
+                    }
                 }
 
-                override suspend fun reconcileDeletedTelephonyIds(
-                    pageSize: Int,
-                    findPresentIds: suspend (chunk: List<String>) -> Set<String>?,
-                ): Int {
-                    val snapshot = storedIds.toList()
-                    val present = findPresentIds(snapshot) ?: return 0
-                    val missing = snapshot.filter { it !in present }
-                    storedIds.removeAll(missing.toSet())
-                    return missing.size
-                }
-            }
-
-            val loader = ContentResolverTelephonyInboxThreadLoader(
-                context = context,
-                accessGuard = authorizedGuard(),
-                ioDispatcher = StandardTestDispatcher(testScheduler),
-                batchIngestor = ingestor,
-                batchSize = 250,
-                watermarkStore = InMemoryTelephonySyncWatermarkStore(),
-            )
+            val loader =
+                ContentResolverTelephonyInboxThreadLoader(
+                    context = context,
+                    accessGuard = authorizedGuard(),
+                    ioDispatcher = StandardTestDispatcher(testScheduler),
+                    batchIngestor = ingestor,
+                    batchSize = 250,
+                    watermarkStore = InMemoryTelephonySyncWatermarkStore(),
+                )
 
             assertEquals(2, loader.loadThreadsReadOnly().size)
             assertEquals(setOf("sms:1", "sms:2"), storedIds)
@@ -337,10 +347,11 @@ class IncrementalSyncAndReconciliationTest {
             assertEquals("+919811112222", afterDeleteThreads.single().senderAddress)
         }
 
-    private fun authorizedGuard(): TelephonyAccessGuard = TelephonyAccessGuard(
-        onboardingStateStore = TestOnboardingStore(OnboardingCompletionState.Completed),
-        smsRoleController = TestRoleController(held = true),
-    )
+    private fun authorizedGuard(): TelephonyAccessGuard =
+        TelephonyAccessGuard(
+            onboardingStateStore = TestOnboardingStore(OnboardingCompletionState.Completed),
+            smsRoleController = TestRoleController(held = true),
+        )
 }
 
 private class TestOnboardingStore(
@@ -348,10 +359,13 @@ private class TestOnboardingStore(
 ) : OnboardingStateStore {
     val state = MutableStateFlow(initial)
     override val completionState: StateFlow<OnboardingCompletionState> = state
+
     override fun completionStateSync(): OnboardingCompletionState = state.value
+
     override suspend fun markOnboardingCompleted() {
         state.value = OnboardingCompletionState.Completed
     }
+
     override suspend fun resetOnboarding() {
         state.value = OnboardingCompletionState.Incomplete
     }
@@ -362,10 +376,15 @@ private class TestRoleController(
 ) : SmsRoleController {
     override val packageName: String = "com.mysmsapp.privatesms"
     override val sdkInt: Int = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+
     override fun isSmsRoleHeld(): Boolean = held
+
     override fun isSmsRoleAvailable(): Boolean = true
+
     override fun isNotificationsPermissionGranted(): Boolean = true
+
     override fun createRequestSmsRoleIntent(): Intent = Intent()
+
     override fun createAppInfoSettingsIntent(): Intent = Intent()
 }
 
@@ -391,17 +410,18 @@ class PagedSmsContentProvider : ContentProvider() {
         sortOrder: String?,
     ): Cursor {
         querySelections += "${selection.orEmpty()} ${selectionArgs?.contentToString().orEmpty()} ${sortOrder.orEmpty()}"
-        val cols = projection ?: arrayOf(
-            Telephony.Sms._ID,
-            Telephony.Sms.THREAD_ID,
-            Telephony.Sms.ADDRESS,
-            Telephony.Sms.BODY,
-            Telephony.Sms.DATE,
-            Telephony.Sms.DATE_SENT,
-            Telephony.Sms.READ,
-            Telephony.Sms.TYPE,
-            Telephony.Sms.SUBSCRIPTION_ID,
-        )
+        val cols =
+            projection ?: arrayOf(
+                Telephony.Sms._ID,
+                Telephony.Sms.THREAD_ID,
+                Telephony.Sms.ADDRESS,
+                Telephony.Sms.BODY,
+                Telephony.Sms.DATE,
+                Telephony.Sms.DATE_SENT,
+                Telephony.Sms.READ,
+                Telephony.Sms.TYPE,
+                Telephony.Sms.SUBSCRIPTION_ID,
+            )
 
         var filtered = rows.values.toList()
         if (selection != null && selection.contains("_id > ?") && !selectionArgs.isNullOrEmpty()) {
@@ -421,29 +441,45 @@ class PagedSmsContentProvider : ContentProvider() {
 
         val cursor = MatrixCursor(cols)
         for (row in filtered) {
-            val values: Array<Any?> = Array(cols.size) { idx ->
-                when (cols[idx]) {
-                    Telephony.Sms._ID -> row.id
-                    Telephony.Sms.THREAD_ID -> row.threadId
-                    Telephony.Sms.ADDRESS -> row.address
-                    Telephony.Sms.BODY -> row.body
-                    Telephony.Sms.DATE -> row.dateMs
-                    Telephony.Sms.DATE_SENT -> row.dateMs
-                    Telephony.Sms.READ -> 1
-                    Telephony.Sms.TYPE -> Telephony.Sms.MESSAGE_TYPE_INBOX
-                    Telephony.Sms.SUBSCRIPTION_ID -> 1
-                    else -> null
+            val values: Array<Any?> =
+                Array(cols.size) { idx ->
+                    when (cols[idx]) {
+                        Telephony.Sms._ID -> row.id
+                        Telephony.Sms.THREAD_ID -> row.threadId
+                        Telephony.Sms.ADDRESS -> row.address
+                        Telephony.Sms.BODY -> row.body
+                        Telephony.Sms.DATE -> row.dateMs
+                        Telephony.Sms.DATE_SENT -> row.dateMs
+                        Telephony.Sms.READ -> 1
+                        Telephony.Sms.TYPE -> Telephony.Sms.MESSAGE_TYPE_INBOX
+                        Telephony.Sms.SUBSCRIPTION_ID -> 1
+                        else -> null
+                    }
                 }
-            }
             cursor.addRow(values)
         }
         return cursor
     }
 
     override fun getType(uri: Uri): String? = null
-    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
-    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
-    override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
+
+    override fun insert(
+        uri: Uri,
+        values: ContentValues?,
+    ): Uri? = null
+
+    override fun delete(
+        uri: Uri,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = 0
+
+    override fun update(
+        uri: Uri,
+        values: ContentValues?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = 0
 }
 
 data class BatchedMmsRow(
@@ -508,28 +544,33 @@ class BatchedMmsContentProvider : ContentProvider() {
                     filtered = filtered.filter { it.id in idSet }
                 }
                 filtered = filtered.sortedBy { it.id }
-                val limit = sortOrder?.let { Regex("LIMIT\\s+(\\d+)", RegexOption.IGNORE_CASE).find(it) }
-                    ?.groupValues?.get(1)?.toIntOrNull()
+                val limit =
+                    sortOrder
+                        ?.let { Regex("LIMIT\\s+(\\d+)", RegexOption.IGNORE_CASE).find(it) }
+                        ?.groupValues
+                        ?.get(1)
+                        ?.toIntOrNull()
                 if (limit != null) filtered = filtered.take(limit)
 
                 val cursor = MatrixCursor(cols)
                 for (row in filtered) {
-                    val values: Array<Any?> = Array(cols.size) { idx ->
-                        when (cols[idx]) {
-                            BaseColumns._ID -> row.id
-                            Telephony.Mms.THREAD_ID -> row.threadId
-                            Telephony.Mms.DATE -> row.dateSec
-                            Telephony.Mms.DATE_SENT -> row.dateSec
-                            Telephony.Mms.READ -> 1
-                            Telephony.Mms.MESSAGE_BOX -> Telephony.Mms.MESSAGE_BOX_INBOX
-                            Telephony.Mms.MESSAGE_TYPE -> 132
-                            Telephony.Mms.SUBJECT -> row.subject
-                            Telephony.Mms.MESSAGE_SIZE -> row.size
-                            Telephony.Mms.STATUS -> 128
-                            Telephony.Mms.SUBSCRIPTION_ID -> 1
-                            else -> null
+                    val values: Array<Any?> =
+                        Array(cols.size) { idx ->
+                            when (cols[idx]) {
+                                BaseColumns._ID -> row.id
+                                Telephony.Mms.THREAD_ID -> row.threadId
+                                Telephony.Mms.DATE -> row.dateSec
+                                Telephony.Mms.DATE_SENT -> row.dateSec
+                                Telephony.Mms.READ -> 1
+                                Telephony.Mms.MESSAGE_BOX -> Telephony.Mms.MESSAGE_BOX_INBOX
+                                Telephony.Mms.MESSAGE_TYPE -> 132
+                                Telephony.Mms.SUBJECT -> row.subject
+                                Telephony.Mms.MESSAGE_SIZE -> row.size
+                                Telephony.Mms.STATUS -> 128
+                                Telephony.Mms.SUBSCRIPTION_ID -> 1
+                                else -> null
+                            }
                         }
-                    }
                     cursor.addRow(values)
                 }
                 cursor
@@ -537,21 +578,23 @@ class BatchedMmsContentProvider : ContentProvider() {
             segments.size == 1 && segments[0] == "addr" -> {
                 batchAddrQueryCount.incrementAndGet()
                 val idSet = selectionArgs?.mapNotNull { it.toLongOrNull() }?.toSet().orEmpty()
-                val cols = projection ?: arrayOf(
-                    Telephony.Mms.Addr.MSG_ID,
-                    Telephony.Mms.Addr.TYPE,
-                    Telephony.Mms.Addr.ADDRESS,
-                )
+                val cols =
+                    projection ?: arrayOf(
+                        Telephony.Mms.Addr.MSG_ID,
+                        Telephony.Mms.Addr.TYPE,
+                        Telephony.Mms.Addr.ADDRESS,
+                    )
                 val cursor = MatrixCursor(cols)
                 for (row in addrRows.filter { idSet.isEmpty() || it.msgId in idSet }) {
-                    val values: Array<Any?> = Array(cols.size) { idx ->
-                        when (cols[idx]) {
-                            Telephony.Mms.Addr.MSG_ID -> row.msgId
-                            Telephony.Mms.Addr.TYPE -> row.type
-                            Telephony.Mms.Addr.ADDRESS -> row.address
-                            else -> null
+                    val values: Array<Any?> =
+                        Array(cols.size) { idx ->
+                            when (cols[idx]) {
+                                Telephony.Mms.Addr.MSG_ID -> row.msgId
+                                Telephony.Mms.Addr.TYPE -> row.type
+                                Telephony.Mms.Addr.ADDRESS -> row.address
+                                else -> null
+                            }
                         }
-                    }
                     cursor.addRow(values)
                 }
                 cursor
@@ -559,25 +602,27 @@ class BatchedMmsContentProvider : ContentProvider() {
             segments.size == 1 && segments[0] == "part" -> {
                 batchPartQueryCount.incrementAndGet()
                 val idSet = selectionArgs?.mapNotNull { it.toLongOrNull() }?.toSet().orEmpty()
-                val cols = projection ?: arrayOf(
-                    BaseColumns._ID,
-                    Telephony.Mms.Part.MSG_ID,
-                    Telephony.Mms.Part.SEQ,
-                    Telephony.Mms.Part.CONTENT_TYPE,
-                    Telephony.Mms.Part.TEXT,
-                )
+                val cols =
+                    projection ?: arrayOf(
+                        BaseColumns._ID,
+                        Telephony.Mms.Part.MSG_ID,
+                        Telephony.Mms.Part.SEQ,
+                        Telephony.Mms.Part.CONTENT_TYPE,
+                        Telephony.Mms.Part.TEXT,
+                    )
                 val cursor = MatrixCursor(cols)
                 for ((rowIndex, row) in partRows.filter { idSet.isEmpty() || it.msgId in idSet }.withIndex()) {
-                    val values: Array<Any?> = Array(cols.size) { idx ->
-                        when (cols[idx]) {
-                            BaseColumns._ID -> (rowIndex + 1).toLong()
-                            Telephony.Mms.Part.MSG_ID -> row.msgId
-                            Telephony.Mms.Part.SEQ -> row.seq
-                            Telephony.Mms.Part.CONTENT_TYPE -> row.contentType
-                            Telephony.Mms.Part.TEXT -> row.text
-                            else -> null
+                    val values: Array<Any?> =
+                        Array(cols.size) { idx ->
+                            when (cols[idx]) {
+                                BaseColumns._ID -> (rowIndex + 1).toLong()
+                                Telephony.Mms.Part.MSG_ID -> row.msgId
+                                Telephony.Mms.Part.SEQ -> row.seq
+                                Telephony.Mms.Part.CONTENT_TYPE -> row.contentType
+                                Telephony.Mms.Part.TEXT -> row.text
+                                else -> null
+                            }
                         }
-                    }
                     cursor.addRow(values)
                 }
                 cursor
@@ -595,7 +640,22 @@ class BatchedMmsContentProvider : ContentProvider() {
     }
 
     override fun getType(uri: Uri): String? = null
-    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
-    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
-    override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
+
+    override fun insert(
+        uri: Uri,
+        values: ContentValues?,
+    ): Uri? = null
+
+    override fun delete(
+        uri: Uri,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = 0
+
+    override fun update(
+        uri: Uri,
+        values: ContentValues?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = 0
 }

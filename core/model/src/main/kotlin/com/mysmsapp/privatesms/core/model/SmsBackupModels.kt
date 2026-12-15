@@ -131,7 +131,9 @@ data class BackupPayload(
     }
 }
 
-enum class SafProviderType(val displayLabel: String) {
+enum class SafProviderType(
+    val displayLabel: String,
+) {
     LOCAL_STORAGE("Local storage"),
     SYNCTHING("Syncthing"),
     NEXTCLOUD("Nextcloud"),
@@ -150,10 +152,11 @@ data class SafFolderConfig(
     val lastArchiveFileName: String? = null,
 ) {
     val formattedFolderLabel: String
-        get() = when (providerType) {
-            SafProviderType.LOCAL_STORAGE -> "$displayPath (Local)"
-            else -> "$displayPath (${providerType.displayLabel})"
-        }
+        get() =
+            when (providerType) {
+                SafProviderType.LOCAL_STORAGE -> "$displayPath (Local)"
+                else -> "$displayPath (${providerType.displayLabel})"
+            }
 }
 
 enum class DriveSyncScopeMode(
@@ -206,7 +209,9 @@ data class DriveSyncStatus(
     val remoteFolderId: String? = null,
 )
 
-enum class ScheduleFrequency(val label: String) {
+enum class ScheduleFrequency(
+    val label: String,
+) {
     MANUAL("Manual only"),
     DAILY("Daily"),
     WEEKLY("Weekly"),
@@ -225,11 +230,12 @@ data class BackupScheduleConfig(
         if (frequency == ScheduleFrequency.MANUAL) {
             return "Manual backups only"
         }
-        val hour12 = when {
-            hourOfDay == 0 -> 12
-            hourOfDay > 12 -> hourOfDay - 12
-            else -> hourOfDay
-        }
+        val hour12 =
+            when {
+                hourOfDay == 0 -> 12
+                hourOfDay > 12 -> hourOfDay - 12
+                else -> hourOfDay
+            }
         val amPm = if (hourOfDay < 12) "AM" else "PM"
         val timeFormatted = "%02d:%02d %s".format(hour12, minute, amPm)
         val networkSuffix = if (wifiOnlyForDriveMirror) " · Wi-Fi only" else ""

@@ -45,16 +45,18 @@ internal object KeystoreAesGcmHelper {
         require(keySizeBits == 256) {
             "Android Keystore AES-GCM wrapping key requires 256-bit key size."
         }
-        val keyStore = if (allowJvmFallback) {
-            runCatching {
+        val keyStore =
+            if (allowJvmFallback) {
+                runCatching {
+                    KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+                }.getOrNull()
+            } else {
                 KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-            }.getOrNull()
-        } else {
-            KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        }
+            }
 
         if (keyStore == null) {
-            return KeyGenerator.getInstance("AES")
+            return KeyGenerator
+                .getInstance("AES")
                 .apply { init(keySizeBits) }
                 .generateKey()
         }
@@ -64,9 +66,10 @@ internal object KeystoreAesGcmHelper {
             return existing
         }
 
-        val canTryStrongBox = preferStrongBoxWhenAvailable &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
-            (context == null || context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE))
+        val canTryStrongBox =
+            preferStrongBoxWhenAvailable &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                (context == null || context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE))
 
         if (canTryStrongBox) {
             runCatching { return generateAndroidKeystoreKey(alias, preferStrongBox = true) }

@@ -6,7 +6,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 
 class RecoveryKeyRedactionTest {
-
     @Test
     fun `SensitiveDataRedactor completely scrubs live generated 52-char RecoveryKey printableCode values`() {
         repeat(25) {

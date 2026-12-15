@@ -36,20 +36,21 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class TrashUndoSnackbarTest {
-
     // Application release manifests exclude compose-ui-test-manifest; register ComponentActivity
     // before createComposeRule() launches it in StandardRelease/OfflineRelease Robolectric tests.
     @get:Rule(order = 0)
-    val registerComponentActivityRule = object : TestWatcher() {
-        override fun starting(description: Description) {
-            val context = ApplicationProvider.getApplicationContext<Context>()
-            val componentActivityInfo = ActivityInfo().apply {
-                name = ComponentActivity::class.java.name
-                packageName = context.packageName
+    val registerComponentActivityRule =
+        object : TestWatcher() {
+            override fun starting(description: Description) {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val componentActivityInfo =
+                    ActivityInfo().apply {
+                        name = ComponentActivity::class.java.name
+                        packageName = context.packageName
+                    }
+                shadowOf(context.packageManager).addOrUpdateActivity(componentActivityInfo)
             }
-            shadowOf(context.packageManager).addOrUpdateActivity(componentActivityInfo)
         }
-    }
 
     @get:Rule(order = 1)
     val composeRule = createComposeRule()
@@ -67,18 +68,20 @@ class TrashUndoSnackbarTest {
                     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                 ) { padding ->
                     Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(padding),
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .padding(padding),
                     ) {
                         Button(
                             onClick = {
                                 scope.launch {
-                                    val result = snackbarHostState.showSnackbar(
-                                        message = "Moved to Recycle Bin",
-                                        actionLabel = "Undo",
-                                        duration = SnackbarDuration.Long,
-                                    )
+                                    val result =
+                                        snackbarHostState.showSnackbar(
+                                            message = "Moved to Recycle Bin",
+                                            actionLabel = "Undo",
+                                            duration = SnackbarDuration.Long,
+                                        )
                                     if (result == SnackbarResult.ActionPerformed) {
                                         restoredBatches += movedIds
                                     }

@@ -4,7 +4,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.database.BlockRuleType
 import dagger.hilt.android.lifecycle.HiltViewModel
-import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -15,12 +14,20 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import javax.inject.Inject
 
 sealed interface BlockingContentState {
     data object Loading : BlockingContentState
+
     data object Empty : BlockingContentState
-    data class Populated(val rules: List<BlockRuleItem>) : BlockingContentState
-    data class Error(val message: String) : BlockingContentState
+
+    data class Populated(
+        val rules: List<BlockRuleItem>,
+    ) : BlockingContentState
+
+    data class Error(
+        val message: String,
+    ) : BlockingContentState
 }
 
 data class Report1909Draft(
@@ -59,7 +66,6 @@ class BlockingViewModel(
     private val report1909Dispatcher: Report1909Dispatcher,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
-
     @Inject
     constructor(
         repository: BlockingRepository,
@@ -90,18 +96,20 @@ class BlockingViewModel(
         if (openReport && (cleanSender.isNotEmpty() || cleanBody.isNotEmpty())) {
             _uiState.update {
                 it.copy(
-                    report1909Draft = Report1909Draft(
-                        senderAddress = cleanSender,
-                        messageExcerpt = cleanBody,
-                    ),
+                    report1909Draft =
+                        Report1909Draft(
+                            senderAddress = cleanSender,
+                            messageExcerpt = cleanBody,
+                        ),
                 )
             }
         } else if (cleanSender.isNotEmpty()) {
-            val inferredType = if (cleanSender.contains("-") && cleanSender.any { it.isLetter() }) {
-                BlockRuleType.HEADER
-            } else {
-                BlockRuleType.SENDER
-            }
+            val inferredType =
+                if (cleanSender.contains("-") && cleanSender.any { it.isLetter() }) {
+                    BlockRuleType.HEADER
+                } else {
+                    BlockRuleType.SENDER
+                }
             _uiState.update {
                 it.copy(
                     showAddRuleOverlay = true,
@@ -120,22 +128,24 @@ class BlockingViewModel(
 
     private fun startObservingRules() {
         observeJob?.cancel()
-        observeJob = viewModelScope.launch {
-            repository.observeRules()
-                .catch {
-                    _uiState.update { current ->
-                        current.copy(
-                            contentState = BlockingContentState.Error(
-                                "Could not load your local block rules. Tap Retry to try again.",
-                            ),
-                        )
+        observeJob =
+            viewModelScope.launch {
+                repository
+                    .observeRules()
+                    .catch {
+                        _uiState.update { current ->
+                            current.copy(
+                                contentState =
+                                    BlockingContentState.Error(
+                                        "Could not load your local block rules. Tap Retry to try again.",
+                                    ),
+                            )
+                        }
+                    }.collect { rules ->
+                        allRules = rules
+                        publishFilteredRules()
                     }
-                }
-                .collect { rules ->
-                    allRules = rules
-                    publishFilteredRules()
-                }
-        }
+            }
     }
 
     fun selectFilter(type: BlockRuleType?) {
@@ -219,13 +229,17 @@ class BlockingViewModel(
         }
     }
 
-    fun openReport1909Dialog(senderAddress: String = "", messageExcerpt: String = "") {
+    fun openReport1909Dialog(
+        senderAddress: String = "",
+        messageExcerpt: String = "",
+    ) {
         _uiState.update {
             it.copy(
-                report1909Draft = Report1909Draft(
-                    senderAddress = senderAddress,
-                    messageExcerpt = messageExcerpt,
-                ),
+                report1909Draft =
+                    Report1909Draft(
+                        senderAddress = senderAddress,
+                        messageExcerpt = messageExcerpt,
+                    ),
             )
         }
     }
@@ -253,9 +267,10 @@ class BlockingViewModel(
         val payload = draft.buildComplaintPayload()
         _uiState.update { it.copy(isSubmittingReport = true) }
         viewModelScope.launch {
-            val result = withContext(ioDispatcher) {
-                report1909Dispatcher.queueReportSms(payload)
-            }
+            val result =
+                withContext(ioDispatcher) {
+                    report1909Dispatcher.queueReportSms(payload)
+                }
             when (result) {
                 Report1909DispatchResult.Queued -> {
                     _uiState.update {
@@ -285,16 +300,18 @@ class BlockingViewModel(
 
     private fun publishFilteredRules() {
         val filter = _uiState.value.selectedFilter
-        val filtered = if (filter == null) {
-            allRules
-        } else {
-            allRules.filter { it.type == filter }
-        }
-        val nextContent = if (filtered.isEmpty()) {
-            BlockingContentState.Empty
-        } else {
-            BlockingContentState.Populated(filtered)
-        }
+        val filtered =
+            if (filter == null) {
+                allRules
+            } else {
+                allRules.filter { it.type == filter }
+            }
+        val nextContent =
+            if (filtered.isEmpty()) {
+                BlockingContentState.Empty
+            } else {
+                BlockingContentState.Populated(filtered)
+            }
         _uiState.update { it.copy(contentState = nextContent) }
     }
 }

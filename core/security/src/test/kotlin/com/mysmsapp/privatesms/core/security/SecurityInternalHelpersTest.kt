@@ -1,11 +1,5 @@
 package com.mysmsapp.privatesms.core.security
 
-import java.io.File
-import java.nio.charset.StandardCharsets
-import java.security.GeneralSecurityException
-import java.util.concurrent.atomic.AtomicInteger
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -14,14 +8,18 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import java.nio.charset.StandardCharsets
+import java.security.GeneralSecurityException
+import java.util.concurrent.atomic.AtomicInteger
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
 
 class SecurityInternalHelpersTest {
-
     @TempDir
     lateinit var tempDir: File
 
-    private fun testWrappingKey(): SecretKey =
-        KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+    private fun testWrappingKey(): SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
 
     @Test
     fun `writeBytesAtomically persists and overwrites with syncFd false without leaving tmp file`() {
@@ -62,10 +60,11 @@ class SecurityInternalHelpersTest {
         val aad = "privatesms:test:aad:v1".toByteArray(StandardCharsets.UTF_8)
         val plaintext = "sensitive-secret-payload".toByteArray(StandardCharsets.UTF_8)
 
-        val store1 = WrappedTinkAeadKeysetStore(
-            keysetFile = keysetFile,
-            wrappingKeyProvider = { wrappingKey },
-        )
+        val store1 =
+            WrappedTinkAeadKeysetStore(
+                keysetFile = keysetFile,
+                wrappingKeyProvider = { wrappingKey },
+            )
         val aead1 = store1.getOrCreateAead()
         assertSame(aead1, store1.getOrCreateAead())
         assertTrue(keysetFile.exists())
@@ -73,23 +72,26 @@ class SecurityInternalHelpersTest {
         val ciphertext = aead1.encrypt(plaintext, aad)
 
         // Fresh store instance reloads the same persisted keyset and decrypts cleanly
-        val store2 = WrappedTinkAeadKeysetStore(
-            keysetFile = keysetFile,
-            wrappingKeyProvider = { wrappingKey },
-        )
+        val store2 =
+            WrappedTinkAeadKeysetStore(
+                keysetFile = keysetFile,
+                wrappingKeyProvider = { wrappingKey },
+            )
         val aead2 = store2.getOrCreateAead()
         assertArrayEquals(plaintext, aead2.decrypt(ciphertext, aad))
 
         // Tampering with the wrapped keyset file must fail authentication when no recovery callback is set
-        val tampered = keysetFile.readBytes().also { bytes ->
-            bytes[bytes.lastIndex] = (bytes.last().toInt() xor 0xFF).toByte()
-        }
+        val tampered =
+            keysetFile.readBytes().also { bytes ->
+                bytes[bytes.lastIndex] = (bytes.last().toInt() xor 0xFF).toByte()
+            }
         keysetFile.writeBytes(tampered)
 
-        val store3 = WrappedTinkAeadKeysetStore(
-            keysetFile = keysetFile,
-            wrappingKeyProvider = { wrappingKey },
-        )
+        val store3 =
+            WrappedTinkAeadKeysetStore(
+                keysetFile = keysetFile,
+                wrappingKeyProvider = { wrappingKey },
+            )
         assertThrows(GeneralSecurityException::class.java) {
             store3.getOrCreateAead()
         }
@@ -102,14 +104,15 @@ class SecurityInternalHelpersTest {
         keysetFile.writeBytes("corrupted-envelope".toByteArray(StandardCharsets.UTF_8))
 
         val recoveryInvocations = AtomicInteger(0)
-        val store = WrappedTinkAeadKeysetStore(
-            keysetFile = keysetFile,
-            wrappingKeyProvider = { wrappingKey },
-            onCorruptedKeyset = {
-                recoveryInvocations.incrementAndGet()
-                keysetFile.delete()
-            },
-        )
+        val store =
+            WrappedTinkAeadKeysetStore(
+                keysetFile = keysetFile,
+                wrappingKeyProvider = { wrappingKey },
+                onCorruptedKeyset = {
+                    recoveryInvocations.incrementAndGet()
+                    keysetFile.delete()
+                },
+            )
         val aead = store.getOrCreateAead()
         assertEquals(1, recoveryInvocations.get())
         assertTrue(keysetFile.exists())
@@ -156,13 +159,14 @@ class SecurityInternalHelpersTest {
 
     @Test
     fun `KeystoreAesGcmHelper generates 256-bit AES key on headless JVM when allowJvmFallback is true`() {
-        val key = KeystoreAesGcmHelper.getOrCreateWrappingKey(
-            alias = "test_alias_v1",
-            keySizeBits = 256,
-            preferStrongBoxWhenAvailable = true,
-            context = null,
-            allowJvmFallback = true,
-        )
+        val key =
+            KeystoreAesGcmHelper.getOrCreateWrappingKey(
+                alias = "test_alias_v1",
+                keySizeBits = 256,
+                preferStrongBoxWhenAvailable = true,
+                context = null,
+                allowJvmFallback = true,
+            )
         assertEquals("AES", key.algorithm)
         assertEquals(32, key.encoded.size)
 

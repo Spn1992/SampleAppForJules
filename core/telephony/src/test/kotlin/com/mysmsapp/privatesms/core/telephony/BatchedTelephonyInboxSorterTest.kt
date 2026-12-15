@@ -26,7 +26,6 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
 class BatchedTelephonyInboxSorterTest {
-
     @Test
     fun `loadThreadsReadOnly ingests in batches, scores with JointSmsScorer under 20ms per SMS, and respects TelephonyAccessGuard`() =
         runTest {
@@ -35,21 +34,24 @@ class BatchedTelephonyInboxSorterTest {
             val nowMs = System.currentTimeMillis()
             provider.rows.clear()
             for (i in 1..12) {
-                provider.rows += BatchFakeSmsRow(
-                    id = i.toLong(),
-                    threadId = (i % 3 + 1).toLong(),
-                    address = when (i % 3) {
-                        0 -> "AX-HDFCBK-S"
-                        1 -> "JD-OFFERS-P"
-                        else -> "+919876543210"
-                    },
-                    body = when (i % 3) {
-                        0 -> "INR 500.00 debited from HDFC Bank A/c XX1234 to Swiggy via UPI. RRN 6340112233$i"
-                        1 -> "Mega festive sale! Flat 50% off today only. Shop now!"
-                        else -> "Hey, reaching home in 10 minutes."
-                    },
-                    dateMs = nowMs - (12 - i) * 10_000L,
-                )
+                provider.rows +=
+                    BatchFakeSmsRow(
+                        id = i.toLong(),
+                        threadId = (i % 3 + 1).toLong(),
+                        address =
+                            when (i % 3) {
+                                0 -> "AX-HDFCBK-S"
+                                1 -> "JD-OFFERS-P"
+                                else -> "+919876543210"
+                            },
+                        body =
+                            when (i % 3) {
+                                0 -> "INR 500.00 debited from HDFC Bank A/c XX1234 to Swiggy via UPI. RRN 6340112233$i"
+                                1 -> "Mega festive sale! Flat 50% off today only. Shop now!"
+                                else -> "Hey, reaching home in 10 minutes."
+                            },
+                        dateMs = nowMs - (12 - i) * 10_000L,
+                    )
             }
 
             val onboardingStore = FakeOnboardingStore(OnboardingCompletionState.Incomplete)
@@ -57,22 +59,22 @@ class BatchedTelephonyInboxSorterTest {
             val guard = TelephonyAccessGuard(onboardingStore, roleController)
 
             val recordedBatches = mutableListOf<Int>()
-            val ingestor = object : TelephonySmsBatchIngestor {
-                override suspend fun ingestBatch(
-                    messages: List<IngestedTelephonyMessage>,
-                ): Map<String, ClassificationDecision> {
-                    recordedBatches += messages.size
-                    return emptyMap()
+            val ingestor =
+                object : TelephonySmsBatchIngestor {
+                    override suspend fun ingestBatch(messages: List<IngestedTelephonyMessage>): Map<String, ClassificationDecision> {
+                        recordedBatches += messages.size
+                        return emptyMap()
+                    }
                 }
-            }
 
-            val loader = ContentResolverTelephonyInboxThreadLoader(
-                context = context,
-                accessGuard = guard,
-                ioDispatcher = StandardTestDispatcher(testScheduler),
-                batchIngestor = ingestor,
-                batchSize = 5,
-            )
+            val loader =
+                ContentResolverTelephonyInboxThreadLoader(
+                    context = context,
+                    accessGuard = guard,
+                    ioDispatcher = StandardTestDispatcher(testScheduler),
+                    batchIngestor = ingestor,
+                    batchSize = 5,
+                )
 
             // Guardrail: zero reads before onboarding completes / ROLE_SMS held
             val blocked = loader.loadThreadsReadOnly()
@@ -85,9 +87,10 @@ class BatchedTelephonyInboxSorterTest {
 
             val progressUpdates = mutableListOf<Pair<Int, Int>>()
             val startNanos = System.nanoTime()
-            val threads = loader.loadThreadsReadOnly { processed, total ->
-                progressUpdates += processed to total
-            }
+            val threads =
+                loader.loadThreadsReadOnly { processed, total ->
+                    progressUpdates += processed to total
+                }
             val elapsedMs = (System.nanoTime() - startNanos) / 1_000_000.0
             val msPerMsg = elapsedMs / 12.0
 
@@ -111,10 +114,13 @@ private class FakeOnboardingStore(
 ) : OnboardingStateStore {
     val state = MutableStateFlow(initial)
     override val completionState: StateFlow<OnboardingCompletionState> = state
+
     override fun completionStateSync(): OnboardingCompletionState = state.value
+
     override suspend fun markOnboardingCompleted() {
         state.value = OnboardingCompletionState.Completed
     }
+
     override suspend fun resetOnboarding() {
         state.value = OnboardingCompletionState.Incomplete
     }
@@ -125,10 +131,15 @@ private class FakeRoleController(
 ) : SmsRoleController {
     override val packageName: String = "com.mysmsapp.privatesms"
     override val sdkInt: Int = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+
     override fun isSmsRoleHeld(): Boolean = held
+
     override fun isSmsRoleAvailable(): Boolean = true
+
     override fun isNotificationsPermissionGranted(): Boolean = true
+
     override fun createRequestSmsRoleIntent(): android.content.Intent = android.content.Intent()
+
     override fun createAppInfoSettingsIntent(): android.content.Intent = android.content.Intent()
 }
 
@@ -142,6 +153,7 @@ data class BatchFakeSmsRow(
 
 class BatchFakeSmsProvider : ContentProvider() {
     val rows = mutableListOf<BatchFakeSmsRow>()
+
     override fun onCreate(): Boolean = true
 
     override fun query(
@@ -151,41 +163,58 @@ class BatchFakeSmsProvider : ContentProvider() {
         selectionArgs: Array<out String>?,
         sortOrder: String?,
     ): Cursor {
-        val cols = projection ?: arrayOf(
-            Telephony.Sms._ID,
-            Telephony.Sms.THREAD_ID,
-            Telephony.Sms.ADDRESS,
-            Telephony.Sms.BODY,
-            Telephony.Sms.DATE,
-            Telephony.Sms.DATE_SENT,
-            Telephony.Sms.READ,
-            Telephony.Sms.TYPE,
-            Telephony.Sms.SUBSCRIPTION_ID,
-        )
+        val cols =
+            projection ?: arrayOf(
+                Telephony.Sms._ID,
+                Telephony.Sms.THREAD_ID,
+                Telephony.Sms.ADDRESS,
+                Telephony.Sms.BODY,
+                Telephony.Sms.DATE,
+                Telephony.Sms.DATE_SENT,
+                Telephony.Sms.READ,
+                Telephony.Sms.TYPE,
+                Telephony.Sms.SUBSCRIPTION_ID,
+            )
         val cursor = MatrixCursor(cols)
         for (row in rows) {
             cursor.addRow(
-                cols.map { col ->
-                    when (col) {
-                        Telephony.Sms._ID -> row.id
-                        Telephony.Sms.THREAD_ID -> row.threadId
-                        Telephony.Sms.ADDRESS -> row.address
-                        Telephony.Sms.BODY -> row.body
-                        Telephony.Sms.DATE -> row.dateMs
-                        Telephony.Sms.DATE_SENT -> row.dateMs
-                        Telephony.Sms.READ -> 1
-                        Telephony.Sms.TYPE -> Telephony.Sms.MESSAGE_TYPE_INBOX
-                        Telephony.Sms.SUBSCRIPTION_ID -> 1
-                        else -> null
-                    }
-                }.toTypedArray(),
+                cols
+                    .map { col ->
+                        when (col) {
+                            Telephony.Sms._ID -> row.id
+                            Telephony.Sms.THREAD_ID -> row.threadId
+                            Telephony.Sms.ADDRESS -> row.address
+                            Telephony.Sms.BODY -> row.body
+                            Telephony.Sms.DATE -> row.dateMs
+                            Telephony.Sms.DATE_SENT -> row.dateMs
+                            Telephony.Sms.READ -> 1
+                            Telephony.Sms.TYPE -> Telephony.Sms.MESSAGE_TYPE_INBOX
+                            Telephony.Sms.SUBSCRIPTION_ID -> 1
+                            else -> null
+                        }
+                    }.toTypedArray(),
             )
         }
         return cursor
     }
 
     override fun getType(uri: Uri): String? = null
-    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
-    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
-    override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
+
+    override fun insert(
+        uri: Uri,
+        values: ContentValues?,
+    ): Uri? = null
+
+    override fun delete(
+        uri: Uri,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = 0
+
+    override fun update(
+        uri: Uri,
+        values: ContentValues?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = 0
 }

@@ -31,40 +31,42 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
 class ConversationActionsAndCustomFolderTest {
-
     @get:Rule
     val composeRule = createComposeRule()
 
     private fun sampleOtpMessage(): EvaluatedSmsMessage {
         val header = TraiHeaderParser.parse("AX-HDFCBK-S")
-        val sms = IncomingSms(
-            messageId = "sms-otp-1",
-            sender = "AX-HDFCBK-S",
-            body = "Use OTP 482913 to authorize your INR 2,499 UPI payment. Do not share with anyone.",
-            timestampEpochMs = 1_710_000_000_000L,
-            formattedTime = "10:15 AM",
-        )
-        val decision = ClassificationDecision(
-            messageId = sms.messageId,
-            category = SmsCategory.TRANSACTIONS,
-            labels = setOf(MessageLabel.OTP),
-            transactionScore = 0.95,
-            promotionScore = 0.05,
-            confidence = 0.95,
-            traiHeader = header,
-            normalizedTemplateHash = "tpl-otp-1",
-            winningRuleId = "rule-otp-anchor",
-            rulePackVersion = "1.0",
-            whyIsThisHere = WhyIsThisHereInfo(
-                traiSuffix = header.suffix,
-                traiSignalSummary = "Header AX-HDFCBK-S indicates a service message.",
-                traiPriorWeight = 0.6,
+        val sms =
+            IncomingSms(
+                messageId = "sms-otp-1",
+                sender = "AX-HDFCBK-S",
+                body = "Use OTP 482913 to authorize your INR 2,499 UPI payment. Do not share with anyone.",
+                timestampEpochMs = 1_710_000_000_000L,
+                formattedTime = "10:15 AM",
+            )
+        val decision =
+            ClassificationDecision(
+                messageId = sms.messageId,
+                category = SmsCategory.TRANSACTIONS,
+                labels = setOf(MessageLabel.OTP),
+                transactionScore = 0.95,
+                promotionScore = 0.05,
+                confidence = 0.95,
+                traiHeader = header,
+                normalizedTemplateHash = "tpl-otp-1",
                 winningRuleId = "rule-otp-anchor",
-                winningSignalSummary = "OTP verification anchor detected.",
-                compactCardSummary = "TRAI -S header with OTP anchor",
-                passbookNote = "OTP excluded from passbook ledger.",
-            ),
-        )
+                rulePackVersion = "1.0",
+                whyIsThisHere =
+                    WhyIsThisHereInfo(
+                        traiSuffix = header.suffix,
+                        traiSignalSummary = "Header AX-HDFCBK-S indicates a service message.",
+                        traiPriorWeight = 0.6,
+                        winningRuleId = "rule-otp-anchor",
+                        winningSignalSummary = "OTP verification anchor detected.",
+                        compactCardSummary = "TRAI -S header with OTP anchor",
+                        passbookNote = "OTP excluded from passbook ledger.",
+                    ),
+            )
         return EvaluatedSmsMessage(
             sms = sms,
             decision = decision,
@@ -81,13 +83,14 @@ class ConversationActionsAndCustomFolderTest {
         var reportClicked = false
         var trashClicked = false
 
-        val state = ConversationMoveUiState(
-            threadHeader = TraiHeaderParser.parse("AX-HDFCBK-S"),
-            messages = listOf(sampleOtpMessage()),
-            selectedMessageId = "sms-otp-1",
-            activeSheetMode = ActiveSheetMode.MESSAGE_ACTIONS,
-            selectedCustomFolderName = "Bank Alerts",
-        )
+        val state =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("AX-HDFCBK-S"),
+                messages = listOf(sampleOtpMessage()),
+                selectedMessageId = "sms-otp-1",
+                activeSheetMode = ActiveSheetMode.MESSAGE_ACTIONS,
+                selectedCustomFolderName = "Bank Alerts",
+            )
 
         composeRule.setContent {
             MySmsTheme {
@@ -137,17 +140,18 @@ class ConversationActionsAndCustomFolderTest {
     @Test
     fun customFolderOverlay_createsNamedFolder_andUpdatesMoveCta() {
         var selectedFolder: String? = null
-        val state = ConversationMoveUiState(
-            threadHeader = TraiHeaderParser.parse("AX-HDFCBK-S"),
-            messages = listOf(sampleOtpMessage()),
-            selectedMessageId = "sms-otp-1",
-            activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
-            selectedDestination = SmsCategory.CUSTOM_FOLDER,
-            selectedScope = RuleScope.SIMILAR_MESSAGES,
-            customFolders = listOf("Bills", "Travel"),
-            selectedCustomFolderName = "Tax Receipts",
-            showCustomFolderDialog = true,
-        )
+        val state =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("AX-HDFCBK-S"),
+                messages = listOf(sampleOtpMessage()),
+                selectedMessageId = "sms-otp-1",
+                activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
+                selectedDestination = SmsCategory.CUSTOM_FOLDER,
+                selectedScope = RuleScope.SIMILAR_MESSAGES,
+                customFolders = listOf("Bills", "Travel"),
+                selectedCustomFolderName = "Tax Receipts",
+                showCustomFolderDialog = true,
+            )
 
         composeRule.setContent {
             MySmsTheme {
@@ -170,12 +174,13 @@ class ConversationActionsAndCustomFolderTest {
     fun overflowMenu_exposesBlockSenderAndReport1909() {
         var blocked = false
         var reported = false
-        val state = ConversationMoveUiState(
-            threadHeader = TraiHeaderParser.parse("VM-SPAMCO-P"),
-            messages = listOf(sampleOtpMessage()),
-            selectedMessageId = null,
-            activeSheetMode = ActiveSheetMode.NONE,
-        )
+        val state =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("VM-SPAMCO-P"),
+                messages = listOf(sampleOtpMessage()),
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+            )
 
         composeRule.setContent {
             MySmsTheme {
@@ -199,15 +204,16 @@ class ConversationActionsAndCustomFolderTest {
     @Test
     fun allMessagesScreen_clickingCardInvokesNavigationCallback() {
         var clickedSmsId: String? = null
-        val records = listOf(
-            PassbookSmsRecord(
-                smsId = "sms-42",
-                senderAddress = "AX-HDFCBK-S",
-                body = "Your account was debited by INR 500.",
-                timestampEpochMillis = 1_710_000_000_000L,
-                category = "Transactions",
-            ),
-        )
+        val records =
+            listOf(
+                PassbookSmsRecord(
+                    smsId = "sms-42",
+                    senderAddress = "AX-HDFCBK-S",
+                    body = "Your account was debited by INR 500.",
+                    timestampEpochMillis = 1_710_000_000_000L,
+                    category = "Transactions",
+                ),
+            )
 
         composeRule.setContent {
             MySmsTheme {

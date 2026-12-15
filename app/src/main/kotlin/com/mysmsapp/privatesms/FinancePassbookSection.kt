@@ -35,12 +35,12 @@ import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
 import com.mysmsapp.privatesms.feature.finance.PassbookScreen
 import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
-import kotlin.math.ceil
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.ceil
 
 internal enum class PassbookAuthMode {
     ENABLE_LOCK,
@@ -49,15 +49,16 @@ internal enum class PassbookAuthMode {
     RECOVER_PIN,
 }
 
-private val FinancePinSheetStrings = SharedVaultPinSheetStrings(
-    titleEnter = "Enter Finance PIN",
-    titleCreate = "Create Finance PIN",
-    titleConfirm = "Confirm Finance PIN",
-    subtitleCreate = "Choose a 4 to 8 digit PIN dedicated to Finance Passbook.",
-    subtitleConfirm = "Re-enter your new Finance PIN to confirm.",
-    submitSave = "Save Finance PIN",
-    forgotPinCta = "Forgot Finance PIN? Verify with device lock",
-)
+private val FinancePinSheetStrings =
+    SharedVaultPinSheetStrings(
+        titleEnter = "Enter Finance PIN",
+        titleCreate = "Create Finance PIN",
+        titleConfirm = "Confirm Finance PIN",
+        subtitleCreate = "Choose a 4 to 8 digit PIN dedicated to Finance Passbook.",
+        subtitleConfirm = "Re-enter your new Finance PIN to confirm.",
+        submitSave = "Save Finance PIN",
+        forgotPinCta = "Forgot Finance PIN? Verify with device lock",
+    )
 
 internal data class PassbookBiometricOutcome(
     val biometricSucceeded: Boolean = false,
@@ -70,111 +71,129 @@ internal fun resolvePassbookBiometricOutcome(
     mode: PassbookAuthMode,
     result: VaultBiometricAuthResult,
     isPinConfigured: Boolean,
-): PassbookBiometricOutcome = when (result) {
-    VaultBiometricAuthResult.Succeeded -> PassbookBiometricOutcome(biometricSucceeded = true)
-    VaultBiometricAuthResult.Cancelled -> resolveCancelledOutcome(mode, isPinConfigured)
-    VaultBiometricAuthResult.Unavailable -> resolveUnavailableOutcome(mode, isPinConfigured)
-    is VaultBiometricAuthResult.Failed -> resolveFailedOutcome(mode, isPinConfigured)
-}
+): PassbookBiometricOutcome =
+    when (result) {
+        VaultBiometricAuthResult.Succeeded -> PassbookBiometricOutcome(biometricSucceeded = true)
+        VaultBiometricAuthResult.Cancelled -> resolveCancelledOutcome(mode, isPinConfigured)
+        VaultBiometricAuthResult.Unavailable -> resolveUnavailableOutcome(mode, isPinConfigured)
+        is VaultBiometricAuthResult.Failed -> resolveFailedOutcome(mode, isPinConfigured)
+    }
 
 private fun resolveCancelledOutcome(
     mode: PassbookAuthMode,
     isPinConfigured: Boolean,
-): PassbookBiometricOutcome = when (mode) {
-    PassbookAuthMode.ENABLE_LOCK -> PassbookBiometricOutcome(
-        openPinSheetMode = PassbookAuthMode.ENABLE_LOCK,
-    )
-    PassbookAuthMode.RECOVER_PIN -> PassbookBiometricOutcome(
-        pinError = "Device lock verification cancelled. Try again.",
-    )
-    PassbookAuthMode.DISABLE_LOCK -> if (isPinConfigured) {
-        PassbookBiometricOutcome(
-            openPinSheetMode = mode,
-            pinError = "Biometric verification cancelled. Enter your Finance PIN to disable Passbook lock.",
-        )
-    } else {
-        PassbookBiometricOutcome(
-            authFeedback = "Biometric verification cancelled. Try again or use your Finance PIN.",
-        )
+): PassbookBiometricOutcome =
+    when (mode) {
+        PassbookAuthMode.ENABLE_LOCK ->
+            PassbookBiometricOutcome(
+                openPinSheetMode = PassbookAuthMode.ENABLE_LOCK,
+            )
+        PassbookAuthMode.RECOVER_PIN ->
+            PassbookBiometricOutcome(
+                pinError = "Device lock verification cancelled. Try again.",
+            )
+        PassbookAuthMode.DISABLE_LOCK ->
+            if (isPinConfigured) {
+                PassbookBiometricOutcome(
+                    openPinSheetMode = mode,
+                    pinError = "Biometric verification cancelled. Enter your Finance PIN to disable Passbook lock.",
+                )
+            } else {
+                PassbookBiometricOutcome(
+                    authFeedback = "Biometric verification cancelled. Try again or use your Finance PIN.",
+                )
+            }
+        PassbookAuthMode.UNLOCK ->
+            PassbookBiometricOutcome(
+                authFeedback = "Biometric verification cancelled. Try again or use your Finance PIN.",
+            )
     }
-    PassbookAuthMode.UNLOCK -> PassbookBiometricOutcome(
-        authFeedback = "Biometric verification cancelled. Try again or use your Finance PIN.",
-    )
-}
 
 private fun resolveUnavailableOutcome(
     mode: PassbookAuthMode,
     isPinConfigured: Boolean,
-): PassbookBiometricOutcome = when (mode) {
-    PassbookAuthMode.ENABLE_LOCK -> PassbookBiometricOutcome(
-        openPinSheetMode = PassbookAuthMode.ENABLE_LOCK,
-    )
-    PassbookAuthMode.RECOVER_PIN -> PassbookBiometricOutcome(
-        pinError = "Device lock unavailable on this device.",
-    )
-    PassbookAuthMode.UNLOCK,
-    PassbookAuthMode.DISABLE_LOCK,
-    -> if (isPinConfigured) {
-        PassbookBiometricOutcome(
-            openPinSheetMode = mode,
-            pinError = "Biometrics unavailable. Enter your Finance PIN.",
-        )
-    } else {
-        PassbookBiometricOutcome(
-            authFeedback = "Biometrics unavailable on this device.",
-        )
+): PassbookBiometricOutcome =
+    when (mode) {
+        PassbookAuthMode.ENABLE_LOCK ->
+            PassbookBiometricOutcome(
+                openPinSheetMode = PassbookAuthMode.ENABLE_LOCK,
+            )
+        PassbookAuthMode.RECOVER_PIN ->
+            PassbookBiometricOutcome(
+                pinError = "Device lock unavailable on this device.",
+            )
+        PassbookAuthMode.UNLOCK,
+        PassbookAuthMode.DISABLE_LOCK,
+        ->
+            if (isPinConfigured) {
+                PassbookBiometricOutcome(
+                    openPinSheetMode = mode,
+                    pinError = "Biometrics unavailable. Enter your Finance PIN.",
+                )
+            } else {
+                PassbookBiometricOutcome(
+                    authFeedback = "Biometrics unavailable on this device.",
+                )
+            }
     }
-}
 
 private fun resolveFailedOutcome(
     mode: PassbookAuthMode,
     isPinConfigured: Boolean,
-): PassbookBiometricOutcome = when (mode) {
-    PassbookAuthMode.ENABLE_LOCK -> PassbookBiometricOutcome(
-        openPinSheetMode = PassbookAuthMode.ENABLE_LOCK,
-        pinError = "Biometrics failed. Set a Finance PIN instead.",
-    )
-    PassbookAuthMode.RECOVER_PIN -> PassbookBiometricOutcome(
-        pinError = "Device lock verification failed. Try again.",
-    )
-    PassbookAuthMode.DISABLE_LOCK -> if (isPinConfigured) {
-        PassbookBiometricOutcome(
-            openPinSheetMode = mode,
-            pinError = "Biometric verification failed. Enter your Finance PIN to disable Passbook lock.",
-        )
-    } else {
-        PassbookBiometricOutcome(
-            authFeedback = "Biometric verification failed. Try again or use your Finance PIN.",
-        )
+): PassbookBiometricOutcome =
+    when (mode) {
+        PassbookAuthMode.ENABLE_LOCK ->
+            PassbookBiometricOutcome(
+                openPinSheetMode = PassbookAuthMode.ENABLE_LOCK,
+                pinError = "Biometrics failed. Set a Finance PIN instead.",
+            )
+        PassbookAuthMode.RECOVER_PIN ->
+            PassbookBiometricOutcome(
+                pinError = "Device lock verification failed. Try again.",
+            )
+        PassbookAuthMode.DISABLE_LOCK ->
+            if (isPinConfigured) {
+                PassbookBiometricOutcome(
+                    openPinSheetMode = mode,
+                    pinError = "Biometric verification failed. Enter your Finance PIN to disable Passbook lock.",
+                )
+            } else {
+                PassbookBiometricOutcome(
+                    authFeedback = "Biometric verification failed. Try again or use your Finance PIN.",
+                )
+            }
+        PassbookAuthMode.UNLOCK ->
+            PassbookBiometricOutcome(
+                authFeedback = "Biometric verification failed. Try again or use your Finance PIN.",
+            )
     }
-    PassbookAuthMode.UNLOCK -> PassbookBiometricOutcome(
-        authFeedback = "Biometric verification failed. Try again or use your Finance PIN.",
-    )
-}
 
 private fun passbookBiometricPromptRequest(
     mode: PassbookAuthMode,
     isFinancePinConfigured: Boolean,
 ): VaultBiometricPromptRequest {
-    val title = when (mode) {
-        PassbookAuthMode.ENABLE_LOCK -> "Enable Finance Passbook Lock"
-        PassbookAuthMode.UNLOCK -> "Unlock Finance Passbook"
-        PassbookAuthMode.DISABLE_LOCK -> "Disable Finance Passbook Lock"
-        PassbookAuthMode.RECOVER_PIN -> "Reset Finance PIN"
-    }
-    val subtitle = when (mode) {
-        PassbookAuthMode.ENABLE_LOCK -> "Confirm biometrics or set a Finance PIN to protect balances"
-        PassbookAuthMode.UNLOCK -> "Verify your identity to view balances and transactions"
-        PassbookAuthMode.DISABLE_LOCK -> "Verify your identity to turn off Passbook lock"
-        PassbookAuthMode.RECOVER_PIN -> "Verify your device screen lock to set a new Finance PIN"
-    }
-    val negativeButtonText = when (mode) {
-        PassbookAuthMode.ENABLE_LOCK -> "Set Finance PIN"
-        PassbookAuthMode.RECOVER_PIN -> "Cancel"
-        PassbookAuthMode.UNLOCK,
-        PassbookAuthMode.DISABLE_LOCK,
-        -> if (isFinancePinConfigured) "Use Finance PIN" else "Cancel"
-    }
+    val title =
+        when (mode) {
+            PassbookAuthMode.ENABLE_LOCK -> "Enable Finance Passbook Lock"
+            PassbookAuthMode.UNLOCK -> "Unlock Finance Passbook"
+            PassbookAuthMode.DISABLE_LOCK -> "Disable Finance Passbook Lock"
+            PassbookAuthMode.RECOVER_PIN -> "Reset Finance PIN"
+        }
+    val subtitle =
+        when (mode) {
+            PassbookAuthMode.ENABLE_LOCK -> "Confirm biometrics or set a Finance PIN to protect balances"
+            PassbookAuthMode.UNLOCK -> "Verify your identity to view balances and transactions"
+            PassbookAuthMode.DISABLE_LOCK -> "Verify your identity to turn off Passbook lock"
+            PassbookAuthMode.RECOVER_PIN -> "Verify your device screen lock to set a new Finance PIN"
+        }
+    val negativeButtonText =
+        when (mode) {
+            PassbookAuthMode.ENABLE_LOCK -> "Set Finance PIN"
+            PassbookAuthMode.RECOVER_PIN -> "Cancel"
+            PassbookAuthMode.UNLOCK,
+            PassbookAuthMode.DISABLE_LOCK,
+            -> if (isFinancePinConfigured) "Use Finance PIN" else "Cancel"
+        }
     return VaultBiometricPromptRequest(
         title = title,
         subtitle = subtitle,
@@ -208,12 +227,13 @@ internal fun FinancePassbookSection(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
-                passbookAuthMode = null
-                passbookPinError = null
+        val observer =
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_STOP) {
+                    passbookAuthMode = null
+                    passbookPinError = null
+                }
             }
-        }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
@@ -237,11 +257,12 @@ internal fun FinancePassbookSection(
                     outcome = outcome,
                     financeAuthSessionManager = financeAuthSessionManager,
                     passbookViewModel = passbookViewModel,
-                    callbacks = PassbookAuthUiCallbacks(
-                        onAuthModeChanged = { passbookAuthMode = it },
-                        onPinErrorChanged = { passbookPinError = it },
-                        onFeedbackChanged = { passbookAuthFeedback = it },
-                    ),
+                    callbacks =
+                        PassbookAuthUiCallbacks(
+                            onAuthModeChanged = { passbookAuthMode = it },
+                            onPinErrorChanged = { passbookPinError = it },
+                            onFeedbackChanged = { passbookAuthFeedback = it },
+                        ),
                 )
             },
         )
@@ -252,15 +273,16 @@ internal fun FinancePassbookSection(
             state = passbookState,
             onToggleHideBalances = passbookViewModel::toggleHideBalances,
             onHeaderLockClick = {
-                val mode = when {
-                    passbookState.isFinanceLocked -> PassbookAuthMode.UNLOCK
-                    passbookState.isFinanceLockEnabled -> PassbookAuthMode.DISABLE_LOCK
-                    else -> {
-                        passbookAuthFeedback = null
-                        passbookPinError = null
-                        PassbookAuthMode.ENABLE_LOCK
+                val mode =
+                    when {
+                        passbookState.isFinanceLocked -> PassbookAuthMode.UNLOCK
+                        passbookState.isFinanceLockEnabled -> PassbookAuthMode.DISABLE_LOCK
+                        else -> {
+                            passbookAuthFeedback = null
+                            passbookPinError = null
+                            PassbookAuthMode.ENABLE_LOCK
+                        }
                     }
-                }
                 launchPassbookBiometric(mode)
             },
             onUnlockWithBiometrics = { launchPassbookBiometric(PassbookAuthMode.UNLOCK) },
@@ -372,18 +394,18 @@ private fun PassbookPinGateOverlay(
             (activeMode == PassbookAuthMode.ENABLE_LOCK && !isFinancePinConfigured)
     FlagSecureScreenEffect(enabled = true)
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.45f))
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        event.changes.forEach { it.consume() }
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.45f))
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            event.changes.forEach { it.consume() }
+                        }
                     }
-                }
-            }
-            .testTag("passbook_vault_pin_gate_overlay"),
+                }.testTag("passbook_vault_pin_gate_overlay"),
         contentAlignment = Alignment.BottomCenter,
     ) {
         SharedVaultPinSheet(
@@ -401,9 +423,10 @@ private fun PassbookPinGateOverlay(
                     onVerifyingChanged(true)
                     authScope.launch {
                         try {
-                            val matched = withContext(Dispatchers.Default) {
-                                financeAuthSessionManager.unlockWithPin(pin)
-                            }
+                            val matched =
+                                withContext(Dispatchers.Default) {
+                                    financeAuthSessionManager.unlockWithPin(pin)
+                                }
                             if (matched) {
                                 applyUnlockedFinanceMode(activeMode, passbookViewModel)
                                 onAuthSucceeded()
@@ -425,9 +448,10 @@ private fun PassbookPinGateOverlay(
                     onVerifyingChanged(true)
                     authScope.launch {
                         try {
-                            val configured = withContext(Dispatchers.Default) {
-                                runCatching { financeAuthSessionManager.configureFinancePin(pin) }
-                            }
+                            val configured =
+                                withContext(Dispatchers.Default) {
+                                    runCatching { financeAuthSessionManager.configureFinancePin(pin) }
+                                }
                             if (configured.isSuccess) {
                                 if (activeMode == PassbookAuthMode.ENABLE_LOCK) {
                                     passbookViewModel.setFinanceLockEnabled(enabled = true, unlockCurrentSession = true)

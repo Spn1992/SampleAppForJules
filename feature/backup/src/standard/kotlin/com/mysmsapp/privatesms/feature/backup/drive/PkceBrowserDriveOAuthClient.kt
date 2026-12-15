@@ -4,11 +4,6 @@ import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.feature.backup.BuildConfig
-import java.io.IOException
-import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
-import java.security.SecureRandom
-import java.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
@@ -18,6 +13,11 @@ import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.IOException
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
 
 @Serializable
 private data class GoogleTokenResponse(
@@ -47,7 +47,6 @@ class PkceBrowserDriveOAuthClient(
     private val httpClient: OkHttpClient = OkHttpClient(),
     private val secureRandom: SecureRandom = SecureRandom(),
 ) : DriveOAuthClient {
-
     private val json = Json { ignoreUnknownKeys = true }
 
     override val isSupportedInFlavor: Boolean = true
@@ -58,18 +57,21 @@ class PkceBrowserDriveOAuthClient(
         val codeChallenge = computeS256CodeChallenge(codeVerifier)
         val state = generateUrlSafeRandom(STATE_BYTE_LENGTH)
 
-        val authUrl = endpoints.authorizationEndpoint.toHttpUrl().newBuilder()
-            .addQueryParameter("response_type", "code")
-            .addQueryParameter("client_id", clientId)
-            .addQueryParameter("redirect_uri", redirectUri)
-            .addQueryParameter("scope", scopeMode.oauthScope)
-            .addQueryParameter("code_challenge", codeChallenge)
-            .addQueryParameter("code_challenge_method", "S256")
-            .addQueryParameter("state", state)
-            .addQueryParameter("access_type", "offline")
-            .addQueryParameter("prompt", "consent")
-            .build()
-            .toString()
+        val authUrl =
+            endpoints.authorizationEndpoint
+                .toHttpUrl()
+                .newBuilder()
+                .addQueryParameter("response_type", "code")
+                .addQueryParameter("client_id", clientId)
+                .addQueryParameter("redirect_uri", redirectUri)
+                .addQueryParameter("scope", scopeMode.oauthScope)
+                .addQueryParameter("code_challenge", codeChallenge)
+                .addQueryParameter("code_challenge_method", "S256")
+                .addQueryParameter("state", state)
+                .addQueryParameter("access_type", "offline")
+                .addQueryParameter("prompt", "consent")
+                .build()
+                .toString()
 
         return DriveOAuthRequest(
             authorizationUrl = authUrl,
@@ -91,46 +93,52 @@ class PkceBrowserDriveOAuthClient(
         codeVerifier: String,
         redirectUri: String,
         nowEpochMs: Long,
-    ): DriveOAuthResult = withContext(Dispatchers.IO) {
-        val formBody = FormBody.Builder()
-            .add("grant_type", "authorization_code")
-            .add("code", code)
-            .add("client_id", clientId)
-            .add("redirect_uri", redirectUri)
-            .add("code_verifier", codeVerifier)
-            .build()
+    ): DriveOAuthResult =
+        withContext(Dispatchers.IO) {
+            val formBody =
+                FormBody
+                    .Builder()
+                    .add("grant_type", "authorization_code")
+                    .add("code", code)
+                    .add("client_id", clientId)
+                    .add("redirect_uri", redirectUri)
+                    .add("code_verifier", codeVerifier)
+                    .build()
 
-        executeTokenRequest(
-            formBody = formBody,
-            existingRefreshToken = null,
-            nowEpochMs = nowEpochMs,
-            eventPrefix = "drive_oauth_exchange",
-        )
-    }
+            executeTokenRequest(
+                formBody = formBody,
+                existingRefreshToken = null,
+                nowEpochMs = nowEpochMs,
+                eventPrefix = "drive_oauth_exchange",
+            )
+        }
 
     override suspend fun refreshAccessToken(
         refreshToken: String,
         nowEpochMs: Long,
-    ): DriveOAuthResult = withContext(Dispatchers.IO) {
-        if (refreshToken.isBlank()) {
-            return@withContext DriveOAuthResult.Failed(
-                errorType = DriveOAuthErrorType.INVALID_GRANT,
-                message = "No Google Drive refresh token available",
+    ): DriveOAuthResult =
+        withContext(Dispatchers.IO) {
+            if (refreshToken.isBlank()) {
+                return@withContext DriveOAuthResult.Failed(
+                    errorType = DriveOAuthErrorType.INVALID_GRANT,
+                    message = "No Google Drive refresh token available",
+                )
+            }
+            val formBody =
+                FormBody
+                    .Builder()
+                    .add("grant_type", "refresh_token")
+                    .add("refresh_token", refreshToken)
+                    .add("client_id", clientId)
+                    .build()
+
+            executeTokenRequest(
+                formBody = formBody,
+                existingRefreshToken = refreshToken,
+                nowEpochMs = nowEpochMs,
+                eventPrefix = "drive_oauth_refresh",
             )
         }
-        val formBody = FormBody.Builder()
-            .add("grant_type", "refresh_token")
-            .add("refresh_token", refreshToken)
-            .add("client_id", clientId)
-            .build()
-
-        executeTokenRequest(
-            formBody = formBody,
-            existingRefreshToken = refreshToken,
-            nowEpochMs = nowEpochMs,
-            eventPrefix = "drive_oauth_refresh",
-        )
-    }
 
     private fun executeTokenRequest(
         formBody: FormBody,
@@ -138,11 +146,13 @@ class PkceBrowserDriveOAuthClient(
         nowEpochMs: Long,
         eventPrefix: String,
     ): DriveOAuthResult {
-        val request = Request.Builder()
-            .url(endpoints.tokenEndpoint)
-            .header("Accept", "application/json")
-            .post(formBody)
-            .build()
+        val request =
+            Request
+                .Builder()
+                .url(endpoints.tokenEndpoint)
+                .header("Accept", "application/json")
+                .post(formBody)
+                .build()
 
         return try {
             httpClient.newCall(request).execute().use { response ->
@@ -167,27 +177,30 @@ class PkceBrowserDriveOAuthClient(
         rawBody: String,
         eventPrefix: String,
     ): DriveOAuthResult.Failed {
-        val errorType = DriveOAuthTokenTracker.classifyOAuthErrorPayload(
-            httpStatus = statusCode,
-            responseBody = rawBody,
-        )
-        val parsedError = runCatching {
-            json.decodeFromString<GoogleTokenResponse>(rawBody)
-        }.getOrNull()
+        val errorType =
+            DriveOAuthTokenTracker.classifyOAuthErrorPayload(
+                httpStatus = statusCode,
+                responseBody = rawBody,
+            )
+        val parsedError =
+            runCatching {
+                json.decodeFromString<GoogleTokenResponse>(rawBody)
+            }.getOrNull()
         logger.warn(
             event = "${eventPrefix}_failed",
             attributes = mapOf("statusCode" to statusCode.toString()),
         )
-        val message = parsedError?.errorDescription?.takeIf { it.isNotBlank() }
-            ?: when (errorType) {
-                DriveOAuthErrorType.INVALID_GRANT ->
-                    "Google Drive authorization expired or was revoked. Tap Reconnect to sign in again."
-                DriveOAuthErrorType.CLIENT_USER_MISMATCH ->
-                    "Google Drive OAuth client configuration mismatch."
-                DriveOAuthErrorType.NETWORK_UNAVAILABLE,
-                DriveOAuthErrorType.NONE,
-                -> "Google Drive authorization failed (HTTP $statusCode)."
-            }
+        val message =
+            parsedError?.errorDescription?.takeIf { it.isNotBlank() }
+                ?: when (errorType) {
+                    DriveOAuthErrorType.INVALID_GRANT ->
+                        "Google Drive authorization expired or was revoked. Tap Reconnect to sign in again."
+                    DriveOAuthErrorType.CLIENT_USER_MISMATCH ->
+                        "Google Drive OAuth client configuration mismatch."
+                    DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+                    DriveOAuthErrorType.NONE,
+                    -> "Google Drive authorization failed (HTTP $statusCode)."
+                }
         return DriveOAuthResult.Failed(errorType = errorType, message = message)
     }
 
@@ -197,9 +210,10 @@ class PkceBrowserDriveOAuthClient(
         nowEpochMs: Long,
         eventPrefix: String,
     ): DriveOAuthResult {
-        val parsed = runCatching {
-            json.decodeFromString<GoogleTokenResponse>(rawBody)
-        }.getOrNull()
+        val parsed =
+            runCatching {
+                json.decodeFromString<GoogleTokenResponse>(rawBody)
+            }.getOrNull()
 
         val accessToken = parsed?.accessToken
         if (accessToken.isNullOrBlank()) {
@@ -210,17 +224,19 @@ class PkceBrowserDriveOAuthClient(
             )
         }
 
-        val expiresAt = parsed.expiresInSeconds
-            ?.takeIf { it > 0L }
-            ?.let { nowEpochMs + it * 1000L }
+        val expiresAt =
+            parsed.expiresInSeconds
+                ?.takeIf { it > 0L }
+                ?.let { nowEpochMs + it * 1000L }
 
         logger.info(event = "${eventPrefix}_succeeded")
         return DriveOAuthResult.Authorized(
-            token = DriveOAuthToken(
-                accessToken = accessToken,
-                refreshToken = parsed.refreshToken?.takeIf { it.isNotBlank() } ?: existingRefreshToken,
-                expiresAtEpochMs = expiresAt,
-            ),
+            token =
+                DriveOAuthToken(
+                    accessToken = accessToken,
+                    refreshToken = parsed.refreshToken?.takeIf { it.isNotBlank() } ?: existingRefreshToken,
+                    expiresAtEpochMs = expiresAt,
+                ),
         )
     }
 
@@ -236,20 +252,22 @@ class PkceBrowserDriveOAuthClient(
         const val DEFAULT_REDIRECT_URI = "com.mysmsapp.privatesms:/oauth2redirect"
         private const val CODE_VERIFIER_BYTE_LENGTH = 32
         private const val STATE_BYTE_LENGTH = 16
-        private val ALLOWED_SCOPES = setOf(
-            DriveSyncScopeMode.DRIVE_FILE_VISIBLE.oauthScope,
-            DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN.oauthScope,
-        )
+        private val ALLOWED_SCOPES =
+            setOf(
+                DriveSyncScopeMode.DRIVE_FILE_VISIBLE.oauthScope,
+                DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN.oauthScope,
+            )
 
         fun computeS256CodeChallenge(codeVerifier: String): String {
-            val digest = MessageDigest.getInstance("SHA-256")
-                .digest(codeVerifier.toByteArray(StandardCharsets.US_ASCII))
+            val digest =
+                MessageDigest
+                    .getInstance("SHA-256")
+                    .digest(codeVerifier.toByteArray(StandardCharsets.US_ASCII))
             return Base64.getUrlEncoder().withoutPadding().encodeToString(digest)
         }
     }
 }
 
 object DriveOAuthClientFactory {
-    fun create(logger: PrivacySafeLogger): DriveOAuthClient =
-        PkceBrowserDriveOAuthClient(logger = logger)
+    fun create(logger: PrivacySafeLogger): DriveOAuthClient = PkceBrowserDriveOAuthClient(logger = logger)
 }

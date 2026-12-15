@@ -16,11 +16,12 @@ object SubscriptionIdExtractor {
 
     fun extractSubId(intent: Intent?): Int {
         if (intent == null) return SubscriptionManager.INVALID_SUBSCRIPTION_ID
-        val keys = listOf(
-            SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX,
-            Telephony.Sms.SUBSCRIPTION_ID,
-            EXTRA_LEGACY_SUBSCRIPTION,
-        )
+        val keys =
+            listOf(
+                SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX,
+                Telephony.Sms.SUBSCRIPTION_ID,
+                EXTRA_LEGACY_SUBSCRIPTION,
+            )
         for (key in keys) {
             if (intent.hasExtra(key)) {
                 val value = intent.getIntExtra(key, SubscriptionManager.INVALID_SUBSCRIPTION_ID)
@@ -81,27 +82,29 @@ object ComposeSmsUriParser {
         if (intent == null) return ComposeDraftPayload(recipients = "", body = "")
 
         val uriRecipients = extractRecipients(intent.data)
-        val fallbackRecipients = if (uriRecipients.isEmpty()) {
-            val addressExtra = intent.getStringExtra(EXTRA_ADDRESS).orEmpty()
-            val arrayExtra = intent.getStringArrayExtra(Intent.EXTRA_EMAIL)?.toList().orEmpty()
-            (splitRecipientTokens(addressExtra) + arrayExtra.flatMap(::splitRecipientTokens))
-                .distinct()
-        } else {
-            uriRecipients
-        }
+        val fallbackRecipients =
+            if (uriRecipients.isEmpty()) {
+                val addressExtra = intent.getStringExtra(EXTRA_ADDRESS).orEmpty()
+                val arrayExtra = intent.getStringArrayExtra(Intent.EXTRA_EMAIL)?.toList().orEmpty()
+                (splitRecipientTokens(addressExtra) + arrayExtra.flatMap(::splitRecipientTokens))
+                    .distinct()
+            } else {
+                uriRecipients
+            }
 
         val bodyFromExtraText = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
         val bodyFromSmsBody = intent.getStringExtra(EXTRA_SMS_BODY)
         val bodyFromUriQuery = extractQueryBody(intent.data)
 
-        val resolvedBody = when {
-            !bodyFromExtraText.isNullOrEmpty() -> bodyFromExtraText
-            !bodyFromSmsBody.isNullOrEmpty() -> bodyFromSmsBody
-            !bodyFromUriQuery.isNullOrEmpty() -> bodyFromUriQuery
-            bodyFromExtraText != null -> bodyFromExtraText
-            bodyFromSmsBody != null -> bodyFromSmsBody
-            else -> ""
-        }
+        val resolvedBody =
+            when {
+                !bodyFromExtraText.isNullOrEmpty() -> bodyFromExtraText
+                !bodyFromSmsBody.isNullOrEmpty() -> bodyFromSmsBody
+                !bodyFromUriQuery.isNullOrEmpty() -> bodyFromUriQuery
+                bodyFromExtraText != null -> bodyFromExtraText
+                bodyFromSmsBody != null -> bodyFromSmsBody
+                else -> ""
+            }
 
         return ComposeDraftPayload(
             recipients = fallbackRecipients.joinToString(", "),
@@ -110,7 +113,8 @@ object ComposeSmsUriParser {
     }
 
     private fun splitRecipientTokens(raw: String): List<String> =
-        raw.split(',', ';')
+        raw
+            .split(',', ';')
             .map { it.trim() }
             .filter { it.isNotEmpty() }
 }

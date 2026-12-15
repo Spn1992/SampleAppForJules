@@ -1,24 +1,22 @@
 package com.mysmsapp.privatesms.core.security
 
-import java.io.File
-import java.nio.charset.StandardCharsets
-import java.security.GeneralSecurityException
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import java.nio.charset.StandardCharsets
+import java.security.GeneralSecurityException
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
 
 class FinancePinStoreAndAuthSessionTest {
-
     @TempDir
     lateinit var tempDir: File
 
-    private fun testWrappingKey(): SecretKey =
-        KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+    private fun testWrappingKey(): SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
 
     @Test
     fun `finance pin wrapping key policy enforces non-biometric AES-256-GCM invariant`() {
@@ -36,12 +34,13 @@ class FinancePinStoreAndAuthSessionTest {
     private fun newPersistedSession(
         wrappingKey: SecretKey,
         clock: () -> Long,
-    ): FinanceAuthSessionManager = FinanceAuthSessionManager(
-        pinStore = KeystoreFinancePinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }),
-        clockMillis = clock,
-        inactivityTimeoutMillis = 5L * 60L * 1000L,
-        pbkdf2Iterations = 20_000,
-    )
+    ): FinanceAuthSessionManager =
+        FinanceAuthSessionManager(
+            pinStore = KeystoreFinancePinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }),
+            clockMillis = clock,
+            inactivityTimeoutMillis = 5L * 60L * 1000L,
+            pbkdf2Iterations = 20_000,
+        )
 
     @Test
     fun `persisted finance lock and PIN survive restarts with progressive throttling`() {
@@ -115,9 +114,10 @@ class FinancePinStoreAndAuthSessionTest {
 
         // Tampering with encrypted state file fails AEAD verification
         val stateFile = File(tempDir, KeystoreFinancePinStore.ENCRYPTED_STATE_FILE_NAME)
-        val tampered = stateFile.readBytes().also { bytes ->
-            bytes[bytes.lastIndex] = (bytes.last().toInt() xor 0xFF).toByte()
-        }
+        val tampered =
+            stateFile.readBytes().also { bytes ->
+                bytes[bytes.lastIndex] = (bytes.last().toInt() xor 0xFF).toByte()
+            }
         stateFile.writeBytes(tampered)
         assertThrows(GeneralSecurityException::class.java) {
             KeystoreFinancePinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }).read()
@@ -128,14 +128,16 @@ class FinancePinStoreAndAuthSessionTest {
     fun `finance auth session is strictly independent from private vault auth session`() {
         val vaultKey = testWrappingKey()
         val financeKey = testWrappingKey()
-        val vaultSession = VaultAuthSessionManager(
-            pinStore = KeystoreVaultPinStore(noBackupDir = tempDir, wrappingKeyProvider = { vaultKey }),
-            pbkdf2Iterations = 10_000,
-        )
-        val financeSession = FinanceAuthSessionManager(
-            pinStore = KeystoreFinancePinStore(noBackupDir = tempDir, wrappingKeyProvider = { financeKey }),
-            pbkdf2Iterations = 10_000,
-        )
+        val vaultSession =
+            VaultAuthSessionManager(
+                pinStore = KeystoreVaultPinStore(noBackupDir = tempDir, wrappingKeyProvider = { vaultKey }),
+                pbkdf2Iterations = 10_000,
+            )
+        val financeSession =
+            FinanceAuthSessionManager(
+                pinStore = KeystoreFinancePinStore(noBackupDir = tempDir, wrappingKeyProvider = { financeKey }),
+                pbkdf2Iterations = 10_000,
+            )
 
         vaultSession.unlockWithBiometricSuccess()
         vaultSession.configureVaultPin("1111".toCharArray())

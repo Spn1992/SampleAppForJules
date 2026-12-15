@@ -8,19 +8,19 @@ import androidx.work.DelegatingWorkerFactory
 import androidx.work.testing.TestListenableWorkerBuilder
 import com.mysmsapp.privatesms.core.telephony.TrashPurgeWorker
 import com.mysmsapp.privatesms.feature.backup.worker.ScheduledBackupWorker
-import java.io.File
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
 class WorkManagerWiringTest {
-
     @Test
+    @Suppress("ktlint:standard:max-line-length")
     fun `PrivateSmsApplication implements Configuration Provider and creates ScheduledBackupWorker and TrashPurgeWorker via composite WorkerFactory`() {
         val app = ApplicationProvider.getApplicationContext<Context>()
         assertTrue(
@@ -35,24 +35,27 @@ class WorkManagerWiringTest {
             config.workerFactory is DelegatingWorkerFactory,
         )
 
-        val backupWorker = TestListenableWorkerBuilder<ScheduledBackupWorker>(app)
-            .setWorkerFactory(config.workerFactory)
-            .build()
+        val backupWorker =
+            TestListenableWorkerBuilder<ScheduledBackupWorker>(app)
+                .setWorkerFactory(config.workerFactory)
+                .build()
         assertNotNull(backupWorker)
         assertTrue(backupWorker is ScheduledBackupWorker)
 
-        val trashPurgeWorker = TestListenableWorkerBuilder<TrashPurgeWorker>(app)
-            .setWorkerFactory(config.workerFactory)
-            .build()
+        val trashPurgeWorker =
+            TestListenableWorkerBuilder<TrashPurgeWorker>(app)
+                .setWorkerFactory(config.workerFactory)
+                .build()
         assertNotNull(trashPurgeWorker)
         assertTrue(trashPurgeWorker is TrashPurgeWorker)
     }
 
     @Test
     fun `AndroidManifest disables default WorkManagerInitializer with tools node remove`() {
-        val repoRoot = generateSequence(File(System.getProperty("user.dir") ?: ".")) { it.parentFile }
-            .firstOrNull { File(it, "settings.gradle.kts").exists() }
-            ?: error("Could not locate repository root")
+        val repoRoot =
+            generateSequence(File(System.getProperty("user.dir") ?: ".")) { it.parentFile }
+                .firstOrNull { File(it, "settings.gradle.kts").exists() }
+                ?: error("Could not locate repository root")
 
         val manifestText = File(repoRoot, "app/src/main/AndroidManifest.xml").readText()
         assertTrue(manifestText.contains("androidx.startup.InitializationProvider"))

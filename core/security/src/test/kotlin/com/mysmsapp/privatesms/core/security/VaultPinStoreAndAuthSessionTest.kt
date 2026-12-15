@@ -2,26 +2,24 @@ package com.mysmsapp.privatesms.core.security
 
 import android.os.Build
 import androidx.biometric.BiometricManager
-import java.io.File
-import java.io.IOException
-import java.nio.charset.StandardCharsets
-import java.security.GeneralSecurityException
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import java.io.IOException
+import java.nio.charset.StandardCharsets
+import java.security.GeneralSecurityException
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
 
 class VaultPinStoreAndAuthSessionTest {
-
     @TempDir
     lateinit var tempDir: File
 
-    private fun testWrappingKey(): SecretKey =
-        KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+    private fun testWrappingKey(): SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
 
     @Test
     fun `vault pin wrapping key policy enforces non-biometric AES-256-GCM invariant`() {
@@ -41,16 +39,18 @@ class VaultPinStoreAndAuthSessionTest {
         val wrappingKey = testWrappingKey()
         var now = 10_000_000L
 
-        val store1 = KeystoreVaultPinStore(
-            noBackupDir = tempDir,
-            wrappingKeyProvider = { wrappingKey },
-        )
-        val session1 = VaultAuthSessionManager(
-            pinStore = store1,
-            clockMillis = { now },
-            inactivityTimeoutMillis = 5L * 60L * 1000L,
-            pbkdf2Iterations = 20_000,
-        )
+        val store1 =
+            KeystoreVaultPinStore(
+                noBackupDir = tempDir,
+                wrappingKeyProvider = { wrappingKey },
+            )
+        val session1 =
+            VaultAuthSessionManager(
+                pinStore = store1,
+                clockMillis = { now },
+                inactivityTimeoutMillis = 5L * 60L * 1000L,
+                pbkdf2Iterations = 20_000,
+            )
         assertFalse(session1.isPinConfigured.value)
 
         session1.unlockWithBiometricSuccess()
@@ -68,16 +68,18 @@ class VaultPinStoreAndAuthSessionTest {
         assertFalse(rawDiskText.contains("482915"))
 
         // Simulate app restart with brand-new store & session manager instances
-        val store2 = KeystoreVaultPinStore(
-            noBackupDir = tempDir,
-            wrappingKeyProvider = { wrappingKey },
-        )
-        val session2 = VaultAuthSessionManager(
-            pinStore = store2,
-            clockMillis = { now },
-            inactivityTimeoutMillis = 5L * 60L * 1000L,
-            pbkdf2Iterations = 20_000,
-        )
+        val store2 =
+            KeystoreVaultPinStore(
+                noBackupDir = tempDir,
+                wrappingKeyProvider = { wrappingKey },
+            )
+        val session2 =
+            VaultAuthSessionManager(
+                pinStore = store2,
+                clockMillis = { now },
+                inactivityTimeoutMillis = 5L * 60L * 1000L,
+                pbkdf2Iterations = 20_000,
+            )
         assertTrue(session2.isPinConfigured.value)
         assertFalse(session2.isUnlocked.value)
 
@@ -89,12 +91,13 @@ class VaultPinStoreAndAuthSessionTest {
         assertTrue(session2.isThrottled(now))
 
         // Restart during throttle window: throttle state must still be enforced
-        val session3 = VaultAuthSessionManager(
-            pinStore = KeystoreVaultPinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }),
-            clockMillis = { now },
-            inactivityTimeoutMillis = 5L * 60L * 1000L,
-            pbkdf2Iterations = 20_000,
-        )
+        val session3 =
+            VaultAuthSessionManager(
+                pinStore = KeystoreVaultPinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }),
+                clockMillis = { now },
+                inactivityTimeoutMillis = 5L * 60L * 1000L,
+                pbkdf2Iterations = 20_000,
+            )
         assertEquals(1, session3.failedAttempts.value)
         assertTrue(session3.isThrottled(now))
         assertFalse(session3.unlockWithPin("482915".toCharArray()))
@@ -112,9 +115,10 @@ class VaultPinStoreAndAuthSessionTest {
         assertFalse(session3.isUnlocked.value)
 
         // Tampering with ciphertext fails AEAD decryption
-        val tampered = stateFile.readBytes().also { bytes ->
-            bytes[bytes.lastIndex] = (bytes.last().toInt() xor 0xFF).toByte()
-        }
+        val tampered =
+            stateFile.readBytes().also { bytes ->
+                bytes[bytes.lastIndex] = (bytes.last().toInt() xor 0xFF).toByte()
+            }
         stateFile.writeBytes(tampered)
         assertThrows(GeneralSecurityException::class.java) {
             KeystoreVaultPinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }).read()
@@ -142,10 +146,11 @@ class VaultPinStoreAndAuthSessionTest {
     @Test
     fun `configureVaultPin rejects calls while locked on fresh and existing PINs`() {
         // Bypass path 1: fresh locked session with no PIN configured
-        val sessionA = VaultAuthSessionManager(
-            pinStore = InMemoryVaultPinStore(),
-            pbkdf2Iterations = 10_000,
-        )
+        val sessionA =
+            VaultAuthSessionManager(
+                pinStore = InMemoryVaultPinStore(),
+                pbkdf2Iterations = 10_000,
+            )
         val blockedFirstPin = "1234".toCharArray()
         assertThrows(IllegalStateException::class.java) {
             sessionA.configureVaultPin(blockedFirstPin)
@@ -159,11 +164,12 @@ class VaultPinStoreAndAuthSessionTest {
         // Bypass path 2: overwriting an existing PIN while locked must fail and preserve salt, hash, and throttle counters
         var now = 1_000_000L
         val storeB = InMemoryVaultPinStore()
-        val sessionB = VaultAuthSessionManager(
-            pinStore = storeB,
-            clockMillis = { now },
-            pbkdf2Iterations = 10_000,
-        )
+        val sessionB =
+            VaultAuthSessionManager(
+                pinStore = storeB,
+                clockMillis = { now },
+                pbkdf2Iterations = 10_000,
+            )
         sessionB.unlockWithBiometricSuccess()
         sessionB.configureVaultPin("9876".toCharArray())
         assertTrue(sessionB.isPinConfigured.value)
@@ -199,24 +205,28 @@ class VaultPinStoreAndAuthSessionTest {
     fun `pinStore read failure fails closed and blocks unauthenticated PIN reconfiguration`() {
         var shouldThrowOnRead = true
         val delegate = InMemoryVaultPinStore()
-        val failingStore = object : VaultPinStore {
-            override val policy: VaultPinKeyPolicy = delegate.policy
-            override fun read(): VaultPinRecord {
-                if (shouldThrowOnRead) {
-                    throw IOException("Simulated Keystore or I/O read failure")
+        val failingStore =
+            object : VaultPinStore {
+                override val policy: VaultPinKeyPolicy = delegate.policy
+
+                override fun read(): VaultPinRecord {
+                    if (shouldThrowOnRead) {
+                        throw IOException("Simulated Keystore or I/O read failure")
+                    }
+                    return delegate.read()
                 }
-                return delegate.read()
+
+                override fun write(record: VaultPinRecord) = delegate.write(record)
+
+                override fun clear() = delegate.clear()
             }
 
-            override fun write(record: VaultPinRecord) = delegate.write(record)
-            override fun clear() = delegate.clear()
-        }
-
         // Bypass path 3: storage read error must NOT reset isPinConfigured to false or allow unauthenticated setup
-        val session = VaultAuthSessionManager(
-            pinStore = failingStore,
-            pbkdf2Iterations = 10_000,
-        )
+        val session =
+            VaultAuthSessionManager(
+                pinStore = failingStore,
+                pbkdf2Iterations = 10_000,
+            )
         assertTrue(session.hasPinStorageReadError.value)
         assertTrue(session.isPinConfigured.value)
         assertFalse(session.isUnlocked.value)
@@ -271,15 +281,17 @@ class VaultPinStoreAndAuthSessionTest {
         val wrappingKey = testWrappingKey()
         val now = 20_000_000L
 
-        val store1 = KeystoreVaultPinStore(
-            noBackupDir = tempDir,
-            wrappingKeyProvider = { wrappingKey },
-        )
-        val session1 = VaultAuthSessionManager(
-            pinStore = store1,
-            clockMillis = { now },
-            pbkdf2Iterations = 10_000,
-        )
+        val store1 =
+            KeystoreVaultPinStore(
+                noBackupDir = tempDir,
+                wrappingKeyProvider = { wrappingKey },
+            )
+        val session1 =
+            VaultAuthSessionManager(
+                pinStore = store1,
+                clockMillis = { now },
+                pbkdf2Iterations = 10_000,
+            )
         assertFalse(session1.isAppLockEnabled.value)
 
         session1.unlockWithBiometricSuccess()
@@ -288,11 +300,12 @@ class VaultPinStoreAndAuthSessionTest {
         assertTrue(session1.isAppLockEnabled.value)
 
         // Simulate cold restart with brand-new store and session manager
-        val session2 = VaultAuthSessionManager(
-            pinStore = KeystoreVaultPinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }),
-            clockMillis = { now },
-            pbkdf2Iterations = 10_000,
-        )
+        val session2 =
+            VaultAuthSessionManager(
+                pinStore = KeystoreVaultPinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }),
+                clockMillis = { now },
+                pbkdf2Iterations = 10_000,
+            )
         assertTrue(session2.isAppLockEnabled.value)
         assertFalse(session2.isUnlocked.value)
         assertFalse(session2.isAppUnlocked.value)
@@ -313,20 +326,22 @@ class VaultPinStoreAndAuthSessionTest {
 
         // Disabling persists across restart
         session2.setAppLockEnabled(false)
-        val session3 = VaultAuthSessionManager(
-            pinStore = KeystoreVaultPinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }),
-            clockMillis = { now },
-            pbkdf2Iterations = 10_000,
-        )
+        val session3 =
+            VaultAuthSessionManager(
+                pinStore = KeystoreVaultPinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }),
+                clockMillis = { now },
+                pbkdf2Iterations = 10_000,
+            )
         assertFalse(session3.isAppLockEnabled.value)
     }
 
     @Test
     fun `configureVaultPin blocks unauthenticated setup when app lock is enabled`() {
-        val appLockedSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
-            setAppLockEnabled(true)
-            lockSession()
-        }
+        val appLockedSession =
+            VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+                setAppLockEnabled(true)
+                lockSession()
+            }
         val appPin = "8765".toCharArray()
         assertThrows(IllegalStateException::class.java) {
             appLockedSession.configureVaultPin(appPin)
@@ -341,12 +356,13 @@ class VaultPinStoreAndAuthSessionTest {
 
     @Test
     fun `lockVaultSession locks only vault without locking whole-app session`() {
-        val session = VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
-            unlockWithBiometricSuccess()
-            configureVaultPin("1122".toCharArray())
-            setAppLockEnabled(true)
-            unlockWithBiometricSuccess()
-        }
+        val session =
+            VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+                unlockWithBiometricSuccess()
+                configureVaultPin("1122".toCharArray())
+                setAppLockEnabled(true)
+                unlockWithBiometricSuccess()
+            }
         assertTrue(session.isUnlocked.value)
         assertTrue(session.isAppUnlocked.value)
 
@@ -359,16 +375,17 @@ class VaultPinStoreAndAuthSessionTest {
     fun `onUserInteraction and checkAutoLockOnTimeout expire app session even when vault is locked`() {
         var now = 100_000_000L
         val timeout = 60_000L
-        val session = VaultAuthSessionManager(
-            clockMillis = { now },
-            inactivityTimeoutMillis = timeout,
-            pbkdf2Iterations = 10_000,
-        ).apply {
-            setAppLockEnabled(true)
-            unlockWithBiometricSuccess()
-            // Navigating out of Vault leaves only App unlocked
-            lockVaultSession()
-        }
+        val session =
+            VaultAuthSessionManager(
+                clockMillis = { now },
+                inactivityTimeoutMillis = timeout,
+                pbkdf2Iterations = 10_000,
+            ).apply {
+                setAppLockEnabled(true)
+                unlockWithBiometricSuccess()
+                // Navigating out of Vault leaves only App unlocked
+                lockVaultSession()
+            }
         assertFalse(session.isUnlocked.value)
         assertTrue(session.isAppUnlocked.value)
 

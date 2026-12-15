@@ -55,18 +55,21 @@ fun SimSelectorChip(
             )
         },
         shape = CircleShape,
-        colors = AssistChipDefaults.assistChipColors(
-            containerColor = colors.secondaryContainer,
-            labelColor = contentColor,
-            leadingIconContentColor = contentColor,
-        ),
-        border = AssistChipDefaults.assistChipBorder(
-            enabled = enabled,
-            borderColor = borderColor,
-            borderWidth = 1.dp,
-        ),
-        modifier = modifier
-            .minimumInteractiveComponentSize()
-            .semantics { onClick(label = onClickLabel, action = null) },
+        colors =
+            AssistChipDefaults.assistChipColors(
+                containerColor = colors.secondaryContainer,
+                labelColor = contentColor,
+                leadingIconContentColor = contentColor,
+            ),
+        border =
+            AssistChipDefaults.assistChipBorder(
+                enabled = enabled,
+                borderColor = borderColor,
+                borderWidth = 1.dp,
+            ),
+        modifier =
+            modifier
+                .minimumInteractiveComponentSize()
+                .semantics { onClick(label = onClickLabel, action = null) },
     )
 }

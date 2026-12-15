@@ -3,22 +3,21 @@ package com.mysmsapp.privatesms
 import android.os.Build
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
-import java.io.File
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executor
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
 class PrivateSmsApplicationStartupSweepTest {
-
     @Test
     fun `onCreate sweeps legacy verified-restore and ciphertext-cache tmp files off the main thread`() {
         val app = ApplicationProvider.getApplicationContext<PrivateSmsApplication>()
@@ -29,13 +28,14 @@ class PrivateSmsApplicationStartupSweepTest {
 
         val latch = CountDownLatch(1)
         val ranOffMainThread = AtomicBoolean(false)
-        app.startupCleanupExecutor = Executor { runnable ->
-            Thread {
-                ranOffMainThread.set(Looper.myLooper() != Looper.getMainLooper())
-                runnable.run()
-                latch.countDown()
-            }.start()
-        }
+        app.startupCleanupExecutor =
+            Executor { runnable ->
+                Thread {
+                    ranOffMainThread.set(Looper.myLooper() != Looper.getMainLooper())
+                    runnable.run()
+                    latch.countDown()
+                }.start()
+            }
 
         app.onCreate()
 

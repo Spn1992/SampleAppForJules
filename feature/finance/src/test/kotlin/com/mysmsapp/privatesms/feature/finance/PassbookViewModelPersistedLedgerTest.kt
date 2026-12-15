@@ -13,9 +13,6 @@ import com.mysmsapp.privatesms.core.model.SmartReminderItem
 import com.mysmsapp.privatesms.core.model.UserTransactionOverride
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import com.mysmsapp.privatesms.intelligence.extractors.SamplePassbookCorpus
-import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -32,20 +29,24 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 class PassbookViewModelPersistedLedgerTest {
-
     private lateinit var database: PrivateSmsDatabase
     private lateinit var repository: OfflinePassbookRepository
-    private val mainExecutor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "passbook-test-main")
-    }
+    private val mainExecutor =
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "passbook-test-main")
+        }
     private val mainDispatcher = mainExecutor.asCoroutineDispatcher()
-    private val bgExecutor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "passbook-bg-worker")
-    }
+    private val bgExecutor =
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "passbook-bg-worker")
+        }
     private val bgDispatcher = bgExecutor.asCoroutineDispatcher()
 
     @Before
@@ -72,12 +73,13 @@ class PassbookViewModelPersistedLedgerTest {
             val corpus = SamplePassbookCorpus.fifteenSmsBenchmarkCorpus()
             val refTime = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS
             val baselineEngine = PassbookLedgerEngine()
-            val expectedSummary = baselineEngine.processCorpus(
-                messages = corpus,
-                userOverrides = emptyMap(),
-                referenceTimeEpochMillis = refTime,
-                monthLabelOverride = "Nov 2026",
-            )
+            val expectedSummary =
+                baselineEngine.processCorpus(
+                    messages = corpus,
+                    userOverrides = emptyMap(),
+                    referenceTimeEpochMillis = refTime,
+                    monthLabelOverride = "Nov 2026",
+                )
 
             repository.persistComputedLedger(
                 messages = corpus,
@@ -88,21 +90,23 @@ class PassbookViewModelPersistedLedgerTest {
 
             val recordedThreads = CopyOnWriteArrayList<String>()
             val spyEngine = SpyPassbookLedgerEngine(recordedThreads)
-            val viewModel = PassbookViewModel(
-                initialReferenceTimeMillis = refTime,
-                engine = spyEngine,
-                repository = repository,
-                defaultDispatcher = bgDispatcher,
-                ioDispatcher = bgDispatcher,
-            )
+            val viewModel =
+                PassbookViewModel(
+                    initialReferenceTimeMillis = refTime,
+                    engine = spyEngine,
+                    repository = repository,
+                    defaultDispatcher = bgDispatcher,
+                    ioDispatcher = bgDispatcher,
+                )
             viewModel.setReferenceTime(refTime, monthLabelOverride = "Nov 2026")
 
-            val loadedState = withTimeout(5_000L) {
-                viewModel.uiState.first { state ->
-                    state.summary.allTransactions.size == expectedSummary.allTransactions.size &&
-                        state.summary.monthLabel == "Nov 2026"
+            val loadedState =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first { state ->
+                        state.summary.allTransactions.size == expectedSummary.allTransactions.size &&
+                            state.summary.monthLabel == "Nov 2026"
+                    }
                 }
-            }
 
             assertEquals(expectedSummary, loadedState.summary)
             assertEquals(
@@ -130,9 +134,10 @@ class PassbookViewModelPersistedLedgerTest {
         spyEngine: SpyPassbookLedgerEngine,
     ) {
         viewModel.selectTransaction(targetTxnId)
-        val selectedState = withTimeout(5_000L) {
-            viewModel.uiState.first { it.selectedSourceSms?.smsId == "SMS-11" }
-        }
+        val selectedState =
+            withTimeout(5_000L) {
+                viewModel.uiState.first { it.selectedSourceSms?.smsId == "SMS-11" }
+            }
         assertNotNull(selectedState.selectedSourceSms)
         assertEquals("SMS-11", selectedState.selectedSourceSms?.smsId)
 
@@ -141,9 +146,10 @@ class PassbookViewModelPersistedLedgerTest {
             newState = FinancialTransactionState.POSTED_EXPENSE,
             newMerchantName = "Paytm Groceries",
         )
-        val overriddenState = withTimeout(5_000L) {
-            viewModel.uiState.first { it.summary.netSpendPaise == 1_349_900L }
-        }
+        val overriddenState =
+            withTimeout(5_000L) {
+                viewModel.uiState.first { it.summary.netSpendPaise == 1_349_900L }
+            }
         assertEquals("Paytm Groceries", overriddenState.userOverrides[targetTxnId]?.overriddenMerchantName)
         assertEquals(0, spyEngine.processCorpusCalls.get())
     }
@@ -170,6 +176,7 @@ class PassbookViewModelPersistedLedgerTest {
                 alreadyGated = alreadyGated,
             )
         }
+
         override fun buildSummaryFromPersistedRows(
             transactions: List<FinancialTransaction>,
             accounts: List<FinancialAccountRef>,

@@ -25,7 +25,6 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -65,9 +64,10 @@ fun VaultAndRecycleBinScreen(
     modifier: Modifier = Modifier,
 ) {
     Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .testTag("vault_recycle_bin_screen"),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .testTag("vault_recycle_bin_screen"),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             VaultTopBar(
@@ -77,11 +77,12 @@ fun VaultAndRecycleBinScreen(
         },
     ) { innerPadding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Column(
@@ -142,10 +143,11 @@ internal fun VaultTopBar(
             backButtonTestTag = "nav_back_button",
             leadingSpacing = 4.dp,
             trailingActions = trailingAction?.let { action -> { action() } },
-            modifier = Modifier
-                .statusBarsPadding()
-                .heightIn(min = 64.dp)
-                .padding(horizontal = 8.dp, vertical = 8.dp),
+            modifier =
+                Modifier
+                    .statusBarsPadding()
+                    .heightIn(min = 64.dp)
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
         )
     }
 }
@@ -157,9 +159,10 @@ private fun AssuranceBannerCard() {
         shape = RoundedCornerShape(12.dp),
         color = extended.primaryFixed.copy(alpha = 0.30f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("assurance_zero_cleartext_card"),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("assurance_zero_cleartext_card"),
     ) {
         Row(
             modifier = Modifier.padding(16.dp),
@@ -167,11 +170,12 @@ private fun AssuranceBannerCard() {
             verticalAlignment = Alignment.Top,
         ) {
             Box(
-                modifier = Modifier
-                    .padding(top = 2.dp)
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(extended.primaryFixed.copy(alpha = 0.60f)),
+                modifier =
+                    Modifier
+                        .padding(top = 2.dp)
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(extended.primaryFixed.copy(alpha = 0.60f)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -205,19 +209,21 @@ private fun PrivateVaultInventoryCard(
     onManageVaultClick: () -> Unit,
 ) {
     val extended = LocalPrivateSmsExtendedColors.current
-    val countSubtitle = if (conversationCount == 1) {
-        stringResource(R.string.private_vault_counts_singular_format, conversationCount, mmsPhotoCount)
-    } else {
-        stringResource(R.string.private_vault_counts_format, conversationCount, mmsPhotoCount)
-    }
+    val countSubtitle =
+        if (conversationCount == 1) {
+            stringResource(R.string.private_vault_counts_singular_format, conversationCount, mmsPhotoCount)
+        } else {
+            stringResource(R.string.private_vault_counts_format, conversationCount, mmsPhotoCount)
+        }
 
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = extended.surfaceLowest,
         border = BorderStroke(1.dp, extended.cardBorder),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("private_vault_card"),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("private_vault_card"),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -229,11 +235,12 @@ private fun PrivateVaultInventoryCard(
                 subtitle = countSubtitle,
             )
             StatusPillBadge(
-                label = if (isBiometricLocked) {
-                    stringResource(R.string.private_vault_badge_locked)
-                } else {
-                    stringResource(R.string.private_vault_badge_unlocked)
-                }
+                label =
+                    if (isBiometricLocked) {
+                        stringResource(R.string.private_vault_badge_locked)
+                    } else {
+                        stringResource(R.string.private_vault_badge_unlocked)
+                    },
             )
             Text(
                 text = stringResource(R.string.private_vault_description),
@@ -243,9 +250,10 @@ private fun PrivateVaultInventoryCard(
             TextButton(
                 onClick = onManageVaultClick,
                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("manage_vault_button"),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("manage_vault_button"),
             ) {
                 Text(
                     text = stringResource(R.string.private_vault_manage_cta),
@@ -265,28 +273,31 @@ private fun RecycleBinInventoryCard(
     onEmptyBinClick: () -> Unit,
 ) {
     val extended = LocalPrivateSmsExtendedColors.current
-    val countSubtitle = if (messageCount == 1) {
-        stringResource(R.string.recycle_bin_counts_singular_format, messageCount)
-    } else {
-        stringResource(R.string.recycle_bin_counts_format, messageCount)
-    }
+    val countSubtitle =
+        if (messageCount == 1) {
+            stringResource(R.string.recycle_bin_counts_singular_format, messageCount)
+        } else {
+            stringResource(R.string.recycle_bin_counts_format, messageCount)
+        }
 
-    val description = when {
-        messageCount <= 0 || leadItemTitle.isNullOrBlank() ->
-            stringResource(R.string.recycle_bin_empty_description)
-        messageCount == 1 ->
-            stringResource(R.string.recycle_bin_single_item_format, leadItemTitle)
-        else ->
-            stringResource(R.string.recycle_bin_lead_and_others_format, leadItemTitle, messageCount - 1)
-    }
+    val description =
+        when {
+            messageCount <= 0 || leadItemTitle.isNullOrBlank() ->
+                stringResource(R.string.recycle_bin_empty_description)
+            messageCount == 1 ->
+                stringResource(R.string.recycle_bin_single_item_format, leadItemTitle)
+            else ->
+                stringResource(R.string.recycle_bin_lead_and_others_format, leadItemTitle, messageCount - 1)
+        }
 
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = extended.surfaceLowest,
         border = BorderStroke(1.dp, extended.cardBorder),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("recycle_bin_card"),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("recycle_bin_card"),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -311,14 +322,16 @@ private fun RecycleBinInventoryCard(
                     onClick = onReviewClick,
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, extended.cardBorder),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = extended.surfaceLowest,
-                        contentColor = MaterialTheme.colorScheme.primary,
-                    ),
+                    colors =
+                        ButtonDefaults.outlinedButtonColors(
+                            containerColor = extended.surfaceLowest,
+                            contentColor = MaterialTheme.colorScheme.primary,
+                        ),
                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("review_recycle_bin_button"),
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("review_recycle_bin_button"),
                 ) {
                     Text(
                         text = stringResource(R.string.recycle_bin_review_cta),
@@ -331,18 +344,20 @@ private fun RecycleBinInventoryCard(
                     enabled = messageCount > 0,
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("empty_recycle_bin_button"),
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("empty_recycle_bin_button"),
                 ) {
                     Text(
                         text = stringResource(R.string.recycle_bin_empty_cta),
                         style = MaterialTheme.typography.labelLarge,
-                        color = if (messageCount > 0) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.outline
-                        },
+                        color =
+                            if (messageCount > 0) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.outline
+                            },
                     )
                 }
             }
@@ -360,9 +375,10 @@ private fun DefaultSmsOffboardingCard(
         shape = RoundedCornerShape(12.dp),
         color = extended.secondaryFixed.copy(alpha = 0.40f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.20f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("default_sms_offboarding_card"),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("default_sms_offboarding_card"),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -384,9 +400,10 @@ private fun DefaultSmsOffboardingCard(
                 PrivateSmsPrimaryButton(
                     onClick = onRestoreOrBackupClick,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("restore_or_backup_before_switching_button"),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("restore_or_backup_before_switching_button"),
                 ) {
                     Text(
                         text = stringResource(R.string.offboarding_card_primary_cta),
@@ -396,10 +413,11 @@ private fun DefaultSmsOffboardingCard(
                 TextButton(
                     onClick = onCheckDefaultStatusClick,
                     shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("check_default_sms_status_button"),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("check_default_sms_status_button"),
                 ) {
                     Text(
                         text = stringResource(R.string.offboarding_card_secondary_cta),

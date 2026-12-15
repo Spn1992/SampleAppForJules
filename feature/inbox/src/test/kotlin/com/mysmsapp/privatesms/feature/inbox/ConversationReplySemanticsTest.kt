@@ -26,32 +26,34 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
 class ConversationReplySemanticsTest {
-
     @get:Rule
     val composeRule = createComposeRule()
 
-    private val sampleHeader = TraiHeaderInfo(
-        rawSender = "AX-HDFCBK-S",
-        normalizedSender = "AX-HDFCBK-S",
-        suffix = TraiSuffix.S,
-        senderKind = SenderKind.DLT_HEADER,
-    )
+    private val sampleHeader =
+        TraiHeaderInfo(
+            rawSender = "AX-HDFCBK-S",
+            normalizedSender = "AX-HDFCBK-S",
+            suffix = TraiSuffix.S,
+            senderKind = SenderKind.DLT_HEADER,
+        )
 
     @Test
     fun conversationReplyBar_simChipExposesButtonRoleAndOnClickLabelAndReplyFieldHasPersistentLabel() {
-        val state = ConversationMoveUiState(
-            threadHeader = sampleHeader,
-            messages = emptyList(),
-            selectedMessageId = null,
-            activeSheetMode = ActiveSheetMode.NONE,
-            replyDraft = "On my way",
-            availableSims = listOf(
-                ActiveSimSlot(1, 0, "Airtel", "Airtel", isDefaultSms = true),
-                ActiveSimSlot(2, 1, "Jio", "Jio", isDefaultSms = false),
-            ),
-            selectedSubscriptionId = 1,
-            hasReadPhoneStatePermission = true,
-        )
+        val state =
+            ConversationMoveUiState(
+                threadHeader = sampleHeader,
+                messages = emptyList(),
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+                replyDraft = "On my way",
+                availableSims =
+                    listOf(
+                        ActiveSimSlot(1, 0, "Airtel", "Airtel", isDefaultSms = true),
+                        ActiveSimSlot(2, 1, "Jio", "Jio", isDefaultSms = false),
+                    ),
+                selectedSubscriptionId = 1,
+                hasReadPhoneStatePermission = true,
+            )
 
         composeRule.setContent {
             MySmsTheme {
@@ -71,13 +73,14 @@ class ConversationReplySemanticsTest {
 
     @Test
     fun conversationReplyBar_simChipUsesPermissionLabelWhenPhoneStatePermissionMissing() {
-        val state = ConversationMoveUiState(
-            threadHeader = sampleHeader,
-            messages = emptyList(),
-            selectedMessageId = null,
-            activeSheetMode = ActiveSheetMode.NONE,
-            hasReadPhoneStatePermission = false,
-        )
+        val state =
+            ConversationMoveUiState(
+                threadHeader = sampleHeader,
+                messages = emptyList(),
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+                hasReadPhoneStatePermission = false,
+            )
 
         composeRule.setContent {
             MySmsTheme {

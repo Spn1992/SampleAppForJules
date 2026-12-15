@@ -34,18 +34,19 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h844dp-xxhdpi")
 class InboxShortcutsAndBottomNavTest {
-
     @get:Rule(order = 0)
-    val registerComponentActivityRule = object : TestWatcher() {
-        override fun starting(description: Description?) {
-            val context = ApplicationProvider.getApplicationContext<Context>()
-            val info = ActivityInfo().apply {
-                name = ComponentActivity::class.java.name
-                packageName = context.packageName
+    val registerComponentActivityRule =
+        object : TestWatcher() {
+            override fun starting(description: Description?) {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val info =
+                    ActivityInfo().apply {
+                        name = ComponentActivity::class.java.name
+                        packageName = context.packageName
+                    }
+                shadowOf(context.packageManager).addOrUpdateActivity(info)
             }
-            shadowOf(context.packageManager).addOrUpdateActivity(info)
         }
-    }
 
     @get:Rule(order = 1)
     val composeRule = createComposeRule()
@@ -55,21 +56,22 @@ class InboxShortcutsAndBottomNavTest {
         var schedulerClicks = 0
         var remindersClicks = 0
 
-        val populatedThreads = (1..12).map { index ->
-            InboxThreadSummary(
-                threadKey = "thread:$index",
-                threadId = index.toLong(),
-                senderAddress = "+9198201441${10 + index}",
-                displayTitle = "Contact $index",
-                avatarInitials = "C$index",
-                snippet = "Recent message preview number $index",
-                timestampEpochMs = 1_750_000_000_000L - index * 60_000L,
-                formattedTimestamp = "10:0$index AM",
-                category = SmsCategory.PERSONAL,
-                unreadCount = if (index == 1) 2 else 0,
-                isMms = false,
-            )
-        }
+        val populatedThreads =
+            (1..12).map { index ->
+                InboxThreadSummary(
+                    threadKey = "thread:$index",
+                    threadId = index.toLong(),
+                    senderAddress = "+9198201441${10 + index}",
+                    displayTitle = "Contact $index",
+                    avatarInitials = "C$index",
+                    snippet = "Recent message preview number $index",
+                    timestampEpochMs = 1_750_000_000_000L - index * 60_000L,
+                    formattedTimestamp = "10:0$index AM",
+                    category = SmsCategory.PERSONAL,
+                    unreadCount = if (index == 1) 2 else 0,
+                    isMms = false,
+                )
+            }
 
         composeRule.setContent {
             MySmsTheme {
@@ -88,12 +90,14 @@ class InboxShortcutsAndBottomNavTest {
 
         composeRule.onNodeWithTag(InboxTestTags.THREADS_LIST).assertIsDisplayed()
 
-        composeRule.onNodeWithTag("inbox_open_scheduler_card")
+        composeRule
+            .onNodeWithTag("inbox_open_scheduler_card")
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
             .performClick()
 
-        composeRule.onNodeWithTag("inbox_open_reminders_card")
+        composeRule
+            .onNodeWithTag("inbox_open_reminders_card")
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
             .performClick()

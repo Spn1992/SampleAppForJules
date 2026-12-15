@@ -1,6 +1,8 @@
 package com.mysmsapp.privatesms.core.model
 
-enum class DistributionFlavor(val supportsBackupNetwork: Boolean) {
+enum class DistributionFlavor(
+    val supportsBackupNetwork: Boolean,
+) {
     STANDARD(supportsBackupNetwork = true),
     OFFLINE(supportsBackupNetwork = false),
 }
@@ -13,7 +15,10 @@ enum class MessageCategory {
     GENERAL,
 }
 
-enum class TraiHeaderSuffix(val code: Char?, val defaultCategory: MessageCategory) {
+enum class TraiHeaderSuffix(
+    val code: Char?,
+    val defaultCategory: MessageCategory,
+) {
     PROMOTIONAL('P', MessageCategory.PROMOTIONS),
     SERVICE('S', MessageCategory.TRANSACTIONS),
     TRANSACTIONAL('T', MessageCategory.TRANSACTIONS),
@@ -35,7 +40,17 @@ enum class TraiHeaderSuffix(val code: Char?, val defaultCategory: MessageCategor
 sealed interface AppError {
     val userMessageKey: String
 
-    data class StorageError(override val userMessageKey: String, val causeType: String) : AppError
-    data class SecurityError(override val userMessageKey: String, val recoverable: Boolean) : AppError
-    data class ValidationError(override val userMessageKey: String) : AppError
+    data class StorageError(
+        override val userMessageKey: String,
+        val causeType: String,
+    ) : AppError
+
+    data class SecurityError(
+        override val userMessageKey: String,
+        val recoverable: Boolean,
+    ) : AppError
+
+    data class ValidationError(
+        override val userMessageKey: String,
+    ) : AppError
 }

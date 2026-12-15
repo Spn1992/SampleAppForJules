@@ -17,13 +17,13 @@ import androidx.test.uiautomator.Until
 import com.mysmsapp.privatesms.core.designsystem.component.UnlockGuideTestTags
 import com.mysmsapp.privatesms.core.telephony.AndroidInstallSourceDetector
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingTestTags
-import java.util.regex.Pattern
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.regex.Pattern
 
 /**
  * End-to-end instrumentation verification invoked by `scripts/ci/verify_restricted_onboarding.sh`
@@ -33,7 +33,6 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 class RestrictedSettingsInstrumentationTest {
-
     @get:Rule
     val composeRule = createAndroidComposeRule<MainActivity>()
 

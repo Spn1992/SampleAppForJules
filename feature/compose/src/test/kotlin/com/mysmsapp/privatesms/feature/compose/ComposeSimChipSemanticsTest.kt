@@ -21,20 +21,21 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
 class ComposeSimChipSemanticsTest {
-
     @get:Rule
     val composeRule = createComposeRule()
 
     @Test
     fun composeSimChip_exposesButtonRoleAndSwitchSimOnClickLabel() {
-        val state = ComposeUiState(
-            availableSims = listOf(
-                ActiveSimSlot(1, 0, "Airtel", "Airtel", isDefaultSms = true),
-                ActiveSimSlot(2, 1, "Jio", "Jio", isDefaultSms = false),
-            ),
-            selectedSubscriptionId = 1,
-            hasReadPhoneStatePermission = true,
-        )
+        val state =
+            ComposeUiState(
+                availableSims =
+                    listOf(
+                        ActiveSimSlot(1, 0, "Airtel", "Airtel", isDefaultSms = true),
+                        ActiveSimSlot(2, 1, "Jio", "Jio", isDefaultSms = false),
+                    ),
+                selectedSubscriptionId = 1,
+                hasReadPhoneStatePermission = true,
+            )
 
         composeRule.setContent {
             MySmsTheme {
@@ -56,9 +57,10 @@ class ComposeSimChipSemanticsTest {
 
     @Test
     fun composeSimChip_exposesRequestPermissionOnClickLabelWhenPermissionMissing() {
-        val state = ComposeUiState(
-            hasReadPhoneStatePermission = false,
-        )
+        val state =
+            ComposeUiState(
+                hasReadPhoneStatePermission = false,
+            )
 
         composeRule.setContent {
             MySmsTheme {

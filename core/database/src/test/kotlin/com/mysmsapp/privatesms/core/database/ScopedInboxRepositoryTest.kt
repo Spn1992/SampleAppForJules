@@ -18,7 +18,6 @@ import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
 class ScopedInboxRepositoryTest {
-
     private lateinit var db: PrivateSmsDatabase
     private lateinit var repository: ScopedInboxRepository
 
@@ -35,97 +34,102 @@ class ScopedInboxRepositoryTest {
     }
 
     @Test
-    fun `persisted Move to Promotions rules protect OTPs, security, balance, debits, and mandates while keeping all messages in All Messages`() = runTest {
-        val seedLoanOffer = IncomingSms(
-            messageId = "msg-loan-seed",
-            sender = "AX-HDFCBK-S",
-            body = "Dear Customer, Pre-approved Personal Loan of Rs. 5,00,000 on A/c XX1902. Check eligibility: hdfcbk.io/pl",
-            timestampEpochMs = 1_764_925_320_000L
-        )
+    @Suppress("ktlint:standard:max-line-length")
+    fun `persisted Move to Promotions rules protect OTPs, security, balance, debits, and mandates while keeping all messages in All Messages`() =
+        runTest {
+            val seedLoanOffer =
+                IncomingSms(
+                    messageId = "msg-loan-seed",
+                    sender = "AX-HDFCBK-S",
+                    body = "Dear Customer, Pre-approved Personal Loan of Rs. 5,00,000 on A/c XX1902. Check eligibility: hdfcbk.io/pl",
+                    timestampEpochMs = 1_764_925_320_000L,
+                )
 
-        // Create All non-OTP rule (broadest allowed user scope) to verify even the broadest scope never mutes bank alerts
-        val savedRule = repository.applyMoveDecision(
-            anchorSms = seedLoanOffer,
-            targetCategory = SmsCategory.PROMOTIONS,
-            scope = RuleScope.ALL_NON_OTP
-        )
-        assertNotNull(savedRule)
+            // Create All non-OTP rule (broadest allowed user scope) to verify even the broadest scope never mutes bank alerts
+            val savedRule =
+                repository.applyMoveDecision(
+                    anchorSms = seedLoanOffer,
+                    targetCategory = SmsCategory.PROMOTIONS,
+                    scope = RuleScope.ALL_NON_OTP,
+                )
+            assertNotNull(savedRule)
 
-        val subsequentStream = listOf(
-            seedLoanOffer,
-            IncomingSms(
-                "msg-otp",
-                "AX-HDFCBK-S",
-                "671209 is your OTP for NetBanking login on 05-Dec-2026. Do not share.",
-                1_764_926_000_000L
-            ),
-            IncomingSms(
-                "msg-sec",
-                "AX-HDFCBK-S",
-                "Security Alert: New device login detected on NetBanking on 05-Dec-2026.",
-                1_764_926_100_000L
-            ),
-            IncomingSms(
-                "msg-bal",
-                "AX-HDFCBK-S",
-                "Available balance in your A/c XX1902 as on 05-Dec-2026 is INR 84,300.00.",
-                1_764_926_200_000L
-            ),
-            IncomingSms(
-                "msg-mandate",
-                "AX-HDFCBK-S",
-                "Auto-debit mandate of Rs. 499.00 for YOUTUBE on A/c XX1902 will be executed on 09-Dec-2026.",
-                1_764_926_300_000L
-            ),
-            IncomingSms(
-                "msg-debit",
-                "AX-HDFCBK-S",
-                "HDFC Bank Credit Card XX4821 used for INR 18,450.00 at AMAZON. To check EMI eligibility log on hdfcbk.io/emi T&C Apply",
-                1_764_926_400_000L
-            ),
-            IncomingSms(
-                "msg-general-update",
-                "AX-HDFCBK-S",
-                "Your e-statement email preference has been updated.",
-                1_764_926_500_000L
-            )
-        )
+            val subsequentStream =
+                listOf(
+                    seedLoanOffer,
+                    IncomingSms(
+                        "msg-otp",
+                        "AX-HDFCBK-S",
+                        "671209 is your OTP for NetBanking login on 05-Dec-2026. Do not share.",
+                        1_764_926_000_000L,
+                    ),
+                    IncomingSms(
+                        "msg-sec",
+                        "AX-HDFCBK-S",
+                        "Security Alert: New device login detected on NetBanking on 05-Dec-2026.",
+                        1_764_926_100_000L,
+                    ),
+                    IncomingSms(
+                        "msg-bal",
+                        "AX-HDFCBK-S",
+                        "Available balance in your A/c XX1902 as on 05-Dec-2026 is INR 84,300.00.",
+                        1_764_926_200_000L,
+                    ),
+                    IncomingSms(
+                        "msg-mandate",
+                        "AX-HDFCBK-S",
+                        "Auto-debit mandate of Rs. 499.00 for YOUTUBE on A/c XX1902 will be executed on 09-Dec-2026.",
+                        1_764_926_300_000L,
+                    ),
+                    IncomingSms(
+                        "msg-debit",
+                        "AX-HDFCBK-S",
+                        "HDFC Bank Credit Card XX4821 used for INR 18,450.00 at AMAZON. To check EMI eligibility log on hdfcbk.io/emi T&C Apply",
+                        1_764_926_400_000L,
+                    ),
+                    IncomingSms(
+                        "msg-general-update",
+                        "AX-HDFCBK-S",
+                        "Your e-statement email preference has been updated.",
+                        1_764_926_500_000L,
+                    ),
+                )
 
-        val evaluated = repository.evaluateAndPersistBatch(subsequentStream)
-        val byId = evaluated.associateBy { it.sms.messageId }
+            val evaluated = repository.evaluateAndPersistBatch(subsequentStream)
+            val byId = evaluated.associateBy { it.sms.messageId }
 
-        assertEquals(SmsCategory.PROMOTIONS, byId.getValue("msg-loan-seed").decision.category)
-        assertEquals(SmsCategory.PROMOTIONS, byId.getValue("msg-general-update").decision.category)
+            assertEquals(SmsCategory.PROMOTIONS, byId.getValue("msg-loan-seed").decision.category)
+            assertEquals(SmsCategory.PROMOTIONS, byId.getValue("msg-general-update").decision.category)
 
-        assertEquals(SmsCategory.TRANSACTIONS, byId.getValue("msg-otp").decision.category)
-        assertEquals(SmsCategory.TRANSACTIONS, byId.getValue("msg-sec").decision.category)
-        assertEquals(SmsCategory.TRANSACTIONS, byId.getValue("msg-bal").decision.category)
-        assertEquals(SmsCategory.TRANSACTIONS, byId.getValue("msg-mandate").decision.category)
-        assertEquals(SmsCategory.TRANSACTIONS, byId.getValue("msg-debit").decision.category)
+            assertEquals(SmsCategory.TRANSACTIONS, byId.getValue("msg-otp").decision.category)
+            assertEquals(SmsCategory.TRANSACTIONS, byId.getValue("msg-sec").decision.category)
+            assertEquals(SmsCategory.TRANSACTIONS, byId.getValue("msg-bal").decision.category)
+            assertEquals(SmsCategory.TRANSACTIONS, byId.getValue("msg-mandate").decision.category)
+            assertEquals(SmsCategory.TRANSACTIONS, byId.getValue("msg-debit").decision.category)
 
-        // Constraint 3: Every message stays reachable in All Messages
-        assertEquals(7, repository.filterAllMessagesView(evaluated).size)
-        assertEquals(7, db.classificationAuditDao().getAllReachableInAllMessages().size)
+            // Constraint 3: Every message stays reachable in All Messages
+            assertEquals(7, repository.filterAllMessagesView(evaluated).size)
+            assertEquals(7, db.classificationAuditDao().getAllReachableInAllMessages().size)
 
-        // Passbook contains ONLY the single verified card debit
-        val passbookTransactions = repository.getAllPassbookTransactions()
-        assertEquals(1, passbookTransactions.size)
-        assertEquals("msg-debit", passbookTransactions.single().sourceSmsId)
-        assertEquals(1_845_000L, passbookTransactions.single().amountPaise)
+            // Passbook contains ONLY the single verified card debit
+            val passbookTransactions = repository.getAllPassbookTransactions()
+            assertEquals(1, passbookTransactions.size)
+            assertEquals("msg-debit", passbookTransactions.single().sourceSmsId)
+            assertEquals(1_845_000L, passbookTransactions.single().amountPaise)
 
-        // Constraint 4: Audit & rule rows and diagnostic logs never contain raw SMS bodies, OTPs, or rupee amounts
-        val rawRuleEntities = db.scopedMoveRuleDao().getAllRules()
-        for (ruleEntity in rawRuleEntities) {
-            val serialized = ruleEntity.toString()
-            assertFalse(serialized.contains("5,00,000"))
-            assertFalse(serialized.contains("Pre-approved"))
-            assertEquals(64, ruleEntity.normalizedTemplateHash.length)
+            // Constraint 4: Audit & rule rows and diagnostic logs never contain raw SMS bodies, OTPs, or rupee amounts
+            val rawRuleEntities = db.scopedMoveRuleDao().getAllRules()
+            for (ruleEntity in rawRuleEntities) {
+                val serialized = ruleEntity.toString()
+                assertFalse(serialized.contains("5,00,000"))
+                assertFalse(serialized.contains("Pre-approved"))
+                assertEquals(64, ruleEntity.normalizedTemplateHash.length)
+            }
+
+            val logDump = repository.diagnosticLogger.formattedLines().joinToString("\n")
+            assertFalse(logDump.contains("671209"))
+            assertFalse(logDump.contains("18,450.00"))
+            assertFalse(logDump.contains("5,00,000"))
+            assertTrue(logDump.contains("tplHash="))
         }
-
-        val logDump = repository.diagnosticLogger.formattedLines().joinToString("\n")
-        assertFalse(logDump.contains("671209"))
-        assertFalse(logDump.contains("18,450.00"))
-        assertFalse(logDump.contains("5,00,000"))
-        assertTrue(logDump.contains("tplHash="))
-    }
 }

@@ -1,0 +1,2 @@
+# Baseline formatting commit for Spotless + ktlint enforcement across all Kotlin (.kt) and Gradle Kotlin DSL (.kts) files.
+3b4971ad0ff43bdaf4aca0a964390419907a8cc5

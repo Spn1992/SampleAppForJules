@@ -5,7 +5,6 @@ import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import dagger.hilt.android.lifecycle.HiltViewModel
-import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -16,6 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import javax.inject.Inject
 
 data class OfflineSearchUiState(
     val query: String = "",
@@ -33,7 +33,6 @@ class OfflineSearchViewModel(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val debounceMillis: Long = DEFAULT_DEBOUNCE_MILLIS,
 ) : ViewModel() {
-
     @Inject
     constructor(
         repository: MessageSearchRepository,
@@ -147,7 +146,10 @@ class OfflineSearchViewModel(
         scheduleSearch(debounce = false, recordRecent = false)
     }
 
-    private fun scheduleSearch(debounce: Boolean, recordRecent: Boolean) {
+    private fun scheduleSearch(
+        debounce: Boolean,
+        recordRecent: Boolean,
+    ) {
         searchJob?.cancel()
         val snapshot = _uiState.value
         val trimmed = snapshot.query.trim()
@@ -157,40 +159,44 @@ class OfflineSearchViewModel(
         }
 
         _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-        searchJob = viewModelScope.launch {
-            if (debounce && debounceMillis > 0L) {
-                delay(debounceMillis)
-            }
-            val activeFilters = _uiState.value.filters
-            val outcome = runCatching {
-                withContext(ioDispatcher) {
-                    val found = repository.searchFilteredInboxMessages(
-                        rawQuery = trimmed,
-                        filters = activeFilters,
-                    )
-                    if (recordRecent) {
-                        repository.recordRecentQuery(trimmed)
+        searchJob =
+            viewModelScope.launch {
+                if (debounce && debounceMillis > 0L) {
+                    delay(debounceMillis)
+                }
+                val activeFilters = _uiState.value.filters
+                val outcome =
+                    runCatching {
+                        withContext(ioDispatcher) {
+                            val found =
+                                repository.searchFilteredInboxMessages(
+                                    rawQuery = trimmed,
+                                    filters = activeFilters,
+                                )
+                            if (recordRecent) {
+                                repository.recordRecentQuery(trimmed)
+                            }
+                            found
+                        }
                     }
-                    found
-                }
+                outcome
+                    .onSuccess { found ->
+                        _uiState.update {
+                            it.copy(
+                                results = found,
+                                isLoading = false,
+                                errorMessage = null,
+                            )
+                        }
+                    }.onFailure {
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                errorMessage = "Could not complete offline search. Tap Retry to try again.",
+                            )
+                        }
+                    }
             }
-            outcome.onSuccess { found ->
-                _uiState.update {
-                    it.copy(
-                        results = found,
-                        isLoading = false,
-                        errorMessage = null,
-                    )
-                }
-            }.onFailure {
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        errorMessage = "Could not complete offline search. Tap Retry to try again.",
-                    )
-                }
-            }
-        }
     }
 
     companion object {

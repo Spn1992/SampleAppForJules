@@ -119,31 +119,34 @@ fun ScheduledMessageActionSheet(
         contentAlignment = Alignment.BottomCenter,
     ) {
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f))
-                .testTag(ScheduledMessageActionSheetTestTags.SCRIM)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss,
-                ),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f))
+                    .testTag(ScheduledMessageActionSheetTestTags.SCRIM)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss,
+                    ),
         )
 
         Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag(ScheduledMessageActionSheetTestTags.SHEET),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .testTag(ScheduledMessageActionSheetTestTags.SHEET),
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLowest,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
             shadowElevation = 8.dp,
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Box(
@@ -151,11 +154,12 @@ fun ScheduledMessageActionSheet(
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(
-                        modifier = Modifier
-                            .width(32.dp)
-                            .height(4.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                        modifier =
+                            Modifier
+                                .width(32.dp)
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceVariant),
                     )
                 }
 
@@ -186,11 +190,12 @@ fun ScheduledMessageActionSheet(
                         onSave = {
                             val trimmed = draftBody.trim()
                             if (trimmed.isNotEmpty()) {
-                                val updatedEpochMillis = resolveRescheduleEpochMillis(
-                                    preset = selectedPreset,
-                                    currentScheduledEpochMillis = target.scheduledForEpochMillis,
-                                    nowEpochMillis = clockMillis(),
-                                )
+                                val updatedEpochMillis =
+                                    resolveRescheduleEpochMillis(
+                                        preset = selectedPreset,
+                                        currentScheduledEpochMillis = target.scheduledForEpochMillis,
+                                        nowEpochMillis = clockMillis(),
+                                    )
                                 onSaveEdit?.invoke(target.scheduleUuid, trimmed, updatedEpochMillis)
                                 onDismiss()
                             }
@@ -204,10 +209,11 @@ fun ScheduledMessageActionSheet(
     if (showCancelConfirmDialog) {
         DestructiveActionConfirmDialog(
             title = stringResource(R.string.scheduler_cancel_confirm_title),
-            impactSummary = stringResource(
-                R.string.scheduler_cancel_confirm_body_format,
-                target.recipientTitle,
-            ),
+            impactSummary =
+                stringResource(
+                    R.string.scheduler_cancel_confirm_body_format,
+                    target.recipientTitle,
+                ),
             confirmLabel = stringResource(R.string.scheduler_cancel_confirm_cta),
             cancelLabel = stringResource(R.string.scheduler_cancel_dismiss_cta),
             dialogTestTag = ScheduledMessageActionSheetTestTags.CANCEL_CONFIRM_DIALOG,
@@ -245,11 +251,12 @@ private fun ActionSheetMainContent(
                 modifier = Modifier.semantics { heading() },
             )
             Text(
-                text = stringResource(
-                    R.string.scheduler_sheet_subtitle_format,
-                    target.recipientTitle,
-                    target.scheduleSubtitle,
-                ),
+                text =
+                    stringResource(
+                        R.string.scheduler_sheet_subtitle_format,
+                        target.recipientTitle,
+                        target.scheduleSubtitle,
+                    ),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -263,18 +270,20 @@ private fun ActionSheetMainContent(
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.50f),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondaryContainer),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 64.dp)
-                    .testTag(ScheduledMessageActionSheetTestTags.EDIT_ROW)
-                    .semantics(mergeDescendants = true) {
-                        contentDescription = "$editTitle. $editSubtitle"
-                    },
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 64.dp)
+                        .testTag(ScheduledMessageActionSheetTestTags.EDIT_ROW)
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = "$editTitle. $editSubtitle"
+                        },
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalAlignment = Alignment.Top,
                 ) {
@@ -282,9 +291,10 @@ private fun ActionSheetMainContent(
                         imageVector = Icons.Outlined.Edit,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .padding(top = 2.dp)
-                            .size(22.dp),
+                        modifier =
+                            Modifier
+                                .padding(top = 2.dp)
+                                .size(22.dp),
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
@@ -308,18 +318,20 @@ private fun ActionSheetMainContent(
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.errorContainer),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 64.dp)
-                    .testTag(ScheduledMessageActionSheetTestTags.CANCEL_ROW)
-                    .semantics(mergeDescendants = true) {
-                        contentDescription = "$cancelTitle. $cancelSubtitle"
-                    },
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 64.dp)
+                        .testTag(ScheduledMessageActionSheetTestTags.CANCEL_ROW)
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = "$cancelTitle. $cancelSubtitle"
+                        },
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalAlignment = Alignment.Top,
                 ) {
@@ -327,9 +339,10 @@ private fun ActionSheetMainContent(
                         imageVector = Icons.Outlined.DeleteOutline,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier
-                            .padding(top = 2.dp)
-                            .size(22.dp),
+                        modifier =
+                            Modifier
+                                .padding(top = 2.dp)
+                                .size(22.dp),
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
@@ -351,13 +364,14 @@ private fun ActionSheetMainContent(
         TextButton(
             onClick = onDismiss,
             shape = CircleShape,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .testTag(ScheduledMessageActionSheetTestTags.DISMISS_BUTTON)
-                .semantics {
-                    contentDescription = dismissLabel
-                },
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag(ScheduledMessageActionSheetTestTags.DISMISS_BUTTON)
+                    .semantics {
+                        contentDescription = dismissLabel
+                    },
         ) {
             Text(
                 text = dismissLabel,
@@ -406,10 +420,11 @@ private fun ActionSheetEditContent(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    text = stringResource(
-                        R.string.scheduler_sheet_edit_partial_warning,
-                        target.sentPartCount,
-                    ),
+                    text =
+                        stringResource(
+                            R.string.scheduler_sheet_edit_partial_warning,
+                            target.sentPartCount,
+                        ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -423,9 +438,10 @@ private fun ActionSheetEditContent(
             label = { Text(stringResource(R.string.scheduler_sheet_edit_body_label)) },
             minLines = 2,
             maxLines = 4,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag(ScheduledMessageActionSheetTestTags.EDIT_BODY_FIELD),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .testTag(ScheduledMessageActionSheetTestTags.EDIT_BODY_FIELD),
         )
 
         Text(
@@ -435,42 +451,47 @@ private fun ActionSheetEditContent(
         )
 
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             FilterChip(
                 selected = selectedPreset == ReschedulePreset.KEEP_CURRENT,
                 onClick = { onSelectPreset(ReschedulePreset.KEEP_CURRENT) },
                 label = { Text(stringResource(R.string.scheduler_sheet_edit_preset_keep)) },
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag(ScheduledMessageActionSheetTestTags.PRESET_KEEP),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(ScheduledMessageActionSheetTestTags.PRESET_KEEP),
             )
             FilterChip(
                 selected = selectedPreset == ReschedulePreset.PLUS_15_MIN,
                 onClick = { onSelectPreset(ReschedulePreset.PLUS_15_MIN) },
                 label = { Text(stringResource(R.string.scheduler_sheet_edit_preset_15m)) },
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag(ScheduledMessageActionSheetTestTags.PRESET_PLUS_15M),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(ScheduledMessageActionSheetTestTags.PRESET_PLUS_15M),
             )
             FilterChip(
                 selected = selectedPreset == ReschedulePreset.PLUS_1_HOUR,
                 onClick = { onSelectPreset(ReschedulePreset.PLUS_1_HOUR) },
                 label = { Text(stringResource(R.string.scheduler_sheet_edit_preset_1h)) },
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag(ScheduledMessageActionSheetTestTags.PRESET_PLUS_1H),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(ScheduledMessageActionSheetTestTags.PRESET_PLUS_1H),
             )
             FilterChip(
                 selected = selectedPreset == ReschedulePreset.TOMORROW_MORNING,
                 onClick = { onSelectPreset(ReschedulePreset.TOMORROW_MORNING) },
                 label = { Text(stringResource(R.string.scheduler_sheet_edit_preset_tomorrow)) },
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag(ScheduledMessageActionSheetTestTags.PRESET_TOMORROW),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(ScheduledMessageActionSheetTestTags.PRESET_TOMORROW),
             )
         }
 
@@ -481,10 +502,11 @@ private fun ActionSheetEditContent(
             OutlinedButton(
                 onClick = onBack,
                 shape = CircleShape,
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .testTag(ScheduledMessageActionSheetTestTags.EDIT_BACK_BUTTON),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag(ScheduledMessageActionSheetTestTags.EDIT_BACK_BUTTON),
             ) {
                 Text(text = stringResource(R.string.scheduler_sheet_edit_back_cta))
             }
@@ -492,14 +514,16 @@ private fun ActionSheetEditContent(
                 onClick = onSave,
                 enabled = draftBody.isNotBlank(),
                 shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .testTag(ScheduledMessageActionSheetTestTags.EDIT_SAVE_BUTTON),
+                colors =
+                    ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag(ScheduledMessageActionSheetTestTags.EDIT_SAVE_BUTTON),
             ) {
                 Text(text = stringResource(R.string.scheduler_sheet_edit_save_cta))
             }
@@ -511,21 +535,28 @@ private fun resolveRescheduleEpochMillis(
     preset: ReschedulePreset,
     currentScheduledEpochMillis: Long,
     nowEpochMillis: Long,
-): Long = when (preset) {
-    ReschedulePreset.KEEP_CURRENT ->
-        if (currentScheduledEpochMillis > nowEpochMillis) {
-            currentScheduledEpochMillis
-        } else {
-            nowEpochMillis + FIFTEEN_MINUTES_MILLIS
+): Long =
+    when (preset) {
+        ReschedulePreset.KEEP_CURRENT ->
+            if (currentScheduledEpochMillis > nowEpochMillis) {
+                currentScheduledEpochMillis
+            } else {
+                nowEpochMillis + FIFTEEN_MINUTES_MILLIS
+            }
+        ReschedulePreset.PLUS_15_MIN -> nowEpochMillis + FIFTEEN_MINUTES_MILLIS
+        ReschedulePreset.PLUS_1_HOUR -> nowEpochMillis + ONE_HOUR_MILLIS
+        ReschedulePreset.TOMORROW_MORNING -> {
+            val zone = ZoneId.systemDefault()
+            val tomorrow =
+                Instant
+                    .ofEpochMilli(nowEpochMillis)
+                    .atZone(zone)
+                    .toLocalDate()
+                    .plusDays(1)
+            tomorrow
+                .atTime(LocalTime.of(8, 30))
+                .atZone(zone)
+                .toInstant()
+                .toEpochMilli()
         }
-    ReschedulePreset.PLUS_15_MIN -> nowEpochMillis + FIFTEEN_MINUTES_MILLIS
-    ReschedulePreset.PLUS_1_HOUR -> nowEpochMillis + ONE_HOUR_MILLIS
-    ReschedulePreset.TOMORROW_MORNING -> {
-        val zone = ZoneId.systemDefault()
-        val tomorrow = Instant.ofEpochMilli(nowEpochMillis)
-            .atZone(zone)
-            .toLocalDate()
-            .plusDays(1)
-        tomorrow.atTime(LocalTime.of(8, 30)).atZone(zone).toInstant().toEpochMilli()
     }
-}

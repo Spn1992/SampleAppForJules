@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 @InstallIn(SingletonComponent::class)
 interface ScheduleReceiverEntryPoint {
     fun coordinator(): DirectBootScheduleCoordinator
+
     fun radioDispatcher(): ScheduledSmsRadioDispatcher
 }
 
@@ -33,7 +34,6 @@ interface ScheduleReceiverEntryPoint {
  * - `android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED`
  */
 class ScheduleLifecycleReceiver() : BroadcastReceiver() {
-
     private var coordinatorOverride: DirectBootScheduleCoordinator? = null
     private var ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 
@@ -45,12 +45,17 @@ class ScheduleLifecycleReceiver() : BroadcastReceiver() {
         this.ioDispatcher = dispatcher
     }
 
-    override fun onReceive(context: Context, intent: Intent?) {
+    override fun onReceive(
+        context: Context,
+        intent: Intent?,
+    ) {
         val reason = mapActionToReconcileReason(intent?.action) ?: return
-        val coordinator = coordinatorOverride ?: EntryPointAccessors.fromApplication(
-            context.applicationContext ?: context,
-            ScheduleReceiverEntryPoint::class.java,
-        ).coordinator()
+        val coordinator =
+            coordinatorOverride ?: EntryPointAccessors
+                .fromApplication(
+                    context.applicationContext ?: context,
+                    ScheduleReceiverEntryPoint::class.java,
+                ).coordinator()
 
         val pendingResult = goAsync()
         CoroutineScope(SupervisorJob() + ioDispatcher).launch {
@@ -66,17 +71,18 @@ class ScheduleLifecycleReceiver() : BroadcastReceiver() {
         const val ACTION_EXACT_ALARM_PERMISSION_CHANGED =
             AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED
 
-        fun mapActionToReconcileReason(action: String?): ReconcileReason? = when (action) {
-            Intent.ACTION_LOCKED_BOOT_COMPLETED -> ReconcileReason.LOCKED_BOOT_COMPLETED
-            Intent.ACTION_BOOT_COMPLETED -> ReconcileReason.BOOT_COMPLETED
-            Intent.ACTION_USER_UNLOCKED -> ReconcileReason.USER_UNLOCKED
-            Intent.ACTION_MY_PACKAGE_REPLACED -> ReconcileReason.PACKAGE_REPLACED
-            Intent.ACTION_TIME_CHANGED,
-            Intent.ACTION_TIMEZONE_CHANGED,
-            -> ReconcileReason.TIME_OR_TIMEZONE_CHANGED
-            ACTION_EXACT_ALARM_PERMISSION_CHANGED -> ReconcileReason.EXACT_ALARM_PERMISSION_CHANGED
-            else -> null
-        }
+        fun mapActionToReconcileReason(action: String?): ReconcileReason? =
+            when (action) {
+                Intent.ACTION_LOCKED_BOOT_COMPLETED -> ReconcileReason.LOCKED_BOOT_COMPLETED
+                Intent.ACTION_BOOT_COMPLETED -> ReconcileReason.BOOT_COMPLETED
+                Intent.ACTION_USER_UNLOCKED -> ReconcileReason.USER_UNLOCKED
+                Intent.ACTION_MY_PACKAGE_REPLACED -> ReconcileReason.PACKAGE_REPLACED
+                Intent.ACTION_TIME_CHANGED,
+                Intent.ACTION_TIMEZONE_CHANGED,
+                -> ReconcileReason.TIME_OR_TIMEZONE_CHANGED
+                ACTION_EXACT_ALARM_PERMISSION_CHANGED -> ReconcileReason.EXACT_ALARM_PERMISSION_CHANGED
+                else -> null
+            }
     }
 }
 
@@ -85,7 +91,6 @@ class ScheduleLifecycleReceiver() : BroadcastReceiver() {
  * wakeups both during Direct Boot (`!isUserUnlocked`) and after first unlock.
  */
 class ScheduleTriggerReceiver() : BroadcastReceiver() {
-
     private var coordinatorOverride: DirectBootScheduleCoordinator? = null
     private var ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 
@@ -97,16 +102,21 @@ class ScheduleTriggerReceiver() : BroadcastReceiver() {
         this.ioDispatcher = dispatcher
     }
 
-    override fun onReceive(context: Context, intent: Intent?) {
+    override fun onReceive(
+        context: Context,
+        intent: Intent?,
+    ) {
         if (intent?.action != AlarmTriggerIntentFactory.ACTION_ALARM_TRIGGER) return
         val rawType = intent.getStringExtra(AlarmTriggerIntentFactory.EXTRA_ITEM_TYPE) ?: return
         val scheduleUuid = intent.getStringExtra(AlarmTriggerIntentFactory.EXTRA_SCHEDULE_UUID) ?: return
         val itemType = runCatching { DirectBootItemType.valueOf(rawType) }.getOrNull() ?: return
 
-        val coordinator = coordinatorOverride ?: EntryPointAccessors.fromApplication(
-            context.applicationContext ?: context,
-            ScheduleReceiverEntryPoint::class.java,
-        ).coordinator()
+        val coordinator =
+            coordinatorOverride ?: EntryPointAccessors
+                .fromApplication(
+                    context.applicationContext ?: context,
+                    ScheduleReceiverEntryPoint::class.java,
+                ).coordinator()
 
         val pendingResult = goAsync()
         CoroutineScope(SupervisorJob() + ioDispatcher).launch {
@@ -131,7 +141,6 @@ class ScheduleTriggerReceiver() : BroadcastReceiver() {
  * delivered after background process death update `scheduled_message_parts` cleanly.
  */
 class SmsSegmentSentReceiver() : BroadcastReceiver() {
-
     private var radioDispatcherOverride: ScheduledSmsRadioDispatcher? = null
     private var ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 
@@ -143,23 +152,33 @@ class SmsSegmentSentReceiver() : BroadcastReceiver() {
         this.ioDispatcher = dispatcher
     }
 
-    override fun onReceive(context: Context, intent: Intent?) {
+    override fun onReceive(
+        context: Context,
+        intent: Intent?,
+    ) {
         if (intent?.action != SmsSegmentSentIntentFactory.ACTION_SMS_SEGMENT_SENT) return
-        val scheduleUuid = intent.getStringExtra(SmsSegmentSentIntentFactory.EXTRA_SCHEDULE_UUID)
-            ?: intent.data?.pathSegments?.getOrNull(0)
-            ?: return
-        val partIndex = if (intent.hasExtra(SmsSegmentSentIntentFactory.EXTRA_PART_INDEX)) {
-            intent.getIntExtra(SmsSegmentSentIntentFactory.EXTRA_PART_INDEX, -1)
-        } else {
-            intent.data?.pathSegments?.getOrNull(1)?.toIntOrNull() ?: -1
-        }
+        val scheduleUuid =
+            intent.getStringExtra(SmsSegmentSentIntentFactory.EXTRA_SCHEDULE_UUID)
+                ?: intent.data?.pathSegments?.getOrNull(0)
+                ?: return
+        val partIndex =
+            if (intent.hasExtra(SmsSegmentSentIntentFactory.EXTRA_PART_INDEX)) {
+                intent.getIntExtra(SmsSegmentSentIntentFactory.EXTRA_PART_INDEX, -1)
+            } else {
+                intent.data
+                    ?.pathSegments
+                    ?.getOrNull(1)
+                    ?.toIntOrNull() ?: -1
+            }
         if (partIndex < 0) return
 
         val radioResultCode = resultCode
-        val radioDispatcher = radioDispatcherOverride ?: EntryPointAccessors.fromApplication(
-            context.applicationContext ?: context,
-            ScheduleReceiverEntryPoint::class.java,
-        ).radioDispatcher()
+        val radioDispatcher =
+            radioDispatcherOverride ?: EntryPointAccessors
+                .fromApplication(
+                    context.applicationContext ?: context,
+                    ScheduleReceiverEntryPoint::class.java,
+                ).radioDispatcher()
 
         val pendingResult = goAsync()
         CoroutineScope(SupervisorJob() + ioDispatcher).launch {

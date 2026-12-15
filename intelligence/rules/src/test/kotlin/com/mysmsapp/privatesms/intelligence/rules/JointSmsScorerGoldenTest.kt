@@ -24,20 +24,20 @@ data class GoldenSmsSample(
     val expectedCategory: SmsCategory,
     val expectedLabels: List<MessageLabel> = emptyList(),
     val expectedPassbook: Boolean,
-    val expectedPhishing: Boolean
+    val expectedPhishing: Boolean,
 )
 
 class JointSmsScorerGoldenTest {
-
     private val json = Json { ignoreUnknownKeys = true }
     private val logger = PrivacySafeLogger()
     private val scorer = JointSmsScorer(diagnosticLogger = logger)
 
     private fun loadGoldenSamples(): List<GoldenSmsSample> {
-        val raw = javaClass.classLoader!!
-            .getResourceAsStream("sms_samples/trai_dlt_golden_samples.json")!!
-            .bufferedReader()
-            .use { it.readText() }
+        val raw =
+            javaClass.classLoader!!
+                .getResourceAsStream("sms_samples/trai_dlt_golden_samples.json")!!
+                .bufferedReader()
+                .use { it.readText() }
         return json.decodeFromString(raw)
     }
 
@@ -51,8 +51,8 @@ class JointSmsScorerGoldenTest {
             IncomingSms(
                 messageId = "warmup",
                 sender = samples.first().sender,
-                body = samples.first().body
-            )
+                body = samples.first().body,
+            ),
         )
 
         var truePositives = 0
@@ -62,17 +62,18 @@ class JointSmsScorerGoldenTest {
 
         for (sample in samples) {
             val t0 = System.nanoTime()
-            val decision = scorer.classify(
-                IncomingSms(
-                    messageId = sample.id,
-                    sender = sample.sender,
-                    body = sample.body
+            val decision =
+                scorer.classify(
+                    IncomingSms(
+                        messageId = sample.id,
+                        sender = sample.sender,
+                        body = sample.body,
+                    ),
                 )
-            )
             val elapsedMs = (System.nanoTime() - t0) / 1_000_000.0
             assertTrue(
                 "Sample ${sample.id} exceeded 20ms budget: ${elapsedMs}ms",
-                elapsedMs < 20.0
+                elapsedMs < 20.0,
             )
 
             val expectedTx = sample.expectedCategory == SmsCategory.TRANSACTIONS
@@ -91,23 +92,23 @@ class JointSmsScorerGoldenTest {
             assertEquals(
                 "Category mismatch on ${sample.id} (${decision.winningRuleId})",
                 sample.expectedCategory,
-                decision.category
+                decision.category,
             )
             for (expectedLabel in sample.expectedLabels) {
                 assertTrue(
                     "Missing label $expectedLabel on ${sample.id}; got ${decision.labels}",
-                    decision.labels.contains(expectedLabel)
+                    decision.labels.contains(expectedLabel),
                 )
             }
             assertEquals(
                 "Passbook eligibility mismatch on ${sample.id}",
                 sample.expectedPassbook,
-                decision.passbookEligible
+                decision.passbookEligible,
             )
             assertEquals(
                 "Phishing banner mismatch on ${sample.id}",
                 sample.expectedPhishing,
-                decision.phishingBanner != null
+                decision.phishingBanner != null,
             )
             assertTrue("All Messages visibility must stay true", decision.visibleInAllMessages)
         }
@@ -117,27 +118,30 @@ class JointSmsScorerGoldenTest {
 
         assertTrue(
             "Transaction precision $precision below 0.95! Mismatches: $mismatches",
-            precision >= 0.95
+            precision >= 0.95,
         )
         assertTrue(
             "Transaction recall $recall below 0.95! Mismatches: $mismatches",
-            recall >= 0.95
+            recall >= 0.95,
         )
     }
 
     @Test
     fun `requirement 2 - promotional -P headers are capped to Promotions and emit phishing banner on OTP or debit text`() {
-        val spoofedOtp = IncomingSms(
-            messageId = "p-otp-1",
-            sender = "AX-FAKEBK-P",
-            body = "739104 is your OTP for NetBanking login.Rs 25,000 debited from A/c XX1234."
-        )
-        val singleOverrideAttempt = mapOf(
-            "p-otp-1" to com.mysmsapp.privatesms.core.model.SingleMessageOverride(
+        val spoofedOtp =
+            IncomingSms(
                 messageId = "p-otp-1",
-                targetCategory = SmsCategory.TRANSACTIONS
+                sender = "AX-FAKEBK-P",
+                body = "739104 is your OTP for NetBanking login.Rs 25,000 debited from A/c XX1234.",
             )
-        )
+        val singleOverrideAttempt =
+            mapOf(
+                "p-otp-1" to
+                    com.mysmsapp.privatesms.core.model.SingleMessageOverride(
+                        messageId = "p-otp-1",
+                        targetCategory = SmsCategory.TRANSACTIONS,
+                    ),
+            )
         val decision = scorer.classify(spoofedOtp, singleMessageOverrides = singleOverrideAttempt)
 
         assertEquals(TraiSuffix.P, decision.traiHeader.suffix)
@@ -148,11 +152,12 @@ class JointSmsScorerGoldenTest {
 
     @Test
     fun `requirement 3 - government -G headers boost Transactions and attach Government label`() {
-        val govSms = IncomingSms(
-            messageId = "gov-test-1",
-            sender = "AD-MORTHG-G",
-            body = "Important advisory: Highway toll lane maintenance at Plaza 4 on 06-Dec-2026."
-        )
+        val govSms =
+            IncomingSms(
+                messageId = "gov-test-1",
+                sender = "AD-MORTHG-G",
+                body = "Important advisory: Highway toll lane maintenance at Plaza 4 on 06-Dec-2026.",
+            )
         val decision = scorer.classify(govSms)
 
         assertEquals(TraiSuffix.G, decision.traiHeader.suffix)
@@ -162,88 +167,97 @@ class JointSmsScorerGoldenTest {
     }
 
     @Test
+    @Suppress("ktlint:standard:max-line-length")
     fun `requirements 8, 9, 10 - Move to Promotions rules from AX-HDFCBK-S loan offer protect OTPs, security, balance, debits, and mandates`() {
-        val loanOffer = IncomingSms(
-            messageId = "loan-seed",
-            sender = "AX-HDFCBK-S",
-            body = "Dear Customer, Pre-approved Personal Loan of Rs. 5,00,000 on A/c XX1902. Check eligibility: hdfcbk.io/pl"
-        )
+        val loanOffer =
+            IncomingSms(
+                messageId = "loan-seed",
+                sender = "AX-HDFCBK-S",
+                body = "Dear Customer, Pre-approved Personal Loan of Rs. 5,00,000 on A/c XX1902. Check eligibility: hdfcbk.io/pl",
+            )
         val baselineLoan = scorer.classify(loanOffer)
 
-        val similarRule = ScopedMoveRule(
-            ruleId = "rule-similar-1",
-            normalizedSender = "AX-HDFCBK-S",
-            displaySender = "AX-HDFCBK-S",
-            scope = RuleScope.SIMILAR_MESSAGES,
-            targetCategory = SmsCategory.PROMOTIONS,
-            normalizedTemplateHash = baselineLoan.normalizedTemplateHash,
-            intentLabels = baselineLoan.labels
-        )
+        val similarRule =
+            ScopedMoveRule(
+                ruleId = "rule-similar-1",
+                normalizedSender = "AX-HDFCBK-S",
+                displaySender = "AX-HDFCBK-S",
+                scope = RuleScope.SIMILAR_MESSAGES,
+                targetCategory = SmsCategory.PROMOTIONS,
+                normalizedTemplateHash = baselineLoan.normalizedTemplateHash,
+                intentLabels = baselineLoan.labels,
+            )
 
-        val allNonOtpRule = ScopedMoveRule(
-            ruleId = "rule-all-non-otp-1",
-            normalizedSender = "AX-HDFCBK-S",
-            displaySender = "AX-HDFCBK-S",
-            scope = RuleScope.ALL_NON_OTP,
-            targetCategory = SmsCategory.PROMOTIONS,
-            normalizedTemplateHash = baselineLoan.normalizedTemplateHash,
-            intentLabels = baselineLoan.labels
-        )
+        val allNonOtpRule =
+            ScopedMoveRule(
+                ruleId = "rule-all-non-otp-1",
+                normalizedSender = "AX-HDFCBK-S",
+                displaySender = "AX-HDFCBK-S",
+                scope = RuleScope.ALL_NON_OTP,
+                targetCategory = SmsCategory.PROMOTIONS,
+                normalizedTemplateHash = baselineLoan.normalizedTemplateHash,
+                intentLabels = baselineLoan.labels,
+            )
 
         // Variant of the same DLT loan template with different rupee amount, masked A/c, and URL path
-        val nextWeekLoanVariant = IncomingSms(
-            messageId = "loan-next-week",
-            sender = "AX-HDFCBK-S",
-            body = "Dear Customer, Pre-approved Personal Loan of Rs. 8,50,000 on A/c XX4821. Check eligibility: hdfcbk.io/pl2027"
-        )
+        val nextWeekLoanVariant =
+            IncomingSms(
+                messageId = "loan-next-week",
+                sender = "AX-HDFCBK-S",
+                body = "Dear Customer, Pre-approved Personal Loan of Rs. 8,50,000 on A/c XX4821. Check eligibility: hdfcbk.io/pl2027",
+            )
         val variantDecision = scorer.classify(nextWeekLoanVariant, scopedRules = listOf(similarRule))
         assertEquals(SmsCategory.PROMOTIONS, variantDecision.category)
         assertEquals("rule-similar-1", variantDecision.winningRuleId)
 
         // General non-critical service blurb from AX-HDFCBK-S:
         // stays in Transactions under SIMILAR_MESSAGES, moves to Promotions under ALL_NON_OTP
-        val generalBlurb = IncomingSms(
-            messageId = "general-1",
-            sender = "AX-HDFCBK-S",
-            body = "Your e-statement email preference has been updated on 05-Dec-2026."
-        )
+        val generalBlurb =
+            IncomingSms(
+                messageId = "general-1",
+                sender = "AX-HDFCBK-S",
+                body = "Your e-statement email preference has been updated on 05-Dec-2026.",
+            )
         assertEquals(
             SmsCategory.TRANSACTIONS,
-            scorer.classify(generalBlurb, scopedRules = listOf(similarRule)).category
+            scorer.classify(generalBlurb, scopedRules = listOf(similarRule)).category,
         )
         assertEquals(
             SmsCategory.PROMOTIONS,
-            scorer.classify(generalBlurb, scopedRules = listOf(allNonOtpRule)).category
+            scorer.classify(generalBlurb, scopedRules = listOf(allNonOtpRule)).category,
         )
 
         // Critical alerts from AX-HDFCBK-S MUST remain in Transactions under BOTH SIMILAR_MESSAGES and ALL_NON_OTP!
-        val criticalAlerts = listOf(
-            IncomingSms(
-                messageId = "crit-otp",
-                sender = "AX-HDFCBK-S",
-                body = "918273 is your OTP for NetBanking login on 06-Dec-2026. Do not share."
-            ),
-            IncomingSms(
-                messageId = "crit-security",
-                sender = "AX-HDFCBK-S",
-                body = "Alert: New device login detected on your NetBanking account on 06-Dec-2026."
-            ),
-            IncomingSms(
-                messageId = "crit-balance",
-                sender = "AX-HDFCBK-S",
-                body = "Available balance in your A/c XX1902 as on 06-Dec-2026 is INR 64,210.00."
-            ),
-            IncomingSms(
-                messageId = "crit-mandate",
-                sender = "AX-HDFCBK-S",
-                body = "Auto-debit mandate of Rs. 999.00 for PRIME VIDEO on A/c XX1902 will be executed on 10-Dec-2026."
-            ),
-            IncomingSms(
-                messageId = "crit-debit",
-                sender = "AX-HDFCBK-S",
-                body = "HDFC Bank Credit Card XX4821 used for INR 3,450.00 at ZOMATO. To check EMI eligibility log on hdfcbk.io/emi T&C Apply"
+        val criticalAlerts =
+            listOf(
+                IncomingSms(
+                    messageId = "crit-otp",
+                    sender = "AX-HDFCBK-S",
+                    body = "918273 is your OTP for NetBanking login on 06-Dec-2026. Do not share.",
+                ),
+                IncomingSms(
+                    messageId = "crit-security",
+                    sender = "AX-HDFCBK-S",
+                    body = "Alert: New device login detected on your NetBanking account on 06-Dec-2026.",
+                ),
+                IncomingSms(
+                    messageId = "crit-balance",
+                    sender = "AX-HDFCBK-S",
+                    body = "Available balance in your A/c XX1902 as on 06-Dec-2026 is INR 64,210.00.",
+                ),
+                IncomingSms(
+                    messageId = "crit-mandate",
+                    sender = "AX-HDFCBK-S",
+                    body = "Auto-debit mandate of Rs. 999.00 for PRIME VIDEO on A/c XX1902 will be executed on 10-Dec-2026.",
+                ),
+                IncomingSms(
+                    messageId = "crit-debit",
+                    sender = "AX-HDFCBK-S",
+                    body =
+                        "HDFC Bank Credit Card XX4821 used for INR 3,450.00 at ZOMATO. " +
+                            "To check EMI eligibility log on hdfcbk.io/emi T&C Apply",
+                ),
             )
-        )
 
         for (rule in listOf(similarRule, allNonOtpRule)) {
             for (alert in criticalAlerts) {
@@ -251,7 +265,7 @@ class JointSmsScorerGoldenTest {
                 assertEquals(
                     "Critical alert ${alert.messageId} was silenced under ${rule.scope}!",
                     SmsCategory.TRANSACTIONS,
-                    res.category
+                    res.category,
                 )
                 assertNull(res.whyIsThisHere.appliedScopedRule)
             }
@@ -260,19 +274,31 @@ class JointSmsScorerGoldenTest {
 
     @Test
     fun `constraint 2 - versioned rule pack contains zero hard-coded bank names`() {
-        val rawRulePack = javaClass.classLoader!!
-            .getResourceAsStream(RulePackLoader.DEFAULT_RESOURCE_PATH)!!
-            .bufferedReader()
-            .use { it.readText() }
-            .lowercase()
+        val rawRulePack =
+            javaClass.classLoader!!
+                .getResourceAsStream(RulePackLoader.DEFAULT_RESOURCE_PATH)!!
+                .bufferedReader()
+                .use { it.readText() }
+                .lowercase()
 
-        val forbiddenBankNames = listOf(
-            "hdfc", "icici", "sbi", "axis", "kotak", "bajaj", "indusind", "yesbank", "rbl", "paytm", "phonepe"
-        )
+        val forbiddenBankNames =
+            listOf(
+                "hdfc",
+                "icici",
+                "sbi",
+                "axis",
+                "kotak",
+                "bajaj",
+                "indusind",
+                "yesbank",
+                "rbl",
+                "paytm",
+                "phonepe",
+            )
         for (bank in forbiddenBankNames) {
             assertFalse(
                 "Rule pack must not hard-code sender/bank name '$bank'",
-                rawRulePack.contains(bank)
+                rawRulePack.contains(bank),
             )
         }
     }

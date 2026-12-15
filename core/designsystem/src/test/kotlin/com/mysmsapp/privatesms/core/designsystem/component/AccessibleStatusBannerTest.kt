@@ -23,8 +23,6 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
-import java.io.File
-import java.io.FileOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -33,12 +31,13 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.io.FileOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
 class AccessibleStatusBannerTest {
-
     @get:Rule
     val composeRule = createComposeRule()
 
@@ -57,26 +56,33 @@ class AccessibleStatusBannerTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("banner_info")
+        composeRule
+            .onNodeWithTag("banner_info")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
 
-        composeRule.onNodeWithTag("banner_progress")
+        composeRule
+            .onNodeWithTag("banner_progress")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
-        composeRule.onNodeWithTag("banner_progress_indicator", useUnmergedTree = true)
+        composeRule
+            .onNodeWithTag("banner_progress_indicator", useUnmergedTree = true)
             .assertIsDisplayed()
 
-        composeRule.onNodeWithTag("banner_warning")
+        composeRule
+            .onNodeWithTag("banner_warning")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
-        composeRule.onNodeWithTag("banner_trailing", useUnmergedTree = true)
+        composeRule
+            .onNodeWithTag("banner_trailing", useUnmergedTree = true)
             .assertIsDisplayed()
 
-        val alertNode = composeRule.onNodeWithTag("banner_security_alert")
-            .assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
-            .fetchSemanticsNode()
+        val alertNode =
+            composeRule
+                .onNodeWithTag("banner_security_alert")
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
+                .fetchSemanticsNode()
 
         val mergedTexts = alertNode.config[SemanticsProperties.Text].map { it.text }
         assertTrue("Expected title merged in semantics", mergedTexts.contains("Possible phishing alert"))
@@ -108,9 +114,10 @@ class AccessibleStatusBannerTest {
                     leadingIcon = Icons.Filled.VerifiedUser,
                     progressContent = {
                         LinearProgressIndicator(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("banner_progress_indicator"),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .testTag("banner_progress_indicator"),
                         )
                     },
                     modifier = Modifier.testTag("banner_progress"),
@@ -155,12 +162,11 @@ class AccessibleStatusBannerTest {
     }
 
     @Suppress("UNCHECKED_CAST")
-    private fun getWindowRootViews(): List<View> {
-        return runCatching {
+    private fun getWindowRootViews(): List<View> =
+        runCatching {
             val wmgClass = Class.forName("android.view.WindowManagerGlobal")
             val instance = wmgClass.getMethod("getInstance").invoke(null)
             val mViewsField = wmgClass.getDeclaredField("mViews").apply { isAccessible = true }
             (mViewsField.get(instance) as List<View>).filter { it.isShown && it.width > 0 && it.height > 0 }
         }.getOrElse { emptyList() }
-    }
 }

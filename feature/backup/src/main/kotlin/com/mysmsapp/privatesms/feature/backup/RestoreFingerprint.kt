@@ -8,7 +8,9 @@ import com.mysmsapp.privatesms.core.telephony.EpochMillis
  * SMS and MMS records during backup restore and import without collisions or truncation mismatches.
  */
 @JvmInline
-value class RestoreFingerprint(val value: String) {
+value class RestoreFingerprint(
+    val value: String,
+) {
     init {
         require(value.length == SHA256_HEX_LENGTH && value.all { it in '0'..'9' || it in 'a'..'f' }) {
             "RestoreFingerprint must be a 64-character lowercase hexadecimal SHA-256 digest"

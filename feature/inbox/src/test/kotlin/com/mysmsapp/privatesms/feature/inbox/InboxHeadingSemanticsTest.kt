@@ -35,29 +35,31 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
 class InboxHeadingSemanticsTest {
-
     @get:Rule
     val composeRule = createComposeRule()
 
     private lateinit var db: PrivateSmsDatabase
     private lateinit var repository: ScopedInboxRepository
 
-    private val threadMessages = listOf(
-        IncomingSms(
-            messageId = "msg-debit-1",
-            sender = "AX-HDFCBK-S",
-            body = "HDFC Bank Credit Card XX4821 used for INR 18,450.00 at AMAZON. To check EMI eligibility log on hdfcbk.io/emi T&C Apply",
-            timestampEpochMs = 1_764_920_040_000L,
-            formattedTime = "10:14 AM",
-        ),
-        IncomingSms(
-            messageId = "msg-loan-2",
-            sender = "AX-HDFCBK-S",
-            body = "Dear Customer, Pre-approved Personal Loan of Rs. 5,00,000 on A/c XX1902. Check eligibility: hdfcbk.io/pl",
-            timestampEpochMs = 1_764_925_320_000L,
-            formattedTime = "11:42 AM",
-        ),
-    )
+    private val threadMessages =
+        listOf(
+            IncomingSms(
+                messageId = "msg-debit-1",
+                sender = "AX-HDFCBK-S",
+                body =
+                    "HDFC Bank Credit Card XX4821 used for INR 18,450.00 at AMAZON. " +
+                        "To check EMI eligibility log on hdfcbk.io/emi T&C Apply",
+                timestampEpochMs = 1_764_920_040_000L,
+                formattedTime = "10:14 AM",
+            ),
+            IncomingSms(
+                messageId = "msg-loan-2",
+                sender = "AX-HDFCBK-S",
+                body = "Dear Customer, Pre-approved Personal Loan of Rs. 5,00,000 on A/c XX1902. Check eligibility: hdfcbk.io/pl",
+                timestampEpochMs = 1_764_925_320_000L,
+                formattedTime = "11:42 AM",
+            ),
+        )
 
     @Before
     fun setUp() {
@@ -73,22 +75,24 @@ class InboxHeadingSemanticsTest {
 
     @Test
     fun `conversation top bar and both bottom sheet titles expose Heading semantics`() {
-        val controller = InboxMoveRuleController(
-            repository = repository,
-            senderHeader = "AX-HDFCBK-S",
-            initialMessages = threadMessages,
-            initialSelectedMessageId = "msg-loan-2",
-            initialSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
-        )
+        val controller =
+            InboxMoveRuleController(
+                repository = repository,
+                senderHeader = "AX-HDFCBK-S",
+                initialMessages = threadMessages,
+                initialSelectedMessageId = "msg-loan-2",
+                initialSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
+            )
         runBlocking { controller.refresh() }
 
         composeRule.setContent {
             val state by controller.uiState.collectAsState()
             MySmsTheme {
                 Box(
-                    modifier = Modifier
-                        .width(390.dp)
-                        .height(844.dp),
+                    modifier =
+                        Modifier
+                            .width(390.dp)
+                            .height(844.dp),
                 ) {
                     ConversationMoveRuleScreen(
                         state = state,
@@ -100,17 +104,20 @@ class InboxHeadingSemanticsTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("AX-HDFCBK-S")
+        composeRule
+            .onNodeWithText("AX-HDFCBK-S")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
-        composeRule.onNodeWithText("Move message & set rule")
+        composeRule
+            .onNodeWithText("Move message & set rule")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
 
         composeRule.onNodeWithTag("why_is_this_here_card").performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Why is this here?")
+        composeRule
+            .onNodeWithText("Why is this here?")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
     }
@@ -127,10 +134,12 @@ class InboxHeadingSemanticsTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("All Messages (0)")
+        composeRule
+            .onNodeWithText("All Messages (0)")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
-        composeRule.onNodeWithText("System Telephony source of truth · Every SMS preserved")
+        composeRule
+            .onNodeWithText("System Telephony source of truth · Every SMS preserved")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
     }

@@ -37,46 +37,47 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
 class PassbookSemanticsTest {
-
     @get:Rule
     val composeRule = createComposeRule()
 
     private fun sampleSummary(): MonthlyPassbookSummary {
-        val mandate = FinancialTransaction(
-            id = "mandate-1",
-            sourceSmsId = "SMS-M1",
-            accountId = "acct-hdfc-1234",
-            institution = "HDFC Bank",
-            accountKind = AccountKind.BANK_ACCOUNT,
-            last4 = "1234",
-            state = FinancialTransactionState.UPCOMING_MANDATE,
-            mandateStatus = MandateLifecycleStatus.OPEN,
-            umnOrMandateRef = "netflix@hdfcbank",
-            merchantRaw = "NETFLIX INDIA",
-            merchantNormalized = "netflix india",
-            merchantDisplayName = "Netflix India",
-            amountPaise = 64_900L,
-            scheduledDebitEpochMillis = 1_764_586_400_000L,
-            occurredAtEpochMillis = 1_764_500_000_000L,
-            paymentRail = PaymentRail.UPI_AUTOPAY,
-            direction = TransactionDirection.NOTICE,
-        )
-        val settled = FinancialTransaction(
-            id = "txn-1",
-            sourceSmsId = "SMS-T1",
-            accountId = "acct-hdfc-1234",
-            institution = "HDFC Bank",
-            accountKind = AccountKind.BANK_ACCOUNT,
-            last4 = "1234",
-            state = FinancialTransactionState.POSTED_EXPENSE,
-            merchantRaw = "SWIGGY",
-            merchantNormalized = "swiggy",
-            merchantDisplayName = "Swiggy",
-            amountPaise = 50_000L,
-            occurredAtEpochMillis = 1_764_400_000_000L,
-            paymentRail = PaymentRail.UPI,
-            direction = TransactionDirection.DEBIT,
-        )
+        val mandate =
+            FinancialTransaction(
+                id = "mandate-1",
+                sourceSmsId = "SMS-M1",
+                accountId = "acct-hdfc-1234",
+                institution = "HDFC Bank",
+                accountKind = AccountKind.BANK_ACCOUNT,
+                last4 = "1234",
+                state = FinancialTransactionState.UPCOMING_MANDATE,
+                mandateStatus = MandateLifecycleStatus.OPEN,
+                umnOrMandateRef = "netflix@hdfcbank",
+                merchantRaw = "NETFLIX INDIA",
+                merchantNormalized = "netflix india",
+                merchantDisplayName = "Netflix India",
+                amountPaise = 64_900L,
+                scheduledDebitEpochMillis = 1_764_586_400_000L,
+                occurredAtEpochMillis = 1_764_500_000_000L,
+                paymentRail = PaymentRail.UPI_AUTOPAY,
+                direction = TransactionDirection.NOTICE,
+            )
+        val settled =
+            FinancialTransaction(
+                id = "txn-1",
+                sourceSmsId = "SMS-T1",
+                accountId = "acct-hdfc-1234",
+                institution = "HDFC Bank",
+                accountKind = AccountKind.BANK_ACCOUNT,
+                last4 = "1234",
+                state = FinancialTransactionState.POSTED_EXPENSE,
+                merchantRaw = "SWIGGY",
+                merchantNormalized = "swiggy",
+                merchantDisplayName = "Swiggy",
+                amountPaise = 50_000L,
+                occurredAtEpochMillis = 1_764_400_000_000L,
+                paymentRail = PaymentRail.UPI,
+                direction = TransactionDirection.DEBIT,
+            )
         return MonthlyPassbookSummary(
             monthLabel = "Nov 2026",
             netSpendPaise = 100_000L,
@@ -93,10 +94,11 @@ class PassbookSemanticsTest {
             settledActivity = listOf(settled),
             allTransactions = listOf(mandate, settled),
             syncedReminders = emptyList(),
-            spendChartBuckets = listOf(
-                SpendBreakdownBucket("autopay_settled", "AutoPay Settled", 60_000L, 0.6f),
-                SpendBreakdownBucket("rupay_credit_upi", "RuPay Credit UPI", 40_000L, 0.4f),
-            ),
+            spendChartBuckets =
+                listOf(
+                    SpendBreakdownBucket("autopay_settled", "AutoPay Settled", 60_000L, 0.6f),
+                    SpendBreakdownBucket("rupay_credit_upi", "RuPay Credit UPI", 40_000L, 0.4f),
+                ),
         )
     }
 
@@ -106,12 +108,13 @@ class PassbookSemanticsTest {
             var isLocked by remember { mutableStateOf(false) }
             MySmsTheme {
                 PassbookScreen(
-                    state = PassbookUiState(
-                        messages = emptyList(),
-                        summary = sampleSummary(),
-                        isFinanceLockEnabled = true,
-                        isFinanceLocked = isLocked,
-                    ),
+                    state =
+                        PassbookUiState(
+                            messages = emptyList(),
+                            summary = sampleSummary(),
+                            isFinanceLockEnabled = true,
+                            isFinanceLocked = isLocked,
+                        ),
                     onToggleHideBalances = {},
                     onHeaderLockClick = { isLocked = !isLocked },
                     onUnlockWithBiometrics = {},
@@ -148,11 +151,12 @@ class PassbookSemanticsTest {
             var selectedTxnId by remember { mutableStateOf<String?>(null) }
             MySmsTheme {
                 PassbookScreen(
-                    state = PassbookUiState(
-                        messages = emptyList(),
-                        summary = sampleSummary(),
-                        selectedTransactionId = selectedTxnId,
-                    ),
+                    state =
+                        PassbookUiState(
+                            messages = emptyList(),
+                            summary = sampleSummary(),
+                            selectedTransactionId = selectedTxnId,
+                        ),
                     onToggleHideBalances = {},
                     onHeaderLockClick = {},
                     onUnlockWithBiometrics = {},
@@ -195,15 +199,19 @@ class PassbookSemanticsTest {
         txnRow.performClick()
         composeRule.waitForIdle()
 
-        val groups = composeRule.onAllNodes(
-            SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup),
-        ).fetchSemanticsNodes()
+        val groups =
+            composeRule
+                .onAllNodes(
+                    SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup),
+                ).fetchSemanticsNodes()
         assertTrue("Ledger state chips must be inside a SelectableGroup", groups.isNotEmpty())
 
-        composeRule.onNodeWithTag("state_chip_POSTED_EXPENSE")
+        composeRule
+            .onNodeWithTag("state_chip_POSTED_EXPENSE")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
             .assertIsSelected()
-        composeRule.onNodeWithTag("state_chip_INTERNAL_TRANSFER")
+        composeRule
+            .onNodeWithTag("state_chip_INTERNAL_TRANSFER")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
             .assertIsNotSelected()
 

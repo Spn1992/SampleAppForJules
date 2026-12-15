@@ -13,11 +13,6 @@ import dagger.Module
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
-import java.io.IOException
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicReference
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,6 +23,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.launch
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
+import javax.inject.Inject
+import javax.inject.Singleton
 
 data class ThemePreferenceState(
     val themePreference: ThemePreference = ThemePreference.SYSTEM,
@@ -36,8 +36,11 @@ data class ThemePreferenceState(
 
 interface ThemePreferenceStore {
     val themeState: StateFlow<ThemePreferenceState>
+
     fun currentThemeStateSync(): ThemePreferenceState = themeState.value
+
     suspend fun setThemePreference(preference: ThemePreference)
+
     suspend fun setDynamicColor(enabled: Boolean)
 }
 
@@ -47,8 +50,9 @@ internal object ThemePreferenceDataStoreRegistry {
 
     fun getOrCreate(context: Context): DataStore<Preferences> {
         val appContext = context.applicationContext ?: context
-        val canonicalDir = runCatching { appContext.filesDir.canonicalPath }
-            .getOrElse { appContext.filesDir.absolutePath }
+        val canonicalDir =
+            runCatching { appContext.filesDir.canonicalPath }
+                .getOrElse { appContext.filesDir.absolutePath }
         return storesByDir.computeIfAbsent(canonicalDir) {
             PreferenceDataStoreFactory.create(
                 scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
@@ -63,7 +67,6 @@ class DataStoreThemePreferenceStore(
     private val dataStore: DataStore<Preferences>,
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ThemePreferenceStore {
-
     @Inject
     constructor(
         @ApplicationContext context: Context,
@@ -90,21 +93,21 @@ class DataStoreThemePreferenceStore(
             dataStore.data
                 .retryWhen { cause, attempt ->
                     cause is IOException && attempt < MAX_DATASTORE_READ_RETRIES
-                }
-                .catch { error ->
+                }.catch { error ->
                     if (error !is IOException) {
                         throw error
                     }
-                }
-                .collect { prefs ->
+                }.collect { prefs ->
                     val modeName = prefs[KEY_THEME_PREFERENCE]
-                    val preference = ThemePreference.entries.firstOrNull { it.name == modeName }
-                        ?: ThemePreference.SYSTEM
+                    val preference =
+                        ThemePreference.entries.firstOrNull { it.name == modeName }
+                            ?: ThemePreference.SYSTEM
                     val dynamicColor = prefs[KEY_DYNAMIC_COLOR] ?: false
-                    val resolved = ThemePreferenceState(
-                        themePreference = preference,
-                        dynamicColor = dynamicColor,
-                    )
+                    val resolved =
+                        ThemePreferenceState(
+                            themePreference = preference,
+                            dynamicColor = dynamicColor,
+                        )
                     stateAtomic.set(resolved)
                     _themeState.value = resolved
                 }
@@ -158,7 +161,5 @@ class InMemoryThemePreferenceStore(
 abstract class ThemePreferenceModule {
     @Binds
     @Singleton
-    abstract fun bindThemePreferenceStore(
-        impl: DataStoreThemePreferenceStore,
-    ): ThemePreferenceStore
+    abstract fun bindThemePreferenceStore(impl: DataStoreThemePreferenceStore): ThemePreferenceStore
 }

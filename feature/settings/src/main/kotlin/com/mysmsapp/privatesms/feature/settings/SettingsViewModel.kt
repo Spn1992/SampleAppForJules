@@ -16,7 +16,6 @@ import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.InstallSourceDetector
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import dagger.hilt.android.lifecycle.HiltViewModel
-import javax.inject.Inject
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,6 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import javax.inject.Inject
 
 data class SettingsUiState(
     val appName: String = AppBrandConfig.DEFAULT_APP_NAME,
@@ -47,6 +47,7 @@ data class SettingsUiState(
 
 sealed interface SettingsEffect {
     data object LaunchSmsRoleRequest : SettingsEffect
+
     data object OpenAppInfoSettings : SettingsEffect
 }
 
@@ -60,7 +61,6 @@ class SettingsViewModel private constructor(
     private val swipeGesturePreferencesStore: SwipeGesturePreferencesStore?,
     @Suppress("UNUSED_PARAMETER") internalMarker: Unit,
 ) : ViewModel() {
-
     @Inject
     constructor(
         installSourceDetector: InstallSourceDetector,
@@ -123,20 +123,21 @@ class SettingsViewModel private constructor(
     private val initialRoleHeld = smsRoleController.isSmsRoleHeld()
     private val initialTheme = themePreferenceStore.currentThemeStateSync()
 
-    private val _uiState = MutableStateFlow(
-        SettingsUiState(
-            appName = AppBrandConfig.DEFAULT_APP_NAME,
-            packageName = smsRoleController.packageName,
-            isSmsRoleHeld = initialRoleHeld,
-            isNotificationsGranted = smsRoleController.isNotificationsPermissionGranted(),
-            installSource = initialSource,
-            selectedOemSkin = initialSkin,
-            isOemGuideExpanded = initialSkin != OemSkin.PIXEL,
-            sortingState = backgroundInboxSorter.sortingState.value,
-            themePreference = initialTheme.themePreference,
-            dynamicColor = initialTheme.dynamicColor,
-        ),
-    )
+    private val _uiState =
+        MutableStateFlow(
+            SettingsUiState(
+                appName = AppBrandConfig.DEFAULT_APP_NAME,
+                packageName = smsRoleController.packageName,
+                isSmsRoleHeld = initialRoleHeld,
+                isNotificationsGranted = smsRoleController.isNotificationsPermissionGranted(),
+                installSource = initialSource,
+                selectedOemSkin = initialSkin,
+                isOemGuideExpanded = initialSkin != OemSkin.PIXEL,
+                sortingState = backgroundInboxSorter.sortingState.value,
+                themePreference = initialTheme.themePreference,
+                dynamicColor = initialTheme.dynamicColor,
+            ),
+        )
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
 
     private val _effects = Channel<SettingsEffect>(Channel.BUFFERED)
@@ -228,11 +229,12 @@ class SettingsViewModel private constructor(
                 showRestrictedUnlockGuide = refreshedSource.isRestrictedSettingsGuarded,
                 unlockPhase = UnlockChecklistPhase.ALLOW_RESTRICTED_SETTINGS,
                 awaitingReturnFromAppInfo = false,
-                statusAnnouncement = if (refreshedSource.isRestrictedSettingsGuarded) {
-                    "Android restricted settings blocked the SMS role request. Unlock restricted settings in App Info below."
-                } else {
-                    "Default SMS role was not granted. Tap Restore Default SMS to try again."
-                },
+                statusAnnouncement =
+                    if (refreshedSource.isRestrictedSettingsGuarded) {
+                        "Android restricted settings blocked the SMS role request. Unlock restricted settings in App Info below."
+                    } else {
+                        "Default SMS role was not granted. Tap Restore Default SMS to try again."
+                    },
             )
         }
     }

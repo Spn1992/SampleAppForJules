@@ -339,8 +339,7 @@ interface ScheduledMessageLedgerDao {
     @Query("SELECT * FROM scheduled_messages WHERE schedule_uuid = :scheduleUuid LIMIT 1")
     suspend fun getWithParts(scheduleUuid: String): ScheduledMessageWithParts?
 
-    suspend fun getMessageWithParts(scheduleUuid: String): ScheduledMessageWithParts? =
-        getWithParts(scheduleUuid)
+    suspend fun getMessageWithParts(scheduleUuid: String): ScheduledMessageWithParts? = getWithParts(scheduleUuid)
 
     @Query("SELECT * FROM scheduled_messages WHERE state = 'SCHEDULED' ORDER BY scheduled_for_epoch_millis ASC")
     suspend fun getPendingScheduledMessages(): List<ScheduledMessageEntity>

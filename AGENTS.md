@@ -53,7 +53,12 @@ All changes in this repository must follow these rules:
 
 ## 6. Build & Verification Commands
 - **Authoritative CI Gate**: `.github/workflows/ci.yml` (`Android CI`) is the sole automated CI workflow for pull requests and pushes (`main`, `master`, `feat/**`, `stitch/**`).
-- Run all strict CI Gradle gates (architecture boundaries, dependency verification, bytecode/manifest/network isolation, debug/AndroidTest/release assembly, 16 KB native alignment, unit/Robolectric/Compose tests across all 27 modules, release Android Lint, Detekt, Licensee, and CycloneDX SBOM generation):
+- Format and verify Kotlin (`.kt`) and Gradle Kotlin DSL (`.kts`) code style across all modules (enforced via `.editorconfig`, Spotless, and ktlint):
+  ```bash
+  ./gradlew spotlessApply
+  ./gradlew --dependency-verification=strict spotlessCheck
+  ```
+- Run all strict CI Gradle gates (architecture boundaries, dependency verification, bytecode/manifest/network isolation, debug/AndroidTest/release assembly, 16 KB native alignment, unit/Robolectric/Compose tests across all 27 modules, release Android Lint, Detekt, Spotless, Licensee, and CycloneDX SBOM generation):
   ```bash
   ./scripts/ci/verify_gradle_gates.sh
   ```

@@ -13,8 +13,6 @@ import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
-import java.io.File
-import java.io.FileOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -24,12 +22,13 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.io.FileOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h920dp-xxhdpi")
 class SchedulerScreenComposeAndScreenshotTest {
-
     @get:Rule
     val composeRule = createComposeRule()
 
@@ -114,7 +113,10 @@ class SchedulerScreenComposeAndScreenshotTest {
         assertMinTouchTargetHeight("scheduler_new_sms_button", "Schedule SMS FAB")
     }
 
-    private fun assertMinTouchTargetHeight(tag: String, label: String) {
+    private fun assertMinTouchTargetHeight(
+        tag: String,
+        label: String,
+    ) {
         val bounds = composeRule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
         val heightDp = with(composeRule.density) { bounds.height.toDp() }
         assertTrue("$label height ($heightDp) must be >= 48.dp", heightDp >= 48.dp)
@@ -122,7 +124,8 @@ class SchedulerScreenComposeAndScreenshotTest {
 
     private fun assertActionSheetCancelConfirmationFlow(confirmedCancelUuid: () -> String?) {
         // Tap ScheduledQueueCard -> opens ScheduledMessageActionSheet for Rohan Sharma
-        composeRule.onNodeWithTag("scheduled_queue_card_22222222-3333-4444-8555-666666666666")
+        composeRule
+            .onNodeWithTag("scheduled_queue_card_22222222-3333-4444-8555-666666666666")
             .performScrollTo()
             .performClick()
         composeRule.waitForIdle()
@@ -216,12 +219,11 @@ class SchedulerScreenComposeAndScreenshotTest {
     }
 
     @Suppress("UNCHECKED_CAST")
-    private fun getWindowRootViews(): List<View> {
-        return runCatching {
+    private fun getWindowRootViews(): List<View> =
+        runCatching {
             val wmgClass = Class.forName("android.view.WindowManagerGlobal")
             val instance = wmgClass.getMethod("getInstance").invoke(null)
             val mViewsField = wmgClass.getDeclaredField("mViews").apply { isAccessible = true }
             (mViewsField.get(instance) as List<View>).filter { it.isShown && it.width > 0 && it.height > 0 }
         }.getOrElse { emptyList() }
-    }
 }

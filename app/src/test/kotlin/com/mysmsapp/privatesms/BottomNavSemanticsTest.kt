@@ -37,18 +37,19 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
 class BottomNavSemanticsTest {
-
     @get:Rule(order = 0)
-    val registerComponentActivityRule = object : TestWatcher() {
-        override fun starting(description: Description) {
-            val context = ApplicationProvider.getApplicationContext<Context>()
-            val componentActivityInfo = ActivityInfo().apply {
-                name = ComponentActivity::class.java.name
-                packageName = context.packageName
+    val registerComponentActivityRule =
+        object : TestWatcher() {
+            override fun starting(description: Description) {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val componentActivityInfo =
+                    ActivityInfo().apply {
+                        name = ComponentActivity::class.java.name
+                        packageName = context.packageName
+                    }
+                shadowOf(context.packageManager).addOrUpdateActivity(componentActivityInfo)
             }
-            shadowOf(context.packageManager).addOrUpdateActivity(componentActivityInfo)
         }
-    }
 
     @get:Rule(order = 1)
     val composeRule = createComposeRule()
@@ -66,9 +67,11 @@ class BottomNavSemanticsTest {
         }
         composeRule.waitForIdle()
 
-        val selectableGroups = composeRule.onAllNodes(
-            SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup),
-        ).fetchSemanticsNodes()
+        val selectableGroups =
+            composeRule
+                .onAllNodes(
+                    SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup),
+                ).fetchSemanticsNodes()
         assertTrue("Bottom nav bar must expose SelectableGroup", selectableGroups.isNotEmpty())
 
         PrimaryBottomNavTab.entries.forEach { tab ->

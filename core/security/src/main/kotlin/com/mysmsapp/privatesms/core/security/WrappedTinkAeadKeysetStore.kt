@@ -32,11 +32,12 @@ internal class WrappedTinkAeadKeysetStore(
         TinkInitializer.ensureRegistered()
         val wrappingKey = wrappingKeyProvider()
 
-        val handle = if (keysetFile.exists()) {
-            loadExistingKeyset(wrappingKey)
-        } else {
-            generateAndPersistFreshKeyset(wrappingKey)
-        }
+        val handle =
+            if (keysetFile.exists()) {
+                loadExistingKeyset(wrappingKey)
+            } else {
+                generateAndPersistFreshKeyset(wrappingKey)
+            }
 
         val aead = resolveAeadPrimitive(handle, wrappingKey)
         cachedAead = aead
@@ -63,8 +64,9 @@ internal class WrappedTinkAeadKeysetStore(
         handle: KeysetHandle,
         wrappingKey: SecretKey,
     ): Aead {
-        val recovery = onCorruptedKeyset
-            ?: return handle.getPrimitive(RegistryConfiguration.get(), Aead::class.java)
+        val recovery =
+            onCorruptedKeyset
+                ?: return handle.getPrimitive(RegistryConfiguration.get(), Aead::class.java)
         return try {
             handle.getPrimitive(RegistryConfiguration.get(), Aead::class.java)
         } catch (_: GeneralSecurityException) {
@@ -75,10 +77,11 @@ internal class WrappedTinkAeadKeysetStore(
     }
 
     private fun unwrapAndParseKeyset(wrappingKey: SecretKey): KeysetHandle {
-        val serializedKeyset = DatabaseMasterKeyPolicy.unwrapWithSecretKey(
-            secretKey = wrappingKey,
-            envelope = keysetFile.readBytes(),
-        )
+        val serializedKeyset =
+            DatabaseMasterKeyPolicy.unwrapWithSecretKey(
+                secretKey = wrappingKey,
+                envelope = keysetFile.readBytes(),
+            )
         return try {
             TinkProtoKeysetFormat.parseKeyset(serializedKeyset, InsecureSecretKeyAccess.get())
         } finally {
@@ -87,17 +90,20 @@ internal class WrappedTinkAeadKeysetStore(
     }
 
     private fun generateAndPersistFreshKeyset(wrappingKey: SecretKey): KeysetHandle {
-        val freshHandle = KeysetHandle.newBuilder()
-            .addEntry(
-                KeysetHandle.generateEntryFromParameters(PredefinedAeadParameters.AES256_GCM)
-                    .withRandomId()
-                    .makePrimary(),
+        val freshHandle =
+            KeysetHandle
+                .newBuilder()
+                .addEntry(
+                    KeysetHandle
+                        .generateEntryFromParameters(PredefinedAeadParameters.AES256_GCM)
+                        .withRandomId()
+                        .makePrimary(),
+                ).build()
+        val serializedKeyset =
+            TinkProtoKeysetFormat.serializeKeyset(
+                freshHandle,
+                InsecureSecretKeyAccess.get(),
             )
-            .build()
-        val serializedKeyset = TinkProtoKeysetFormat.serializeKeyset(
-            freshHandle,
-            InsecureSecretKeyAccess.get(),
-        )
         try {
             val wrapped = DatabaseMasterKeyPolicy.wrapWithSecretKey(wrappingKey, serializedKeyset)
             writeBytesAtomically(keysetFile, wrapped)

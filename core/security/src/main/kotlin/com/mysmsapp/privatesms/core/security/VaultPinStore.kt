@@ -2,14 +2,14 @@ package com.mysmsapp.privatesms.core.security
 
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.io.File
 import java.nio.charset.StandardCharsets
 import javax.crypto.SecretKey
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 
 /**
  * Policy invariants for wrapping the Tink AEAD keyset that encrypts the Vault PIN verifier
@@ -56,8 +56,11 @@ data class VaultPinRecord(
 
 interface VaultPinStore {
     val policy: VaultPinKeyPolicy
+
     fun read(): VaultPinRecord
+
     fun write(record: VaultPinRecord)
+
     fun clear()
 }
 
@@ -69,13 +72,15 @@ class InMemoryVaultPinStore(
 
     override fun read(): VaultPinRecord = synchronized(lock) { current }
 
-    override fun write(record: VaultPinRecord) = synchronized(lock) {
-        current = record
-    }
+    override fun write(record: VaultPinRecord) =
+        synchronized(lock) {
+            current = record
+        }
 
-    override fun clear() = synchronized(lock) {
-        current = VaultPinRecord()
-    }
+    override fun clear() =
+        synchronized(lock) {
+            current = VaultPinRecord()
+        }
 }
 
 /**
@@ -89,7 +94,6 @@ class KeystoreVaultPinStore(
     private val wrappingKeyProvider: () -> SecretKey,
     override val policy: VaultPinKeyPolicy = VaultPinKeyPolicy(),
 ) : VaultPinStore {
-
     @Inject
     constructor(
         @ApplicationContext context: Context,
@@ -108,42 +112,47 @@ class KeystoreVaultPinStore(
     )
 
     private val lock = Any()
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
-
-    private val keysetStore = WrappedTinkAeadKeysetStore(
-        keysetFile = File(noBackupDir, WRAPPED_KEYSET_FILE_NAME),
-        wrappingKeyProvider = wrappingKeyProvider,
-    )
-
-    override fun read(): VaultPinRecord = synchronized(lock) {
-        val file = stateFile()
-        if (!file.exists()) {
-            return VaultPinRecord()
+    private val json =
+        Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
         }
-        val aead = keysetStore.getOrCreateAead()
-        val plaintext = aead.decrypt(file.readBytes(), VAULT_PIN_AAD)
-        return try {
-            json.decodeFromString<VaultPinRecord>(
-                String(plaintext, StandardCharsets.UTF_8),
-            )
-        } finally {
-            SecretMemory.zeroize(plaintext)
-        }
-    }
 
-    override fun write(record: VaultPinRecord) = synchronized(lock) {
-        val aead = keysetStore.getOrCreateAead()
-        val plaintext = json.encodeToString(record).toByteArray(StandardCharsets.UTF_8)
-        val ciphertext = try {
-            aead.encrypt(plaintext, VAULT_PIN_AAD)
-        } finally {
-            SecretMemory.zeroize(plaintext)
+    private val keysetStore =
+        WrappedTinkAeadKeysetStore(
+            keysetFile = File(noBackupDir, WRAPPED_KEYSET_FILE_NAME),
+            wrappingKeyProvider = wrappingKeyProvider,
+        )
+
+    override fun read(): VaultPinRecord =
+        synchronized(lock) {
+            val file = stateFile()
+            if (!file.exists()) {
+                return VaultPinRecord()
+            }
+            val aead = keysetStore.getOrCreateAead()
+            val plaintext = aead.decrypt(file.readBytes(), VAULT_PIN_AAD)
+            return try {
+                json.decodeFromString<VaultPinRecord>(
+                    String(plaintext, StandardCharsets.UTF_8),
+                )
+            } finally {
+                SecretMemory.zeroize(plaintext)
+            }
         }
-        writeBytesAtomically(stateFile(), ciphertext)
-    }
+
+    override fun write(record: VaultPinRecord) =
+        synchronized(lock) {
+            val aead = keysetStore.getOrCreateAead()
+            val plaintext = json.encodeToString(record).toByteArray(StandardCharsets.UTF_8)
+            val ciphertext =
+                try {
+                    aead.encrypt(plaintext, VAULT_PIN_AAD)
+                } finally {
+                    SecretMemory.zeroize(plaintext)
+                }
+            writeBytesAtomically(stateFile(), ciphertext)
+        }
 
     override fun clear() {
         synchronized(lock) {

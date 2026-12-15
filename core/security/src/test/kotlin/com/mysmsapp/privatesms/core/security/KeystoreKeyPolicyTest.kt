@@ -1,12 +1,12 @@
 package com.mysmsapp.privatesms.core.security
 
-import javax.crypto.AEADBadTagException
-import javax.crypto.KeyGenerator
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import javax.crypto.AEADBadTagException
+import javax.crypto.KeyGenerator
 
 class KeystoreKeyPolicyTest {
     @Test

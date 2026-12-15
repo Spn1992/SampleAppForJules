@@ -64,17 +64,18 @@ class SenderAddressNormalizer(
     }
 
     private fun normalizePhoneNumber(input: String): String {
-        var cleaned = buildString(input.length) {
-            input.forEachIndexed { index, ch ->
-                when {
-                    ch == '+' && isEmpty() && index == 0 -> append('+')
-                    ch in '0'..'9' -> append(ch)
-                    ch.isDigit() -> append(Character.digit(ch, 10))
-                    isVisualPhoneSeparator(ch) -> Unit
-                    else -> append(ch)
+        var cleaned =
+            buildString(input.length) {
+                input.forEachIndexed { index, ch ->
+                    when {
+                        ch == '+' && isEmpty() && index == 0 -> append('+')
+                        ch in '0'..'9' -> append(ch)
+                        ch.isDigit() -> append(Character.digit(ch, 10))
+                        isVisualPhoneSeparator(ch) -> Unit
+                        else -> append(ch)
+                    }
                 }
             }
-        }
 
         if (cleaned.isEmpty() || cleaned == "+") {
             return ""
@@ -192,15 +193,16 @@ class SenderAddressNormalizer(
     }
 
     private fun extractIndianTollFreeSubscriber(digits: String): String? {
-        val candidate = when {
-            isIndianTollFreeDigits(digits) -> digits
-            digits.startsWith("0$DEFAULT_COUNTRY_CALLING_CODE") ->
-                digits.substring(1 + DEFAULT_COUNTRY_CALLING_CODE.length).takeIf(::isIndianTollFreeDigits)
-            digits.startsWith(DEFAULT_COUNTRY_CALLING_CODE) ->
-                digits.substring(DEFAULT_COUNTRY_CALLING_CODE.length).takeIf(::isIndianTollFreeDigits)
-            digits.startsWith('0') -> digits.substring(1).takeIf(::isIndianTollFreeDigits)
-            else -> null
-        }
+        val candidate =
+            when {
+                isIndianTollFreeDigits(digits) -> digits
+                digits.startsWith("0$DEFAULT_COUNTRY_CALLING_CODE") ->
+                    digits.substring(1 + DEFAULT_COUNTRY_CALLING_CODE.length).takeIf(::isIndianTollFreeDigits)
+                digits.startsWith(DEFAULT_COUNTRY_CALLING_CODE) ->
+                    digits.substring(DEFAULT_COUNTRY_CALLING_CODE.length).takeIf(::isIndianTollFreeDigits)
+                digits.startsWith('0') -> digits.substring(1).takeIf(::isIndianTollFreeDigits)
+                else -> null
+            }
         return candidate
     }
 
@@ -208,13 +210,14 @@ class SenderAddressNormalizer(
         (digits.startsWith("1800") || digits.startsWith("1860")) &&
             digits.length in INDIAN_TOLL_FREE_MIN_DIGITS..INDIAN_TOLL_FREE_MAX_DIGITS
 
-    private fun stripFormattingAndBidiControls(text: String): String = buildString(text.length) {
-        for (ch in text) {
-            if (!isBidiOrZeroWidthControl(ch)) {
-                append(ch)
+    private fun stripFormattingAndBidiControls(text: String): String =
+        buildString(text.length) {
+            for (ch in text) {
+                if (!isBidiOrZeroWidthControl(ch)) {
+                    append(ch)
+                }
             }
         }
-    }
 
     private fun isBidiOrZeroWidthControl(ch: Char): Boolean =
         ch in '\u200B'..'\u200F' ||
@@ -223,8 +226,14 @@ class SenderAddressNormalizer(
             ch == '\uFEFF'
 
     private fun isVisualPhoneSeparator(ch: Char): Boolean =
-        ch == ' ' || ch == '\t' || ch == '\u00A0' ||
-            ch == '-' || ch == '(' || ch == ')' || ch == '.' || ch == '/'
+        ch == ' ' ||
+            ch == '\t' ||
+            ch == '\u00A0' ||
+            ch == '-' ||
+            ch == '(' ||
+            ch == ')' ||
+            ch == '.' ||
+            ch == '/'
 
     companion object {
         /** Default country calling code per `SPEC.md` Section 0 (India first: `+91`). */

@@ -51,18 +51,19 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class AppLockAndRoutesWiringTest {
-
     @get:Rule(order = 0)
-    val registerActivityRule = object : ExternalResource() {
-        override fun before() {
-            val context = ApplicationProvider.getApplicationContext<Context>()
-            val activityInfo = ActivityInfo().apply {
-                name = ComponentActivity::class.java.name
-                packageName = context.packageName
+    val registerActivityRule =
+        object : ExternalResource() {
+            override fun before() {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val activityInfo =
+                    ActivityInfo().apply {
+                        name = ComponentActivity::class.java.name
+                        packageName = context.packageName
+                    }
+                Shadows.shadowOf(context.packageManager).addOrUpdateActivity(activityInfo)
             }
-            Shadows.shadowOf(context.packageManager).addOrUpdateActivity(activityInfo)
         }
-    }
 
     @get:Rule(order = 1)
     val composeRule = createAndroidComposeRule<ComponentActivity>()
@@ -76,9 +77,10 @@ class AppLockAndRoutesWiringTest {
         composeRule.setContent {
             MySmsTheme {
                 SettingsScreen(
-                    uiState = SettingsUiState(
-                        installSource = InstallSourceClassification.preAndroid13(sdkInt = 32),
-                    ),
+                    uiState =
+                        SettingsUiState(
+                            installSource = InstallSourceClassification.preAndroid13(sdkInt = 32),
+                        ),
                     onBackClick = {},
                     onRestoreDefaultSmsClick = {},
                     onOpenAppInfoClick = {},
@@ -91,7 +93,8 @@ class AppLockAndRoutesWiringTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_OPEN_APP_LOCK_BUTTON)
+        composeRule
+            .onNodeWithTag(SettingsTestTags.SETTINGS_OPEN_APP_LOCK_BUTTON)
             .performScrollTo()
             .assertIsDisplayed()
             .performClick()
@@ -101,53 +104,58 @@ class AppLockAndRoutesWiringTest {
 
     @Test
     fun passbookDisableLock_fallsBackToVaultPinOnBiometricCancelledAndFailed() {
-        val cancelledWithPin = resolvePassbookBiometricOutcome(
-            mode = PassbookAuthMode.DISABLE_LOCK,
-            result = VaultBiometricAuthResult.Cancelled,
-            isPinConfigured = true,
-        )
+        val cancelledWithPin =
+            resolvePassbookBiometricOutcome(
+                mode = PassbookAuthMode.DISABLE_LOCK,
+                result = VaultBiometricAuthResult.Cancelled,
+                isPinConfigured = true,
+            )
         assertEquals(PassbookAuthMode.DISABLE_LOCK, cancelledWithPin.openPinSheetMode)
         assertNotNull(cancelledWithPin.pinError)
 
-        val failedWithPin = resolvePassbookBiometricOutcome(
-            mode = PassbookAuthMode.DISABLE_LOCK,
-            result = VaultBiometricAuthResult.Failed(errorCode = 7, message = "Lockout"),
-            isPinConfigured = true,
-        )
+        val failedWithPin =
+            resolvePassbookBiometricOutcome(
+                mode = PassbookAuthMode.DISABLE_LOCK,
+                result = VaultBiometricAuthResult.Failed(errorCode = 7, message = "Lockout"),
+                isPinConfigured = true,
+            )
         assertEquals(PassbookAuthMode.DISABLE_LOCK, failedWithPin.openPinSheetMode)
         assertNotNull(failedWithPin.pinError)
 
-        val cancelledWithoutPin = resolvePassbookBiometricOutcome(
-            mode = PassbookAuthMode.DISABLE_LOCK,
-            result = VaultBiometricAuthResult.Cancelled,
-            isPinConfigured = false,
-        )
+        val cancelledWithoutPin =
+            resolvePassbookBiometricOutcome(
+                mode = PassbookAuthMode.DISABLE_LOCK,
+                result = VaultBiometricAuthResult.Cancelled,
+                isPinConfigured = false,
+            )
         assertNull(cancelledWithoutPin.openPinSheetMode)
         assertNotNull(cancelledWithoutPin.authFeedback)
     }
 
     @Test
     fun rootFlagSecureRemainsActiveWhileUnlocked_andUnderlyingTreeHiddenFromAccessibilityWhileLocked() {
-        val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
-            unlockWithBiometricSuccess()
-            configureVaultPin("1234".toCharArray())
-            setAppLockEnabled(true)
-            lockSession()
-        }
-        val fakeBiometric = object : VaultBiometricAuthenticator {
-            override fun checkAvailability(
-                context: Context,
-                allowDeviceCredentialFallback: Boolean,
-            ): VaultBiometricAvailability = VaultBiometricAvailability.AVAILABLE
-
-            override fun authenticate(
-                activity: Activity,
-                request: VaultBiometricPromptRequest,
-                onResult: (VaultBiometricAuthResult) -> Unit,
-            ) {
-                onResult(VaultBiometricAuthResult.Succeeded)
+        val authSession =
+            VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+                unlockWithBiometricSuccess()
+                configureVaultPin("1234".toCharArray())
+                setAppLockEnabled(true)
+                lockSession()
             }
-        }
+        val fakeBiometric =
+            object : VaultBiometricAuthenticator {
+                override fun checkAvailability(
+                    context: Context,
+                    allowDeviceCredentialFallback: Boolean,
+                ): VaultBiometricAvailability = VaultBiometricAvailability.AVAILABLE
+
+                override fun authenticate(
+                    activity: Activity,
+                    request: VaultBiometricPromptRequest,
+                    onResult: (VaultBiometricAuthResult) -> Unit,
+                ) {
+                    onResult(VaultBiometricAuthResult.Succeeded)
+                }
+            }
 
         composeRule.setContent {
             MySmsTheme {
@@ -158,15 +166,16 @@ class AppLockAndRoutesWiringTest {
                 FlagSecureScreenEffect(enabled = isAppLockEnabled)
                 Box(modifier = Modifier.fillMaxSize()) {
                     Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(
-                                if (isAppLocked) {
-                                    Modifier.clearAndSetSemantics { hideFromAccessibility() }
-                                } else {
-                                    Modifier
-                                },
-                            ),
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .then(
+                                    if (isAppLocked) {
+                                        Modifier.clearAndSetSemantics { hideFromAccessibility() }
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
                     ) {
                         Text(
                             text = "Private Inbox Thread",

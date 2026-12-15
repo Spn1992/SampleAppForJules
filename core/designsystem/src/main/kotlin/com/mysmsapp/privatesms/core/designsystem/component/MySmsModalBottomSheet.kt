@@ -47,12 +47,13 @@ fun MySmsModalBottomSheet(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
     allowScrimDismiss: Boolean = true,
-    sheetState: SheetState = rememberModalBottomSheetState(
-        skipPartiallyExpanded = true,
-        confirmValueChange = { targetValue ->
-            allowScrimDismiss || targetValue != SheetValue.Hidden
-        },
-    ),
+    sheetState: SheetState =
+        rememberModalBottomSheetState(
+            skipPartiallyExpanded = true,
+            confirmValueChange = { targetValue ->
+                allowScrimDismiss || targetValue != SheetValue.Hidden
+            },
+        ),
     contentWindowInsets: @Composable () -> WindowInsets = { BottomSheetDefaults.windowInsets },
     testTag: String? = null,
     shape: Shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -65,22 +66,22 @@ fun MySmsModalBottomSheet(
     val sheetFocusRequester = remember { FocusRequester() }
     val hostWindowInsets = contentWindowInsets()
 
-    val sheetModifier = modifier
-        .focusRequester(sheetFocusRequester)
-        .focusable()
-        .onPreviewKeyEvent { keyEvent ->
-            if ((keyEvent.key == Key.Escape || keyEvent.key == Key.Back) &&
-                keyEvent.type == KeyEventType.KeyUp
-            ) {
-                onDismissRequest()
-                true
-            } else {
-                false
+    val sheetModifier =
+        modifier
+            .focusRequester(sheetFocusRequester)
+            .focusable()
+            .onPreviewKeyEvent { keyEvent ->
+                if ((keyEvent.key == Key.Escape || keyEvent.key == Key.Back) &&
+                    keyEvent.type == KeyEventType.KeyUp
+                ) {
+                    onDismissRequest()
+                    true
+                } else {
+                    false
+                }
+            }.let { base ->
+                if (testTag != null) base.testTag(testTag) else base
             }
-        }
-        .let { base ->
-            if (testTag != null) base.testTag(testTag) else base
-        }
 
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
@@ -92,9 +93,10 @@ fun MySmsModalBottomSheet(
         scrimColor = scrimColor,
         dragHandle = dragHandle,
         contentWindowInsets = { hostWindowInsets.union(contentWindowInsets()) },
-        properties = ModalBottomSheetProperties(
-            shouldDismissOnBackPress = true,
-        ),
+        properties =
+            ModalBottomSheetProperties(
+                shouldDismissOnBackPress = true,
+            ),
     ) {
         LaunchedEffect(Unit) {
             runCatching { sheetFocusRequester.requestFocus() }

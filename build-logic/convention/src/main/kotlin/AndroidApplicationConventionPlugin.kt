@@ -3,12 +3,12 @@ import com.mysmsapp.privatesms.convention.configureDistributionFlavors
 import com.mysmsapp.privatesms.convention.configureKotlinAndroid
 import com.mysmsapp.privatesms.convention.libs
 import com.mysmsapp.privatesms.convention.resolveBrandingProperty
-import java.io.File
-import java.util.Properties
 import org.gradle.api.GradleException
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.kotlin.dsl.configure
+import java.io.File
+import java.util.Properties
 
 class AndroidApplicationConventionPlugin : Plugin<Project> {
     override fun apply(target: Project) {
@@ -22,28 +22,46 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
             val applicationIdVal = resolveBrandingProperty("applicationId")
             val companyNameVal = providers.gradleProperty("companyName").orNull?.trim() ?: appNameVal
             val versionNameVal = providers.gradleProperty("versionName").orNull?.trim() ?: "0.1.0"
-            val versionCodeVal = providers.gradleProperty("versionCode").orNull?.trim()?.toIntOrNull() ?: 1
-            val targetSdkVal = libs.findVersion("targetSdk").get().requiredVersion.toInt()
+            val versionCodeVal =
+                providers
+                    .gradleProperty("versionCode")
+                    .orNull
+                    ?.trim()
+                    ?.toIntOrNull() ?: 1
+            val targetSdkVal =
+                libs
+                    .findVersion("targetSdk")
+                    .get()
+                    .requiredVersion
+                    .toInt()
 
             val validApplicationIdRegex = Regex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$")
             if (applicationIdVal != applicationIdVal.lowercase() || !validApplicationIdRegex.matches(applicationIdVal)) {
                 throw GradleException(
-                    "Invalid applicationId '$applicationIdVal'. Android guide for app modules requires a lowercase, multi-segment reverse-DNS identifier."
+                    "Invalid applicationId '$applicationIdVal'. Android guide for app modules requires a lowercase, multi-segment reverse-DNS identifier.",
                 )
             }
 
-            val localSigningProps = Properties().also { props ->
-                val propsFile = rootProject.file("signing.properties")
-                if (propsFile.isFile) {
-                    propsFile.inputStream().use(props::load)
+            val localSigningProps =
+                Properties().also { props ->
+                    val propsFile = rootProject.file("signing.properties")
+                    if (propsFile.isFile) {
+                        propsFile.inputStream().use(props::load)
+                    }
                 }
-            }
 
-            fun resolveReleaseSigningValue(key: String): String? {
-                return providers.gradleProperty(key).orNull?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: providers.environmentVariable("ORG_GRADLE_PROJECT_$key").orNull?.trim()?.takeIf { it.isNotEmpty() }
+            fun resolveReleaseSigningValue(key: String): String? =
+                providers
+                    .gradleProperty(key)
+                    .orNull
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: providers
+                        .environmentVariable("ORG_GRADLE_PROJECT_$key")
+                        .orNull
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
                     ?: localSigningProps.getProperty(key)?.trim()?.takeIf { it.isNotEmpty() }
-            }
 
             val releaseStoreFilePath = resolveReleaseSigningValue("RELEASE_STORE_FILE")
             val releaseStorePassword = resolveReleaseSigningValue("RELEASE_STORE_PASSWORD")
@@ -87,23 +105,25 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
                     buildConfigField("boolean", "OFFLINE_ONLY", "true")
                 }
 
-                val releaseSigningConfig = signingConfigs.create("release") {
-                    if (releaseStoreFilePath != null) {
-                        val expandedPath = if (releaseStoreFilePath.startsWith("~/")) {
-                            System.getProperty("user.home") + releaseStoreFilePath.removePrefix("~")
-                        } else {
-                            releaseStoreFilePath
+                val releaseSigningConfig =
+                    signingConfigs.create("release") {
+                        if (releaseStoreFilePath != null) {
+                            val expandedPath =
+                                if (releaseStoreFilePath.startsWith("~/")) {
+                                    System.getProperty("user.home") + releaseStoreFilePath.removePrefix("~")
+                                } else {
+                                    releaseStoreFilePath
+                                }
+                            val candidate = File(expandedPath)
+                            storeFile = if (candidate.isAbsolute) candidate else rootProject.file(expandedPath)
+                            storePassword = releaseStorePassword
+                            keyAlias = releaseKeyAlias
+                            keyPassword = releaseKeyPassword
                         }
-                        val candidate = File(expandedPath)
-                        storeFile = if (candidate.isAbsolute) candidate else rootProject.file(expandedPath)
-                        storePassword = releaseStorePassword
-                        keyAlias = releaseKeyAlias
-                        keyPassword = releaseKeyPassword
+                        enableV1Signing = true
+                        enableV2Signing = true
+                        enableV3Signing = true
                     }
-                    enableV1Signing = true
-                    enableV2Signing = true
-                    enableV3Signing = true
-                }
 
                 buildTypes {
                     debug {

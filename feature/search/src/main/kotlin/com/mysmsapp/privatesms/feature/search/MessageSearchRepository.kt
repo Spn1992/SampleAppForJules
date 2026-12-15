@@ -7,21 +7,26 @@ import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SmsCategory
-import java.util.Locale
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import java.util.Locale
+import javax.inject.Inject
+import javax.inject.Singleton
 
-enum class SearchDateRange(val label: String, val windowDays: Long?) {
+enum class SearchDateRange(
+    val label: String,
+    val windowDays: Long?,
+) {
     ANY("Any time", null),
     LAST_7_DAYS("Last 7d", 7L),
     LAST_30_DAYS("Last 30d", 30L),
     LAST_90_DAYS("Last 90d", 90L),
 }
 
-enum class SearchSimFilter(val label: String) {
+enum class SearchSimFilter(
+    val label: String,
+) {
     ANY("Any SIM"),
     SIM_1("SIM 1"),
     SIM_2("SIM 2"),
@@ -35,11 +40,12 @@ data class SearchFilterCriteria(
     val amountOnly: Boolean = false,
 ) {
     val hasActiveFilters: Boolean
-        get() = category != null ||
-            dateRange != SearchDateRange.ANY ||
-            simFilter != SearchSimFilter.ANY ||
-            attachmentsOnly ||
-            amountOnly
+        get() =
+            category != null ||
+                dateRange != SearchDateRange.ANY ||
+                simFilter != SearchSimFilter.ANY ||
+                attachmentsOnly ||
+                amountOnly
 }
 
 /**
@@ -54,7 +60,6 @@ class MessageSearchRepository private constructor(
     private val recentSearchQueryDao: RecentSearchQueryDao?,
     @Suppress("UNUSED_PARAMETER") internalMarker: Int,
 ) {
-
     @Inject
     constructor(
         dao: VaultTrashDao,
@@ -72,15 +77,17 @@ class MessageSearchRepository private constructor(
     )
 
     suspend fun searchInboxMessages(rawQuery: String): List<MessageMetaRecord> {
-        val tokens = rawQuery
-            .trim()
-            .split(Regex("\\s+"))
-            .map { it.replace(Regex("[^\\p{L}\\p{N}_+-]"), "") }
-            .filter { it.isNotBlank() }
+        val tokens =
+            rawQuery
+                .trim()
+                .split(Regex("\\s+"))
+                .map { it.replace(Regex("[^\\p{L}\\p{N}_+-]"), "") }
+                .filter { it.isNotBlank() }
         if (tokens.isEmpty()) return emptyList()
 
         val ftsMatchExpression = tokens.joinToString(" ") { "$it*" }
-        return dao.searchProviderBackedMessages(ftsMatchExpression)
+        return dao
+            .searchProviderBackedMessages(ftsMatchExpression)
             .asSequence()
             .filter { it.storageState == MessageStorageState.PROVIDER_BACKED }
             .map { it.toDomainModel() }
@@ -95,9 +102,10 @@ class MessageSearchRepository private constructor(
         val baseResults = searchInboxMessages(rawQuery)
         if (!filters.hasActiveFilters) return baseResults
 
-        val cutoffMillis = filters.dateRange.windowDays?.let { days ->
-            nowMillis - days * MILLIS_PER_DAY
-        }
+        val cutoffMillis =
+            filters.dateRange.windowDays?.let { days ->
+                nowMillis - days * MILLIS_PER_DAY
+            }
 
         return baseResults.filter { record ->
             if (record.storageState != MessageStorageState.PROVIDER_BACKED) return@filter false
@@ -147,19 +155,20 @@ class MessageSearchRepository private constructor(
         recentSearchQueryDao?.clearAll()
     }
 
-    private fun hasAttachment(record: MessageMetaRecord): Boolean {
-        return record.protocol == MessageProtocol.MMS ||
+    private fun hasAttachment(record: MessageMetaRecord): Boolean =
+        record.protocol == MessageProtocol.MMS ||
             record.attachmentCount > 0 ||
             record.mmsPhotoCount > 0
-    }
 
-    private fun containsAmount(preview: String): Boolean {
-        return AMOUNT_REGEX.containsMatchIn(preview)
-    }
+    private fun containsAmount(preview: String): Boolean = AMOUNT_REGEX.containsMatchIn(preview)
 
-    private fun matchesCategory(record: MessageMetaRecord, category: SmsCategory): Boolean {
-        val combined = "${record.address} ${record.displayTitle} ${record.previewSummary}"
-            .lowercase(Locale.US)
+    private fun matchesCategory(
+        record: MessageMetaRecord,
+        category: SmsCategory,
+    ): Boolean {
+        val combined =
+            "${record.address} ${record.displayTitle} ${record.previewSummary}"
+                .lowercase(Locale.US)
         return when (category) {
             SmsCategory.TRANSACTIONS -> {
                 record.address.endsWith("-T", ignoreCase = true) ||
@@ -185,7 +194,10 @@ class MessageSearchRepository private constructor(
         }
     }
 
-    private fun matchesSim(record: MessageMetaRecord, simFilter: SearchSimFilter): Boolean {
+    private fun matchesSim(
+        record: MessageMetaRecord,
+        simFilter: SearchSimFilter,
+    ): Boolean {
         val text = "${record.displayTitle} ${record.previewSummary}".lowercase(Locale.US)
         return when (simFilter) {
             SearchSimFilter.ANY -> true
@@ -199,8 +211,9 @@ class MessageSearchRepository private constructor(
         val TRANSACTION_KEYWORDS = listOf("otp", "debited", "credited", "upi", "invoice")
         val PROMOTION_KEYWORDS = listOf("offer", "sale", "discount", "cashback")
         val SPAM_KEYWORDS = listOf("spam", "lottery", "winner", "instant loan")
-        val AMOUNT_REGEX = Regex(
-            pattern = """(?i)(?:₹|rs\.?|inr|\$|€|£)\s*\d[\d,]*(?:\.\d{1,2})?|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:inr|rs\.?|rupees)\b""",
-        )
+        val AMOUNT_REGEX =
+            Regex(
+                pattern = """(?i)(?:₹|rs\.?|inr|\$|€|£)\s*\d[\d,]*(?:\.\d{1,2})?|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:inr|rs\.?|rupees)\b""",
+            )
     }
 }

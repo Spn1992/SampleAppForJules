@@ -73,8 +73,6 @@ import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.feature.reminders.RemindersScreen
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import com.mysmsapp.privatesms.intelligence.extractors.SamplePassbookCorpus
-import java.io.File
-import java.io.FileOutputStream
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -91,13 +89,14 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLooper
+import java.io.File
+import java.io.FileOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h1180dp-xxhdpi")
 @Suppress("LargeClass")
 class PassbookComposeUiAndScreenshotTest {
-
     @get:Rule
     val composeRule = createComposeRule()
 
@@ -122,11 +121,12 @@ class PassbookComposeUiAndScreenshotTest {
         referenceTimeMillis: Long = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS,
         authSessionManager: FinanceAuthSessionManager = FinanceAuthSessionManager(pbkdf2Iterations = 10_000),
     ): PassbookViewModel {
-        val vm = PassbookViewModel(
-            repository = repository,
-            engine = engine,
-            financeAuthSessionManager = authSessionManager,
-        )
+        val vm =
+            PassbookViewModel(
+                repository = repository,
+                engine = engine,
+                financeAuthSessionManager = authSessionManager,
+            )
         runBlocking {
             vm.ingestMessages(
                 messages = messages,
@@ -146,10 +146,11 @@ class PassbookComposeUiAndScreenshotTest {
             MySmsTheme {
                 val uiState by viewModel.uiState.collectAsState()
                 Column(
-                    modifier = Modifier
-                        .width(390.dp)
-                        .height(1180.dp)
-                        .background(MaterialTheme.colorScheme.surface)
+                    modifier =
+                        Modifier
+                            .width(390.dp)
+                            .height(1180.dp)
+                            .background(MaterialTheme.colorScheme.surface),
                 ) {
                     PassbookScreen(
                         state = uiState,
@@ -162,7 +163,7 @@ class PassbookComposeUiAndScreenshotTest {
                         onSelectTransaction = viewModel::selectTransaction,
                         onApplyOverride = viewModel::applyTransactionOverride,
                         onOpenSourceSms = { navigatedSmsId = it },
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
                     )
                     PreviewBottomBar(activeTab = "Finance")
                 }
@@ -215,9 +216,10 @@ class PassbookComposeUiAndScreenshotTest {
     @Test
     fun `overrides persist across PassbookViewModel restarts against PrivateSmsDatabase`() {
         val firstViewModel = createSeededViewModel()
-        val txnId = firstViewModel.uiState.value.summary.allTransactions
-            .first { it.sourceSmsId == "SMS-11" }
-            .id
+        val txnId =
+            firstViewModel.uiState.value.summary.allTransactions
+                .first { it.sourceSmsId == "SMS-11" }
+                .id
 
         firstViewModel.applyTransactionOverride(
             transactionId = txnId,
@@ -258,25 +260,30 @@ class PassbookComposeUiAndScreenshotTest {
 
     @Test
     fun `captures Stitch-aligned Passbook with active 24h Upcoming AutoPay and synced Smart Reminders`() {
-        val viewModel = createSeededViewModel(
-            messages = SamplePassbookCorpus.fifteenSmsBenchmarkCorpus() +
-                PassbookSmsRecord(
-                    smsId = "SMS-16",
-                    senderAddress = "AD-HDFCBK-T",
-                    body = "Pre-debit notice: INR 1,499.00 will be debited on 01 Dec 2026 from HDFC Bank A/c XX1234 towards Annual Gym Plan. Mandate UMN5544.",
-                    timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 30, 9, 0)
-                ),
-            referenceTimeMillis = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS
-        )
+        val viewModel =
+            createSeededViewModel(
+                messages =
+                    SamplePassbookCorpus.fifteenSmsBenchmarkCorpus() +
+                        PassbookSmsRecord(
+                            smsId = "SMS-16",
+                            senderAddress = "AD-HDFCBK-T",
+                            body =
+                                "Pre-debit notice: INR 1,499.00 will be debited on 01 Dec 2026 " +
+                                    "from HDFC Bank A/c XX1234 towards Annual Gym Plan. Mandate UMN5544.",
+                            timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 30, 9, 0),
+                        ),
+                referenceTimeMillis = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS,
+            )
 
         composeRule.setContent {
             MySmsTheme {
                 val uiState by viewModel.uiState.collectAsState()
                 Column(
-                    modifier = Modifier
-                        .width(390.dp)
-                        .height(1180.dp)
-                        .background(MaterialTheme.colorScheme.surface)
+                    modifier =
+                        Modifier
+                            .width(390.dp)
+                            .height(1180.dp)
+                            .background(MaterialTheme.colorScheme.surface),
                 ) {
                     PassbookScreen(
                         state = uiState,
@@ -289,7 +296,7 @@ class PassbookComposeUiAndScreenshotTest {
                         onSelectTransaction = viewModel::selectTransaction,
                         onApplyOverride = viewModel::applyTransactionOverride,
                         onOpenSourceSms = {},
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
                     )
                     PreviewBottomBar(activeTab = "Finance")
                 }
@@ -302,11 +309,12 @@ class PassbookComposeUiAndScreenshotTest {
 
     @Test
     fun `locked Passbook renders Stitch-aligned gate, requires auth to unlock or disable, and relocks on session lock`() {
-        val authSession = FinanceAuthSessionManager(pbkdf2Iterations = 10_000).apply {
-            configureFinancePin("4829".toCharArray())
-            setFinanceLockEnabled(enabled = true, unlockCurrentSession = false)
-            lockSession()
-        }
+        val authSession =
+            FinanceAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+                configureFinancePin("4829".toCharArray())
+                setFinanceLockEnabled(enabled = true, unlockCurrentSession = false)
+                lockSession()
+            }
         val viewModel = createSeededViewModel(authSessionManager = authSession)
 
         var biometricSucceeds = false
@@ -317,10 +325,11 @@ class PassbookComposeUiAndScreenshotTest {
                 val uiState by viewModel.uiState.collectAsState()
                 var feedback by remember { mutableStateOf<String?>(null) }
                 Column(
-                    modifier = Modifier
-                        .width(390.dp)
-                        .height(844.dp)
-                        .background(MaterialTheme.colorScheme.surface)
+                    modifier =
+                        Modifier
+                            .width(390.dp)
+                            .height(844.dp)
+                            .background(MaterialTheme.colorScheme.surface),
                 ) {
                     PassbookScreen(
                         state = uiState,
@@ -358,7 +367,7 @@ class PassbookComposeUiAndScreenshotTest {
                         onOpenSourceSms = {},
                         onToggleAccountFilter = viewModel::toggleAccountFilter,
                         authFeedbackMessage = feedback,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
                     )
                     PreviewBottomBar(activeTab = "Finance")
                 }
@@ -421,54 +430,64 @@ class PassbookComposeUiAndScreenshotTest {
         assertFalse(viewModel.uiState.value.isFinanceLocked)
     }
 
-    private fun buildSixAccountMessages(): List<PassbookSmsRecord> = listOf(
-        PassbookSmsRecord(
-            smsId = "MA-1",
-            senderAddress = "AD-HDFCBK-T",
-            body = "Rs. 420.00 debited from HDFC Bank A/c XX4821 on 12-10-2026 to Blue Tokai Coffee. UPI Ref 628510001111. Avl Bal: INR 1,42,350.00.",
-            timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 12, 10, 15),
-        ),
-        PassbookSmsRecord(
-            smsId = "MA-2",
-            senderAddress = "AD-ICICIB-T",
-            body = "INR 850.00 debited from ICICI Bank A/c XX7714 on 11-10-2026 at Swiggy. UPI Ref 628510002222. Avl Bal: INR 64,180.00.",
-            timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 11, 19, 30),
-        ),
-        PassbookSmsRecord(
-            smsId = "MA-3",
-            senderAddress = "AD-SBICRD-T",
-            body = "INR 1,680.00 spent on SBI RuPay Credit Card XX9012 via UPI at BigBasket Fresh on 11-10-2026. UPI Ref 628510003333. Avl Credit Limit: INR 85,000.00.",
-            timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 11, 14, 20),
-        ),
-        PassbookSmsRecord(
-            smsId = "MA-4",
-            senderAddress = "AD-AXISBK-T",
-            body = "INR 1,240.00 spent on Axis RuPay Credit Card XX5511 via UPI at DMart on 10-10-2026. UPI Ref 628510004444. Avl Credit Limit: INR 1,20,000.00.",
-            timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 10, 17, 10),
-        ),
-        PassbookSmsRecord(
-            smsId = "MA-5",
-            senderAddress = "AD-PAYTMB-T",
-            body = "Rs. 160.00 paid from Paytm Wallet XX8899 at Namma Metro on 11-10-2026. Avl Bal: INR 1,840.00.",
-            timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 11, 9, 5),
-        ),
-        PassbookSmsRecord(
-            smsId = "MA-6",
-            senderAddress = "AD-AMZPAY-T",
-            body = "Rs. 299.00 paid from Amazon Pay Wallet XX3344 at BookMyShow on 10-10-2026. Avl Bal: INR 620.00.",
-            timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 10, 20, 45),
-        ),
-    )
+    private fun buildSixAccountMessages(): List<PassbookSmsRecord> =
+        listOf(
+            PassbookSmsRecord(
+                smsId = "MA-1",
+                senderAddress = "AD-HDFCBK-T",
+                body =
+                    "Rs. 420.00 debited from HDFC Bank A/c XX4821 on 12-10-2026 to Blue Tokai Coffee. " +
+                        "UPI Ref 628510001111. Avl Bal: INR 1,42,350.00.",
+                timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 12, 10, 15),
+            ),
+            PassbookSmsRecord(
+                smsId = "MA-2",
+                senderAddress = "AD-ICICIB-T",
+                body =
+                    "INR 850.00 debited from ICICI Bank A/c XX7714 on 11-10-2026 at Swiggy. " +
+                        "UPI Ref 628510002222. Avl Bal: INR 64,180.00.",
+                timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 11, 19, 30),
+            ),
+            PassbookSmsRecord(
+                smsId = "MA-3",
+                senderAddress = "AD-SBICRD-T",
+                body =
+                    "INR 1,680.00 spent on SBI RuPay Credit Card XX9012 via UPI at BigBasket Fresh on 11-10-2026. " +
+                        "UPI Ref 628510003333. Avl Credit Limit: INR 85,000.00.",
+                timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 11, 14, 20),
+            ),
+            PassbookSmsRecord(
+                smsId = "MA-4",
+                senderAddress = "AD-AXISBK-T",
+                body =
+                    "INR 1,240.00 spent on Axis RuPay Credit Card XX5511 via UPI at DMart on 10-10-2026. " +
+                        "UPI Ref 628510004444. Avl Credit Limit: INR 1,20,000.00.",
+                timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 10, 17, 10),
+            ),
+            PassbookSmsRecord(
+                smsId = "MA-5",
+                senderAddress = "AD-PAYTMB-T",
+                body = "Rs. 160.00 paid from Paytm Wallet XX8899 at Namma Metro on 11-10-2026. Avl Bal: INR 1,840.00.",
+                timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 11, 9, 5),
+            ),
+            PassbookSmsRecord(
+                smsId = "MA-6",
+                senderAddress = "AD-AMZPAY-T",
+                body = "Rs. 299.00 paid from Amazon Pay Wallet XX3344 at BookMyShow on 10-10-2026. Avl Bal: INR 620.00.",
+                timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 10, 10, 20, 45),
+            ),
+        )
 
     private fun renderMultiAccountPassbook(viewModel: PassbookViewModel) {
         composeRule.setContent {
             MySmsTheme {
                 val uiState by viewModel.uiState.collectAsState()
                 Column(
-                    modifier = Modifier
-                        .width(390.dp)
-                        .height(884.dp)
-                        .background(MaterialTheme.colorScheme.surface)
+                    modifier =
+                        Modifier
+                            .width(390.dp)
+                            .height(884.dp)
+                            .background(MaterialTheme.colorScheme.surface),
                 ) {
                     PassbookScreen(
                         state = uiState,
@@ -480,7 +499,7 @@ class PassbookComposeUiAndScreenshotTest {
                         onApplyOverride = viewModel::applyTransactionOverride,
                         onOpenSourceSms = {},
                         onToggleAccountFilter = viewModel::toggleAccountFilter,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
                     )
                     PreviewBottomBar(activeTab = "Finance")
                 }
@@ -491,14 +510,16 @@ class PassbookComposeUiAndScreenshotTest {
 
     @Test
     fun `renders all 6 accounts across banks, RuPay cards, and wallets and filters settled activity on tap`() {
-        val authSession = FinanceAuthSessionManager(pbkdf2Iterations = 10_000).apply {
-            setFinanceLockEnabled(enabled = true, unlockCurrentSession = true)
-        }
-        val viewModel = PassbookViewModel(
-            repository = repository,
-            engine = engine,
-            financeAuthSessionManager = authSession,
-        )
+        val authSession =
+            FinanceAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+                setFinanceLockEnabled(enabled = true, unlockCurrentSession = true)
+            }
+        val viewModel =
+            PassbookViewModel(
+                repository = repository,
+                engine = engine,
+                financeAuthSessionManager = authSession,
+            )
         runBlocking {
             viewModel.ingestMessages(
                 messages = buildSixAccountMessages(),
@@ -516,11 +537,13 @@ class PassbookComposeUiAndScreenshotTest {
         composeRule.saveScreenshot("/tmp/passbook_multi_account_unlocked.png")
 
         val hdfc = accounts.first { it.last4 == "4821" }
-        val carouselAccounts = listOf("4821", "7714", "9012", "5511").map { last4 ->
-            accounts.first { it.last4 == last4 }
-        }
+        val carouselAccounts =
+            listOf("4821", "7714", "9012", "5511").map { last4 ->
+                accounts.first { it.last4 == last4 }
+            }
         carouselAccounts.forEach { acc ->
-            composeRule.onNodeWithTag("accounts_carousel")
+            composeRule
+                .onNodeWithTag("accounts_carousel")
                 .performScrollToNode(hasTestTag("account_card_${acc.accountId}"))
             composeRule.onNodeWithTag("account_card_${acc.accountId}").assertIsDisplayed()
         }
@@ -529,14 +552,20 @@ class PassbookComposeUiAndScreenshotTest {
             composeRule.onNodeWithTag("account_card_${wallet.accountId}").assertIsDisplayed()
         }
 
-        composeRule.onNodeWithTag("accounts_carousel")
+        composeRule
+            .onNodeWithTag("accounts_carousel")
             .performScrollToNode(hasTestTag("account_card_${hdfc.accountId}"))
         composeRule.onNodeWithTag("account_card_${hdfc.accountId}").performClick()
         composeRule.waitForIdle()
 
         assertEquals(hdfc.accountId, viewModel.uiState.value.selectedAccountId)
         assertEquals(1, viewModel.uiState.value.filteredSettledActivity.size)
-        assertEquals("MA-1", viewModel.uiState.value.filteredSettledActivity.first().sourceSmsId)
+        assertEquals(
+            "MA-1",
+            viewModel.uiState.value.filteredSettledActivity
+                .first()
+                .sourceSmsId,
+        )
         composeRule.onNodeWithTag("clear_account_filter_chip").assertIsDisplayed()
 
         composeRule.onNodeWithTag("account_card_${hdfc.accountId}").performClick()
@@ -552,15 +581,16 @@ class PassbookComposeUiAndScreenshotTest {
             MySmsTheme {
                 val uiState by viewModel.uiState.collectAsState()
                 Column(
-                    modifier = Modifier
-                        .width(390.dp)
-                        .height(680.dp)
-                        .background(MaterialTheme.colorScheme.surface)
+                    modifier =
+                        Modifier
+                            .width(390.dp)
+                            .height(680.dp)
+                            .background(MaterialTheme.colorScheme.surface),
                 ) {
                     Box(modifier = Modifier.weight(1f)) {
                         RemindersScreen(
                             reminders = uiState.summary.syncedReminders,
-                            onOpenSourceSms = {}
+                            onOpenSourceSms = {},
                         )
                     }
                     PreviewBottomBar(activeTab = "Reminders")
@@ -600,11 +630,14 @@ class PassbookComposeUiAndScreenshotTest {
         composeRule.onNodeWithTag("txn_row_SMS-11").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNode(isDialog()).assertIsDisplayed()
-        composeRule.onNode(hasTestTag("transaction_detail_sheet") and hasAnyAncestor(isDialog()))
+        composeRule
+            .onNode(hasTestTag("transaction_detail_sheet") and hasAnyAncestor(isDialog()))
             .assertIsDisplayed()
-        composeRule.onNode(hasTestTag("merchant_override_input") and hasAnyAncestor(isDialog()))
+        composeRule
+            .onNode(hasTestTag("merchant_override_input") and hasAnyAncestor(isDialog()))
             .assertIsDisplayed()
-        composeRule.onNode(hasTestTag("save_override_button") and hasAnyAncestor(isDialog()))
+        composeRule
+            .onNode(hasTestTag("save_override_button") and hasAnyAncestor(isDialog()))
             .assertIsDisplayed()
 
         // Back key dismisses sheet
@@ -650,24 +683,32 @@ class PassbookComposeUiAndScreenshotTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Passbook")
+        composeRule
+            .onNodeWithText("Passbook")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
-        composeRule.onNodeWithText("Offline · As per SMS alerts")
+        composeRule
+            .onNodeWithText("Offline · As per SMS alerts")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
-        composeRule.onNodeWithText("Upcoming AutoPay · 24h RBI Notice")
+        composeRule
+            .onNodeWithText("Upcoming AutoPay · 24h RBI Notice")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
-        composeRule.onNodeWithText("Settled Activity")
+        composeRule
+            .onNodeWithText("Settled Activity")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
 
-        val firstTxnId = viewModel.uiState.value.summary.settledActivity.first().id
+        val firstTxnId =
+            viewModel.uiState.value.summary.settledActivity
+                .first()
+                .id
         composeRule.runOnIdle { viewModel.selectTransaction(firstTxnId) }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Transaction & Ledger State")
+        composeRule
+            .onNodeWithText("Transaction & Ledger State")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
     }
@@ -684,10 +725,11 @@ class PassbookComposeUiAndScreenshotTest {
                 MySmsTheme {
                     val uiState by viewModel.uiState.collectAsState()
                     Column(
-                        modifier = Modifier
-                            .width(390.dp)
-                            .height(1180.dp)
-                            .background(MaterialTheme.colorScheme.surface)
+                        modifier =
+                            Modifier
+                                .width(390.dp)
+                                .height(1180.dp)
+                                .background(MaterialTheme.colorScheme.surface),
                     ) {
                         PassbookScreen(
                             state = uiState,
@@ -700,7 +742,7 @@ class PassbookComposeUiAndScreenshotTest {
                             onSelectTransaction = viewModel::selectTransaction,
                             onApplyOverride = viewModel::applyTransactionOverride,
                             onOpenSourceSms = {},
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
                         )
                     }
                 }
@@ -720,17 +762,18 @@ class PassbookComposeUiAndScreenshotTest {
     private fun assertStateChipsAccessibleAndNonOverlapping() {
         composeRule.onNodeWithTag("state_chip_INTERNAL_TRANSFER").assertIsSelected()
         composeRule.onNodeWithTag("state_chip_POSTED_EXPENSE").assertIsNotSelected()
-        val stateChipBounds = FinancialTransactionState.entries.map { option ->
-            val tag = "state_chip_${option.name}"
-            val node = composeRule.onNodeWithTag(tag)
-            node.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Role))
-            val bounds = node.fetchSemanticsNode().touchBoundsInRoot
-            val widthDp = with(composeRule.density) { bounds.width.toDp() }
-            val heightDp = with(composeRule.density) { bounds.height.toDp() }
-            assertTrue("$tag touch width ($widthDp) must be >= 48.dp", widthDp >= 48.dp)
-            assertTrue("$tag touch height ($heightDp) must be >= 48.dp", heightDp >= 48.dp)
-            tag to bounds
-        }
+        val stateChipBounds =
+            FinancialTransactionState.entries.map { option ->
+                val tag = "state_chip_${option.name}"
+                val node = composeRule.onNodeWithTag(tag)
+                node.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Role))
+                val bounds = node.fetchSemanticsNode().touchBoundsInRoot
+                val widthDp = with(composeRule.density) { bounds.width.toDp() }
+                val heightDp = with(composeRule.density) { bounds.height.toDp() }
+                assertTrue("$tag touch width ($widthDp) must be >= 48.dp", widthDp >= 48.dp)
+                assertTrue("$tag touch height ($heightDp) must be >= 48.dp", heightDp >= 48.dp)
+                tag to bounds
+            }
         for (i in stateChipBounds.indices) {
             for (j in i + 1 until stateChipBounds.size) {
                 val (tagA, rectA) = stateChipBounds[i]
@@ -744,10 +787,11 @@ class PassbookComposeUiAndScreenshotTest {
     }
 
     private fun assertStateChipsAccessibleAt200PercentFontScale() {
-        val unclippedChipBounds = FinancialTransactionState.entries.map { option ->
-            val tag = "state_chip_${option.name}"
-            tag to composeRule.onNodeWithTag(tag).getUnclippedBoundsInRoot()
-        }
+        val unclippedChipBounds =
+            FinancialTransactionState.entries.map { option ->
+                val tag = "state_chip_${option.name}"
+                tag to composeRule.onNodeWithTag(tag).getUnclippedBoundsInRoot()
+            }
         for (i in unclippedChipBounds.indices) {
             for (j in i + 1 until unclippedChipBounds.size) {
                 val (tagA, rectA) = unclippedChipBounds[i]
@@ -785,12 +829,13 @@ class PassbookComposeUiAndScreenshotTest {
 
     @Suppress("UNCHECKED_CAST")
     private fun saveCompositeWindowScreenshot(outputFile: File) {
-        val views: List<View> = runCatching {
-            val wmgClass = Class.forName("android.view.WindowManagerGlobal")
-            val instance = wmgClass.getMethod("getInstance").invoke(null)
-            val mViewsField = wmgClass.getDeclaredField("mViews").apply { isAccessible = true }
-            (mViewsField.get(instance) as List<View>).filter { it.isShown && it.width > 0 && it.height > 0 }
-        }.getOrElse { emptyList() }
+        val views: List<View> =
+            runCatching {
+                val wmgClass = Class.forName("android.view.WindowManagerGlobal")
+                val instance = wmgClass.getMethod("getInstance").invoke(null)
+                val mViewsField = wmgClass.getDeclaredField("mViews").apply { isAccessible = true }
+                (mViewsField.get(instance) as List<View>).filter { it.isShown && it.width > 0 && it.height > 0 }
+            }.getOrElse { emptyList() }
         require(views.isNotEmpty()) { "No root views found to render screenshot" }
         val baseRoot = views.first()
         val baseView = baseRoot.findViewById<View>(android.R.id.content) ?: baseRoot
@@ -811,14 +856,15 @@ private fun PreviewBottomBar(activeTab: String) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         shadowElevation = 2.dp,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceAround,
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             PreviewNavPill("Messages", Icons.Outlined.Sms, activeTab == "Messages")
             PreviewNavPill("Reminders", Icons.Outlined.NotificationsActive, activeTab == "Reminders")
@@ -829,23 +875,29 @@ private fun PreviewBottomBar(activeTab: String) {
 }
 
 @Composable
-private fun PreviewNavPill(label: String, icon: ImageVector, selected: Boolean) {
+private fun PreviewNavPill(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+) {
     val bg = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
     val fg = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
     Column(
-        modifier = Modifier
-            .background(bg, RoundedCornerShape(50))
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+        modifier =
+            Modifier
+                .background(bg, RoundedCornerShape(50))
+                .padding(horizontal = 16.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Icon(imageVector = icon, contentDescription = label, tint = fg, modifier = Modifier.size(22.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-            ),
-            color = fg
+            style =
+                MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+            color = fg,
         )
     }
 }

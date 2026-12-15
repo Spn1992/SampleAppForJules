@@ -8,7 +8,6 @@ import android.os.Build
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduFileProvider
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferResultReceiver
-import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -17,17 +16,18 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
 class MmsCleanRoomGuardrailsTest {
-
     private fun locateRepoRoot(): File =
         generateSequence(File(System.getProperty("user.dir") ?: ".").absoluteFile) { it.parentFile }
             .firstOrNull { File(it, "settings.gradle.kts").exists() }
             ?: error("Could not locate repository root")
 
     @Test
+    @Suppress("ktlint:standard:max-line-length")
     fun `merged manifest omits CHANGE_NETWORK_STATE and FOREGROUND_SERVICE and registers non-exported MMS FileProvider and ResultReceiver`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val pm = context.packageManager
@@ -55,10 +55,11 @@ class MmsCleanRoomGuardrailsTest {
         assertFalse("MmsPduFileProvider must not be exported", providerInfo.exported)
         assertTrue("MmsPduFileProvider must allow temporary single-file URI grants", providerInfo.grantUriPermissions)
 
-        val receiverInfo = pm.getReceiverInfo(
-            ComponentName(context, MmsTransferResultReceiver::class.java),
-            0,
-        )
+        val receiverInfo =
+            pm.getReceiverInfo(
+                ComponentName(context, MmsTransferResultReceiver::class.java),
+                0,
+            )
         assertFalse("MmsTransferResultReceiver must not be exported", receiverInfo.exported)
     }
 
@@ -68,30 +69,35 @@ class MmsCleanRoomGuardrailsTest {
         val telephonyMain = File(root, "core/telephony/src/main")
         assertTrue(telephonyMain.exists())
 
-        val javaFiles = telephonyMain.walkTopDown()
-            .filter { it.isFile && it.extension == "java" }
-            .toList()
+        val javaFiles =
+            telephonyMain
+                .walkTopDown()
+                .filter { it.isFile && it.extension == "java" }
+                .toList()
         assertTrue("Expected zero Java ports in :core:telephony, found $javaFiles", javaFiles.isEmpty())
 
-        val forbiddenSourceTokens = listOf(
-            "com.klinker",
-            "com.android.mms.service_alt",
-            "com.android.messaging.mmslib",
-            "com.google.android.mms",
-            "org.fossify",
-            "moezbhatti",
-            "GNU General Public License",
-            "GPL-3.0",
-            "okhttp3",
-            "retrofit2",
-            "io.ktor.client",
-            "HttpURLConnection",
-            "HttpsURLConnection",
-        )
+        val forbiddenSourceTokens =
+            listOf(
+                "com.klinker",
+                "com.android.mms.service_alt",
+                "com.android.messaging.mmslib",
+                "com.google.android.mms",
+                "org.fossify",
+                "moezbhatti",
+                "GNU General Public License",
+                "GPL-3.0",
+                "okhttp3",
+                "retrofit2",
+                "io.ktor.client",
+                "HttpURLConnection",
+                "HttpsURLConnection",
+            )
 
-        val kotlinFiles = telephonyMain.walkTopDown()
-            .filter { it.isFile && it.extension == "kt" }
-            .toList()
+        val kotlinFiles =
+            telephonyMain
+                .walkTopDown()
+                .filter { it.isFile && it.extension == "kt" }
+                .toList()
         assertTrue("Expected non-empty Kotlin files in :core:telephony", kotlinFiles.isNotEmpty())
 
         for (ktFile in kotlinFiles) {

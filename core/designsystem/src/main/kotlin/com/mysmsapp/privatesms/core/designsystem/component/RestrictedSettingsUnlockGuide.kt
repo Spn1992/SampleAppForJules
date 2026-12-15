@@ -83,15 +83,14 @@ object UnlockGuideTestTags {
 }
 
 @Composable
-fun OfflinePrivateBadge(
-    modifier: Modifier = Modifier,
-) {
+fun OfflinePrivateBadge(modifier: Modifier = Modifier) {
     Surface(
-        modifier = modifier
-            .testTag(UnlockGuideTestTags.OFFLINE_BADGE)
-            .semantics(mergeDescendants = true) {
-                contentDescription = "Offline and Private: zero network permissions"
-            },
+        modifier =
+            modifier
+                .testTag(UnlockGuideTestTags.OFFLINE_BADGE)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "Offline and Private: zero network permissions"
+                },
         shape = CircleShape,
         color = MaterialTheme.colorScheme.secondaryContainer,
     ) {
@@ -125,11 +124,12 @@ fun GuidedStepTopBar(
     modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
-            .statusBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surface)
+                .statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -192,30 +192,33 @@ fun RestrictedSettingsUnlockScreen(
                 color = MaterialTheme.colorScheme.surface,
             ) {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     val primaryIsAppInfo = phase == UnlockChecklistPhase.ALLOW_RESTRICTED_SETTINGS
                     Button(
                         onClick = if (primaryIsAppInfo) onOpenAppInfoClick else onRetryRolePromptClick,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag(
-                                if (primaryIsAppInfo) {
-                                    UnlockGuideTestTags.OPEN_APP_INFO_BUTTON
-                                } else {
-                                    UnlockGuideTestTags.RETRY_ROLE_BUTTON
-                                },
-                            ),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag(
+                                    if (primaryIsAppInfo) {
+                                        UnlockGuideTestTags.OPEN_APP_INFO_BUTTON
+                                    } else {
+                                        UnlockGuideTestTags.RETRY_ROLE_BUTTON
+                                    },
+                                ),
                         shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
+                        colors =
+                            ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                     ) {
                         if (primaryIsAppInfo) {
@@ -239,24 +242,26 @@ fun RestrictedSettingsUnlockScreen(
 
                     TextButton(
                         onClick = if (primaryIsAppInfo) onRetryRolePromptClick else onOpenAppInfoClick,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag(
-                                if (primaryIsAppInfo) {
-                                    UnlockGuideTestTags.RETRY_ROLE_BUTTON
-                                } else {
-                                    UnlockGuideTestTags.OPEN_APP_INFO_BUTTON
-                                },
-                            ),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag(
+                                    if (primaryIsAppInfo) {
+                                        UnlockGuideTestTags.RETRY_ROLE_BUTTON
+                                    } else {
+                                        UnlockGuideTestTags.OPEN_APP_INFO_BUTTON
+                                    },
+                                ),
                         shape = CircleShape,
                     ) {
                         Text(
-                            text = if (primaryIsAppInfo) {
-                                "I enabled it, try again"
-                            } else {
-                                "Open App Info again"
-                            },
+                            text =
+                                if (primaryIsAppInfo) {
+                                    "I enabled it, try again"
+                                } else {
+                                    "Open App Info again"
+                                },
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -273,11 +278,12 @@ fun RestrictedSettingsUnlockScreen(
             statusAnnouncement = statusAnnouncement,
             onToggleOemGuide = onToggleOemGuide,
             onSelectOemSkin = onSelectOemSkin,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
         )
     }
 }
@@ -318,10 +324,11 @@ fun RestrictedSettingsUnlockChecklistContent(
 
         if (!statusAnnouncement.isNullOrBlank()) {
             Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag(UnlockGuideTestTags.STATUS_BANNER)
-                    .semantics { liveRegion = LiveRegionMode.Polite },
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(UnlockGuideTestTags.STATUS_BANNER)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.secondaryContainer,
             ) {
@@ -360,20 +367,23 @@ fun RestrictedSettingsUnlockChecklistContent(
             // Step 3: Upcoming or Active depending on phase
             val isStepThreeActive = phase == UnlockChecklistPhase.SET_DEFAULT_SMS_ROLE
             Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .alpha(if (isStepThreeActive) 1f else 0.85f),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .alpha(if (isStepThreeActive) 1f else 0.85f),
                 shape = RoundedCornerShape(12.dp),
-                color = if (isStepThreeActive) {
-                    MaterialTheme.colorScheme.surfaceContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerLow
-                },
-                border = if (isStepThreeActive) {
-                    BorderStroke(1.dp, MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f))
-                } else {
-                    null
-                },
+                color =
+                    if (isStepThreeActive) {
+                        MaterialTheme.colorScheme.surfaceContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    },
+                border =
+                    if (isStepThreeActive) {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f))
+                    } else {
+                        null
+                    },
             ) {
                 Row(
                     modifier = Modifier.padding(16.dp),
@@ -388,18 +398,20 @@ fun RestrictedSettingsUnlockChecklistContent(
                         Text(
                             text = "3. Set $appName as default SMS",
                             style = MaterialTheme.typography.titleMedium,
-                            color = if (isStepThreeActive) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
+                            color =
+                                if (isStepThreeActive) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
                         )
                         Text(
-                            text = if (isStepThreeActive) {
-                                "Confirm the Android prompt to finish setup and start offline inbox sorting."
-                            } else {
-                                "Return here and we will finish setup automatically."
-                            },
+                            text =
+                                if (isStepThreeActive) {
+                                    "Confirm the Android prompt to finish setup and start offline inbox sorting."
+                                } else {
+                                    "Return here and we will finish setup automatically."
+                                },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -426,12 +438,13 @@ private fun CompletedChecklistCard(
             verticalAlignment = Alignment.Top,
         ) {
             Box(
-                modifier = Modifier
-                    .size(24.dp)
-                    .background(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = CircleShape,
-                    ),
+                modifier =
+                    Modifier
+                        .size(24.dp)
+                        .background(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = CircleShape,
+                        ),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -523,10 +536,11 @@ private fun ActiveStepTwoCard(
             // Accessible OEM instructions toggle (Pixel, Samsung, Xiaomi, OnePlus, Vivo)
             TextButton(
                 onClick = onToggleOemGuide,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag(UnlockGuideTestTags.OEM_TOGGLE_BUTTON),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag(UnlockGuideTestTags.OEM_TOGGLE_BUTTON),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
             ) {
                 Row(
@@ -540,16 +554,18 @@ private fun ActiveStepTwoCard(
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Icon(
-                        imageVector = if (isOemGuideExpanded) {
-                            Icons.Filled.ExpandLess
-                        } else {
-                            Icons.Filled.ExpandMore
-                        },
-                        contentDescription = if (isOemGuideExpanded) {
-                            "Collapse phone skin steps"
-                        } else {
-                            "Expand phone skin steps"
-                        },
+                        imageVector =
+                            if (isOemGuideExpanded) {
+                                Icons.Filled.ExpandLess
+                            } else {
+                                Icons.Filled.ExpandMore
+                            },
+                        contentDescription =
+                            if (isOemGuideExpanded) {
+                                "Collapse phone skin steps"
+                            } else {
+                                "Expand phone skin steps"
+                            },
                         tint = MaterialTheme.colorScheme.primary,
                     )
                 }
@@ -614,13 +630,14 @@ private fun SimulatedAppInfoDiagram(
     menuTriggerLabel: String,
 ) {
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag(UnlockGuideTestTags.APP_INFO_DIAGRAM)
-            .semantics(mergeDescendants = true) {
-                contentDescription =
-                    "Visual diagram of Android App info screen: $menuTriggerLabel opens Allow restricted settings for $appName."
-            },
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(UnlockGuideTestTags.APP_INFO_DIAGRAM)
+                .semantics(mergeDescendants = true) {
+                    contentDescription =
+                        "Visual diagram of Android App info screen: $menuTriggerLabel opens Allow restricted settings for $appName."
+                },
         shape = RoundedCornerShape(8.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
     ) {
@@ -650,12 +667,13 @@ private fun SimulatedAppInfoDiagram(
                     )
                 }
                 Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .background(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            shape = CircleShape,
-                        ),
+                    modifier =
+                        Modifier
+                            .size(28.dp)
+                            .background(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = CircleShape,
+                            ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -682,12 +700,13 @@ private fun SimulatedAppInfoDiagram(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .background(
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                shape = RoundedCornerShape(8.dp),
-                            ),
+                        modifier =
+                            Modifier
+                                .size(32.dp)
+                                .background(
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    shape = RoundedCornerShape(8.dp),
+                                ),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
@@ -718,10 +737,11 @@ private fun SimulatedAppInfoDiagram(
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(
-                        1.dp,
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
-                    ),
+                    border =
+                        BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
+                        ),
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
@@ -753,26 +773,29 @@ private fun StepBadge(
     highlighted: Boolean,
 ) {
     Box(
-        modifier = Modifier
-            .size(24.dp)
-            .background(
-                color = if (highlighted) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerHighest
-                },
-                shape = CircleShape,
-            ),
+        modifier =
+            Modifier
+                .size(24.dp)
+                .background(
+                    color =
+                        if (highlighted) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHighest
+                        },
+                    shape = CircleShape,
+                ),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = number,
             style = MaterialTheme.typography.labelMedium,
-            color = if (highlighted) {
-                MaterialTheme.colorScheme.onPrimaryContainer
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
+            color =
+                if (highlighted) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
         )
     }
 }

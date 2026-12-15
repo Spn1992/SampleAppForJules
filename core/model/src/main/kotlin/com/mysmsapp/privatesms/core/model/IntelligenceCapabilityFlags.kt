@@ -17,9 +17,10 @@ data class IntelligenceCapabilityFlags(
     val extendedScamShieldEnabled: Boolean = false,
 ) {
     val hasUpcomingGatedCapabilities: Boolean
-        get() = !otpStripEnabled ||
-            !nonAutoPayTravelAndBillRemindersEnabled ||
-            !extendedScamShieldEnabled
+        get() =
+            !otpStripEnabled ||
+                !nonAutoPayTravelAndBillRemindersEnabled ||
+                !extendedScamShieldEnabled
 
     companion object {
         val ReleaseDefault = IntelligenceCapabilityFlags()

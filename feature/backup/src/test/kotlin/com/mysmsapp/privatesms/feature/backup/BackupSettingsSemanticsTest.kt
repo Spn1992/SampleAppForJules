@@ -25,19 +25,20 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
 class BackupSettingsSemanticsTest {
-
     @get:Rule
     val composeRule = createComposeRule()
 
     @Test
     fun driveScopeRadioRows_exposeRadioButtonRoleAndSelectedStateInsideSelectableGroup() {
-        val state = BackupSettingsUiState(
-            isDriveSupportedInFlavor = true,
-            driveStatus = DriveSyncStatus(
-                enabled = true,
-                scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
-            ),
-        )
+        val state =
+            BackupSettingsUiState(
+                isDriveSupportedInFlavor = true,
+                driveStatus =
+                    DriveSyncStatus(
+                        enabled = true,
+                        scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                    ),
+            )
 
         composeRule.setContent {
             MySmsTheme {
@@ -46,15 +47,19 @@ class BackupSettingsSemanticsTest {
         }
         composeRule.waitForIdle()
 
-        val selectableGroups = composeRule.onAllNodes(
-            SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup),
-        ).fetchSemanticsNodes()
+        val selectableGroups =
+            composeRule
+                .onAllNodes(
+                    SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup),
+                ).fetchSemanticsNodes()
         assertTrue("Drive scope options must be wrapped in a SelectableGroup", selectableGroups.isNotEmpty())
 
-        composeRule.onNodeWithTag("radio_drive_file_visible")
+        composeRule
+            .onNodeWithTag("radio_drive_file_visible")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
             .assertIsSelected()
-        composeRule.onNodeWithTag("radio_drive_appdata_hidden")
+        composeRule
+            .onNodeWithTag("radio_drive_appdata_hidden")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
             .assertIsNotSelected()
     }

@@ -55,11 +55,12 @@ internal fun ComposeControlsAndCounterRow(
             Box {
                 SimSelectorChip(
                     label = uiState.selectedSimChipLabel,
-                    onClickLabel = if (!uiState.hasReadPhoneStatePermission) {
-                        "Request SIM permission"
-                    } else {
-                        "Switch SIM"
-                    },
+                    onClickLabel =
+                        if (!uiState.hasReadPhoneStatePermission) {
+                            "Request SIM permission"
+                        } else {
+                            "Switch SIM"
+                        },
                     onClick = {
                         when {
                             !uiState.hasReadPhoneStatePermission -> onRequestSimPermissionRationale()
@@ -69,9 +70,10 @@ internal fun ComposeControlsAndCounterRow(
                     borderColor = MaterialTheme.colorScheme.outlineVariant,
                     contentColor = MaterialTheme.colorScheme.primary,
                     labelStyle = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(ComposeTestTags.SIM_CHIP),
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(ComposeTestTags.SIM_CHIP),
                 )
 
                 DropdownMenu(
@@ -101,9 +103,10 @@ internal fun ComposeControlsAndCounterRow(
                             onAttachClick()
                         }
                     },
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(ComposeTestTags.ATTACH_BUTTON),
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(ComposeTestTags.ATTACH_BUTTON),
                     shape = CircleShape,
                 ) {
                     Icon(
@@ -132,9 +135,10 @@ internal fun ComposeControlsAndCounterRow(
                                 attachMenuExpanded = false
                                 (onAttachVisualMediaClick ?: onAttachClick).invoke()
                             },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag(ComposeTestTags.ATTACH_MENU_MEDIA),
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag(ComposeTestTags.ATTACH_MENU_MEDIA),
                         )
                         DropdownMenuItem(
                             text = { Text("Audio & contact card") },
@@ -148,9 +152,10 @@ internal fun ComposeControlsAndCounterRow(
                                 attachMenuExpanded = false
                                 (onAttachDocumentClick ?: onAttachClick).invoke()
                             },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag(ComposeTestTags.ATTACH_MENU_FILES),
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag(ComposeTestTags.ATTACH_MENU_FILES),
                         )
                     }
                 }
@@ -163,31 +168,35 @@ internal fun ComposeControlsAndCounterRow(
 
 @Composable
 private fun ComposeStatusCounter(uiState: ComposeUiState) {
-    val effectiveMmsBudget = if (uiState.pendingAttachments.isNotEmpty()) {
-        uiState.mmsBudget ?: remember(uiState.pendingAttachments, uiState.body) {
-            MmsDraftBudgetState.fromFallbackSizes(
-                attachments = uiState.pendingAttachments,
-                textBody = uiState.body,
-            )
-        }
-    } else {
-        null
-    }
-    val statusCounterText = when {
-        effectiveMmsBudget != null -> effectiveMmsBudget.formatBudgetLabel()
-        uiState.isMmsMode -> "Group MMS"
-        else -> {
-            val segmentMetrics = remember(uiState.body) {
-                SmsSegmentCounter.calculate(uiState.body)
+    val effectiveMmsBudget =
+        if (uiState.pendingAttachments.isNotEmpty()) {
+            uiState.mmsBudget ?: remember(uiState.pendingAttachments, uiState.body) {
+                MmsDraftBudgetState.fromFallbackSizes(
+                    attachments = uiState.pendingAttachments,
+                    textBody = uiState.body,
+                )
             }
-            segmentMetrics.formatSummary()
+        } else {
+            null
         }
-    }
-    val counterColor = if (effectiveMmsBudget?.isOverBudget == true) {
-        MaterialTheme.colorScheme.error
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
+    val statusCounterText =
+        when {
+            effectiveMmsBudget != null -> effectiveMmsBudget.formatBudgetLabel()
+            uiState.isMmsMode -> "Group MMS"
+            else -> {
+                val segmentMetrics =
+                    remember(uiState.body) {
+                        SmsSegmentCounter.calculate(uiState.body)
+                    }
+                segmentMetrics.formatSummary()
+            }
+        }
+    val counterColor =
+        if (effectiveMmsBudget?.isOverBudget == true) {
+            MaterialTheme.colorScheme.error
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        }
     Text(
         text = statusCounterText,
         modifier = Modifier.testTag(ComposeTestTags.SEGMENT_COUNTER),

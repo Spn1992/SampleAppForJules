@@ -17,8 +17,8 @@ import android.provider.Telephony
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.test.core.app.ApplicationProvider
-import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
+import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
 import com.mysmsapp.privatesms.core.database.DatabaseMigrations
 import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -27,6 +27,7 @@ import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
@@ -39,7 +40,6 @@ import com.mysmsapp.privatesms.core.model.SafProviderType
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.model.TransactionDirection
-import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.KeystoreBackupCredentialStore
@@ -59,18 +59,6 @@ import com.mysmsapp.privatesms.feature.backup.ui.RestoreStagingDirectoryProvider
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import com.mysmsapp.privatesms.feature.backup.worker.DeviceBackupPayloadProvider
 import com.mysmsapp.privatesms.feature.backup.worker.SharedPrefsBackupConfigRepository
-import java.io.File
-import java.io.FileInputStream
-import java.io.InputStream
-import java.io.OutputStream
-import java.util.Collections
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
-import javax.crypto.KeyGenerator
-import javax.inject.Provider
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -97,12 +85,23 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.io.File
+import java.io.FileInputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import javax.crypto.KeyGenerator
+import javax.inject.Provider
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class BackupProductionWiringTest {
-
     @get:Rule
     val tempFolder = TemporaryFolder()
 
@@ -110,11 +109,12 @@ class BackupProductionWiringTest {
     private lateinit var smsProvider: InMemoryTelephonySmsProvider
     private lateinit var database: PrivateSmsDatabase
 
-    private val testArgon2Config = Argon2idConfig(
-        memoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
-        iterations = Argon2idConfig.MIN_ITERATIONS,
-        parallelism = 1,
-    )
+    private val testArgon2Config =
+        Argon2idConfig(
+            memoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
+            iterations = Argon2idConfig.MIN_ITERATIONS,
+            parallelism = 1,
+        )
 
     private fun encryptPayloadToPsmsbk01Bytes(
         payload: BackupPayload,
@@ -122,12 +122,15 @@ class BackupProductionWiringTest {
         recoveryKey: RecoveryKey,
     ): ByteArray {
         val backupId = java.util.UUID.randomUUID()
-        val archiveFile = java.io.File(tempFolder.root, "test-${backupId}.psmsbak")
-        val store = object : BackupArtifactStore {
-            override val storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF
-            override fun openOutputStream(): java.io.OutputStream = archiveFile.outputStream()
-            override fun openInputStream(): java.io.InputStream = archiveFile.inputStream()
-        }
+        val archiveFile = java.io.File(tempFolder.root, "test-$backupId.psmsbak")
+        val store =
+            object : BackupArtifactStore {
+                override val storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF
+
+                override fun openOutputStream(): java.io.OutputStream = archiveFile.outputStream()
+
+                override fun openInputStream(): java.io.InputStream = archiveFile.inputStream()
+            }
         StreamingBackupEngine().createAndVerifyBackup(
             destinationStore = store,
             passphrase = passphrase.copyOf(),
@@ -159,10 +162,11 @@ class BackupProductionWiringTest {
     @Before
     fun setUp() {
         application = ApplicationProvider.getApplicationContext()
-        smsProvider = Robolectric.setupContentProvider(
-            InMemoryTelephonySmsProvider::class.java,
-            Telephony.Sms.CONTENT_URI.authority,
-        )
+        smsProvider =
+            Robolectric.setupContentProvider(
+                InMemoryTelephonySmsProvider::class.java,
+                Telephony.Sms.CONTENT_URI.authority,
+            )
         database = PrivateSmsDatabase.buildInMemoryForTest(application)
     }
 
@@ -173,26 +177,30 @@ class BackupProductionWiringTest {
 
     @Test
     fun legacyPlaintextSecrets_areMigratedToEncryptedStoreAndRemovedFromSharedPreferences() {
-        val prefs = application.getSharedPreferences(
-            SharedPrefsBackupConfigRepository.PREFS_NAME,
-            Context.MODE_PRIVATE,
-        )
-        prefs.edit()
+        val prefs =
+            application.getSharedPreferences(
+                SharedPrefsBackupConfigRepository.PREFS_NAME,
+                Context.MODE_PRIVATE,
+            )
+        prefs
+            .edit()
             .putString(SharedPrefsBackupConfigRepository.KEY_DEFAULT_PASSPHRASE, "legacy-passphrase-123")
             .putString(SharedPrefsBackupConfigRepository.KEY_RECOVERY_KEY, "ABCD-EFGH-JKLM-NPQR")
             .putString(SharedPrefsBackupConfigRepository.KEY_OAUTH_ACCESS_TOKEN, "ya29.legacy_oauth_token")
             .commit()
 
         val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
-        val encryptedStore = KeystoreBackupCredentialStore(
-            noBackupDir = tempFolder.newFolder("no_backup_secrets"),
-            wrappingKeyProvider = { wrappingKey },
-        )
-        val repo = SharedPrefsBackupConfigRepository(
-            context = application,
-            prefs = prefs,
-            credentialStore = encryptedStore,
-        )
+        val encryptedStore =
+            KeystoreBackupCredentialStore(
+                noBackupDir = tempFolder.newFolder("no_backup_secrets"),
+                wrappingKeyProvider = { wrappingKey },
+            )
+        val repo =
+            SharedPrefsBackupConfigRepository(
+                context = application,
+                prefs = prefs,
+                credentialStore = encryptedStore,
+            )
 
         // First read triggers migration and immediate plaintext deletion.
         assertEquals("legacy-passphrase-123", String(repo.getPassphraseChars()))
@@ -214,329 +222,357 @@ class BackupProductionWiringTest {
     }
 
     @Test
-    fun manualBackupAndPersistentRestore_roundTripSmsRulesAndFinanceWithoutDuplicates() = runTest {
-        val mainDispatcher = StandardTestDispatcher(testScheduler)
-        Dispatchers.setMain(mainDispatcher)
-        try {
-            Shadows.shadowOf(application).grantPermissions(Manifest.permission.READ_SMS)
+    fun manualBackupAndPersistentRestore_roundTripSmsRulesAndFinanceWithoutDuplicates() =
+        runTest {
+            val mainDispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(mainDispatcher)
+            try {
+                Shadows.shadowOf(application).grantPermissions(Manifest.permission.READ_SMS)
 
-            // Populate Telephony.Sms rows.
-            smsProvider.seedRow(
-                address = "AX-HDFCBK-S",
-                body = "HDFC Bank Card XX4821 spent INR 2,499.00 at SWIGGY",
-                date = 1_764_900_001_000L,
-                type = Telephony.Sms.MESSAGE_TYPE_INBOX,
-            )
-            smsProvider.seedRow(
-                address = "+919876543210",
-                body = "See you at 7 PM!",
-                date = 1_764_900_002_000L,
-                type = Telephony.Sms.MESSAGE_TYPE_SENT,
-            )
-
-            // Populate SQLCipher/Room PrivateSmsDatabase rows.
-            runBlocking {
-                database.scopedMoveRuleDao().upsertRule(
-                    ScopedMoveRuleEntity(
-                        ruleId = "rule-1",
-                        normalizedSender = "HDFCBK",
-                        displaySender = "AX-HDFCBK-S",
-                        scope = RuleScope.ALL_NON_OTP.name,
-                        targetCategory = SmsCategory.TRANSACTIONS.name,
-                        customFolderName = null,
-                        normalizedTemplateHash = "",
-                        scopedCompositeKey = "ALL_NON_OTP:HDFCBK",
-                        intentLabelsCsv = "",
-                        createdAtEpochMs = 1_764_900_000_000L,
-                        updatedAtEpochMs = 1_764_900_005_000L,
-                    ),
+                // Populate Telephony.Sms rows.
+                smsProvider.seedRow(
+                    address = "AX-HDFCBK-S",
+                    body = "HDFC Bank Card XX4821 spent INR 2,499.00 at SWIGGY",
+                    date = 1_764_900_001_000L,
+                    type = Telephony.Sms.MESSAGE_TYPE_INBOX,
                 )
-                database.passbookDao().upsertSmsMessages(
-                    listOf(
-                        SmsMessageMetaEntity(
-                            smsId = "msg-1",
-                            senderAddress = "AX-HDFCBK-S",
-                            previewBody = "HDFC Bank Card XX4821 spent INR 2,499.00 at SWIGGY",
-                            timestampEpochMillis = 1_764_900_001_000L,
-                            simSlot = 1,
-                            category = SmsCategory.TRANSACTIONS.name,
-                            createdAt = 1_764_900_001_000L,
-                            updatedAt = 1_764_900_001_000L,
+                smsProvider.seedRow(
+                    address = "+919876543210",
+                    body = "See you at 7 PM!",
+                    date = 1_764_900_002_000L,
+                    type = Telephony.Sms.MESSAGE_TYPE_SENT,
+                )
+
+                // Populate SQLCipher/Room PrivateSmsDatabase rows.
+                runBlocking {
+                    database.scopedMoveRuleDao().upsertRule(
+                        ScopedMoveRuleEntity(
+                            ruleId = "rule-1",
+                            normalizedSender = "HDFCBK",
+                            displaySender = "AX-HDFCBK-S",
+                            scope = RuleScope.ALL_NON_OTP.name,
+                            targetCategory = SmsCategory.TRANSACTIONS.name,
+                            customFolderName = null,
+                            normalizedTemplateHash = "",
+                            scopedCompositeKey = "ALL_NON_OTP:HDFCBK",
+                            intentLabelsCsv = "",
+                            createdAtEpochMs = 1_764_900_000_000L,
+                            updatedAtEpochMs = 1_764_900_005_000L,
                         ),
-                    ),
-                )
-                database.passbookDao().upsertTransactions(
-                    listOf(
-                        FinancialTransactionEntity(
-                            id = "pb-1",
-                            sourceSmsId = "msg-1",
-                            pairedSourceSmsId = null,
-                            accountId = "hdfc_4821",
-                            counterpartyAccountId = null,
-                            institution = "AX-HDFCBK-S",
-                            accountKind = AccountKind.BANK_ACCOUNT,
-                            last4 = "4821",
-                            counterpartyLast4 = null,
-                            state = FinancialTransactionState.POSTED_EXPENSE,
-                            mandateStatus = MandateLifecycleStatus.NONE,
-                            supersededByTransactionId = null,
-                            matchedMandateId = null,
-                            umnOrMandateRef = null,
-                            rrn = null,
-                            merchantRaw = "SWIGGY",
-                            merchantNormalized = "swiggy",
-                            merchantDisplayName = "SWIGGY",
-                            amountPaise = 249_900L,
-                            maxMandateCapPaise = null,
-                            scheduledDebitEpochMillis = null,
-                            occurredAtEpochMillis = 1_764_900_001_000L,
-                            paymentRail = PaymentRail.CARD,
-                            direction = TransactionDirection.DEBIT,
-                            reportedBalanceAfterPaise = null,
-                            availableLimitAfterPaise = null,
-                            confidence = 0.98f,
-                            userOverridden = false,
-                            createdAt = 1_764_900_001_000L,
-                            updatedAt = 1_764_900_001_000L,
+                    )
+                    database.passbookDao().upsertSmsMessages(
+                        listOf(
+                            SmsMessageMetaEntity(
+                                smsId = "msg-1",
+                                senderAddress = "AX-HDFCBK-S",
+                                previewBody = "HDFC Bank Card XX4821 spent INR 2,499.00 at SWIGGY",
+                                timestampEpochMillis = 1_764_900_001_000L,
+                                simSlot = 1,
+                                category = SmsCategory.TRANSACTIONS.name,
+                                createdAt = 1_764_900_001_000L,
+                                updatedAt = 1_764_900_001_000L,
+                            ),
                         ),
-                    ),
-                )
-            }
+                    )
+                    database.passbookDao().upsertTransactions(
+                        listOf(
+                            FinancialTransactionEntity(
+                                id = "pb-1",
+                                sourceSmsId = "msg-1",
+                                pairedSourceSmsId = null,
+                                accountId = "hdfc_4821",
+                                counterpartyAccountId = null,
+                                institution = "AX-HDFCBK-S",
+                                accountKind = AccountKind.BANK_ACCOUNT,
+                                last4 = "4821",
+                                counterpartyLast4 = null,
+                                state = FinancialTransactionState.POSTED_EXPENSE,
+                                mandateStatus = MandateLifecycleStatus.NONE,
+                                supersededByTransactionId = null,
+                                matchedMandateId = null,
+                                umnOrMandateRef = null,
+                                rrn = null,
+                                merchantRaw = "SWIGGY",
+                                merchantNormalized = "swiggy",
+                                merchantDisplayName = "SWIGGY",
+                                amountPaise = 249_900L,
+                                maxMandateCapPaise = null,
+                                scheduledDebitEpochMillis = null,
+                                occurredAtEpochMillis = 1_764_900_001_000L,
+                                paymentRail = PaymentRail.CARD,
+                                direction = TransactionDirection.DEBIT,
+                                reportedBalanceAfterPaise = null,
+                                availableLimitAfterPaise = null,
+                                confidence = 0.98f,
+                                userOverridden = false,
+                                createdAt = 1_764_900_001_000L,
+                                updatedAt = 1_764_900_001_000L,
+                            ),
+                        ),
+                    )
+                }
 
-            val safDir = tempFolder.newFolder("saf_manual_backup")
-            val safUri = "content://com.android.externalstorage.documents/tree/primary%3ABackups"
-            val safGateway = DirectoryBackedSafTreeGateway(safDir).apply {
-                grantPersistablePermission(safUri)
-            }
-            val logger = PrivacySafeLogger()
-            val safStorage = SafBackupStorage(safGateway, logger)
+                val safDir = tempFolder.newFolder("saf_manual_backup")
+                val safUri = "content://com.android.externalstorage.documents/tree/primary%3ABackups"
+                val safGateway =
+                    DirectoryBackedSafTreeGateway(safDir).apply {
+                        grantPersistablePermission(safUri)
+                    }
+                val logger = PrivacySafeLogger()
+                val safStorage = SafBackupStorage(safGateway, logger)
 
-            val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
-            val credentialStore = KeystoreBackupCredentialStore(
-                noBackupDir = tempFolder.newFolder("no_backup_manual"),
-                wrappingKeyProvider = { wrappingKey },
-            )
-            val testIoDispatcher = UnconfinedTestDispatcher(testScheduler)
-            val testDispatchers = object : DispatcherProvider {
-                override val io = testIoDispatcher
-                override val default = testIoDispatcher
-                override val main = mainDispatcher
-            }
-            val payloadProvider = DeviceBackupPayloadProvider(
-                context = application,
-                databaseProvider = Provider { database },
-                dispatcherProvider = testDispatchers,
-            )
-            val prefs = application.getSharedPreferences("manual_backup_test_prefs", Context.MODE_PRIVATE)
-            val configRepo = SharedPrefsBackupConfigRepository(
-                context = application,
-                prefs = prefs,
-                credentialStore = credentialStore,
-                payloadProvider = payloadProvider,
-            )
-            configRepo.updateSafFolderConfig(
-                SafFolderConfig(
-                    treeUri = safUri,
-                    displayPath = "Backups",
-                    providerType = SafProviderType.LOCAL_STORAGE,
-                    hasPersistedReadWritePermission = true,
-                ),
-            )
-
-            val orchestrator = BackupOrchestrator(
-                configRepository = configRepo,
-                safStorage = safStorage,
-                driveSyncClient = DriveSyncClientFactory.create(logger),
-                logger = logger,
-                argon2Config = testArgon2Config,
-                dispatcherProvider = testDispatchers,
-            )
-            val viewModel = BackupSettingsViewModel(
-                configRepository = configRepo,
-                orchestrator = orchestrator,
-                restoreManager = BackupRestoreManager(
-                    store = PersistentSmsRestoreStore(
+                val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+                val credentialStore =
+                    KeystoreBackupCredentialStore(
+                        noBackupDir = tempFolder.newFolder("no_backup_manual"),
+                        wrappingKeyProvider = { wrappingKey },
+                    )
+                val testIoDispatcher = UnconfinedTestDispatcher(testScheduler)
+                val testDispatchers =
+                    object : DispatcherProvider {
+                        override val io = testIoDispatcher
+                        override val default = testIoDispatcher
+                        override val main = mainDispatcher
+                    }
+                val payloadProvider =
+                    DeviceBackupPayloadProvider(
                         context = application,
                         databaseProvider = Provider { database },
-                        smsRoleController = FakeSmsRoleController(held = true),
-                        logger = logger,
                         dispatcherProvider = testDispatchers,
+                    )
+                val prefs = application.getSharedPreferences("manual_backup_test_prefs", Context.MODE_PRIVATE)
+                val configRepo =
+                    SharedPrefsBackupConfigRepository(
+                        context = application,
+                        prefs = prefs,
+                        credentialStore = credentialStore,
+                        payloadProvider = payloadProvider,
+                    )
+                configRepo.updateSafFolderConfig(
+                    SafFolderConfig(
+                        treeUri = safUri,
+                        displayPath = "Backups",
+                        providerType = SafProviderType.LOCAL_STORAGE,
+                        hasPersistedReadWritePermission = true,
                     ),
-                    logger = logger,
-                    dispatcherProvider = testDispatchers,
-                ),
-                dispatcherProvider = testDispatchers,
-                options = com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(
-                    clockEpochMs = { 1_764_910_000_000L },
-                ),
-            )
+                )
 
-            viewModel.onTriggerBackupNow()
-            advanceUntilIdle()
+                val orchestrator =
+                    BackupOrchestrator(
+                        configRepository = configRepo,
+                        safStorage = safStorage,
+                        driveSyncClient = DriveSyncClientFactory.create(logger),
+                        logger = logger,
+                        argon2Config = testArgon2Config,
+                        dispatcherProvider = testDispatchers,
+                    )
+                val viewModel =
+                    BackupSettingsViewModel(
+                        configRepository = configRepo,
+                        orchestrator = orchestrator,
+                        restoreManager =
+                            BackupRestoreManager(
+                                store =
+                                    PersistentSmsRestoreStore(
+                                        context = application,
+                                        databaseProvider = Provider { database },
+                                        smsRoleController = FakeSmsRoleController(held = true),
+                                        logger = logger,
+                                        dispatcherProvider = testDispatchers,
+                                    ),
+                                logger = logger,
+                                dispatcherProvider = testDispatchers,
+                            ),
+                        dispatcherProvider = testDispatchers,
+                        options =
+                            com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(
+                                clockEpochMs = { 1_764_910_000_000L },
+                            ),
+                    )
 
-            val status = viewModel.uiState.value.statusMessage
-            assertNotNull(status)
-            assertTrue("Expected message count in status text, got: $status", status!!.contains("2 messages"))
+                viewModel.onTriggerBackupNow()
+                advanceUntilIdle()
 
-            val archives = safStorage.listBackups(safUri)
-            assertEquals(1, archives.size)
-            val archiveBytes = safStorage.readBackup(safUri, archives.first().uriString)
-            var smsCount = 0
-            var ruleCount = 0
-            var financeCount = 0
-            StreamingBackupEngine().readAuthenticatedStream(
-                encryptedInputStream = archiveBytes.inputStream(),
-                credential = com.mysmsapp.privatesms.feature.backup.BackupUnlockCredential.Passphrase(
-                    configRepo.getPassphraseChars(),
-                ),
-            ) { plaintext, _ ->
-                BackupArchiveNdjsonCodec.forEachRecord(plaintext) { record ->
-                    when (record) {
-                        is NdjsonArchiveRecord.Sms -> smsCount++
-                        is NdjsonArchiveRecord.Rule -> ruleCount++
-                        is NdjsonArchiveRecord.Finance -> financeCount++
-                        else -> Unit
+                val status = viewModel.uiState.value.statusMessage
+                assertNotNull(status)
+                assertTrue("Expected message count in status text, got: $status", status!!.contains("2 messages"))
+
+                val archives = safStorage.listBackups(safUri)
+                assertEquals(1, archives.size)
+                val archiveBytes = safStorage.readBackup(safUri, archives.first().uriString)
+                var smsCount = 0
+                var ruleCount = 0
+                var financeCount = 0
+                StreamingBackupEngine().readAuthenticatedStream(
+                    encryptedInputStream = archiveBytes.inputStream(),
+                    credential =
+                        com.mysmsapp.privatesms.feature.backup.BackupUnlockCredential.Passphrase(
+                            configRepo.getPassphraseChars(),
+                        ),
+                ) { plaintext, _ ->
+                    BackupArchiveNdjsonCodec.forEachRecord(plaintext) { record ->
+                        when (record) {
+                            is NdjsonArchiveRecord.Sms -> smsCount++
+                            is NdjsonArchiveRecord.Rule -> ruleCount++
+                            is NdjsonArchiveRecord.Finance -> financeCount++
+                            else -> Unit
+                        }
                     }
                 }
-            }
-            assertEquals(2, smsCount)
-            assertEquals(1, ruleCount)
-            assertEquals(1, financeCount)
+                assertEquals(2, smsCount)
+                assertEquals(1, ruleCount)
+                assertEquals(1, financeCount)
 
-            // Simulate a clean device restore into an empty SMS provider & empty Room database.
-            smsProvider.clearAll()
-            val restoredDb = PrivateSmsDatabase.buildInMemoryForTest(application)
-            try {
-                val persistentStore = PersistentSmsRestoreStore(
-                    context = application,
-                    databaseProvider = Provider { restoredDb },
-                    smsRoleController = FakeSmsRoleController(held = true),
-                    logger = logger,
-                )
-                val restoreManager = BackupRestoreManager(persistentStore, logger)
+                // Simulate a clean device restore into an empty SMS provider & empty Room database.
+                smsProvider.clearAll()
+                val restoredDb = PrivateSmsDatabase.buildInMemoryForTest(application)
+                try {
+                    val persistentStore =
+                        PersistentSmsRestoreStore(
+                            context = application,
+                            databaseProvider = Provider { restoredDb },
+                            smsRoleController = FakeSmsRoleController(held = true),
+                            logger = logger,
+                        )
+                    val restoreManager = BackupRestoreManager(persistentStore, logger)
 
-                val firstRestore = restoreManager.restoreFromArchiveBytes(
-                    archiveBytes = archiveBytes,
-                    credential = BackupUnlockCredential.RecoveryKey(configRepo.getPrintableRecoveryKey()),
-                ) as RestoreOutcome.Completed
-                assertEquals(2, firstRestore.summary.messagesInserted)
-                assertEquals(1, firstRestore.summary.rulesMerged)
-                assertEquals(1, firstRestore.summary.financeRecordsMerged)
-                assertEquals(2, smsProvider.rowCount())
-                assertEquals(1, runBlocking { restoredDb.scopedMoveRuleDao().getAllRules().size })
-                assertEquals(1, runBlocking { restoredDb.passbookDao().getTransactionsSnapshot().size })
+                    val firstRestore =
+                        restoreManager.restoreFromArchiveBytes(
+                            archiveBytes = archiveBytes,
+                            credential = BackupUnlockCredential.RecoveryKey(configRepo.getPrintableRecoveryKey()),
+                        ) as RestoreOutcome.Completed
+                    assertEquals(2, firstRestore.summary.messagesInserted)
+                    assertEquals(1, firstRestore.summary.rulesMerged)
+                    assertEquals(1, firstRestore.summary.financeRecordsMerged)
+                    assertEquals(2, smsProvider.rowCount())
+                    assertEquals(1, runBlocking { restoredDb.scopedMoveRuleDao().getAllRules().size })
+                    assertEquals(1, runBlocking { restoredDb.passbookDao().getTransactionsSnapshot().size })
 
-                // Simulate app restart & re-restore of the same archive: zero duplicates.
-                val secondStore = PersistentSmsRestoreStore(
-                    context = application,
-                    databaseProvider = Provider { restoredDb },
-                    smsRoleController = FakeSmsRoleController(held = true),
-                    logger = logger,
-                )
-                val secondRestore = BackupRestoreManager(secondStore, logger).restoreFromArchiveBytes(
-                    archiveBytes = archiveBytes,
-                    credential = BackupUnlockCredential.RecoveryKey(configRepo.getPrintableRecoveryKey()),
-                ) as RestoreOutcome.Completed
-                assertEquals(0, secondRestore.summary.messagesInserted)
-                assertEquals(2, secondRestore.summary.duplicatesSkipped)
-                assertEquals(2, smsProvider.rowCount())
-                assertEquals(1, runBlocking { restoredDb.scopedMoveRuleDao().getAllRules().size })
-                assertEquals(1, runBlocking { restoredDb.passbookDao().getTransactionsSnapshot().size })
+                    // Simulate app restart & re-restore of the same archive: zero duplicates.
+                    val secondStore =
+                        PersistentSmsRestoreStore(
+                            context = application,
+                            databaseProvider = Provider { restoredDb },
+                            smsRoleController = FakeSmsRoleController(held = true),
+                            logger = logger,
+                        )
+                    val secondRestore =
+                        BackupRestoreManager(secondStore, logger).restoreFromArchiveBytes(
+                            archiveBytes = archiveBytes,
+                            credential = BackupUnlockCredential.RecoveryKey(configRepo.getPrintableRecoveryKey()),
+                        ) as RestoreOutcome.Completed
+                    assertEquals(0, secondRestore.summary.messagesInserted)
+                    assertEquals(2, secondRestore.summary.duplicatesSkipped)
+                    assertEquals(2, smsProvider.rowCount())
+                    assertEquals(1, runBlocking { restoredDb.scopedMoveRuleDao().getAllRules().size })
+                    assertEquals(1, runBlocking { restoredDb.passbookDao().getTransactionsSnapshot().size })
+                } finally {
+                    restoredDb.close()
+                }
             } finally {
-                restoredDb.close()
+                Dispatchers.resetMain()
             }
-        } finally {
-            Dispatchers.resetMain()
         }
-    }
 
     @Test
-    fun backupWithoutReadSmsPermission_failsWithActionableErrorInsteadOfZeroMessageSuccess() = runTest {
-        val mainDispatcher = StandardTestDispatcher(testScheduler)
-        Dispatchers.setMain(mainDispatcher)
-        try {
-            Shadows.shadowOf(application).denyPermissions(Manifest.permission.READ_SMS)
+    fun backupWithoutReadSmsPermission_failsWithActionableErrorInsteadOfZeroMessageSuccess() =
+        runTest {
+            val mainDispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(mainDispatcher)
+            try {
+                Shadows.shadowOf(application).denyPermissions(Manifest.permission.READ_SMS)
 
-            val safDir = tempFolder.newFolder("saf_no_permission")
-            val safUri = "content://com.android.externalstorage.documents/tree/primary%3ABackups"
-            val safGateway = DirectoryBackedSafTreeGateway(safDir).apply {
-                grantPersistablePermission(safUri)
-            }
-            val logger = PrivacySafeLogger()
-            val safStorage = SafBackupStorage(safGateway, logger)
+                val safDir = tempFolder.newFolder("saf_no_permission")
+                val safUri = "content://com.android.externalstorage.documents/tree/primary%3ABackups"
+                val safGateway =
+                    DirectoryBackedSafTreeGateway(safDir).apply {
+                        grantPersistablePermission(safUri)
+                    }
+                val logger = PrivacySafeLogger()
+                val safStorage = SafBackupStorage(safGateway, logger)
 
-            val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
-            val credentialStore = KeystoreBackupCredentialStore(
-                noBackupDir = tempFolder.newFolder("no_backup_no_perm"),
-                wrappingKeyProvider = { wrappingKey },
-            )
-            val testIoDispatcher = UnconfinedTestDispatcher(testScheduler)
-            val testDispatchers = object : DispatcherProvider {
-                override val io = testIoDispatcher
-                override val default = testIoDispatcher
-                override val main = mainDispatcher
-            }
-            val payloadProvider = DeviceBackupPayloadProvider(
-                context = application,
-                databaseProvider = Provider { database },
-                dispatcherProvider = testDispatchers,
-            )
-            val prefs = application.getSharedPreferences("no_perm_backup_prefs", Context.MODE_PRIVATE)
-            val configRepo = SharedPrefsBackupConfigRepository(
-                context = application,
-                prefs = prefs,
-                credentialStore = credentialStore,
-                payloadProvider = payloadProvider,
-            )
-            configRepo.updateSafFolderConfig(
-                SafFolderConfig(
-                    treeUri = safUri,
-                    displayPath = "Backups",
-                    providerType = SafProviderType.LOCAL_STORAGE,
-                    hasPersistedReadWritePermission = true,
-                ),
-            )
-
-            val orchestrator = BackupOrchestrator(
-                configRepository = configRepo,
-                safStorage = safStorage,
-                driveSyncClient = DriveSyncClientFactory.create(logger),
-                logger = logger,
-                argon2Config = testArgon2Config,
-                dispatcherProvider = testDispatchers,
-            )
-
-            assertThrows(SecurityException::class.java) {
-                runBlocking { orchestrator.runBackupNow(1_764_920_000_000L) }
-            }
-
-            val viewModel = BackupSettingsViewModel(
-                configRepository = configRepo,
-                orchestrator = orchestrator,
-                restoreManager = BackupRestoreManager(
-                    store = PersistentSmsRestoreStore(
+                val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+                val credentialStore =
+                    KeystoreBackupCredentialStore(
+                        noBackupDir = tempFolder.newFolder("no_backup_no_perm"),
+                        wrappingKeyProvider = { wrappingKey },
+                    )
+                val testIoDispatcher = UnconfinedTestDispatcher(testScheduler)
+                val testDispatchers =
+                    object : DispatcherProvider {
+                        override val io = testIoDispatcher
+                        override val default = testIoDispatcher
+                        override val main = mainDispatcher
+                    }
+                val payloadProvider =
+                    DeviceBackupPayloadProvider(
                         context = application,
                         databaseProvider = Provider { database },
-                        smsRoleController = FakeSmsRoleController(held = false),
-                        logger = logger,
                         dispatcherProvider = testDispatchers,
+                    )
+                val prefs = application.getSharedPreferences("no_perm_backup_prefs", Context.MODE_PRIVATE)
+                val configRepo =
+                    SharedPrefsBackupConfigRepository(
+                        context = application,
+                        prefs = prefs,
+                        credentialStore = credentialStore,
+                        payloadProvider = payloadProvider,
+                    )
+                configRepo.updateSafFolderConfig(
+                    SafFolderConfig(
+                        treeUri = safUri,
+                        displayPath = "Backups",
+                        providerType = SafProviderType.LOCAL_STORAGE,
+                        hasPersistedReadWritePermission = true,
                     ),
-                    logger = logger,
-                    dispatcherProvider = testDispatchers,
-                ),
-                dispatcherProvider = testDispatchers,
-            )
-            viewModel.onTriggerBackupNow()
-            advanceUntilIdle()
+                )
 
-            val status = viewModel.uiState.value.statusMessage.orEmpty()
-            assertTrue("Expected actionable READ_SMS error, got: $status", status.contains("READ_SMS"))
-            assertFalse("Must not claim backup verified", status.contains("verified", ignoreCase = true))
-            assertTrue("Must not write an empty archive", safStorage.listBackups(safUri).isEmpty())
-        } finally {
-            Dispatchers.resetMain()
+                val orchestrator =
+                    BackupOrchestrator(
+                        configRepository = configRepo,
+                        safStorage = safStorage,
+                        driveSyncClient = DriveSyncClientFactory.create(logger),
+                        logger = logger,
+                        argon2Config = testArgon2Config,
+                        dispatcherProvider = testDispatchers,
+                    )
+
+                assertThrows(SecurityException::class.java) {
+                    runBlocking { orchestrator.runBackupNow(1_764_920_000_000L) }
+                }
+
+                val viewModel =
+                    BackupSettingsViewModel(
+                        configRepository = configRepo,
+                        orchestrator = orchestrator,
+                        restoreManager =
+                            BackupRestoreManager(
+                                store =
+                                    PersistentSmsRestoreStore(
+                                        context = application,
+                                        databaseProvider = Provider { database },
+                                        smsRoleController = FakeSmsRoleController(held = false),
+                                        logger = logger,
+                                        dispatcherProvider = testDispatchers,
+                                    ),
+                                logger = logger,
+                                dispatcherProvider = testDispatchers,
+                            ),
+                        dispatcherProvider = testDispatchers,
+                    )
+                viewModel.onTriggerBackupNow()
+                advanceUntilIdle()
+
+                val status =
+                    viewModel.uiState.value.statusMessage
+                        .orEmpty()
+                assertTrue("Expected actionable READ_SMS error, got: $status", status.contains("READ_SMS"))
+                assertFalse("Must not claim backup verified", status.contains("verified", ignoreCase = true))
+                assertTrue("Must not write an empty archive", safStorage.listBackups(safUri).isEmpty())
+            } finally {
+                Dispatchers.resetMain()
+            }
         }
-    }
 
     @Test
     fun crossDeviceRestore_withOverlappingProviderIds_insertsAll50WithoutOverwritesOrFalseConflicts_andReRestoreSkips100Percent() {
@@ -558,18 +594,20 @@ class BackupProductionWiringTest {
         }
         assertEquals(50, smsProvider.rowCount())
 
-        val payloadProvider = DeviceBackupPayloadProvider(
-            context = application,
-            databaseProvider = Provider { database },
-        )
+        val payloadProvider =
+            DeviceBackupPayloadProvider(
+                context = application,
+                databaseProvider = Provider { database },
+            )
         val deviceAPayload = runBlocking { payloadProvider.collectPayload(1_764_850_000_000L) }
         assertEquals(50, deviceAPayload.messages.size)
 
-        val archiveBytes = encryptPayloadToPsmsbk01Bytes(
-            payload = deviceAPayload,
-            passphrase = passphrase,
-            recoveryKey = recoveryKey,
-        )
+        val archiveBytes =
+            encryptPayloadToPsmsbk01Bytes(
+                payload = deviceAPayload,
+                passphrase = passphrase,
+                recoveryKey = recoveryKey,
+            )
 
         // Device B: 50 DIFFERENT messages that ALSO have local _id 1..50.
         smsProvider.clearAll()
@@ -590,20 +628,22 @@ class BackupProductionWiringTest {
 
         val deviceBDb = PrivateSmsDatabase.buildInMemoryForTest(application)
         try {
-            val restoreStore = PersistentSmsRestoreStore(
-                context = application,
-                databaseProvider = Provider { deviceBDb },
-                smsRoleController = FakeSmsRoleController(held = true),
-                logger = logger,
-            )
+            val restoreStore =
+                PersistentSmsRestoreStore(
+                    context = application,
+                    databaseProvider = Provider { deviceBDb },
+                    smsRoleController = FakeSmsRoleController(held = true),
+                    logger = logger,
+                )
             val restoreManager = BackupRestoreManager(restoreStore, logger)
 
             // Restore with REQUIRE_USER_CONFIRMATION -> zero false conflict prompts, inserts all 50!
-            val firstOutcome = restoreManager.restoreFromArchiveBytes(
-                archiveBytes = archiveBytes,
-                credential = BackupUnlockCredential.Passphrase(passphrase),
-                conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
-            )
+            val firstOutcome =
+                restoreManager.restoreFromArchiveBytes(
+                    archiveBytes = archiveBytes,
+                    credential = BackupUnlockCredential.Passphrase(passphrase),
+                    conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
+                )
             assertTrue("Expected Completed without false conflicts, got $firstOutcome", firstOutcome is RestoreOutcome.Completed)
             val firstSummary = (firstOutcome as RestoreOutcome.Completed).summary
             assertEquals(50, firstSummary.messagesInserted)
@@ -620,11 +660,12 @@ class BackupProductionWiringTest {
             }
 
             // Re-restoring the same archive on Device B skips 100% as duplicates and keeps total count unchanged.
-            val secondOutcome = restoreManager.restoreFromArchiveBytes(
-                archiveBytes = archiveBytes,
-                credential = BackupUnlockCredential.Passphrase(passphrase),
-                conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
-            )
+            val secondOutcome =
+                restoreManager.restoreFromArchiveBytes(
+                    archiveBytes = archiveBytes,
+                    credential = BackupUnlockCredential.Passphrase(passphrase),
+                    conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
+                )
             assertTrue("Expected Completed on re-restore, got $secondOutcome", secondOutcome is RestoreOutcome.Completed)
             val secondSummary = (secondOutcome as RestoreOutcome.Completed).summary
             assertEquals(0, secondSummary.messagesInserted)
@@ -637,112 +678,127 @@ class BackupProductionWiringTest {
     }
 
     @Test
-    fun restoreWithoutDefaultSmsRole_returnsRoleRequired_writesZeroRows_andShowsRecoveryPromptInViewModel() = runTest {
-        val mainDispatcher = StandardTestDispatcher(testScheduler)
-        Dispatchers.setMain(mainDispatcher)
-        try {
-            Shadows.shadowOf(application).grantPermissions(Manifest.permission.READ_SMS)
-            val logger = PrivacySafeLogger()
-            val passphrase = "role-gate-passphrase".toCharArray()
-            val recoveryKey = RecoveryKey.generate()
-
-            smsProvider.clearAll()
-            smsProvider.seedRow(
-                address = "+919876543210",
-                body = "Important message that must not silently disappear",
-                date = 1_764_900_001_000L,
-                type = Telephony.Sms.MESSAGE_TYPE_INBOX,
-            )
-            val payload = DeviceBackupPayloadProvider(
-                context = application,
-                databaseProvider = Provider { database },
-            ).collectPayload(1_764_900_005_000L)
-            val archiveBytes = encryptPayloadToPsmsbk01Bytes(
-                payload = payload,
-                passphrase = passphrase,
-                recoveryKey = recoveryKey,
-            )
-
-            smsProvider.clearAll()
-            val targetDb = PrivateSmsDatabase.buildInMemoryForTest(application)
+    fun restoreWithoutDefaultSmsRole_returnsRoleRequired_writesZeroRows_andShowsRecoveryPromptInViewModel() =
+        runTest {
+            val mainDispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(mainDispatcher)
             try {
-                val noRoleStore = PersistentSmsRestoreStore(
-                    context = application,
-                    databaseProvider = Provider { targetDb },
-                    smsRoleController = FakeSmsRoleController(held = false),
-                    logger = logger,
-                )
-                val restoreManager = BackupRestoreManager(noRoleStore, logger)
+                Shadows.shadowOf(application).grantPermissions(Manifest.permission.READ_SMS)
+                val logger = PrivacySafeLogger()
+                val passphrase = "role-gate-passphrase".toCharArray()
+                val recoveryKey = RecoveryKey.generate()
 
-                val outcome = restoreManager.restoreFromArchiveBytes(
-                    archiveBytes = archiveBytes,
-                    credential = BackupUnlockCredential.Passphrase(passphrase),
+                smsProvider.clearAll()
+                smsProvider.seedRow(
+                    address = "+919876543210",
+                    body = "Important message that must not silently disappear",
+                    date = 1_764_900_001_000L,
+                    type = Telephony.Sms.MESSAGE_TYPE_INBOX,
                 )
-                assertTrue("Expected RoleRequired when ROLE_SMS is not held, got $outcome", outcome is RestoreOutcome.RoleRequired)
-                assertEquals(0, smsProvider.rowCount())
+                val payload =
+                    DeviceBackupPayloadProvider(
+                        context = application,
+                        databaseProvider = Provider { database },
+                    ).collectPayload(1_764_900_005_000L)
+                val archiveBytes =
+                    encryptPayloadToPsmsbk01Bytes(
+                        payload = payload,
+                        passphrase = passphrase,
+                        recoveryKey = recoveryKey,
+                    )
 
-                val safDir = tempFolder.newFolder("saf_no_role")
-                val safGateway = DirectoryBackedSafTreeGateway(safDir)
-                val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
-                val credentialStore = KeystoreBackupCredentialStore(
-                    noBackupDir = tempFolder.newFolder("no_backup_no_role"),
-                    wrappingKeyProvider = { wrappingKey },
-                )
-                val prefs = application.getSharedPreferences("no_role_restore_prefs", Context.MODE_PRIVATE)
-                val configRepo = SharedPrefsBackupConfigRepository(
-                    context = application,
-                    prefs = prefs,
-                    credentialStore = credentialStore,
-                )
-                configRepo.updatePassphraseChars(passphrase)
-                val testIoDispatcher = UnconfinedTestDispatcher(testScheduler)
-                val testDispatchers = object : DispatcherProvider {
-                    override val io = testIoDispatcher
-                    override val default = testIoDispatcher
-                    override val main = mainDispatcher
-                }
-                val viewModel = BackupSettingsViewModel(
-                    configRepository = configRepo,
-                    orchestrator = BackupOrchestrator(
-                        configRepository = configRepo,
-                        safStorage = SafBackupStorage(safGateway, logger),
-                        driveSyncClient = DriveSyncClientFactory.create(logger),
-                        logger = logger,
-                        argon2Config = testArgon2Config,
-                        dispatcherProvider = testDispatchers,
-                    ),
-                    restoreManager = BackupRestoreManager(
-                        store = PersistentSmsRestoreStore(
+                smsProvider.clearAll()
+                val targetDb = PrivateSmsDatabase.buildInMemoryForTest(application)
+                try {
+                    val noRoleStore =
+                        PersistentSmsRestoreStore(
                             context = application,
                             databaseProvider = Provider { targetDb },
                             smsRoleController = FakeSmsRoleController(held = false),
                             logger = logger,
-                            dispatcherProvider = testDispatchers,
-                        ),
-                        logger = logger,
-                        dispatcherProvider = testDispatchers,
-                    ),
-                    dispatcherProvider = testDispatchers,
-                    options = com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(
-                        ioDispatcher = mainDispatcher,
-                    ),
-                )
+                        )
+                    val restoreManager = BackupRestoreManager(noRoleStore, logger)
 
-                viewModel.onRestoreArchiveBytesSelected(archiveBytes)
-                viewModel.onUnlockAndRestore(BackupUnlockCredential.Passphrase(passphrase.copyOf()))
-                advanceUntilIdle()
-                val status = viewModel.uiState.value.statusMessage.orEmpty()
-                assertTrue("Expected default SMS role recovery prompt, got: $status", status.contains("ROLE_SMS"))
-                assertFalse("Must never show 'Restored N messages' without ROLE_SMS, got: $status", status.contains("Restored"))
-                assertEquals(null, viewModel.uiState.value.lastRestoreSummary)
-                assertEquals(0, smsProvider.rowCount())
+                    val outcome =
+                        restoreManager.restoreFromArchiveBytes(
+                            archiveBytes = archiveBytes,
+                            credential = BackupUnlockCredential.Passphrase(passphrase),
+                        )
+                    assertTrue("Expected RoleRequired when ROLE_SMS is not held, got $outcome", outcome is RestoreOutcome.RoleRequired)
+                    assertEquals(0, smsProvider.rowCount())
+
+                    val safDir = tempFolder.newFolder("saf_no_role")
+                    val safGateway = DirectoryBackedSafTreeGateway(safDir)
+                    val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+                    val credentialStore =
+                        KeystoreBackupCredentialStore(
+                            noBackupDir = tempFolder.newFolder("no_backup_no_role"),
+                            wrappingKeyProvider = { wrappingKey },
+                        )
+                    val prefs = application.getSharedPreferences("no_role_restore_prefs", Context.MODE_PRIVATE)
+                    val configRepo =
+                        SharedPrefsBackupConfigRepository(
+                            context = application,
+                            prefs = prefs,
+                            credentialStore = credentialStore,
+                        )
+                    configRepo.updatePassphraseChars(passphrase)
+                    val testIoDispatcher = UnconfinedTestDispatcher(testScheduler)
+                    val testDispatchers =
+                        object : DispatcherProvider {
+                            override val io = testIoDispatcher
+                            override val default = testIoDispatcher
+                            override val main = mainDispatcher
+                        }
+                    val viewModel =
+                        BackupSettingsViewModel(
+                            configRepository = configRepo,
+                            orchestrator =
+                                BackupOrchestrator(
+                                    configRepository = configRepo,
+                                    safStorage = SafBackupStorage(safGateway, logger),
+                                    driveSyncClient = DriveSyncClientFactory.create(logger),
+                                    logger = logger,
+                                    argon2Config = testArgon2Config,
+                                    dispatcherProvider = testDispatchers,
+                                ),
+                            restoreManager =
+                                BackupRestoreManager(
+                                    store =
+                                        PersistentSmsRestoreStore(
+                                            context = application,
+                                            databaseProvider = Provider { targetDb },
+                                            smsRoleController = FakeSmsRoleController(held = false),
+                                            logger = logger,
+                                            dispatcherProvider = testDispatchers,
+                                        ),
+                                    logger = logger,
+                                    dispatcherProvider = testDispatchers,
+                                ),
+                            dispatcherProvider = testDispatchers,
+                            options =
+                                com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(
+                                    ioDispatcher = mainDispatcher,
+                                ),
+                        )
+
+                    viewModel.onRestoreArchiveBytesSelected(archiveBytes)
+                    viewModel.onUnlockAndRestore(BackupUnlockCredential.Passphrase(passphrase.copyOf()))
+                    advanceUntilIdle()
+                    val status =
+                        viewModel.uiState.value.statusMessage
+                            .orEmpty()
+                    assertTrue("Expected default SMS role recovery prompt, got: $status", status.contains("ROLE_SMS"))
+                    assertFalse("Must never show 'Restored N messages' without ROLE_SMS, got: $status", status.contains("Restored"))
+                    assertEquals(null, viewModel.uiState.value.lastRestoreSummary)
+                    assertEquals(0, smsProvider.rowCount())
+                } finally {
+                    targetDb.close()
+                }
             } finally {
-                targetDb.close()
+                Dispatchers.resetMain()
             }
-        } finally {
-            Dispatchers.resetMain()
         }
-    }
 
     @Test
     fun fullMetadataRoundTrip_preservesCategoriesLabelsRemindersPassbookFieldsReadSeenAndSmsTypesAcrossDbReopen() {
@@ -753,14 +809,15 @@ class BackupProductionWiringTest {
 
         smsProvider.clearAll()
         smsProvider.resetSequence(1L)
-        val inboxUnreadId = smsProvider.seedRow(
-            address = "AX-HDFCBK-S",
-            body = "HDFC Bank Card XX4821 spent INR 2,499.00 at SWIGGY",
-            date = 1_764_900_001_000L,
-            type = Telephony.Sms.MESSAGE_TYPE_INBOX,
-            read = 0,
-            seen = 0,
-        )
+        val inboxUnreadId =
+            smsProvider.seedRow(
+                address = "AX-HDFCBK-S",
+                body = "HDFC Bank Card XX4821 spent INR 2,499.00 at SWIGGY",
+                date = 1_764_900_001_000L,
+                type = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                read = 0,
+                seen = 0,
+            )
         smsProvider.seedRow(
             address = "+919876543211",
             body = "Queued outbound message",
@@ -785,14 +842,15 @@ class BackupProductionWiringTest {
             read = 0,
             seen = 1,
         )
-        val draftId = smsProvider.seedRow(
-            address = "+919876543214",
-            body = "Draft unsent message",
-            date = 1_764_900_005_000L,
-            type = Telephony.Sms.MESSAGE_TYPE_DRAFT,
-            read = 1,
-            seen = 1,
-        )
+        val draftId =
+            smsProvider.seedRow(
+                address = "+919876543214",
+                body = "Draft unsent message",
+                date = 1_764_900_005_000L,
+                type = Telephony.Sms.MESSAGE_TYPE_DRAFT,
+                read = 1,
+                seen = 1,
+            )
 
         runBlocking {
             database.classificationAuditDao().upsertAll(
@@ -900,21 +958,23 @@ class BackupProductionWiringTest {
             )
         }
 
-        val payload = runBlocking {
-            DeviceBackupPayloadProvider(
-                context = application,
-                databaseProvider = Provider { database },
-            ).collectPayload(1_764_900_010_000L)
-        }
+        val payload =
+            runBlocking {
+                DeviceBackupPayloadProvider(
+                    context = application,
+                    databaseProvider = Provider { database },
+                ).collectPayload(1_764_900_010_000L)
+            }
         assertEquals(5, payload.messages.size)
         assertEquals(1, payload.reminders.size)
         assertEquals(1, payload.financeTransactions.size)
 
-        val archiveBytes = encryptPayloadToPsmsbk01Bytes(
-            payload = payload,
-            passphrase = passphrase,
-            recoveryKey = recoveryKey,
-        )
+        val archiveBytes =
+            encryptPayloadToPsmsbk01Bytes(
+                payload = payload,
+                passphrase = passphrase,
+                recoveryKey = recoveryKey,
+            )
 
         // Restore onto a clean Device B with a file-backed Room database and offset local _id sequence (starting at 500).
         smsProvider.clearAll()
@@ -922,21 +982,25 @@ class BackupProductionWiringTest {
         val dbName = "full_metadata_roundtrip_test.db"
         application.deleteDatabase(dbName)
 
-        val restoredDb = Room.databaseBuilder(application, PrivateSmsDatabase::class.java, dbName)
-            .addMigrations(*DatabaseMigrations.allMigrations)
-            .allowMainThreadQueries()
-            .build()
+        val restoredDb =
+            Room
+                .databaseBuilder(application, PrivateSmsDatabase::class.java, dbName)
+                .addMigrations(*DatabaseMigrations.allMigrations)
+                .allowMainThreadQueries()
+                .build()
         try {
-            val restoreStore = PersistentSmsRestoreStore(
-                context = application,
-                databaseProvider = Provider { restoredDb },
-                smsRoleController = FakeSmsRoleController(held = true),
-                logger = logger,
-            )
-            val outcome = BackupRestoreManager(restoreStore, logger).restoreFromArchiveBytes(
-                archiveBytes = archiveBytes,
-                credential = BackupUnlockCredential.Passphrase(passphrase),
-            ) as RestoreOutcome.Completed
+            val restoreStore =
+                PersistentSmsRestoreStore(
+                    context = application,
+                    databaseProvider = Provider { restoredDb },
+                    smsRoleController = FakeSmsRoleController(held = true),
+                    logger = logger,
+                )
+            val outcome =
+                BackupRestoreManager(restoreStore, logger).restoreFromArchiveBytes(
+                    archiveBytes = archiveBytes,
+                    credential = BackupUnlockCredential.Passphrase(passphrase),
+                ) as RestoreOutcome.Completed
             assertEquals(5, outcome.summary.messagesInserted)
             assertEquals(1, outcome.summary.remindersMerged)
             assertEquals(1, outcome.summary.financeRecordsMerged)
@@ -966,10 +1030,12 @@ class BackupProductionWiringTest {
         assertEquals(Telephony.Sms.MESSAGE_TYPE_DRAFT, restoredDraft.type)
 
         // Reopen database to verify all metadata survives process restart.
-        val reopenedDb = Room.databaseBuilder(application, PrivateSmsDatabase::class.java, dbName)
-            .addMigrations(*DatabaseMigrations.allMigrations)
-            .allowMainThreadQueries()
-            .build()
+        val reopenedDb =
+            Room
+                .databaseBuilder(application, PrivateSmsDatabase::class.java, dbName)
+                .addMigrations(*DatabaseMigrations.allMigrations)
+                .allowMainThreadQueries()
+                .build()
         try {
             runBlocking {
                 val inboxAudit = reopenedDb.classificationAuditDao().getByMessageId(restoredInbox.id.toString())
@@ -1001,12 +1067,19 @@ class BackupProductionWiringTest {
         }
     }
 
-    @Test
-    fun populatedInboxRestore_2000LocalAnd2000Archived_usesSingleScanBatchedWritesAndBatchedAuditLookups() {
-        Shadows.shadowOf(application).grantPermissions(Manifest.permission.READ_SMS)
-        val logger = PrivacySafeLogger()
-        val passphrase = "single-scan-2000-passphrase".toCharArray()
-        val recoveryKey = RecoveryKey.generate()
+    private data class DispatcherBackupFixture(
+        val safUri: String,
+        val stagingDir: File,
+        val configRepo: SharedPrefsBackupConfigRepository,
+        val safStorage: SafBackupStorage,
+        val restoreDb: PrivateSmsDatabase,
+        val viewModel: BackupSettingsViewModel,
+        val observedPayloadThreads: MutableList<String>,
+        val observedSafWriteThreads: MutableList<String>,
+        val observedRestoreStreamThreads: MutableList<String>,
+        val streamOpenCount: AtomicInteger,
+        val setArchiveFile: (File) -> Unit,
+    )
 
     private fun createDispatcherConfigRepo(
         namePrefix: String,
@@ -1015,20 +1088,23 @@ class BackupProductionWiringTest {
         observedPayloadThreads: MutableList<String>,
     ): SharedPrefsBackupConfigRepository {
         val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
-        val credentialStore = KeystoreBackupCredentialStore(
-            noBackupDir = tempFolder.newFolder("no_backup_$namePrefix"),
-            wrappingKeyProvider = { wrappingKey },
-        )
-        val realPayloadProvider = DeviceBackupPayloadProvider(
-            context = application,
-            databaseProvider = Provider { database },
-            dispatcherProvider = dispatchers,
-        )
-        val recordingPayloadProvider = com.mysmsapp.privatesms.feature.backup.worker.BackupPayloadProvider { nowEpochMs ->
-            val result = realPayloadProvider.collectPayload(nowEpochMs)
-            observedPayloadThreads += Thread.currentThread().name
-            result
-        }
+        val credentialStore =
+            KeystoreBackupCredentialStore(
+                noBackupDir = tempFolder.newFolder("no_backup_$namePrefix"),
+                wrappingKeyProvider = { wrappingKey },
+            )
+        val realPayloadProvider =
+            DeviceBackupPayloadProvider(
+                context = application,
+                databaseProvider = Provider { database },
+                dispatcherProvider = dispatchers,
+            )
+        val recordingPayloadProvider =
+            com.mysmsapp.privatesms.feature.backup.worker.BackupPayloadProvider { nowEpochMs ->
+                val result = realPayloadProvider.collectPayload(nowEpochMs)
+                observedPayloadThreads += Thread.currentThread().name
+                result
+            }
         val prefs = application.getSharedPreferences("${namePrefix}_prefs", Context.MODE_PRIVATE)
         return SharedPrefsBackupConfigRepository(
             context = application,
@@ -1062,56 +1138,73 @@ class BackupProductionWiringTest {
         val observedPayloadThreads = Collections.synchronizedList(mutableListOf<String>())
         val observedSafWriteThreads = Collections.synchronizedList(mutableListOf<String>())
         val observedRestoreStreamThreads = Collections.synchronizedList(mutableListOf<String>())
-        val dispatchers = object : DispatcherProvider {
-            override val io: CoroutineDispatcher = ioDispatcher
-            override val default: CoroutineDispatcher = ioDispatcher
-            override val main: CoroutineDispatcher = mainDispatcher
-        }
-        val recordingSafGateway = object : SafTreeGateway by baseGateway {
-            override fun openArchiveOutputStream(
-                treeUri: String,
-                fileName: String,
-                epochMs: Long,
-            ): com.mysmsapp.privatesms.feature.backup.saf.SafArchiveWriteSession {
-                observedSafWriteThreads += Thread.currentThread().name
-                return baseGateway.openArchiveOutputStream(treeUri, fileName, epochMs)
+        val dispatchers =
+            object : DispatcherProvider {
+                override val io: CoroutineDispatcher = ioDispatcher
+                override val default: CoroutineDispatcher = ioDispatcher
+                override val main: CoroutineDispatcher = mainDispatcher
             }
-        }
+        val recordingSafGateway =
+            object : SafTreeGateway by baseGateway {
+                override fun openArchiveOutputStream(
+                    treeUri: String,
+                    fileName: String,
+                    epochMs: Long,
+                ): com.mysmsapp.privatesms.feature.backup.saf.SafArchiveWriteSession {
+                    observedSafWriteThreads += Thread.currentThread().name
+                    return baseGateway.openArchiveOutputStream(treeUri, fileName, epochMs)
+                }
+            }
         val configRepo = createDispatcherConfigRepo(namePrefix, safUri, dispatchers, observedPayloadThreads)
         val safStorage = SafBackupStorage(recordingSafGateway, logger)
-        val orchestrator = BackupOrchestrator(
-            configRepository = configRepo,
-            safStorage = safStorage,
-            driveSyncClient = DriveSyncClientFactory.create(logger),
-            logger = logger,
-            argon2Config = testArgon2Config,
-            dispatcherProvider = dispatchers,
-        )
-        val restoreDb = Room.inMemoryDatabaseBuilder(application, PrivateSmsDatabase::class.java)
-            .allowMainThreadQueries().build()
-        val restoreManager = BackupRestoreManager(
-            PersistentSmsRestoreStore(application, Provider { restoreDb }, FakeSmsRoleController(held = true), logger, dispatchers),
-            logger,
-            dispatcherProvider = dispatchers,
-        )
+        val orchestrator =
+            BackupOrchestrator(
+                configRepository = configRepo,
+                safStorage = safStorage,
+                driveSyncClient = DriveSyncClientFactory.create(logger),
+                logger = logger,
+                argon2Config = testArgon2Config,
+                dispatcherProvider = dispatchers,
+            )
+        val restoreDb =
+            Room
+                .inMemoryDatabaseBuilder(application, PrivateSmsDatabase::class.java)
+                .allowMainThreadQueries()
+                .build()
+        val restoreManager =
+            BackupRestoreManager(
+                PersistentSmsRestoreStore(application, Provider { restoreDb }, FakeSmsRoleController(held = true), logger, dispatchers),
+                logger,
+                dispatcherProvider = dispatchers,
+            )
         val streamOpenCount = AtomicInteger(0)
         var archiveFileOnDisk: File? = null
-        val viewModel = BackupSettingsViewModel(
-            configRepository = configRepo,
-            orchestrator = orchestrator,
-            restoreManager = restoreManager,
-            archiveStreamOpener = BackupArchiveStreamOpener { uriString ->
-                observedRestoreStreamThreads += Thread.currentThread().name
-                streamOpenCount.incrementAndGet()
-                if (expectedRestoreUri != null) assertEquals(expectedRestoreUri, uriString)
-                FileInputStream(requireNotNull(archiveFileOnDisk))
-            },
-            restoreStagingDirectoryProvider = RestoreStagingDirectoryProvider { stagingDir },
-            dispatcherProvider = dispatchers,
-        )
+        val viewModel =
+            BackupSettingsViewModel(
+                configRepository = configRepo,
+                orchestrator = orchestrator,
+                restoreManager = restoreManager,
+                archiveStreamOpener =
+                    BackupArchiveStreamOpener { uriString ->
+                        observedRestoreStreamThreads += Thread.currentThread().name
+                        streamOpenCount.incrementAndGet()
+                        if (expectedRestoreUri != null) assertEquals(expectedRestoreUri, uriString)
+                        FileInputStream(requireNotNull(archiveFileOnDisk))
+                    },
+                restoreStagingDirectoryProvider = RestoreStagingDirectoryProvider { stagingDir },
+                dispatcherProvider = dispatchers,
+            )
         return DispatcherBackupFixture(
-            safUri, stagingDir, configRepo, safStorage, restoreDb, viewModel,
-            observedPayloadThreads, observedSafWriteThreads, observedRestoreStreamThreads, streamOpenCount,
+            safUri,
+            stagingDir,
+            configRepo,
+            safStorage,
+            restoreDb,
+            viewModel,
+            observedPayloadThreads,
+            observedSafWriteThreads,
+            observedRestoreStreamThreads,
+            streamOpenCount,
             setArchiveFile = { archiveFileOnDisk = it },
         )
     }
@@ -1135,9 +1228,14 @@ class BackupProductionWiringTest {
         }
     }
 
-    private fun runOnMainAndMeasureMs(mainExecutor: java.util.concurrent.ExecutorService, action: () -> Unit): Double {
+    private fun runOnMainAndMeasureMs(
+        mainExecutor: java.util.concurrent.ExecutorService,
+        action: () -> Unit,
+    ): Double {
         val elapsedNanos = AtomicLong(-1L)
-        val failure = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+        val failure =
+            java.util.concurrent.atomic
+                .AtomicReference<Throwable?>(null)
         val latch = CountDownLatch(1)
         mainExecutor.execute {
             try {
@@ -1176,9 +1274,10 @@ class BackupProductionWiringTest {
 
                 val archives = fixture.safStorage.listBackups(fixture.safUri)
                 assertEquals(1, archives.size)
-                val archiveFile = File(tempFolder.root, "dispatcher-regression.psmsbak").apply {
-                    writeBytes(fixture.safStorage.readBackup(fixture.safUri, archives.single().uriString))
-                }
+                val archiveFile =
+                    File(tempFolder.root, "dispatcher-regression.psmsbak").apply {
+                        writeBytes(fixture.safStorage.readBackup(fixture.safUri, archives.single().uriString))
+                    }
                 fixture.setArchiveFile(archiveFile)
 
                 smsProvider.clearAll()
@@ -1217,7 +1316,8 @@ class BackupProductionWiringTest {
     private fun assertDispatcherBackupStep(fixture: DispatcherBackupFixture) {
         assertTrue(
             "Expected verified backup status, got ${fixture.viewModel.uiState.value.statusMessage}",
-            fixture.viewModel.uiState.value.statusMessage!!.contains("1 message"),
+            fixture.viewModel.uiState.value.statusMessage!!
+                .contains("1 message"),
         )
         assertTrue("collectPayload must have executed", fixture.observedPayloadThreads.isNotEmpty())
         assertTrue(
@@ -1249,7 +1349,10 @@ class BackupProductionWiringTest {
         return pass1OpenCount
     }
 
-    private fun assertDispatcherPass2Completed(fixture: DispatcherBackupFixture, pass1OpenCount: Int) {
+    private fun assertDispatcherPass2Completed(
+        fixture: DispatcherBackupFixture,
+        pass1OpenCount: Int,
+    ) {
         assertTrue(
             "Expected Pass 2 to re-open archive stream (pass1=$pass1OpenCount, total=${fixture.streamOpenCount.get()})",
             fixture.streamOpenCount.get() > pass1OpenCount,
@@ -1261,7 +1364,10 @@ class BackupProductionWiringTest {
         assertEquals("Dispatcher verified message #1", smsProvider.allRows().single().body)
         assertTrue(
             "Staging directory must be clean after restore, found: ${fixture.stagingDir.listFiles()?.map { it.name }}",
-            fixture.stagingDir.listFiles().orEmpty().isEmpty(),
+            fixture.stagingDir
+                .listFiles()
+                .orEmpty()
+                .isEmpty(),
         )
     }
 
@@ -1295,50 +1401,52 @@ class BackupProductionWiringTest {
         assertEquals(2_000, smsProvider.rowCount())
     }
 
-    private fun buildPopulatedInboxArchivedMessages(): List<SmsMessageRecord> = buildList(2_000) {
-        for (i in 1..500) {
-            add(
-                SmsMessageRecord(
-                    address = "+91982000${"%04d".format(i)}",
-                    timestampEpochMs = 1_765_000_000_000L + i * 1_000L,
-                    body = "Archived exact duplicate message #$i",
-                    isIncoming = true,
-                    category = SmsCategory.TRANSACTIONS.name,
-                    labels = listOf("BANKING"),
-                    smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
-                ),
-            )
+    private fun buildPopulatedInboxArchivedMessages(): List<SmsMessageRecord> =
+        buildList(2_000) {
+            for (i in 1..500) {
+                add(
+                    SmsMessageRecord(
+                        address = "+91982000${"%04d".format(i)}",
+                        timestampEpochMs = 1_765_000_000_000L + i * 1_000L,
+                        body = "Archived exact duplicate message #$i",
+                        isIncoming = true,
+                        category = SmsCategory.TRANSACTIONS.name,
+                        labels = listOf("BANKING"),
+                        smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                    ),
+                )
+            }
+            for (i in 501..1_000) {
+                add(
+                    SmsMessageRecord(
+                        address = "+91982000${"%04d".format(i)}",
+                        timestampEpochMs = 1_765_000_000_000L + i * 1_000L,
+                        body = "Archived canonical body #$i",
+                        isIncoming = true,
+                        category = SmsCategory.TRANSACTIONS.name,
+                        labels = listOf("CONFLICT_RESOLVED"),
+                        smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                    ),
+                )
+            }
+            for (i in 1_001..2_000) {
+                add(
+                    SmsMessageRecord(
+                        address = "+91984000${"%04d".format(i)}",
+                        timestampEpochMs = 1_765_200_000_000L + i * 1_000L,
+                        body = "Brand new archived message #$i",
+                        isIncoming = true,
+                        category = SmsCategory.TRANSACTIONS.name,
+                        labels = listOf("RESTORED"),
+                        smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                    ),
+                )
+            }
         }
-        for (i in 501..1_000) {
-            add(
-                SmsMessageRecord(
-                    address = "+91982000${"%04d".format(i)}",
-                    timestampEpochMs = 1_765_000_000_000L + i * 1_000L,
-                    body = "Archived canonical body #$i",
-                    isIncoming = true,
-                    category = SmsCategory.TRANSACTIONS.name,
-                    labels = listOf("CONFLICT_RESOLVED"),
-                    smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
-                ),
-            )
-        }
-        for (i in 1_001..2_000) {
-            add(
-                SmsMessageRecord(
-                    address = "+91984000${"%04d".format(i)}",
-                    timestampEpochMs = 1_765_200_000_000L + i * 1_000L,
-                    body = "Brand new archived message #$i",
-                    isIncoming = true,
-                    category = SmsCategory.TRANSACTIONS.name,
-                    labels = listOf("RESTORED"),
-                    smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
-                ),
-            )
-        }
-    }
 
     private fun createAuditCountingDb(auditSelectQueries: AtomicInteger): PrivateSmsDatabase =
-        Room.inMemoryDatabaseBuilder(application, PrivateSmsDatabase::class.java)
+        Room
+            .inMemoryDatabaseBuilder(application, PrivateSmsDatabase::class.java)
             .allowMainThreadQueries()
             .setQueryCallback(
                 RoomDatabase.QueryCallback { sqlQuery, _ ->
@@ -1348,8 +1456,7 @@ class BackupProductionWiringTest {
                     }
                 },
                 Runnable::run,
-            )
-            .build()
+            ).build()
 
     private fun assertPopulatedPass2Results(
         pass2: RestoreOutcome.Completed,
@@ -1380,32 +1487,36 @@ class BackupProductionWiringTest {
         val logger = PrivacySafeLogger()
         val passphrase = "single-scan-2000-passphrase".toCharArray()
         seedPopulatedInboxLocalMessages()
-        val archiveBytes = encryptPayloadToPsmsbk01Bytes(
-            payload = BackupPayload(
-                createdAtEpochMs = 1_765_300_000_000L,
-                messages = buildPopulatedInboxArchivedMessages(),
-            ),
-            passphrase = passphrase,
-            recoveryKey = RecoveryKey.generate(),
-        )
+        val archiveBytes =
+            encryptPayloadToPsmsbk01Bytes(
+                payload =
+                    BackupPayload(
+                        createdAtEpochMs = 1_765_300_000_000L,
+                        messages = buildPopulatedInboxArchivedMessages(),
+                    ),
+                passphrase = passphrase,
+                recoveryKey = RecoveryKey.generate(),
+            )
 
         val auditSelectQueries = AtomicInteger(0)
         val instrumentedDb = createAuditCountingDb(auditSelectQueries)
         try {
-            val store = PersistentSmsRestoreStore(
-                context = application,
-                databaseProvider = Provider { instrumentedDb },
-                smsRoleController = FakeSmsRoleController(held = true),
-                logger = logger,
-            )
+            val store =
+                PersistentSmsRestoreStore(
+                    context = application,
+                    databaseProvider = Provider { instrumentedDb },
+                    smsRoleController = FakeSmsRoleController(held = true),
+                    logger = logger,
+                )
             val restoreManager = BackupRestoreManager(store, logger)
 
             smsProvider.resetCounters()
-            val pass1 = restoreManager.restoreFromArchiveBytes(
-                archiveBytes = archiveBytes,
-                credential = BackupUnlockCredential.Passphrase(passphrase),
-                conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
-            )
+            val pass1 =
+                restoreManager.restoreFromArchiveBytes(
+                    archiveBytes = archiveBytes,
+                    credential = BackupUnlockCredential.Passphrase(passphrase),
+                    conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
+                )
             assertTrue("Expected ConfirmationRequired, got $pass1", pass1 is RestoreOutcome.ConfirmationRequired)
             val confirmation = pass1 as RestoreOutcome.ConfirmationRequired
             assertEquals(500, confirmation.conflictingMessageCount)
@@ -1416,11 +1527,12 @@ class BackupProductionWiringTest {
 
             smsProvider.resetCounters()
             auditSelectQueries.set(0)
-            val pass2 = restoreManager.restoreFromArchiveBytes(
-                archiveBytes = archiveBytes,
-                credential = BackupUnlockCredential.Passphrase(passphrase),
-                conflictPolicy = ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
-            ) as RestoreOutcome.Completed
+            val pass2 =
+                restoreManager.restoreFromArchiveBytes(
+                    archiveBytes = archiveBytes,
+                    credential = BackupUnlockCredential.Passphrase(passphrase),
+                    conflictPolicy = ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
+                ) as RestoreOutcome.Completed
             assertPopulatedPass2Results(pass2, auditSelectQueries, instrumentedDb)
         } finally {
             instrumentedDb.close()
@@ -1453,7 +1565,8 @@ class BackupProductionWiringTest {
                 }
                 assertTrue(
                     "Expected 2000 messages in status, got ${fixture.viewModel.uiState.value.statusMessage}",
-                    fixture.viewModel.uiState.value.statusMessage!!.contains("2000 messages"),
+                    fixture.viewModel.uiState.value.statusMessage!!
+                        .contains("2000 messages"),
                 )
                 assertBenchmarkBackupThreadsOnIo(fixture)
                 assertTrue(
@@ -1462,9 +1575,10 @@ class BackupProductionWiringTest {
                 )
 
                 val benchEntry = fixture.safStorage.listBackups(fixture.safUri).single()
-                val archiveFile = File(tempFolder.root, "bench-2000.psmsbak").apply {
-                    writeBytes(fixture.safStorage.readBackup(fixture.safUri, benchEntry.uriString))
-                }
+                val archiveFile =
+                    File(tempFolder.root, "bench-2000.psmsbak").apply {
+                        writeBytes(fixture.safStorage.readBackup(fixture.safUri, benchEntry.uriString))
+                    }
                 fixture.setArchiveFile(archiveFile)
 
                 smsProvider.clearAll()
@@ -1472,15 +1586,20 @@ class BackupProductionWiringTest {
                 assertEquals(0, smsProvider.rowCount())
 
                 val passphrase = fixture.configRepo.getPassphraseChars()
-                val restoreMainMs = runOnMainAndMeasureMs(mainExecutor) {
-                    fixture.viewModel.onRestoreArchiveUriSelected("content://saf/bench-2000.psmsbak", archiveFile.name)
-                    fixture.viewModel.onUnlockAndRestore(BackupUnlockCredential.Passphrase(passphrase))
-                }
+                val restoreMainMs =
+                    runOnMainAndMeasureMs(mainExecutor) {
+                        fixture.viewModel.onRestoreArchiveUriSelected("content://saf/bench-2000.psmsbak", archiveFile.name)
+                        fixture.viewModel.onUnlockAndRestore(BackupUnlockCredential.Passphrase(passphrase))
+                    }
                 waitForCondition(timeoutMs = 30_000L) {
                     !fixture.viewModel.uiState.value.isRestoring &&
                         fixture.viewModel.uiState.value.lastRestoreSummary != null
                 }
-                assertEquals(2_000, fixture.viewModel.uiState.value.lastRestoreSummary!!.messagesInserted)
+                assertEquals(
+                    2_000,
+                    fixture.viewModel.uiState.value.lastRestoreSummary!!
+                        .messagesInserted,
+                )
                 assertEquals(2_000, smsProvider.rowCount())
                 assertTrue(
                     "Benchmark restore stream open must run on injected IO thread, got ${fixture.observedRestoreStreamThreads}",
@@ -1493,10 +1612,15 @@ class BackupProductionWiringTest {
                 )
                 assertTrue(
                     "Staging directory must be clean after 2,000-message restore",
-                    fixture.stagingDir.listFiles().orEmpty().isEmpty(),
+                    fixture.stagingDir
+                        .listFiles()
+                        .orEmpty()
+                        .isEmpty(),
                 )
                 println(
-                    "[BENCHMARK_2000] backupMainMs=${"%.3f".format(backupMainMs)} restoreMainMs=${"%.3f".format(restoreMainMs)} archiveBytes=${archiveFile.length()}",
+                    "[BENCHMARK_2000] backupMainMs=${"%.3f".format(
+                        backupMainMs,
+                    )} restoreMainMs=${"%.3f".format(restoreMainMs)} archiveBytes=${archiveFile.length()}",
                 )
             } finally {
                 fixture.restoreDb.close()
@@ -1517,7 +1641,10 @@ class BackupProductionWiringTest {
         )
     }
 
-    private fun waitForCondition(timeoutMs: Long, predicate: () -> Boolean) {
+    private fun waitForCondition(
+        timeoutMs: Long,
+        predicate: () -> Boolean,
+    ) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
             if (predicate()) return
@@ -1525,6 +1652,7 @@ class BackupProductionWiringTest {
         }
         assertTrue("Timed out after ${timeoutMs}ms waiting for async condition", predicate())
     }
+
     @Test
     fun applyBatchFallback_onUnsupportedAndOperationApplicationExceptions_insertsAndLinksMetadata() {
         Shadows.shadowOf(application).grantPermissions(Manifest.permission.READ_SMS)
@@ -1532,27 +1660,30 @@ class BackupProductionWiringTest {
         val passphrase = "fallback-batch-passphrase".toCharArray()
         val recoveryKey = RecoveryKey.generate()
 
-        val messages = (1..5).map { i ->
-            SmsMessageRecord(
-                address = "+91985000${"%04d".format(i)}",
-                timestampEpochMs = 1_765_400_000_000L + i * 1_000L,
-                body = "Fallback insert message #$i",
-                isIncoming = true,
-                category = SmsCategory.TRANSACTIONS.name,
-                labels = listOf("FALLBACK_TAG"),
-                smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+        val messages =
+            (1..5).map { i ->
+                SmsMessageRecord(
+                    address = "+91985000${"%04d".format(i)}",
+                    timestampEpochMs = 1_765_400_000_000L + i * 1_000L,
+                    body = "Fallback insert message #$i",
+                    isIncoming = true,
+                    category = SmsCategory.TRANSACTIONS.name,
+                    labels = listOf("FALLBACK_TAG"),
+                    smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                )
+            }
+        val archiveBytes =
+            encryptPayloadToPsmsbk01Bytes(
+                payload = BackupPayload(createdAtEpochMs = 1_765_400_100_000L, messages = messages),
+                passphrase = passphrase,
+                recoveryKey = recoveryKey,
             )
-        }
-        val archiveBytes = encryptPayloadToPsmsbk01Bytes(
-            payload = BackupPayload(createdAtEpochMs = 1_765_400_100_000L, messages = messages),
-            passphrase = passphrase,
-            recoveryKey = recoveryKey,
-        )
 
-        val exceptions = listOf(
-            UnsupportedOperationException("Simulated provider without applyBatch"),
-            OperationApplicationException("Simulated binder/transaction failure"),
-        )
+        val exceptions =
+            listOf(
+                UnsupportedOperationException("Simulated provider without applyBatch"),
+                OperationApplicationException("Simulated binder/transaction failure"),
+            )
         for (failure in exceptions) {
             smsProvider.clearAll()
             smsProvider.resetSequence(100L)
@@ -1561,17 +1692,19 @@ class BackupProductionWiringTest {
 
             val targetDb = PrivateSmsDatabase.buildInMemoryForTest(application)
             try {
-                val store = PersistentSmsRestoreStore(
-                    context = application,
-                    databaseProvider = Provider { targetDb },
-                    smsRoleController = FakeSmsRoleController(held = true),
-                    logger = logger,
-                )
-                val outcome = BackupRestoreManager(store, logger).restoreFromArchiveBytes(
-                    archiveBytes = archiveBytes,
-                    credential = BackupUnlockCredential.Passphrase(passphrase),
-                    conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
-                ) as RestoreOutcome.Completed
+                val store =
+                    PersistentSmsRestoreStore(
+                        context = application,
+                        databaseProvider = Provider { targetDb },
+                        smsRoleController = FakeSmsRoleController(held = true),
+                        logger = logger,
+                    )
+                val outcome =
+                    BackupRestoreManager(store, logger).restoreFromArchiveBytes(
+                        archiveBytes = archiveBytes,
+                        credential = BackupUnlockCredential.Passphrase(passphrase),
+                        conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
+                    ) as RestoreOutcome.Completed
 
                 assertEquals(5, outcome.summary.messagesInserted)
                 assertEquals(5, smsProvider.rowCount())
@@ -1592,38 +1725,42 @@ class BackupProductionWiringTest {
         val passphrase = "empty-store-passphrase".toCharArray()
         val recoveryKey = RecoveryKey.generate()
 
-        val messages = (1..120).map { i ->
-            SmsMessageRecord(
-                address = "+91986000${"%04d".format(i)}",
-                timestampEpochMs = 1_765_500_000_000L + i * 1_000L,
-                body = "Fresh device message #$i",
-                isIncoming = true,
-                smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+        val messages =
+            (1..120).map { i ->
+                SmsMessageRecord(
+                    address = "+91986000${"%04d".format(i)}",
+                    timestampEpochMs = 1_765_500_000_000L + i * 1_000L,
+                    body = "Fresh device message #$i",
+                    isIncoming = true,
+                    smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                )
+            }
+        val archiveBytes =
+            encryptPayloadToPsmsbk01Bytes(
+                payload = BackupPayload(createdAtEpochMs = 1_765_500_500_000L, messages = messages),
+                passphrase = passphrase,
+                recoveryKey = recoveryKey,
             )
-        }
-        val archiveBytes = encryptPayloadToPsmsbk01Bytes(
-            payload = BackupPayload(createdAtEpochMs = 1_765_500_500_000L, messages = messages),
-            passphrase = passphrase,
-            recoveryKey = recoveryKey,
-        )
 
         smsProvider.clearAll()
         smsProvider.resetCounters()
-        val store = PersistentSmsRestoreStore(
-            context = application,
-            databaseProvider = Provider { database },
-            smsRoleController = FakeSmsRoleController(held = true),
-            logger = logger,
-        )
+        val store =
+            PersistentSmsRestoreStore(
+                context = application,
+                databaseProvider = Provider { database },
+                smsRoleController = FakeSmsRoleController(held = true),
+                logger = logger,
+            )
         assertTrue(runBlocking { store.isSmsStoreEmpty() })
         assertEquals(1, smsProvider.queryCallCount())
 
         smsProvider.resetCounters()
-        val outcome = BackupRestoreManager(store, logger).restoreFromArchiveBytes(
-            archiveBytes = archiveBytes,
-            credential = BackupUnlockCredential.Passphrase(passphrase),
-            conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
-        ) as RestoreOutcome.Completed
+        val outcome =
+            BackupRestoreManager(store, logger).restoreFromArchiveBytes(
+                archiveBytes = archiveBytes,
+                credential = BackupUnlockCredential.Passphrase(passphrase),
+                conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
+            ) as RestoreOutcome.Completed
 
         assertEquals(120, outcome.summary.messagesInserted)
         assertEquals(120, smsProvider.rowCount())
@@ -1633,13 +1770,20 @@ class BackupProductionWiringTest {
     }
 }
 
-private class FakeSmsRoleController(private val held: Boolean) : SmsRoleController {
+private class FakeSmsRoleController(
+    private val held: Boolean,
+) : SmsRoleController {
     override val packageName: String = "com.mysmsapp.privatesms"
     override val sdkInt: Int = 34
+
     override fun isSmsRoleAvailable(): Boolean = true
+
     override fun isSmsRoleHeld(): Boolean = held
+
     override fun isNotificationsPermissionGranted(): Boolean = true
+
     override fun createRequestSmsRoleIntent(): Intent = Intent()
+
     override fun createAppInfoSettingsIntent(): Intent = Intent()
 }
 
@@ -1726,18 +1870,19 @@ class InMemoryTelephonySmsProvider : ContentProvider() {
         sortOrder: String?,
     ): Cursor {
         queries++
-        val cols = arrayOf(
-            Telephony.Sms._ID,
-            Telephony.Sms.ADDRESS,
-            Telephony.Sms.BODY,
-            Telephony.Sms.DATE,
-            Telephony.Sms.DATE_SENT,
-            Telephony.Sms.TYPE,
-            Telephony.Sms.READ,
-            Telephony.Sms.SEEN,
-            Telephony.Sms.SUBSCRIPTION_ID,
-            Telephony.Sms.LOCKED,
-        )
+        val cols =
+            arrayOf(
+                Telephony.Sms._ID,
+                Telephony.Sms.ADDRESS,
+                Telephony.Sms.BODY,
+                Telephony.Sms.DATE,
+                Telephony.Sms.DATE_SENT,
+                Telephony.Sms.TYPE,
+                Telephony.Sms.READ,
+                Telephony.Sms.SEEN,
+                Telephony.Sms.SUBSCRIPTION_ID,
+                Telephony.Sms.LOCKED,
+            )
         val cursor = MatrixCursor(cols)
         for (row in rows) {
             cursor.addRow(
@@ -1760,9 +1905,7 @@ class InMemoryTelephonySmsProvider : ContentProvider() {
 
     override fun getType(uri: Uri): String = "vnd.android.cursor.dir/sms"
 
-    override fun applyBatch(
-        operations: ArrayList<ContentProviderOperation>,
-    ): Array<ContentProviderResult> {
+    override fun applyBatch(operations: ArrayList<ContentProviderOperation>): Array<ContentProviderResult> {
         applyBatches++
         failApplyBatchWith?.let { throw it }
         inApplyBatch = true
@@ -1773,26 +1916,34 @@ class InMemoryTelephonySmsProvider : ContentProvider() {
         }
     }
 
-    override fun insert(uri: Uri, values: ContentValues?): Uri {
+    override fun insert(
+        uri: Uri,
+        values: ContentValues?,
+    ): Uri {
         inserts++
         if (!inApplyBatch) {
             directInserts++
         }
         val v = values ?: ContentValues()
-        val id = seedRow(
-            address = v.getAsString(Telephony.Sms.ADDRESS).orEmpty(),
-            body = v.getAsString(Telephony.Sms.BODY).orEmpty(),
-            date = v.getAsLong(Telephony.Sms.DATE) ?: 0L,
-            type = v.getAsInteger(Telephony.Sms.TYPE) ?: Telephony.Sms.MESSAGE_TYPE_INBOX,
-            read = v.getAsInteger(Telephony.Sms.READ) ?: 1,
-            seen = v.getAsInteger(Telephony.Sms.SEEN) ?: 1,
-            subId = v.getAsInteger(Telephony.Sms.SUBSCRIPTION_ID) ?: 1,
-            locked = v.getAsInteger(Telephony.Sms.LOCKED) ?: 0,
-        )
+        val id =
+            seedRow(
+                address = v.getAsString(Telephony.Sms.ADDRESS).orEmpty(),
+                body = v.getAsString(Telephony.Sms.BODY).orEmpty(),
+                date = v.getAsLong(Telephony.Sms.DATE) ?: 0L,
+                type = v.getAsInteger(Telephony.Sms.TYPE) ?: Telephony.Sms.MESSAGE_TYPE_INBOX,
+                read = v.getAsInteger(Telephony.Sms.READ) ?: 1,
+                seen = v.getAsInteger(Telephony.Sms.SEEN) ?: 1,
+                subId = v.getAsInteger(Telephony.Sms.SUBSCRIPTION_ID) ?: 1,
+                locked = v.getAsInteger(Telephony.Sms.LOCKED) ?: 0,
+            )
         return ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, id)
     }
 
-    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+    override fun delete(
+        uri: Uri,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = 0
 
     override fun update(
         uri: Uri,
@@ -1805,14 +1956,15 @@ class InMemoryTelephonySmsProvider : ContentProvider() {
         val idx = rows.indexOfFirst { it.id == id }
         if (idx < 0 || values == null) return 0
         val current = rows[idx]
-        rows[idx] = current.copy(
-            address = values.getAsString(Telephony.Sms.ADDRESS) ?: current.address,
-            body = values.getAsString(Telephony.Sms.BODY) ?: current.body,
-            date = values.getAsLong(Telephony.Sms.DATE) ?: current.date,
-            type = values.getAsInteger(Telephony.Sms.TYPE) ?: current.type,
-            read = values.getAsInteger(Telephony.Sms.READ) ?: current.read,
-            seen = values.getAsInteger(Telephony.Sms.SEEN) ?: current.seen,
-        )
+        rows[idx] =
+            current.copy(
+                address = values.getAsString(Telephony.Sms.ADDRESS) ?: current.address,
+                body = values.getAsString(Telephony.Sms.BODY) ?: current.body,
+                date = values.getAsLong(Telephony.Sms.DATE) ?: current.date,
+                type = values.getAsInteger(Telephony.Sms.TYPE) ?: current.type,
+                read = values.getAsInteger(Telephony.Sms.READ) ?: current.read,
+                seen = values.getAsInteger(Telephony.Sms.SEEN) ?: current.seen,
+            )
         return 1
     }
 }

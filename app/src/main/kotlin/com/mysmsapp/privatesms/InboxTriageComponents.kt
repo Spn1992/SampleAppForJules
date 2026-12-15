@@ -20,11 +20,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.StarOutline
@@ -69,8 +69,7 @@ import com.mysmsapp.privatesms.core.model.SmsCategory
 /**
  * Formats an unread count for the inbox pill badge (`1`..`99`, or `99+`).
  */
-internal fun formatUnreadBadgeCount(unreadCount: Int): String =
-    if (unreadCount > 99) "99+" else unreadCount.toString()
+internal fun formatUnreadBadgeCount(unreadCount: Int): String = if (unreadCount > 99) "99+" else unreadCount.toString()
 
 /**
  * Inline `Unread (N)` filter toggle chip matching the approved Stitch inbox design.
@@ -85,28 +84,32 @@ internal fun InboxUnreadFilterChip(
     val labelText = if (unreadCount > 0) "Unread ($unreadCount)" else "Unread"
     Surface(
         onClick = onClick,
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .semantics {
-                role = Role.Checkbox
-                selected = isActive
-                contentDescription = if (isActive) {
-                    "Unread filter active, $unreadCount unread conversations"
-                } else {
-                    "Filter to unread conversations, $unreadCount unread"
-                }
-            },
+        modifier =
+            modifier
+                .heightIn(min = 48.dp)
+                .semantics {
+                    role = Role.Checkbox
+                    selected = isActive
+                    contentDescription =
+                        if (isActive) {
+                            "Unread filter active, $unreadCount unread conversations"
+                        } else {
+                            "Filter to unread conversations, $unreadCount unread"
+                        }
+                },
         shape = CircleShape,
-        color = if (isActive) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
-        border = if (isActive) {
-            null
-        } else {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        },
+        color =
+            if (isActive) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surface
+            },
+        border =
+            if (isActive) {
+                null
+            } else {
+                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            },
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp),
@@ -123,14 +126,16 @@ internal fun InboxUnreadFilterChip(
             }
             Text(
                 text = labelText,
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
-                ),
-                color = if (isActive) {
-                    MaterialTheme.colorScheme.onPrimary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
+                style =
+                    MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                    ),
+                color =
+                    if (isActive) {
+                        MaterialTheme.colorScheme.onPrimary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
             )
         }
     }
@@ -146,21 +151,22 @@ internal fun InboxNumericUnreadBadge(
 ) {
     val badgeText = formatUnreadBadgeCount(unreadCount)
     Box(
-        modifier = modifier
-            .widthIn(min = 22.dp)
-            .heightIn(min = 22.dp)
-            .background(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                shape = CircleShape,
-            )
-            .padding(horizontal = 6.dp, vertical = 2.dp)
-            .semantics {
-                contentDescription = if (unreadCount == 1) {
-                    "1 unread message"
-                } else {
-                    "$unreadCount unread messages"
-                }
-            },
+        modifier =
+            modifier
+                .widthIn(min = 22.dp)
+                .heightIn(min = 22.dp)
+                .background(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = CircleShape,
+                ).padding(horizontal = 6.dp, vertical = 2.dp)
+                .semantics {
+                    contentDescription =
+                        if (unreadCount == 1) {
+                            "1 unread message"
+                        } else {
+                            "$unreadCount unread messages"
+                        }
+                },
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -175,27 +181,29 @@ internal fun InboxNumericUnreadBadge(
 internal fun swipeActionLabelForThread(
     action: InboxSwipeAction,
     thread: InboxThreadSummary,
-): String = when (action) {
-    InboxSwipeAction.MARK_READ_UNREAD -> if (thread.isUnread) "Mark read" else "Mark unread"
-    InboxSwipeAction.ARCHIVE -> if (thread.isArchived) "Unarchive" else "Archive"
-    InboxSwipeAction.MOVE_TO -> "Move to"
-    InboxSwipeAction.STAR -> if (thread.isStarred) "Unstar" else "Star"
-    InboxSwipeAction.MOVE_TO_TRASH -> "Move to Trash"
-}
+): String =
+    when (action) {
+        InboxSwipeAction.MARK_READ_UNREAD -> if (thread.isUnread) "Mark read" else "Mark unread"
+        InboxSwipeAction.ARCHIVE -> if (thread.isArchived) "Unarchive" else "Archive"
+        InboxSwipeAction.MOVE_TO -> "Move to"
+        InboxSwipeAction.STAR -> if (thread.isStarred) "Unstar" else "Star"
+        InboxSwipeAction.MOVE_TO_TRASH -> "Move to Trash"
+    }
 
 private fun swipeActionIconForThread(
     action: InboxSwipeAction,
     thread: InboxThreadSummary,
-): ImageVector = when (action) {
-    InboxSwipeAction.MARK_READ_UNREAD ->
-        if (thread.isUnread) Icons.Outlined.MarkEmailRead else Icons.Outlined.MarkEmailUnread
-    InboxSwipeAction.ARCHIVE ->
-        if (thread.isArchived) Icons.Outlined.Unarchive else Icons.Outlined.Archive
-    InboxSwipeAction.MOVE_TO -> Icons.AutoMirrored.Outlined.DriveFileMove
-    InboxSwipeAction.STAR ->
-        if (thread.isStarred) Icons.Outlined.StarOutline else Icons.Filled.Star
-    InboxSwipeAction.MOVE_TO_TRASH -> Icons.Outlined.Delete
-}
+): ImageVector =
+    when (action) {
+        InboxSwipeAction.MARK_READ_UNREAD ->
+            if (thread.isUnread) Icons.Outlined.MarkEmailRead else Icons.Outlined.MarkEmailUnread
+        InboxSwipeAction.ARCHIVE ->
+            if (thread.isArchived) Icons.Outlined.Unarchive else Icons.Outlined.Archive
+        InboxSwipeAction.MOVE_TO -> Icons.AutoMirrored.Outlined.DriveFileMove
+        InboxSwipeAction.STAR ->
+            if (thread.isStarred) Icons.Outlined.StarOutline else Icons.Filled.Star
+        InboxSwipeAction.MOVE_TO_TRASH -> Icons.Outlined.Delete
+    }
 
 @Composable
 private fun swipeActionColors(action: InboxSwipeAction): Pair<Color, Color> {
@@ -230,25 +238,26 @@ internal fun InboxSwipeableThreadRow(
     val canSwipeLeft = !isSelectionMode && (!leftSwipeAction.requiresDefaultSmsRole || isSmsRoleHeld)
     val canSwipeRight = !isSelectionMode && (!rightSwipeAction.requiresDefaultSmsRole || isSmsRoleHeld)
 
-    val dismissState = rememberSwipeToDismissBoxState(
-        confirmValueChange = { targetValue ->
-            when (targetValue) {
-                SwipeToDismissBoxValue.EndToStart -> {
-                    if (canSwipeLeft) {
-                        onTriggerSwipeAction(thread, leftSwipeAction)
+    val dismissState =
+        rememberSwipeToDismissBoxState(
+            confirmValueChange = { targetValue ->
+                when (targetValue) {
+                    SwipeToDismissBoxValue.EndToStart -> {
+                        if (canSwipeLeft) {
+                            onTriggerSwipeAction(thread, leftSwipeAction)
+                        }
+                        false
                     }
-                    false
-                }
-                SwipeToDismissBoxValue.StartToEnd -> {
-                    if (canSwipeRight) {
-                        onTriggerSwipeAction(thread, rightSwipeAction)
+                    SwipeToDismissBoxValue.StartToEnd -> {
+                        if (canSwipeRight) {
+                            onTriggerSwipeAction(thread, rightSwipeAction)
+                        }
+                        false
                     }
-                    false
+                    SwipeToDismissBoxValue.Settled -> false
                 }
-                SwipeToDismissBoxValue.Settled -> false
-            }
-        },
-    )
+            },
+        )
 
     SwipeToDismissBox(
         state = dismissState,
@@ -274,22 +283,25 @@ private fun InboxSwipeActionBackground(
     leftSwipeAction: InboxSwipeAction,
     rightSwipeAction: InboxSwipeAction,
 ) {
-    val activeAction = when (direction) {
-        SwipeToDismissBoxValue.EndToStart -> leftSwipeAction
-        SwipeToDismissBoxValue.StartToEnd -> rightSwipeAction
-        SwipeToDismissBoxValue.Settled -> null
-    } ?: return
+    val activeAction =
+        when (direction) {
+            SwipeToDismissBoxValue.EndToStart -> leftSwipeAction
+            SwipeToDismissBoxValue.StartToEnd -> rightSwipeAction
+            SwipeToDismissBoxValue.Settled -> null
+        } ?: return
     val (bgColor, fgColor) = swipeActionColors(activeAction)
-    val alignment = if (direction == SwipeToDismissBoxValue.EndToStart) {
-        Alignment.CenterEnd
-    } else {
-        Alignment.CenterStart
-    }
+    val alignment =
+        if (direction == SwipeToDismissBoxValue.EndToStart) {
+            Alignment.CenterEnd
+        } else {
+            Alignment.CenterStart
+        }
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(bgColor)
-            .padding(horizontal = 24.dp),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(bgColor)
+                .padding(horizontal = 24.dp),
         contentAlignment = alignment,
     ) {
         Column(
@@ -325,32 +337,35 @@ internal fun InboxMoveToBottomSheet(
     onConfirmMove: (destination: SmsCategory, scope: RuleScope) -> Unit,
 ) {
     if (targetThreads.isEmpty()) return
-    val initialCategory = remember(targetThreads) {
-        when (targetThreads.first().category) {
-            SmsCategory.TRANSACTIONS -> SmsCategory.PROMOTIONS
-            SmsCategory.PROMOTIONS -> SmsCategory.TRANSACTIONS
-            else -> SmsCategory.TRANSACTIONS
+    val initialCategory =
+        remember(targetThreads) {
+            when (targetThreads.first().category) {
+                SmsCategory.TRANSACTIONS -> SmsCategory.PROMOTIONS
+                SmsCategory.PROMOTIONS -> SmsCategory.TRANSACTIONS
+                else -> SmsCategory.TRANSACTIONS
+            }
         }
-    }
     var selectedCategory by remember(targetThreads) { mutableStateOf(initialCategory) }
     var selectedScope by remember(targetThreads) { mutableStateOf(RuleScope.SIMILAR_MESSAGES) }
 
-    val targetLabel = if (targetThreads.size == 1) {
-        targetThreads.first().displayTitle
-    } else {
-        "${targetThreads.size} conversations"
-    }
+    val targetLabel =
+        if (targetThreads.size == 1) {
+            targetThreads.first().displayTitle
+        } else {
+            "${targetThreads.size} conversations"
+        }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 8.dp)
-                .testTag(InboxTestTags.MOVE_TO_SHEET),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .testTag(InboxTestTags.MOVE_TO_SHEET),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
@@ -362,7 +377,9 @@ internal fun InboxMoveToBottomSheet(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = "Choose a destination tab and rule scope. Moving never deletes SMS and every message stays reachable in All Messages.",
+                text =
+                    "Choose a destination tab and rule scope. " +
+                        "Moving never deletes SMS and every message stays reachable in All Messages.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -385,25 +402,28 @@ internal fun InboxMoveToBottomSheet(
                     val isSelected = selectedCategory == category
                     Surface(
                         onClick = { selectedCategory = category },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag(InboxTestTags.moveToCategoryOption(category))
-                            .semantics {
-                                role = Role.RadioButton
-                                selected = isSelected
-                            },
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag(InboxTestTags.moveToCategoryOption(category))
+                                .semantics {
+                                    role = Role.RadioButton
+                                    selected = isSelected
+                                },
                         shape = RoundedCornerShape(12.dp),
-                        color = if (isSelected) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerLow
-                        },
-                        border = if (isSelected) {
-                            null
-                        } else {
-                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                        },
+                        color =
+                            if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                        border =
+                            if (isSelected) {
+                                null
+                            } else {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            },
                     ) {
                         Box(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
@@ -411,14 +431,16 @@ internal fun InboxMoveToBottomSheet(
                         ) {
                             Text(
                                 text = category.displayName,
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                ),
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.onPrimary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                },
+                                style =
+                                    MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    ),
+                                color =
+                                    if (isSelected) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -450,31 +472,35 @@ internal fun InboxMoveToBottomSheet(
             )
 
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 TextButton(
                     onClick = onDismiss,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag(InboxTestTags.MOVE_TO_CANCEL_BUTTON),
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag(InboxTestTags.MOVE_TO_CANCEL_BUTTON),
                 ) {
                     Text("Cancel")
                 }
                 Button(
                     onClick = { onConfirmMove(selectedCategory, selectedScope) },
-                    modifier = Modifier
-                        .weight(1.5f)
-                        .heightIn(min = 48.dp)
-                        .testTag(InboxTestTags.MOVE_TO_CONFIRM_BUTTON),
+                    modifier =
+                        Modifier
+                            .weight(1.5f)
+                            .heightIn(min = 48.dp)
+                            .testTag(InboxTestTags.MOVE_TO_CONFIRM_BUTTON),
                     shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
                 ) {
                     Text(
                         text = "Move & save rule",
@@ -496,33 +522,37 @@ private fun MoveToScopeOptionCard(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .clickable(
-                role = Role.RadioButton,
-                onClick = onClick,
-            )
-            .semantics { this.selected = selected },
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .clickable(
+                    role = Role.RadioButton,
+                    onClick = onClick,
+                ).semantics { this.selected = selected },
         shape = RoundedCornerShape(12.dp),
-        color = if (selected) {
-            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        },
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (selected) {
-                MaterialTheme.colorScheme.primaryContainer
+        color =
+            if (selected) {
+                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
             } else {
-                MaterialTheme.colorScheme.outlineVariant
+                MaterialTheme.colorScheme.surfaceContainerLow
             },
-        ),
+        border =
+            BorderStroke(
+                width = 1.dp,
+                color =
+                    if (selected) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant
+                    },
+            ),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {

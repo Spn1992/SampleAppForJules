@@ -12,8 +12,6 @@ import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
-import kotlin.math.abs
-import kotlin.math.roundToInt
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -21,12 +19,13 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
 class ComposeWindowInsetsTest {
-
     @get:Rule
     val composeRule = createComposeRule()
 
@@ -40,10 +39,11 @@ class ComposeWindowInsetsTest {
             density = LocalDensity.current
             MySmsTheme {
                 ComposeScreen(
-                    uiState = ComposeUiState(
-                        recipients = "1909",
-                        body = "Hello from Compose",
-                    ),
+                    uiState =
+                        ComposeUiState(
+                            recipients = "1909",
+                            body = "Hello from Compose",
+                        ),
                     onRecipientsChanged = {},
                     onBodyChanged = {},
                     onSendClick = {},
@@ -59,21 +59,29 @@ class ComposeWindowInsetsTest {
         val navBarPx = with(dens) { 48.dp.toPx().roundToInt() }
         val imePx = with(dens) { 280.dp.toPx().roundToInt() }
 
-        val baselineBackTop = composeRule.onNodeWithTag(ComposeTestTags.BACK_BUTTON)
-            .getUnclippedBoundsInRoot().top
+        val baselineBackTop =
+            composeRule
+                .onNodeWithTag(ComposeTestTags.BACK_BUTTON)
+                .getUnclippedBoundsInRoot()
+                .top
 
         composeRule.runOnIdle {
-            val insets = WindowInsetsCompat.Builder()
-                .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, statusBarPx, 0, 0))
-                .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, navBarPx))
-                .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, imePx))
-                .build()
+            val insets =
+                WindowInsetsCompat
+                    .Builder()
+                    .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, statusBarPx, 0, 0))
+                    .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, navBarPx))
+                    .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, imePx))
+                    .build()
             ViewCompat.dispatchApplyWindowInsets(view, insets)
         }
         composeRule.waitForIdle()
 
-        val insetBackTop = composeRule.onNodeWithTag(ComposeTestTags.BACK_BUTTON)
-            .getUnclippedBoundsInRoot().top
+        val insetBackTop =
+            composeRule
+                .onNodeWithTag(ComposeTestTags.BACK_BUTTON)
+                .getUnclippedBoundsInRoot()
+                .top
         val topShiftDp = (insetBackTop - baselineBackTop).value
         assertTrue(
             "Expected back button to shift down by ~28dp for status bar, actual=${topShiftDp}dp",

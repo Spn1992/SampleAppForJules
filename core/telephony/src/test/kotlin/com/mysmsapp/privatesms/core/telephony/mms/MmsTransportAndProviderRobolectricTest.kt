@@ -7,7 +7,6 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.ProviderInfo
 import android.database.Cursor
 import android.database.MatrixCursor
@@ -41,7 +40,6 @@ import com.mysmsapp.privatesms.core.telephony.mms.codec.AcknowledgeIndPdu
 import com.mysmsapp.privatesms.core.telephony.mms.codec.DeliveryIndPdu
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAddress
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput
-import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsCharset
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsDecodeResult
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsDeliveryStatus
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsEncodedText
@@ -67,9 +65,6 @@ import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferResultReceiver
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferState
 import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
-import java.io.ByteArrayOutputStream
-import java.io.File
-import java.nio.charset.StandardCharsets
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.junit.After
@@ -85,11 +80,13 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.charset.StandardCharsets
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class MmsTransportAndProviderRobolectricTest {
-
     private lateinit var context: Context
     private lateinit var mmsContentProvider: InMemoryTelephonyMmsProvider
     private lateinit var roleController: FakeSmsRoleController
@@ -105,11 +102,12 @@ class MmsTransportAndProviderRobolectricTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
-        val providerInfo = ProviderInfo().apply {
-            authority = MmsPduFileProvider.authorityFor(context)
-            exported = false
-            grantUriPermissions = true
-        }
+        val providerInfo =
+            ProviderInfo().apply {
+                authority = MmsPduFileProvider.authorityFor(context)
+                exported = false
+                grantUriPermissions = true
+            }
         Robolectric.buildContentProvider(MmsPduFileProvider::class.java).create(providerInfo)
         mmsContentProvider = Robolectric.setupContentProvider(InMemoryTelephonyMmsProvider::class.java, "mms")
         mmsContentProvider.reset(context.cacheDir)
@@ -118,29 +116,31 @@ class MmsTransportAndProviderRobolectricTest {
         onboardingStore = FakeOnboardingStateStore(completed = true)
         accessGuard = TelephonyAccessGuard(onboardingStore, roleController)
         smsGateway = RecordingMmsSmsManagerGateway(context)
-        stagingStore = MmsPduStagingStore(
-            context = context,
-            uriResolver = { ctx, file ->
-                FileProvider.getUriForFile(ctx, MmsPduFileProvider.authorityFor(ctx), file)
-            },
-            clockEpochMs = { 1_796_800_123_456L },
-        )
+        stagingStore =
+            MmsPduStagingStore(
+                context = context,
+                uriResolver = { ctx, file ->
+                    FileProvider.getUriForFile(ctx, MmsPduFileProvider.authorityFor(ctx), file)
+                },
+                clockEpochMs = { 1_796_800_123_456L },
+            )
         pruneScheduler = CountingPruneScheduler()
         persistenceAdapter = AndroidMmsProviderPersistenceAdapter(context, accessGuard)
         capturingLogger = CapturingAuditLogger()
 
-        coordinator = DefaultMmsTransportCoordinator(
-            context = context,
-            accessGuard = accessGuard,
-            carrierConfigResolver = AndroidMmsCarrierConfigResolver(smsGateway),
-            attachmentPreparer = MmsAttachmentPreparer(),
-            stagingStore = stagingStore,
-            pruneScheduler = pruneScheduler,
-            persistenceAdapter = persistenceAdapter,
-            smsManagerGateway = smsGateway,
-            logger = capturingLogger,
-            clockEpochMs = { 1_796_800_123_456L },
-        )
+        coordinator =
+            DefaultMmsTransportCoordinator(
+                context = context,
+                accessGuard = accessGuard,
+                carrierConfigResolver = AndroidMmsCarrierConfigResolver(smsGateway),
+                attachmentPreparer = MmsAttachmentPreparer(),
+                stagingStore = stagingStore,
+                pruneScheduler = pruneScheduler,
+                persistenceAdapter = persistenceAdapter,
+                smsManagerGateway = smsGateway,
+                logger = capturingLogger,
+                clockEpochMs = { 1_796_800_123_456L },
+            )
         MmsTransferResultReceiver.testCoordinatorOverride = coordinator
     }
 
@@ -152,43 +152,51 @@ class MmsTransportAndProviderRobolectricTest {
     }
 
     @Test
+    @Suppress("ktlint:standard:max-line-length")
     fun `outbound Hindi Unicode, oversized PNG bitmap, vCard, and group MMS routes to SIM subId, persists to Telephony Mms, and deletes staged URI on callback`() {
         // Configure SIM 2 (Airtel/Vi) with 300 KiB max message size and 640x480 image bounds
-        smsGateway.carrierConfigs[2] = Bundle().apply {
-            putInt(SmsManager.MMS_CONFIG_MAX_MESSAGE_SIZE, 300 * 1024)
-            putInt(SmsManager.MMS_CONFIG_MAX_IMAGE_WIDTH, 640)
-            putInt(SmsManager.MMS_CONFIG_MAX_IMAGE_HEIGHT, 480)
-            putInt(SmsManager.MMS_CONFIG_RECIPIENT_LIMIT, 10)
-            putBoolean(SmsManager.MMS_CONFIG_GROUP_MMS_ENABLED, true)
-        }
+        smsGateway.carrierConfigs[2] =
+            Bundle().apply {
+                putInt(SmsManager.MMS_CONFIG_MAX_MESSAGE_SIZE, 300 * 1024)
+                putInt(SmsManager.MMS_CONFIG_MAX_IMAGE_WIDTH, 640)
+                putInt(SmsManager.MMS_CONFIG_MAX_IMAGE_HEIGHT, 480)
+                putInt(SmsManager.MMS_CONFIG_RECIPIENT_LIMIT, 10)
+                putBoolean(SmsManager.MMS_CONFIG_GROUP_MMS_ENABLED, true)
+            }
 
         // Create a 1200x900 PNG bitmap that MmsAttachmentPreparer must downscale & JPEG-compress
-        val largeBitmap = Bitmap.createBitmap(1200, 900, Bitmap.Config.ARGB_8888).apply {
-            eraseColor(Color.rgb(42, 120, 215))
-        }
-        val pngBytes = ByteArrayOutputStream().also {
-            largeBitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
-        }.toByteArray()
+        val largeBitmap =
+            Bitmap.createBitmap(1200, 900, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(Color.rgb(42, 120, 215))
+            }
+        val pngBytes =
+            ByteArrayOutputStream()
+                .also {
+                    largeBitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+                }.toByteArray()
         largeBitmap.recycle()
 
-        val vcardBytes = "BEGIN:VCARD\nVERSION:3.0\nFN:Priya Nair\nTEL:+919845011223\nEND:VCARD"
-            .toByteArray(StandardCharsets.UTF_8)
+        val vcardBytes =
+            "BEGIN:VCARD\nVERSION:3.0\nFN:Priya Nair\nTEL:+919845011223\nEND:VCARD"
+                .toByteArray(StandardCharsets.UTF_8)
         val hindiBody = "नमस्ते प्रिया, यह ऑफ़लाइन MMS परीक्षण है!"
 
-        val submission = coordinator.sendMultimediaMessage(
-            OutboundMmsRequest(
-                recipients = listOf("+91 98111-22334", "+919822233445"),
-                ccRecipients = listOf("+919833344556"),
-                subject = "समूह संदेश",
-                textBody = hindiBody,
-                attachments = listOf(
-                    MmsAttachmentInput("image/png", pngBytes, "receipt_scan.png"),
-                    MmsAttachmentInput("text/x-vcard", vcardBytes, "priya.vcf"),
+        val submission =
+            coordinator.sendMultimediaMessage(
+                OutboundMmsRequest(
+                    recipients = listOf("+91 98111-22334", "+919822233445"),
+                    ccRecipients = listOf("+919833344556"),
+                    subject = "समूह संदेश",
+                    textBody = hindiBody,
+                    attachments =
+                        listOf(
+                            MmsAttachmentInput("image/png", pngBytes, "receipt_scan.png"),
+                            MmsAttachmentInput("text/x-vcard", vcardBytes, "priya.vcf"),
+                        ),
+                    subscriptionId = 2,
+                    requestDeliveryReport = true,
                 ),
-                subscriptionId = 2,
-                requestDeliveryReport = true,
-            ),
-        )
+            )
 
         assertTrue("Expected InFlight submission: $submission", submission is MmsSubmissionResult.InFlight)
         val inFlight = submission as MmsSubmissionResult.InFlight
@@ -218,16 +226,18 @@ class MmsTransportAndProviderRobolectricTest {
 
         // Simulate real OS SmsManager firing PendingIntent.send(context, RESULT_OK, fillInIntent)
         // directly into the manifest-registered <receiver android:name=".mms.transport.MmsTransferResultReceiver" />
-        val sendConfBytes = MmsPduCodec.encode(
-            SendConfPdu(
-                transactionId = decodedStagedSendReq.transactionId,
-                responseStatus = MmsResponseStatus.OK,
-                messageId = "airtel-srv-msg-777",
-            ),
-        )
-        val fillIn = Intent().apply {
-            putExtra(SmsManager.EXTRA_MMS_DATA, sendConfBytes)
-        }
+        val sendConfBytes =
+            MmsPduCodec.encode(
+                SendConfPdu(
+                    transactionId = decodedStagedSendReq.transactionId,
+                    responseStatus = MmsResponseStatus.OK,
+                    messageId = "airtel-srv-msg-777",
+                ),
+            )
+        val fillIn =
+            Intent().apply {
+                putExtra(SmsManager.EXTRA_MMS_DATA, sendConfBytes)
+            }
         sentCall.sentIntent!!.send(context, Activity.RESULT_OK, fillIn)
         Shadows.shadowOf(Looper.getMainLooper()).idle()
 
@@ -240,23 +250,26 @@ class MmsTransportAndProviderRobolectricTest {
         assertFalse(AndroidMmsProviderPersistenceAdapter.isConfirmedDelivered(sentRecord))
 
         // Now deliver authentic M-Delivery.ind via WapPushDeliverReceiver on SIM 2
-        val deliveryPduBytes = MmsPduCodec.encode(
-            DeliveryIndPdu(
-                messageId = "airtel-srv-msg-777",
-                to = listOf(MmsAddress("+919811122334")),
-                dateEpochSeconds = 1_796_800_200L,
-                status = MmsDeliveryStatus.RETRIEVED,
-            ),
-        )
-        val wapReceiver = WapPushDeliverReceiver().also {
-            it.accessGuard = accessGuard
-            it.mmsTransportCoordinator = coordinator
-        }
-        val wapDeliveryIntent = Intent(Telephony.Sms.Intents.WAP_PUSH_DELIVER_ACTION).apply {
-            type = WapPushDeliverReceiver.MMS_WAP_PUSH_MIME_TYPE
-            putExtra(WapPushDeliverReceiver.EXTRA_WAP_PUSH_DATA, deliveryPduBytes)
-            putExtra(SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX, 2)
-        }
+        val deliveryPduBytes =
+            MmsPduCodec.encode(
+                DeliveryIndPdu(
+                    messageId = "airtel-srv-msg-777",
+                    to = listOf(MmsAddress("+919811122334")),
+                    dateEpochSeconds = 1_796_800_200L,
+                    status = MmsDeliveryStatus.RETRIEVED,
+                ),
+            )
+        val wapReceiver =
+            WapPushDeliverReceiver().also {
+                it.accessGuard = accessGuard
+                it.mmsTransportCoordinator = coordinator
+            }
+        val wapDeliveryIntent =
+            Intent(Telephony.Sms.Intents.WAP_PUSH_DELIVER_ACTION).apply {
+                type = WapPushDeliverReceiver.MMS_WAP_PUSH_MIME_TYPE
+                putExtra(WapPushDeliverReceiver.EXTRA_WAP_PUSH_DATA, deliveryPduBytes)
+                putExtra(SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX, 2)
+            }
         wapReceiver.onReceive(context, wapDeliveryIntent)
 
         val deliveredRecord = persistenceAdapter.readPersistedMessage(inFlight.mmsId)!!
@@ -264,42 +277,47 @@ class MmsTransportAndProviderRobolectricTest {
 
         // Verify zero PII in all captured diagnostic logs
         capturingLogger.assertZeroPii(
-            forbiddenSubstrings = listOf(
-                "9811122334",
-                "9822233445",
-                "9833344556",
-                "9845011223",
-                "प्रिया",
-                "समूह",
-                "Priya",
-                "airtel-srv-msg-777",
-            ),
+            forbiddenSubstrings =
+                listOf(
+                    "9811122334",
+                    "9822233445",
+                    "9833344556",
+                    "9845011223",
+                    "प्रिया",
+                    "समूह",
+                    "Priya",
+                    "airtel-srv-msg-777",
+                ),
         )
     }
 
     @Test
+    @Suppress("ktlint:standard:max-line-length")
     fun `inbound WapPushDeliverReceiver downloads RetrieveConf on SIM 1, persists parts and addresses, sends AcknowledgeInd, and deletes staged files`() {
         val senderNumber = "+919910055443"
-        val inboundNotifBytes = MmsPduCodec.encode(
-            NotificationIndPdu(
-                transactionId = "jio-inbound-tx-55",
-                from = MmsAddress(senderNumber),
-                subject = MmsEncodedText.utf8("फ़ोटो प्राप्त हुई"),
-                messageSizeBytes = 2048L,
-                expirySeconds = 86_400L,
-                contentLocation = "http://10.40.1.9/mms/dl/55",
-            ),
-        )
+        val inboundNotifBytes =
+            MmsPduCodec.encode(
+                NotificationIndPdu(
+                    transactionId = "jio-inbound-tx-55",
+                    from = MmsAddress(senderNumber),
+                    subject = MmsEncodedText.utf8("फ़ोटो प्राप्त हुई"),
+                    messageSizeBytes = 2048L,
+                    expirySeconds = 86_400L,
+                    contentLocation = "http://10.40.1.9/mms/dl/55",
+                ),
+            )
 
-        val wapReceiver = WapPushDeliverReceiver().also {
-            it.accessGuard = accessGuard
-            it.mmsTransportCoordinator = coordinator
-        }
-        val pushIntent = Intent(Telephony.Sms.Intents.WAP_PUSH_DELIVER_ACTION).apply {
-            type = WapPushDeliverReceiver.MMS_WAP_PUSH_MIME_TYPE
-            putExtra(WapPushDeliverReceiver.EXTRA_WAP_PUSH_DATA, inboundNotifBytes)
-            putExtra(SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX, 1)
-        }
+        val wapReceiver =
+            WapPushDeliverReceiver().also {
+                it.accessGuard = accessGuard
+                it.mmsTransportCoordinator = coordinator
+            }
+        val pushIntent =
+            Intent(Telephony.Sms.Intents.WAP_PUSH_DELIVER_ACTION).apply {
+                type = WapPushDeliverReceiver.MMS_WAP_PUSH_MIME_TYPE
+                putExtra(WapPushDeliverReceiver.EXTRA_WAP_PUSH_DATA, inboundNotifBytes)
+                putExtra(SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX, 1)
+            }
         wapReceiver.onReceive(context, pushIntent)
 
         assertEquals(1, smsGateway.downloadCalls.size)
@@ -307,30 +325,35 @@ class MmsTransportAndProviderRobolectricTest {
         assertEquals(1, dlCall.subscriptionId)
         assertEquals("http://10.40.1.9/mms/dl/55", dlCall.locationUrl)
 
-        val activeEntry = coordinator.transferStates.value.entries.single()
+        val activeEntry =
+            coordinator.transferStates.value.entries
+                .single()
         val transferId = activeEntry.key
         val downloadingState = activeEntry.value as MmsTransferState.Downloading
         assertTrue(stagingStore.exists(downloadingState.slotId))
 
         // Simulate SmsManager writing downloaded Retrieve.conf with Hindi text + image to staged FileProvider URI
         val imagePayload = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte())
-        val retrievePdu = RetrieveConfPdu(
-            transactionId = "jio-inbound-tx-55",
-            messageId = "jio-msg-55",
-            dateEpochSeconds = 1_796_800_100L,
-            from = MmsAddress(senderNumber),
-            to = listOf(MmsAddress("+919899001122")),
-            subject = MmsEncodedText.utf8("फ़ोटो प्राप्त हुई"),
-            contentType = WspContentType(
-                mimeType = WspContentTypeCodec.MIME_MULTIPART_RELATED,
-                typeParam = WspContentTypeCodec.MIME_SMIL,
-                startParam = "<smil>",
-            ),
-            parts = SmilDocumentBuilder.assembleMultipartRelatedParts(
-                textBody = "यह चित्र देखें",
-                attachments = listOf(MmsAttachmentInput("image/png", imagePayload, "pic.png")),
-            ),
-        )
+        val retrievePdu =
+            RetrieveConfPdu(
+                transactionId = "jio-inbound-tx-55",
+                messageId = "jio-msg-55",
+                dateEpochSeconds = 1_796_800_100L,
+                from = MmsAddress(senderNumber),
+                to = listOf(MmsAddress("+919899001122")),
+                subject = MmsEncodedText.utf8("फ़ोटो प्राप्त हुई"),
+                contentType =
+                    WspContentType(
+                        mimeType = WspContentTypeCodec.MIME_MULTIPART_RELATED,
+                        typeParam = WspContentTypeCodec.MIME_SMIL,
+                        startParam = "<smil>",
+                    ),
+                parts =
+                    SmilDocumentBuilder.assembleMultipartRelatedParts(
+                        textBody = "यह चित्र देखें",
+                        attachments = listOf(MmsAttachmentInput("image/png", imagePayload, "pic.png")),
+                    ),
+            )
         context.contentResolver.openOutputStream(dlCall.contentUri)!!.use { out ->
             out.write(MmsPduCodec.encode(retrievePdu))
         }
@@ -365,7 +388,10 @@ class MmsTransportAndProviderRobolectricTest {
         assertEquals("jio-inbound-tx-55", decodedAck.transactionId)
 
         val ackTransferId = ackCall.sentIntentTransferId!!
-        val ackSlotId = ackCall.contentUri.lastPathSegment!!.removePrefix("pdu_").removeSuffix(".mms")
+        val ackSlotId =
+            ackCall.contentUri.lastPathSegment!!
+                .removePrefix("pdu_")
+                .removeSuffix(".mms")
         assertTrue(stagingStore.exists(ackSlotId))
         coordinator.onPendingIntentResult(ackTransferId, Activity.RESULT_OK)
         assertFalse(stagingStore.exists(ackSlotId))
@@ -378,13 +404,14 @@ class MmsTransportAndProviderRobolectricTest {
     @Test
     fun `deletes staged file on MMS_ERROR failure, enforces size cap, guards ROLE_SMS, and maps all MMS_ERROR codes to recovery states`() {
         // 1. Outbound send failure deletes staged file and marks row MESSAGE_BOX_FAILED
-        val sub = coordinator.sendMultimediaMessage(
-            OutboundMmsRequest(
-                recipients = listOf("+919800000001"),
-                textBody = "Retry test",
-                subscriptionId = 1,
-            ),
-        ) as MmsSubmissionResult.InFlight
+        val sub =
+            coordinator.sendMultimediaMessage(
+                OutboundMmsRequest(
+                    recipients = listOf("+919800000001"),
+                    textBody = "Retry test",
+                    subscriptionId = 1,
+                ),
+            ) as MmsSubmissionResult.InFlight
         assertTrue(stagingStore.exists(sub.slotId))
 
         coordinator.onPendingIntentResult(
@@ -399,17 +426,19 @@ class MmsTransportAndProviderRobolectricTest {
         assertEquals(Telephony.Mms.MESSAGE_BOX_FAILED, persistenceAdapter.readPersistedMessage(sub.mmsId)!!.messageBox)
 
         // 2. Carrier size-cap pre-flight enforcement
-        smsGateway.carrierConfigs[1] = Bundle().apply {
-            putInt(SmsManager.MMS_CONFIG_MAX_MESSAGE_SIZE, 32 * 1024)
-        }
+        smsGateway.carrierConfigs[1] =
+            Bundle().apply {
+                putInt(SmsManager.MMS_CONFIG_MAX_MESSAGE_SIZE, 32 * 1024)
+            }
         val uncompressibleVideo = ByteArray(48 * 1024) { 0x55 }
-        val rejectedLarge = coordinator.sendMultimediaMessage(
-            OutboundMmsRequest(
-                recipients = listOf("+919800000001"),
-                attachments = listOf(MmsAttachmentInput("video/3gpp", uncompressibleVideo, "clip.3gp")),
-                subscriptionId = 1,
-            ),
-        )
+        val rejectedLarge =
+            coordinator.sendMultimediaMessage(
+                OutboundMmsRequest(
+                    recipients = listOf("+919800000001"),
+                    attachments = listOf(MmsAttachmentInput("video/3gpp", uncompressibleVideo, "clip.3gp")),
+                    subscriptionId = 1,
+                ),
+            )
         assertTrue(rejectedLarge is MmsSubmissionResult.Rejected)
         assertEquals(MmsErrorCode.PAYLOAD_TOO_LARGE, (rejectedLarge as MmsSubmissionResult.Rejected).error.code)
 
@@ -420,43 +449,71 @@ class MmsTransportAndProviderRobolectricTest {
 
         // 4. Lost ROLE_SMS blocks send, WAP push, and persistence
         roleController.holdsRole = false
-        val blockedSend = coordinator.sendMultimediaMessage(
-            OutboundMmsRequest(recipients = listOf("+919800000001"), textBody = "Blocked"),
-        )
+        val blockedSend =
+            coordinator.sendMultimediaMessage(
+                OutboundMmsRequest(recipients = listOf("+919800000001"), textBody = "Blocked"),
+            )
         assertEquals(
             MmsErrorCode.DEFAULT_SMS_ROLE_REQUIRED,
             (blockedSend as MmsSubmissionResult.Rejected).error.code,
         )
 
         // 5. Verify comprehensive MMS_ERROR_* mapping matrix
-        assertEquals(MmsRecoveryAction.CHECK_APN_SETTINGS, MmsErrorMapper.mapSmsManagerError(MmsErrorMapper.MMS_ERROR_INVALID_APN).recommendedAction)
-        assertEquals(MmsRecoveryAction.CHECK_APN_SETTINGS, MmsErrorMapper.mapSmsManagerError(MmsErrorMapper.MMS_ERROR_CONFIGURATION_ERROR).recommendedAction)
-        assertEquals(MmsRecoveryAction.ENABLE_SIM_MOBILE_DATA, MmsErrorMapper.mapSmsManagerError(MmsErrorMapper.MMS_ERROR_DATA_DISABLED).recommendedAction)
-        assertEquals(MmsRecoveryAction.SELECT_ACTIVE_SIM, MmsErrorMapper.mapSmsManagerError(MmsErrorMapper.MMS_ERROR_INACTIVE_SUBSCRIPTION).recommendedAction)
+        assertEquals(
+            MmsRecoveryAction.CHECK_APN_SETTINGS,
+            MmsErrorMapper.mapSmsManagerError(MmsErrorMapper.MMS_ERROR_INVALID_APN).recommendedAction,
+        )
+        assertEquals(
+            MmsRecoveryAction.CHECK_APN_SETTINGS,
+            MmsErrorMapper.mapSmsManagerError(MmsErrorMapper.MMS_ERROR_CONFIGURATION_ERROR).recommendedAction,
+        )
+        assertEquals(
+            MmsRecoveryAction.ENABLE_SIM_MOBILE_DATA,
+            MmsErrorMapper.mapSmsManagerError(MmsErrorMapper.MMS_ERROR_DATA_DISABLED).recommendedAction,
+        )
+        assertEquals(
+            MmsRecoveryAction.SELECT_ACTIVE_SIM,
+            MmsErrorMapper.mapSmsManagerError(MmsErrorMapper.MMS_ERROR_INACTIVE_SUBSCRIPTION).recommendedAction,
+        )
         assertFalse(MmsErrorMapper.mapSmsManagerError(MmsErrorMapper.MMS_ERROR_MMS_DISABLED_BY_CARRIER).canRetry)
         assertEquals(MmsErrorCode.PAYLOAD_TOO_LARGE, MmsErrorMapper.mapSmsManagerError(MmsErrorMapper.MMS_ERROR_HTTP_FAILURE, 413).code)
-        assertEquals(MmsErrorCode.MESSAGE_EXPIRED_OR_NOT_FOUND, MmsErrorMapper.mapSmsManagerError(MmsErrorMapper.MMS_ERROR_HTTP_FAILURE, 404).code)
+        assertEquals(
+            MmsErrorCode.MESSAGE_EXPIRED_OR_NOT_FOUND,
+            MmsErrorMapper.mapSmsManagerError(MmsErrorMapper.MMS_ERROR_HTTP_FAILURE, 404).code,
+        )
         assertTrue(MmsErrorMapper.mapSmsManagerError(MmsErrorMapper.MMS_ERROR_HTTP_FAILURE, 503).canRetry)
     }
 
-    private class FakeSmsRoleController(var holdsRole: Boolean) : SmsRoleController {
+    private class FakeSmsRoleController(
+        var holdsRole: Boolean,
+    ) : SmsRoleController {
         override val packageName: String = "com.mysmsapp.privatesms"
         override val sdkInt: Int = 34
+
         override fun isSmsRoleAvailable(): Boolean = true
+
         override fun isSmsRoleHeld(): Boolean = holdsRole
+
         override fun isNotificationsPermissionGranted(): Boolean = true
+
         override fun createRequestSmsRoleIntent(): Intent = Intent("test.ROLE_SMS")
+
         override fun createAppInfoSettingsIntent(): Intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
     }
 
-    private class FakeOnboardingStateStore(completed: Boolean) : OnboardingStateStore {
-        private val flow = MutableStateFlow(
-            if (completed) OnboardingCompletionState.Completed else OnboardingCompletionState.Incomplete,
-        )
+    private class FakeOnboardingStateStore(
+        completed: Boolean,
+    ) : OnboardingStateStore {
+        private val flow =
+            MutableStateFlow(
+                if (completed) OnboardingCompletionState.Completed else OnboardingCompletionState.Incomplete,
+            )
         override val completionState: StateFlow<OnboardingCompletionState> = flow
+
         override suspend fun markOnboardingCompleted() {
             flow.value = OnboardingCompletionState.Completed
         }
+
         override suspend fun resetOnboarding() {
             flow.value = OnboardingCompletionState.Incomplete
         }
@@ -464,7 +521,11 @@ class MmsTransportAndProviderRobolectricTest {
 
     private class CountingPruneScheduler : MmsStagedFilePruneScheduler {
         var scheduleCalls: Int = 0
-        override fun scheduleOrphanPrune(initialDelayMinutes: Long, maxAgeMillis: Long) {
+
+        override fun scheduleOrphanPrune(
+            initialDelayMinutes: Long,
+            maxAgeMillis: Long,
+        ) {
             scheduleCalls++
         }
     }
@@ -472,11 +533,19 @@ class MmsTransportAndProviderRobolectricTest {
     private class CapturingAuditLogger : AppLogger {
         private val lines = mutableListOf<String>()
 
-        override fun info(tag: String, event: LogEvent, attributes: Map<String, LogAttributeValue>) {
+        override fun info(
+            tag: String,
+            event: LogEvent,
+            attributes: Map<String, LogAttributeValue>,
+        ) {
             lines += "I/$tag: event=${event.code} ${attributes.entries.joinToString(" ") { "${it.key}=${it.value.render()}" }}"
         }
 
-        override fun warn(tag: String, event: LogEvent, attributes: Map<String, LogAttributeValue>) {
+        override fun warn(
+            tag: String,
+            event: LogEvent,
+            attributes: Map<String, LogAttributeValue>,
+        ) {
             lines += "W/$tag: event=${event.code} ${attributes.entries.joinToString(" ") { "${it.key}=${it.value.render()}" }}"
         }
 
@@ -486,18 +555,29 @@ class MmsTransportAndProviderRobolectricTest {
             throwable: Throwable?,
             attributes: Map<String, LogAttributeValue>,
         ) {
-            lines += "E/$tag: event=${event.code} ${attributes.entries.joinToString(" ") { "${it.key}=${it.value.render()}" }} (${throwable?.javaClass?.simpleName.orEmpty()})"
+            val renderedAttrs = attributes.entries.joinToString(" ") { "${it.key}=${it.value.render()}" }
+            lines += "E/$tag: event=${event.code} $renderedAttrs (${throwable?.javaClass?.simpleName.orEmpty()})"
         }
 
-        override fun info(tag: String, event: String) {
+        override fun info(
+            tag: String,
+            event: String,
+        ) {
             lines += "I/$tag: $event"
         }
 
-        override fun warn(tag: String, event: String) {
+        override fun warn(
+            tag: String,
+            event: String,
+        ) {
             lines += "W/$tag: $event"
         }
 
-        override fun error(tag: String, event: String, throwableClass: String?) {
+        override fun error(
+            tag: String,
+            event: String,
+            throwableClass: String?,
+        ) {
             lines += "E/$tag: $event (${throwableClass.orEmpty()})"
         }
 
@@ -572,24 +652,29 @@ class MmsTransportAndProviderRobolectricTest {
             mmsRows.clear()
             addrRows.clear()
             partRows.clear()
-            blobDir = File(cacheDir, "test_mms_provider_blobs").apply {
-                mkdirs()
-                listFiles()?.forEach { it.delete() }
-            }
+            blobDir =
+                File(cacheDir, "test_mms_provider_blobs").apply {
+                    mkdirs()
+                    listFiles()?.forEach { it.delete() }
+                }
         }
 
         fun getRawMmsRow(mmsId: Long): ContentValues? = mmsRows[mmsId]
 
         override fun onCreate(): Boolean = true
 
-        override fun insert(uri: Uri, values: ContentValues?): Uri {
+        override fun insert(
+            uri: Uri,
+            values: ContentValues?,
+        ): Uri {
             val segments = uri.pathSegments
             return when {
                 segments.isEmpty() -> {
                     val id = nextMmsId++
-                    mmsRows[id] = ContentValues(values ?: ContentValues()).apply {
-                        put(BaseColumns._ID, id)
-                    }
+                    mmsRows[id] =
+                        ContentValues(values ?: ContentValues()).apply {
+                            put(BaseColumns._ID, id)
+                        }
                     ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, id)
                 }
                 segments.size == 2 && segments[1] == "addr" -> {
@@ -600,10 +685,11 @@ class MmsTransportAndProviderRobolectricTest {
                 }
                 segments.size == 2 && segments[1] == "part" -> {
                     val partId = nextPartId++
-                    partRows[partId] = ContentValues(values ?: ContentValues()).apply {
-                        put(BaseColumns._ID, partId)
-                        put(Telephony.Mms.Part.MSG_ID, segments[0].toLong())
-                    }
+                    partRows[partId] =
+                        ContentValues(values ?: ContentValues()).apply {
+                            put(BaseColumns._ID, partId)
+                            put(Telephony.Mms.Part.MSG_ID, segments[0].toLong())
+                        }
                     Uri.parse("content://mms/part/$partId")
                 }
                 else -> error("Unsupported insert URI: $uri")
@@ -637,7 +723,11 @@ class MmsTransportAndProviderRobolectricTest {
             return 0
         }
 
-        override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int {
+        override fun delete(
+            uri: Uri,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+        ): Int {
             val segments = uri.pathSegments
             if (segments.size == 1) {
                 val id = segments[0].toLong()
@@ -679,15 +769,19 @@ class MmsTransportAndProviderRobolectricTest {
             return cursor
         }
 
-        override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+        override fun openFile(
+            uri: Uri,
+            mode: String,
+        ): ParcelFileDescriptor {
             val partId = uri.lastPathSegment!!.toLong()
             val dir = blobDir ?: File(System.getProperty("java.io.tmpdir"), "mms_blobs").apply { mkdirs() }
             val file = File(dir, "part_$partId.bin")
-            val pfdMode = if (mode.contains("w")) {
-                ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE or ParcelFileDescriptor.MODE_READ_WRITE
-            } else {
-                ParcelFileDescriptor.MODE_READ_ONLY
-            }
+            val pfdMode =
+                if (mode.contains("w")) {
+                    ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE or ParcelFileDescriptor.MODE_READ_WRITE
+                } else {
+                    ParcelFileDescriptor.MODE_READ_ONLY
+                }
             return ParcelFileDescriptor.open(file, pfdMode)
         }
 

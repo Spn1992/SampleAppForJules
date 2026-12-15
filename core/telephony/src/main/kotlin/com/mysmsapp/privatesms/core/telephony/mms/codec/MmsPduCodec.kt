@@ -9,7 +9,6 @@ import java.util.Locale
  * Written strictly from public OMA/WAP wire specifications as 100% first-party Kotlin code.
  */
 object MmsPduCodec {
-
     // WAP-230 Appendix A Table 39 WSP Part Header Field Assignments (low 7 bits)
     private const val WSP_PART_HEADER_CONTENT_LOCATION: Int = 0x0E
     private const val WSP_PART_HEADER_CONTENT_DISPOSITION_LEGACY: Int = 0x2E
@@ -22,8 +21,8 @@ object MmsPduCodec {
     /**
      * Serializes any supported [MmsPdu] into its canonical `WAP-209` binary wire representation.
      */
-    fun encode(pdu: MmsPdu): ByteArray {
-        return when (pdu) {
+    fun encode(pdu: MmsPdu): ByteArray =
+        when (pdu) {
             is SendReqPdu -> encodeSendReq(pdu)
             is SendConfPdu -> encodeSendConf(pdu)
             is NotificationIndPdu -> encodeNotificationInd(pdu)
@@ -32,7 +31,6 @@ object MmsPduCodec {
             is AcknowledgeIndPdu -> encodeAcknowledgeInd(pdu)
             is DeliveryIndPdu -> encodeDeliveryInd(pdu)
         }
-    }
 
     /**
      * Safely decodes an untrusted MMS PDU byte array under strict [limits].
@@ -226,12 +224,13 @@ object MmsPduCodec {
             val partHeaders = WspByteWriter(96)
             WspContentTypeCodec.encode(
                 writer = partHeaders,
-                contentType = WspContentType(
-                    mimeType = part.contentType,
-                    charsetMibEnum = part.charsetMibEnum,
-                    nameParam = part.name,
-                    filenameParam = part.filename,
-                ),
+                contentType =
+                    WspContentType(
+                        mimeType = part.contentType,
+                        charsetMibEnum = part.charsetMibEnum,
+                        nameParam = part.name,
+                        filenameParam = part.filename,
+                    ),
             )
             part.contentLocation?.takeIf { it.isNotBlank() }?.let { loc ->
                 partHeaders.writeShortInteger(WSP_PART_HEADER_CONTENT_LOCATION)
@@ -333,11 +332,12 @@ object MmsPduCodec {
                 }
                 Wap209Headers.MESSAGE_CLASS -> {
                     val next = reader.peekUnsignedByte()
-                    acc.messageClass = if ((next and 0x80) != 0) {
-                        MmsMessageClass.fromWireOctet(reader.readUnsignedByte())
-                    } else {
-                        MmsMessageClass.fromToken(reader.readNullTerminatedAscii())
-                    }
+                    acc.messageClass =
+                        if ((next and 0x80) != 0) {
+                            MmsMessageClass.fromWireOctet(reader.readUnsignedByte())
+                        } else {
+                            MmsMessageClass.fromToken(reader.readNullTerminatedAscii())
+                        }
                 }
                 Wap209Headers.MESSAGE_ID -> {
                     acc.messageId = reader.readNullTerminatedAscii()
@@ -404,21 +404,23 @@ object MmsPduCodec {
             }
         }
 
-        val messageType = acc.messageType ?: throw MmsCodecException(
-            MmsDecodeFailureReason.UNSUPPORTED_OR_MISSING_MESSAGE_TYPE,
-            "Missing mandatory X-Mms-Message-Type header",
-        )
+        val messageType =
+            acc.messageType ?: throw MmsCodecException(
+                MmsDecodeFailureReason.UNSUPPORTED_OR_MISSING_MESSAGE_TYPE,
+                "Missing mandatory X-Mms-Message-Type header",
+            )
         val version = acc.mmsVersion ?: MmsVersion.V1_2
 
-        val pdu = when (messageType) {
-            MmsMessageType.SEND_REQ -> buildSendReq(acc, version, reader, warnings)
-            MmsMessageType.SEND_CONF -> buildSendConf(acc, version)
-            MmsMessageType.NOTIFICATION_IND -> buildNotificationInd(acc, version)
-            MmsMessageType.NOTIFY_RESP_IND -> buildNotifyRespInd(acc, version)
-            MmsMessageType.RETRIEVE_CONF -> buildRetrieveConf(acc, version, reader, warnings)
-            MmsMessageType.ACKNOWLEDGE_IND -> buildAcknowledgeInd(acc, version)
-            MmsMessageType.DELIVERY_IND -> buildDeliveryInd(acc, version)
-        }
+        val pdu =
+            when (messageType) {
+                MmsMessageType.SEND_REQ -> buildSendReq(acc, version, reader, warnings)
+                MmsMessageType.SEND_CONF -> buildSendConf(acc, version)
+                MmsMessageType.NOTIFICATION_IND -> buildNotificationInd(acc, version)
+                MmsMessageType.NOTIFY_RESP_IND -> buildNotifyRespInd(acc, version)
+                MmsMessageType.RETRIEVE_CONF -> buildRetrieveConf(acc, version, reader, warnings)
+                MmsMessageType.ACKNOWLEDGE_IND -> buildAcknowledgeInd(acc, version)
+                MmsMessageType.DELIVERY_IND -> buildDeliveryInd(acc, version)
+            }
 
         return MmsDecodeResult.Success(pdu = pdu, warnings = warnings)
     }
@@ -429,20 +431,22 @@ object MmsPduCodec {
         reader: BoundedWspReader,
         warnings: MutableSet<MmsDecodeWarning>,
     ): SendReqPdu {
-        val txId = acc.transactionId?.takeIf { it.isNotBlank() } ?: throw MmsCodecException(
-            MmsDecodeFailureReason.MISSING_REQUIRED_HEADER,
-            "Send.req missing X-Mms-Transaction-ID",
-        )
+        val txId =
+            acc.transactionId?.takeIf { it.isNotBlank() } ?: throw MmsCodecException(
+                MmsDecodeFailureReason.MISSING_REQUIRED_HEADER,
+                "Send.req missing X-Mms-Transaction-ID",
+            )
         if (acc.to.isEmpty() && acc.cc.isEmpty() && acc.bcc.isEmpty()) {
             throw MmsCodecException(
                 MmsDecodeFailureReason.MISSING_REQUIRED_HEADER,
                 "Send.req missing recipient address",
             )
         }
-        val ct = acc.contentType ?: throw MmsCodecException(
-            MmsDecodeFailureReason.MISSING_REQUIRED_HEADER,
-            "Send.req missing Content-Type",
-        )
+        val ct =
+            acc.contentType ?: throw MmsCodecException(
+                MmsDecodeFailureReason.MISSING_REQUIRED_HEADER,
+                "Send.req missing Content-Type",
+            )
         val parts = decodeBodyParts(reader, ct, warnings)
         return SendReqPdu(
             transactionId = txId,
@@ -464,15 +468,20 @@ object MmsPduCodec {
         )
     }
 
-    private fun buildSendConf(acc: ParsedHeaders, version: MmsVersion): SendConfPdu {
-        val txId = acc.transactionId?.takeIf { it.isNotBlank() } ?: throw MmsCodecException(
-            MmsDecodeFailureReason.MISSING_REQUIRED_HEADER,
-            "Send.conf missing X-Mms-Transaction-ID",
-        )
-        val status = acc.responseStatus ?: throw MmsCodecException(
-            MmsDecodeFailureReason.MISSING_REQUIRED_HEADER,
-            "Send.conf missing X-Mms-Response-Status",
-        )
+    private fun buildSendConf(
+        acc: ParsedHeaders,
+        version: MmsVersion,
+    ): SendConfPdu {
+        val txId =
+            acc.transactionId?.takeIf { it.isNotBlank() } ?: throw MmsCodecException(
+                MmsDecodeFailureReason.MISSING_REQUIRED_HEADER,
+                "Send.conf missing X-Mms-Transaction-ID",
+            )
+        val status =
+            acc.responseStatus ?: throw MmsCodecException(
+                MmsDecodeFailureReason.MISSING_REQUIRED_HEADER,
+                "Send.conf missing X-Mms-Response-Status",
+            )
         return SendConfPdu(
             transactionId = txId,
             mmsVersion = version,
@@ -482,19 +491,25 @@ object MmsPduCodec {
         )
     }
 
-    private fun buildNotificationInd(acc: ParsedHeaders, version: MmsVersion): NotificationIndPdu {
-        val txId = acc.transactionId?.takeIf { it.isNotBlank() } ?: throw MmsCodecException(
-            MmsDecodeFailureReason.MISSING_REQUIRED_HEADER,
-            "Notification.ind missing X-Mms-Transaction-ID",
-        )
-        val location = acc.contentLocation?.takeIf { it.isNotBlank() } ?: throw MmsCodecException(
-            MmsDecodeFailureReason.MISSING_REQUIRED_HEADER,
-            "Notification.ind missing X-Mms-Content-Location",
-        )
-        val msgSize = acc.messageSizeBytes ?: throw MmsCodecException(
-            MmsDecodeFailureReason.MISSING_REQUIRED_HEADER,
-            "Notification.ind missing X-Mms-Message-Size",
-        )
+    private fun buildNotificationInd(
+        acc: ParsedHeaders,
+        version: MmsVersion,
+    ): NotificationIndPdu {
+        val txId =
+            acc.transactionId?.takeIf { it.isNotBlank() } ?: throw MmsCodecException(
+                MmsDecodeFailureReason.MISSING_REQUIRED_HEADER,
+                "Notification.ind missing X-Mms-Transaction-ID",
+            )
+        val location =
+            acc.contentLocation?.takeIf { it.isNotBlank() } ?: throw MmsCodecException(
+                MmsDecodeFailureReason.MISSING_REQUIRED_HEADER,
+                "Notification.ind missing X-Mms-Content-Location",
+            )
+        val msgSize =
+            acc.messageSizeBytes ?: throw MmsCodecException(
+                MmsDecodeFailureReason.MISSING_REQUIRED_HEADER,
+                "Notification.ind missing X-Mms-Message-Size",
+            )
         val expiry = acc.expirySeconds ?: SendReqPdu.DEFAULT_EXPIRY_RELATIVE_SECONDS
         return NotificationIndPdu(
             transactionId = txId,
@@ -511,15 +526,20 @@ object MmsPduCodec {
         )
     }
 
-    private fun buildNotifyRespInd(acc: ParsedHeaders, version: MmsVersion): NotifyRespIndPdu {
-        val txId = acc.transactionId?.takeIf { it.isNotBlank() } ?: throw MmsCodecException(
-            MmsDecodeFailureReason.MISSING_REQUIRED_HEADER,
-            "NotifyResp.ind missing X-Mms-Transaction-ID",
-        )
-        val status = acc.status ?: throw MmsCodecException(
-            MmsDecodeFailureReason.MISSING_REQUIRED_HEADER,
-            "NotifyResp.ind missing X-Mms-Status",
-        )
+    private fun buildNotifyRespInd(
+        acc: ParsedHeaders,
+        version: MmsVersion,
+    ): NotifyRespIndPdu {
+        val txId =
+            acc.transactionId?.takeIf { it.isNotBlank() } ?: throw MmsCodecException(
+                MmsDecodeFailureReason.MISSING_REQUIRED_HEADER,
+                "NotifyResp.ind missing X-Mms-Transaction-ID",
+            )
+        val status =
+            acc.status ?: throw MmsCodecException(
+                MmsDecodeFailureReason.MISSING_REQUIRED_HEADER,
+                "NotifyResp.ind missing X-Mms-Status",
+            )
         return NotifyRespIndPdu(
             transactionId = txId,
             mmsVersion = version,
@@ -543,11 +563,12 @@ object MmsPduCodec {
             )
         }
         val effectiveCt = contentType ?: WspContentType(WspContentTypeCodec.MIME_MULTIPART_MIXED)
-        val parts = if (contentType != null && reader.hasRemaining) {
-            decodeBodyParts(reader, contentType, warnings)
-        } else {
-            emptyList()
-        }
+        val parts =
+            if (contentType != null && reader.hasRemaining) {
+                decodeBodyParts(reader, contentType, warnings)
+            } else {
+                emptyList()
+            }
         return RetrieveConfPdu(
             transactionId = acc.transactionId,
             mmsVersion = version,
@@ -569,11 +590,15 @@ object MmsPduCodec {
         )
     }
 
-    private fun buildAcknowledgeInd(acc: ParsedHeaders, version: MmsVersion): AcknowledgeIndPdu {
-        val txId = acc.transactionId?.takeIf { it.isNotBlank() } ?: throw MmsCodecException(
-            MmsDecodeFailureReason.MISSING_REQUIRED_HEADER,
-            "Acknowledge.ind missing X-Mms-Transaction-ID",
-        )
+    private fun buildAcknowledgeInd(
+        acc: ParsedHeaders,
+        version: MmsVersion,
+    ): AcknowledgeIndPdu {
+        val txId =
+            acc.transactionId?.takeIf { it.isNotBlank() } ?: throw MmsCodecException(
+                MmsDecodeFailureReason.MISSING_REQUIRED_HEADER,
+                "Acknowledge.ind missing X-Mms-Transaction-ID",
+            )
         return AcknowledgeIndPdu(
             transactionId = txId,
             mmsVersion = version,
@@ -581,25 +606,31 @@ object MmsPduCodec {
         )
     }
 
-    private fun buildDeliveryInd(acc: ParsedHeaders, version: MmsVersion): DeliveryIndPdu {
-        val msgId = acc.messageId?.takeIf { it.isNotBlank() } ?: throw MmsCodecException(
-            MmsDecodeFailureReason.MISSING_REQUIRED_HEADER,
-            "Delivery.ind missing Message-ID",
-        )
+    private fun buildDeliveryInd(
+        acc: ParsedHeaders,
+        version: MmsVersion,
+    ): DeliveryIndPdu {
+        val msgId =
+            acc.messageId?.takeIf { it.isNotBlank() } ?: throw MmsCodecException(
+                MmsDecodeFailureReason.MISSING_REQUIRED_HEADER,
+                "Delivery.ind missing Message-ID",
+            )
         if (acc.to.isEmpty()) {
             throw MmsCodecException(
                 MmsDecodeFailureReason.MISSING_REQUIRED_HEADER,
                 "Delivery.ind missing To recipient",
             )
         }
-        val date = acc.dateEpochSeconds ?: throw MmsCodecException(
-            MmsDecodeFailureReason.MISSING_REQUIRED_HEADER,
-            "Delivery.ind missing Date",
-        )
-        val status = acc.status ?: throw MmsCodecException(
-            MmsDecodeFailureReason.MISSING_REQUIRED_HEADER,
-            "Delivery.ind missing X-Mms-Status",
-        )
+        val date =
+            acc.dateEpochSeconds ?: throw MmsCodecException(
+                MmsDecodeFailureReason.MISSING_REQUIRED_HEADER,
+                "Delivery.ind missing Date",
+            )
+        val status =
+            acc.status ?: throw MmsCodecException(
+                MmsDecodeFailureReason.MISSING_REQUIRED_HEADER,
+                "Delivery.ind missing X-Mms-Status",
+            )
         return DeliveryIndPdu(
             mmsVersion = version,
             messageId = msgId,
@@ -668,11 +699,12 @@ object MmsPduCodec {
                 )
             }
 
-            val headerSlice = reader.readBoundedSlice(
-                byteCount = headersLen,
-                capBytes = reader.limits.maxPartHeaderBytes,
-                capReason = MmsDecodeFailureReason.HEADER_EXCEEDS_MAX_BYTES,
-            )
+            val headerSlice =
+                reader.readBoundedSlice(
+                    byteCount = headersLen,
+                    capBytes = reader.limits.maxPartHeaderBytes,
+                    capReason = MmsDecodeFailureReason.HEADER_EXCEEDS_MAX_BYTES,
+                )
             val partCt = WspContentTypeCodec.decode(headerSlice)
             var contentLocation: String? = null
             var contentId: String? = null
@@ -707,19 +739,21 @@ object MmsPduCodec {
                     }
                 } else if (lead >= 0x20) {
                     val hName = headerSlice.readNullTerminatedAscii().trim()
-                    val hVal = if (headerSlice.hasRemaining) {
-                        headerSlice.readNullTerminatedAscii(stripDoubleQuote = true)
-                    } else {
-                        ""
-                    }
+                    val hVal =
+                        if (headerSlice.hasRemaining) {
+                            headerSlice.readNullTerminatedAscii(stripDoubleQuote = true)
+                        } else {
+                            ""
+                        }
                     when (hName.lowercase(Locale.ROOT)) {
                         "content-id" -> contentId = hVal
                         "content-location" -> contentLocation = hVal
                         "content-disposition" -> contentDisposition = hVal
-                        else -> if (hName.isNotEmpty() && partExtHeaders.size < MAX_CAPTURED_EXTENSION_HEADERS) {
-                            partExtHeaders[hName] = hVal
-                            warnings += MmsDecodeWarning.NON_STANDARD_HEADER_SKIPPED
-                        }
+                        else ->
+                            if (hName.isNotEmpty() && partExtHeaders.size < MAX_CAPTURED_EXTENSION_HEADERS) {
+                                partExtHeaders[hName] = hVal
+                                warnings += MmsDecodeWarning.NON_STANDARD_HEADER_SKIPPED
+                            }
                     }
                 } else {
                     throw MmsCodecException(
@@ -730,17 +764,18 @@ object MmsPduCodec {
             }
 
             val payloadBytes = reader.readBoundedBytes(dataLen)
-            parts += MmsPart(
-                contentType = partCt.normalizedMimeType,
-                payload = payloadBytes,
-                contentId = contentId,
-                contentLocation = contentLocation ?: partCt.filenameParam ?: partCt.nameParam,
-                charsetMibEnum = partCt.charsetMibEnum,
-                name = partCt.nameParam,
-                filename = partCt.filenameParam,
-                contentDisposition = contentDisposition,
-                carrierExtensionHeaders = partExtHeaders,
-            )
+            parts +=
+                MmsPart(
+                    contentType = partCt.normalizedMimeType,
+                    payload = payloadBytes,
+                    contentId = contentId,
+                    contentLocation = contentLocation ?: partCt.filenameParam ?: partCt.nameParam,
+                    charsetMibEnum = partCt.charsetMibEnum,
+                    name = partCt.nameParam,
+                    filename = partCt.filenameParam,
+                    contentDisposition = contentDisposition,
+                    carrierExtensionHeaders = partExtHeaders,
+                )
         }
         return parts
     }
@@ -773,37 +808,64 @@ object MmsPduCodec {
         }
     }
 
-    private fun writeHeaderOctet(writer: WspByteWriter, field: Int, octetValue: Int) {
+    private fun writeHeaderOctet(
+        writer: WspByteWriter,
+        field: Int,
+        octetValue: Int,
+    ) {
         writer.writeOctet(field)
         writer.writeOctet(octetValue)
     }
 
-    private fun writeHeaderShortInt(writer: WspByteWriter, field: Int, shortInt: Int) {
+    private fun writeHeaderShortInt(
+        writer: WspByteWriter,
+        field: Int,
+        shortInt: Int,
+    ) {
         writer.writeOctet(field)
         writer.writeShortInteger(shortInt)
     }
 
-    private fun writeHeaderLongInt(writer: WspByteWriter, field: Int, value: Long) {
+    private fun writeHeaderLongInt(
+        writer: WspByteWriter,
+        field: Int,
+        value: Long,
+    ) {
         writer.writeOctet(field)
         writer.writeLongInteger(value)
     }
 
-    private fun writeHeaderBoolean(writer: WspByteWriter, field: Int, flag: Boolean) {
+    private fun writeHeaderBoolean(
+        writer: WspByteWriter,
+        field: Int,
+        flag: Boolean,
+    ) {
         writer.writeOctet(field)
         writer.writeOctet(if (flag) Wap209Headers.BOOL_YES else Wap209Headers.BOOL_NO)
     }
 
-    private fun writeHeaderText(writer: WspByteWriter, field: Int, text: String) {
+    private fun writeHeaderText(
+        writer: WspByteWriter,
+        field: Int,
+        text: String,
+    ) {
         writer.writeOctet(field)
         writer.writeTextString(text)
     }
 
-    private fun writeHeaderEncodedText(writer: WspByteWriter, field: Int, encoded: MmsEncodedText) {
+    private fun writeHeaderEncodedText(
+        writer: WspByteWriter,
+        field: Int,
+        encoded: MmsEncodedText,
+    ) {
         writer.writeOctet(field)
         writer.writeEncodedStringValue(encoded)
     }
 
-    private fun writeFromHeader(writer: WspByteWriter, from: MmsAddress?) {
+    private fun writeFromHeader(
+        writer: WspByteWriter,
+        from: MmsAddress?,
+    ) {
         writer.writeOctet(Wap209Headers.FROM)
         if (from == null) {
             writer.writeValueLength(1)
@@ -824,11 +886,12 @@ object MmsPduCodec {
     ): MmsAddress? {
         val len = reader.readValueLength()
         if (len == 0) return null
-        val sub = reader.readBoundedSlice(
-            byteCount = len,
-            capBytes = reader.limits.maxStringBytes,
-            capReason = MmsDecodeFailureReason.STRING_EXCEEDS_MAX_BYTES,
-        )
+        val sub =
+            reader.readBoundedSlice(
+                byteCount = len,
+                capBytes = reader.limits.maxStringBytes,
+                capReason = MmsDecodeFailureReason.STRING_EXCEEDS_MAX_BYTES,
+            )
         if (!sub.hasRemaining) return null
         return when (sub.peekUnsignedByte()) {
             Wap209Headers.TOKEN_INSERT_ADDRESS -> {
@@ -876,26 +939,28 @@ object MmsPduCodec {
                 "Empty time-token header value",
             )
         }
-        val sub = reader.readBoundedSlice(
-            byteCount = len,
-            capBytes = 32,
-            capReason = MmsDecodeFailureReason.CORRUPT_HEADER_VALUE,
-        )
-        val token = sub.readUnsignedByte()
-        val isRelative = when (token) {
-            Wap209Headers.TOKEN_ABSOLUTE_TIME -> false
-            Wap209Headers.TOKEN_RELATIVE_TIME -> true
-            else -> throw MmsCodecException(
-                MmsDecodeFailureReason.CORRUPT_HEADER_VALUE,
-                "Invalid Absolute/Relative token in time header",
+        val sub =
+            reader.readBoundedSlice(
+                byteCount = len,
+                capBytes = 32,
+                capReason = MmsDecodeFailureReason.CORRUPT_HEADER_VALUE,
             )
-        }
+        val token = sub.readUnsignedByte()
+        val isRelative =
+            when (token) {
+                Wap209Headers.TOKEN_ABSOLUTE_TIME -> false
+                Wap209Headers.TOKEN_RELATIVE_TIME -> true
+                else -> throw MmsCodecException(
+                    MmsDecodeFailureReason.CORRUPT_HEADER_VALUE,
+                    "Invalid Absolute/Relative token in time header",
+                )
+            }
         val seconds = sub.readIntegerValue()
         return seconds to isRelative
     }
 
-    private fun readBooleanOctet(reader: BoundedWspReader): Boolean {
-        return when (reader.readUnsignedByte()) {
+    private fun readBooleanOctet(reader: BoundedWspReader): Boolean =
+        when (reader.readUnsignedByte()) {
             Wap209Headers.BOOL_YES -> true
             Wap209Headers.BOOL_NO -> false
             else -> throw MmsCodecException(
@@ -903,7 +968,6 @@ object MmsPduCodec {
                 "Invalid Yes/No boolean octet in WAP-209 header",
             )
         }
-    }
 
     private class ParsedHeaders {
         var messageType: MmsMessageType? = null

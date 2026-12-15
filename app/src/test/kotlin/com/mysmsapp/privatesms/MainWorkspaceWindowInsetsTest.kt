@@ -22,8 +22,6 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsBottomNavBar
 import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
-import kotlin.math.abs
-import kotlin.math.roundToInt
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -34,25 +32,28 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
 class MainWorkspaceWindowInsetsTest {
-
     // Application release manifests exclude compose-ui-test-manifest; register ComponentActivity
     // before createComposeRule() launches it in StandardRelease/OfflineRelease Robolectric tests.
     @get:Rule(order = 0)
-    val registerComponentActivityRule = object : TestWatcher() {
-        override fun starting(description: Description) {
-            val context = ApplicationProvider.getApplicationContext<Context>()
-            val componentActivityInfo = ActivityInfo().apply {
-                name = ComponentActivity::class.java.name
-                packageName = context.packageName
+    val registerComponentActivityRule =
+        object : TestWatcher() {
+            override fun starting(description: Description) {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val componentActivityInfo =
+                    ActivityInfo().apply {
+                        name = ComponentActivity::class.java.name
+                        packageName = context.packageName
+                    }
+                shadowOf(context.packageManager).addOrUpdateActivity(componentActivityInfo)
             }
-            shadowOf(context.packageManager).addOrUpdateActivity(componentActivityInfo)
         }
-    }
 
     @get:Rule(order = 1)
     val composeRule = createComposeRule()
@@ -84,19 +85,27 @@ class MainWorkspaceWindowInsetsTest {
         val rootHeightDp = with(dens) { view.height.toDp() }
         val navBarPx = with(dens) { 48.dp.toPx().roundToInt() }
 
-        val baselineTabBottom = composeRule.onNodeWithTag("nav_tab_MESSAGES")
-            .getUnclippedBoundsInRoot().bottom
+        val baselineTabBottom =
+            composeRule
+                .onNodeWithTag("nav_tab_MESSAGES")
+                .getUnclippedBoundsInRoot()
+                .bottom
 
         composeRule.runOnIdle {
-            val navOnlyInsets = WindowInsetsCompat.Builder()
-                .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, navBarPx))
-                .build()
+            val navOnlyInsets =
+                WindowInsetsCompat
+                    .Builder()
+                    .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, navBarPx))
+                    .build()
             ViewCompat.dispatchApplyWindowInsets(view, navOnlyInsets)
         }
         composeRule.waitForIdle()
 
-        val insetTabBottom = composeRule.onNodeWithTag("nav_tab_MESSAGES")
-            .getUnclippedBoundsInRoot().bottom
+        val insetTabBottom =
+            composeRule
+                .onNodeWithTag("nav_tab_MESSAGES")
+                .getUnclippedBoundsInRoot()
+                .bottom
         assertTrue(
             "Bottom nav tab bottom ($insetTabBottom) must sit above 48dp 3-button nav bar (max ${rootHeightDp - 48.dp})",
             insetTabBottom <= rootHeightDp - 48.dp + 1.dp,

@@ -11,7 +11,6 @@ import java.util.Locale
  * carrier shortcodes, and personal 10-digit/+91 mobile numbers.
  */
 object TraiHeaderParser {
-
     // Matches standard DLT header: 2-char operator+circle, hyphen (optional space), 3-9 alnum entity, optional -P/-S/-T/-G suffix
     private val DLT_WITH_SUFFIX_REGEX =
         Regex("^([A-Z]{2})[-\\s]?([A-Z0-9]{3,9})-([PSTG])$")
@@ -45,13 +44,14 @@ object TraiHeaderParser {
             val prefix = match.groupValues[1]
             val entity = match.groupValues[2]
             val suffixChar = match.groupValues[3]
-            val suffix = when (suffixChar) {
-                "P" -> TraiSuffix.P
-                "S" -> TraiSuffix.S
-                "T" -> TraiSuffix.T
-                "G" -> TraiSuffix.G
-                else -> TraiSuffix.NONE
-            }
+            val suffix =
+                when (suffixChar) {
+                    "P" -> TraiSuffix.P
+                    "S" -> TraiSuffix.S
+                    "T" -> TraiSuffix.T
+                    "G" -> TraiSuffix.G
+                    else -> TraiSuffix.NONE
+                }
             val canonical = "$prefix-$entity-${suffix.name}"
             return TraiHeaderInfo(
                 rawSender = trimmed,
@@ -60,7 +60,7 @@ object TraiHeaderParser {
                 principalEntityCode = entity,
                 suffix = suffix,
                 senderKind = SenderKind.DLT_HEADER,
-                displaySubtitle = suffix.subtitle
+                displaySubtitle = suffix.subtitle,
             )
         }
 
@@ -70,7 +70,7 @@ object TraiHeaderParser {
                 normalizedSender = match.groupValues[1],
                 suffix = TraiSuffix.P,
                 senderKind = SenderKind.PROMO_NUMERIC_140,
-                displaySubtitle = TraiSuffix.P.subtitle
+                displaySubtitle = TraiSuffix.P.subtitle,
             )
         }
 
@@ -80,7 +80,7 @@ object TraiHeaderParser {
                 normalizedSender = "+91${match.groupValues[1]}",
                 suffix = TraiSuffix.NONE,
                 senderKind = SenderKind.PERSONAL_NUMBER,
-                displaySubtitle = "Personal number"
+                displaySubtitle = "Personal number",
             )
         }
 
@@ -94,7 +94,7 @@ object TraiHeaderParser {
                 principalEntityCode = entity,
                 suffix = TraiSuffix.NONE,
                 senderKind = SenderKind.DLT_HEADER,
-                displaySubtitle = "Legacy header"
+                displaySubtitle = "Legacy header",
             )
         }
 
@@ -104,7 +104,7 @@ object TraiHeaderParser {
                 normalizedSender = compactPhone,
                 suffix = TraiSuffix.NONE,
                 senderKind = SenderKind.SHORT_CODE,
-                displaySubtitle = "Shortcode"
+                displaySubtitle = "Shortcode",
             )
         }
 
@@ -115,7 +115,7 @@ object TraiHeaderParser {
                 principalEntityCode = upper,
                 suffix = TraiSuffix.NONE,
                 senderKind = SenderKind.DLT_HEADER,
-                displaySubtitle = "Standard Sender"
+                displaySubtitle = "Standard Sender",
             )
         }
 
@@ -124,7 +124,7 @@ object TraiHeaderParser {
             normalizedSender = upper,
             suffix = TraiSuffix.NONE,
             senderKind = SenderKind.UNKNOWN,
-            displaySubtitle = TraiSuffix.NONE.subtitle
+            displaySubtitle = TraiSuffix.NONE.subtitle,
         )
     }
 }

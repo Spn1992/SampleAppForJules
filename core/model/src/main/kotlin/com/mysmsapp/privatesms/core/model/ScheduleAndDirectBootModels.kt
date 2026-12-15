@@ -1,10 +1,10 @@
 package com.mysmsapp.privatesms.core.model
 
+import kotlinx.serialization.Serializable
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.UUID
-import kotlinx.serialization.Serializable
 
 /**
  * Privacy-safe item classification stored inside the Tink-encrypted Direct Boot trigger index.
@@ -65,11 +65,12 @@ enum class ReminderType {
     CUSTOM,
     ;
 
-    fun toDirectBootItemType(): DirectBootItemType = when (this) {
-        TRAVEL -> DirectBootItemType.TRAVEL_REMINDER
-        BILL -> DirectBootItemType.BILL_REMINDER
-        APPOINTMENT, CUSTOM -> DirectBootItemType.CUSTOM_REMINDER
-    }
+    fun toDirectBootItemType(): DirectBootItemType =
+        when (this) {
+            TRAVEL -> DirectBootItemType.TRAVEL_REMINDER
+            BILL -> DirectBootItemType.BILL_REMINDER
+            APPOINTMENT, CUSTOM -> DirectBootItemType.CUSTOM_REMINDER
+        }
 }
 
 @Serializable
@@ -114,25 +115,36 @@ enum class ExactAlarmDeliveryMode {
  * and `SmsManager` radio callbacks resolve accurately even after background process death.
  */
 object PendingIntentRequestCodes {
-    fun forSmsSegment(scheduleUuid: String, partIndex: Int): Int {
+    fun forSmsSegment(
+        scheduleUuid: String,
+        partIndex: Int,
+    ): Int {
         require(partIndex >= 0) { "partIndex must be non-negative: $partIndex" }
         val canonicalUuid = UUID.fromString(scheduleUuid).toString().lowercase()
         return positive31BitHash("privatesms:sms-segment:v1:$canonicalUuid:$partIndex")
     }
 
-    fun forAlarmTrigger(itemType: DirectBootItemType, scheduleUuid: String): Int {
+    fun forAlarmTrigger(
+        itemType: DirectBootItemType,
+        scheduleUuid: String,
+    ): Int {
         val canonicalUuid = UUID.fromString(scheduleUuid).toString().lowercase()
         return positive31BitHash("privatesms:alarm-trigger:v1:${itemType.name}:$canonicalUuid")
     }
 
-    fun forNotification(itemType: DirectBootItemType, scheduleUuid: String): Int {
+    fun forNotification(
+        itemType: DirectBootItemType,
+        scheduleUuid: String,
+    ): Int {
         val canonicalUuid = UUID.fromString(scheduleUuid).toString().lowercase()
         return positive31BitHash("privatesms:notification:v1:${itemType.name}:$canonicalUuid")
     }
 
     private fun positive31BitHash(domainInput: String): Int {
-        val digest = MessageDigest.getInstance("SHA-256")
-            .digest(domainInput.toByteArray(StandardCharsets.UTF_8))
+        val digest =
+            MessageDigest
+                .getInstance("SHA-256")
+                .digest(domainInput.toByteArray(StandardCharsets.UTF_8))
         val raw = ByteBuffer.wrap(digest, 0, Int.SIZE_BYTES).int and Int.MAX_VALUE
         return if (raw == 0) 1 else raw
     }

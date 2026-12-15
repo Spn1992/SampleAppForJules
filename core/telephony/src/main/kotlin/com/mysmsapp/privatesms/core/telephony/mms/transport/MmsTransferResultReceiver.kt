@@ -13,18 +13,21 @@ import dagger.hilt.internal.GeneratedComponentManagerHolder
  * callbacks from [SmsManager.sendMultimediaMessage] and [SmsManager.downloadMultimediaMessage].
  */
 class MmsTransferResultReceiver : BroadcastReceiver() {
-
     var coordinator: MmsTransportCoordinator? = null
 
-    override fun onReceive(context: Context, intent: Intent?) {
+    override fun onReceive(
+        context: Context,
+        intent: Intent?,
+    ) {
         if (intent == null) return
         val action = intent.action
         if (action != ACTION_MMS_SENT && action != ACTION_MMS_DOWNLOADED) return
         val resolvedCoordinator = resolveCoordinator(context) ?: return
 
-        val transferId = intent.getStringExtra(EXTRA_TRANSFER_ID)
-            ?: intent.data?.lastPathSegment
-            ?: return
+        val transferId =
+            intent.getStringExtra(EXTRA_TRANSFER_ID)
+                ?: intent.data?.lastPathSegment
+                ?: return
 
         val responseData = intent.getByteArrayExtra(SmsManager.EXTRA_MMS_DATA)
         val httpStatus = intent.getIntExtra(SmsManager.EXTRA_MMS_HTTP_STATUS, 0)
@@ -41,7 +44,8 @@ class MmsTransferResultReceiver : BroadcastReceiver() {
         testCoordinatorOverride?.let { return it }
         val app = context.applicationContext
         if (app is GeneratedComponentManagerHolder) {
-            return EntryPointAccessors.fromApplication(app, TelephonyReceiverEntryPoint::class.java)
+            return EntryPointAccessors
+                .fromApplication(app, TelephonyReceiverEntryPoint::class.java)
                 .mmsTransportCoordinator()
         }
         return null

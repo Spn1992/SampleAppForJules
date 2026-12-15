@@ -1,7 +1,5 @@
 package com.mysmsapp.privatesms.feature.inbox
 
-import android.content.ClipDescription
-import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -32,14 +30,12 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -53,8 +49,6 @@ import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.SmsCategory
-import java.io.File
-import java.io.FileOutputStream
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -66,35 +60,39 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.io.FileOutputStream
 
 @Suppress("LargeClass")
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
 class ConversationMoveRuleScreenTest {
-
     @get:Rule
     val composeRule = createComposeRule()
 
     private lateinit var db: PrivateSmsDatabase
     private lateinit var repository: ScopedInboxRepository
 
-    private val threadMessages = listOf(
-        IncomingSms(
-            messageId = "msg-debit-1",
-            sender = "AX-HDFCBK-S",
-            body = "HDFC Bank Credit Card XX4821 used for INR 18,450.00 at AMAZON. To check EMI eligibility log on hdfcbk.io/emi T&C Apply",
-            timestampEpochMs = 1_764_920_040_000L,
-            formattedTime = "10:14 AM"
-        ),
-        IncomingSms(
-            messageId = "msg-loan-2",
-            sender = "AX-HDFCBK-S",
-            body = "Dear Customer, Pre-approved Personal Loan of Rs. 5,00,000 on A/c XX1902. Check eligibility: hdfcbk.io/pl",
-            timestampEpochMs = 1_764_925_320_000L,
-            formattedTime = "11:42 AM"
+    private val threadMessages =
+        listOf(
+            IncomingSms(
+                messageId = "msg-debit-1",
+                sender = "AX-HDFCBK-S",
+                body =
+                    "HDFC Bank Credit Card XX4821 used for INR 18,450.00 at AMAZON. " +
+                        "To check EMI eligibility log on hdfcbk.io/emi T&C Apply",
+                timestampEpochMs = 1_764_920_040_000L,
+                formattedTime = "10:14 AM",
+            ),
+            IncomingSms(
+                messageId = "msg-loan-2",
+                sender = "AX-HDFCBK-S",
+                body = "Dear Customer, Pre-approved Personal Loan of Rs. 5,00,000 on A/c XX1902. Check eligibility: hdfcbk.io/pl",
+                timestampEpochMs = 1_764_925_320_000L,
+                formattedTime = "11:42 AM",
+            ),
         )
-    )
 
     @Before
     fun setUp() {
@@ -110,22 +108,24 @@ class ConversationMoveRuleScreenTest {
 
     @Test
     fun `move sheet defaults to Only similar messages, captures Stitch screenshot, and supports Why is this here edit flow`() {
-        val controller = InboxMoveRuleController(
-            repository = repository,
-            senderHeader = "AX-HDFCBK-S",
-            initialMessages = threadMessages,
-            initialSelectedMessageId = "msg-loan-2",
-            initialSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE
-        )
+        val controller =
+            InboxMoveRuleController(
+                repository = repository,
+                senderHeader = "AX-HDFCBK-S",
+                initialMessages = threadMessages,
+                initialSelectedMessageId = "msg-loan-2",
+                initialSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
+            )
         runBlocking { controller.refresh() }
 
         composeRule.setContent {
             val state by controller.uiState.collectAsState()
             MySmsTheme {
                 Box(
-                    modifier = Modifier
-                        .width(390.dp)
-                        .height(844.dp)
+                    modifier =
+                        Modifier
+                            .width(390.dp)
+                            .height(844.dp),
                 ) {
                     ConversationMoveRuleScreen(
                         state = state,
@@ -137,7 +137,7 @@ class ConversationMoveRuleScreenTest {
                         onOpenWhyIsThisHere = controller::openWhyIsThisHere,
                         onEditRuleFromWhySheet = controller::openEditRuleSheet,
                         onDeleteActiveRule = { id -> runBlocking { controller.removeRule(id) } },
-                        onDismissSheet = controller::dismissSheet
+                        onDismissSheet = controller::dismissSheet,
                     )
                 }
             }
@@ -149,21 +149,24 @@ class ConversationMoveRuleScreenTest {
         composeRule.onNodeWithText("AX-HDFCBK-S").assertIsDisplayed()
         composeRule.onNodeWithText("Service (-S)").assertIsDisplayed()
         composeRule.onNodeWithText("Move message & set rule").assertIsDisplayed()
-        composeRule.onNodeWithText(
-            "Matched TRAI -S header, overridden by Loan offer intent (not added to Passbook)"
-        ).assertIsDisplayed()
+        composeRule
+            .onNodeWithText(
+                "Matched TRAI -S header, overridden by Loan offer intent (not added to Passbook)",
+            ).assertIsDisplayed()
 
         composeRule.onNodeWithTag("dest_chip_PROMOTIONS").assertIsSelected()
         composeRule.onNodeWithTag("dest_chip_TRANSACTIONS").assertIsNotSelected()
-        val destChipTags = listOf(
-            "dest_chip_TRANSACTIONS",
-            "dest_chip_PROMOTIONS",
-            "dest_chip_PERSONAL",
-            "dest_chip_CUSTOM_FOLDER",
-        )
-        val destChipBounds = destChipTags.map { tag ->
-            composeRule.onNodeWithTag(tag).getUnclippedBoundsInRoot()
-        }
+        val destChipTags =
+            listOf(
+                "dest_chip_TRANSACTIONS",
+                "dest_chip_PROMOTIONS",
+                "dest_chip_PERSONAL",
+                "dest_chip_CUSTOM_FOLDER",
+            )
+        val destChipBounds =
+            destChipTags.map { tag ->
+                composeRule.onNodeWithTag(tag).getUnclippedBoundsInRoot()
+            }
         destChipBounds.zipWithNext().forEachIndexed { idx, (leftChip, rightChip) ->
             assertTrue(
                 "Adjacent destination chips ${destChipTags[idx]} and ${destChipTags[idx + 1]} must not overlap: $leftChip vs $rightChip",
@@ -199,17 +202,21 @@ class ConversationMoveRuleScreenTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("why_is_this_here_sheet").assertIsDisplayed()
-        composeRule.onNodeWithText(
-            "AX-HDFCBK-S • TRAI -S (Service) prior (+0.15)"
-        ).assertIsDisplayed()
-        composeRule.onNodeWithText(
-            "Scoped rule: Only similar messages from AX-HDFCBK-S"
-        ).assertIsDisplayed()
+        composeRule
+            .onNodeWithText(
+                "AX-HDFCBK-S • TRAI -S (Service) prior (+0.15)",
+            ).assertIsDisplayed()
+        composeRule
+            .onNodeWithText(
+                "Scoped rule: Only similar messages from AX-HDFCBK-S",
+            ).assertIsDisplayed()
         composeRule.onNodeWithTag("why_edit_rule_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("why_remove_rule_button")
+        composeRule
+            .onNodeWithTag("why_remove_rule_button")
             .assertIsDisplayed()
             .assertMinTouchTarget48dp("why_remove_rule_button")
-        composeRule.onNodeWithContentDescription("Close")
+        composeRule
+            .onNodeWithContentDescription("Close")
             .assertIsDisplayed()
             .assertMinTouchTarget48dp("why_close_button")
 
@@ -231,40 +238,47 @@ class ConversationMoveRuleScreenTest {
                     sender = "AX-HDFCBK-S",
                     body = "382910 is your OTP for NetBanking login. Do not share.",
                     timestampEpochMs = 1_764_927_000_000L,
-                    formattedTime = "12:10 PM"
-                )
+                    formattedTime = "12:10 PM",
+                ),
             )
         }
-        val otpEvaluated = controller.uiState.value.messages.first { it.sms.messageId == "msg-otp-3" }
+        val otpEvaluated =
+            controller.uiState.value.messages
+                .first { it.sms.messageId == "msg-otp-3" }
         assertEquals(SmsCategory.TRANSACTIONS, otpEvaluated.decision.category)
     }
 
     @Test
     fun `displays phishing warning banner when OTP or debit text arrives on Promotional -P sender`() {
-        val phishingMessages = listOf(
-            IncomingSms(
-                messageId = "p-phish-1",
-                sender = "VK-FAKEBK-P",
-                body = "URGENT: 492817 is your OTP to reactivate suspended account. Rs. 49,999 debited from A/c XX1234. Verify at bit.ly/kyc-fix",
-                timestampEpochMs = 1_764_928_000_000L,
-                formattedTime = "12:30 PM"
+        val phishingMessages =
+            listOf(
+                IncomingSms(
+                    messageId = "p-phish-1",
+                    sender = "VK-FAKEBK-P",
+                    body =
+                        "URGENT: 492817 is your OTP to reactivate suspended account. " +
+                            "Rs. 49,999 debited from A/c XX1234. Verify at bit.ly/kyc-fix",
+                    timestampEpochMs = 1_764_928_000_000L,
+                    formattedTime = "12:30 PM",
+                ),
             )
-        )
-        val controller = InboxMoveRuleController(
-            repository = repository,
-            senderHeader = "VK-FAKEBK-P",
-            initialMessages = phishingMessages,
-            initialSheetMode = ActiveSheetMode.NONE
-        )
+        val controller =
+            InboxMoveRuleController(
+                repository = repository,
+                senderHeader = "VK-FAKEBK-P",
+                initialMessages = phishingMessages,
+                initialSheetMode = ActiveSheetMode.NONE,
+            )
         runBlocking { controller.refresh() }
 
         composeRule.setContent {
             val state by controller.uiState.collectAsState()
             MySmsTheme {
                 Box(
-                    modifier = Modifier
-                        .width(390.dp)
-                        .height(844.dp)
+                    modifier =
+                        Modifier
+                            .width(390.dp)
+                            .height(844.dp),
                 ) {
                     ConversationMoveRuleScreen(state = state)
                 }
@@ -273,7 +287,8 @@ class ConversationMoveRuleScreenTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("Promotional (-P)").assertIsDisplayed()
-        composeRule.onNodeWithTag("phishing_warning_banner")
+        composeRule
+            .onNodeWithTag("phishing_warning_banner")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
         composeRule.onNodeWithText("Promotions").assertIsDisplayed()
@@ -285,83 +300,92 @@ class ConversationMoveRuleScreenTest {
 
     @Test
     fun `renders outbound Sent and Failed bubbles with Retry, dual-SIM chip, Hindi 2-segment counter, and captures Stitch screenshot`() {
-        val threadItems = listOf(
-            IncomingSms(
-                messageId = "sms:101",
-                sender = "+91 98201 44120",
-                body = "Did you reach the Pune office safely?",
-                timestampEpochMs = 1_764_920_000_000L,
-                formattedTime = "10:12 AM",
-            ),
-            IncomingSms(
-                messageId = "sms:102",
-                sender = "+91 98201 44120",
-                body = "Yes, just reached! Will share the notes shortly.",
-                timestampEpochMs = 1_764_920_060_000L,
-                formattedTime = "10:13 AM",
-            ),
-            IncomingSms(
-                messageId = "sms:103",
-                sender = "+91 98201 44120",
-                body = "Sending the gate pass code now: 482910",
-                timestampEpochMs = 1_764_920_120_000L,
-                formattedTime = "10:14 AM",
-            ),
-        )
+        val threadItems =
+            listOf(
+                IncomingSms(
+                    messageId = "sms:101",
+                    sender = "+91 98201 44120",
+                    body = "Did you reach the Pune office safely?",
+                    timestampEpochMs = 1_764_920_000_000L,
+                    formattedTime = "10:12 AM",
+                ),
+                IncomingSms(
+                    messageId = "sms:102",
+                    sender = "+91 98201 44120",
+                    body = "Yes, just reached! Will share the notes shortly.",
+                    timestampEpochMs = 1_764_920_060_000L,
+                    formattedTime = "10:13 AM",
+                ),
+                IncomingSms(
+                    messageId = "sms:103",
+                    sender = "+91 98201 44120",
+                    body = "Sending the gate pass code now: 482910",
+                    timestampEpochMs = 1_764_920_120_000L,
+                    formattedTime = "10:14 AM",
+                ),
+            )
         val evaluated = runBlocking { repository.evaluateAndPersistBatch(threadItems) }
         val hindi75 = "नमस्ते आरव, मीटिंग 3 बजे शुरू होगी। कृपया समय पर जुड़ें और सभी नोट्स लाएं।!"
         assertEquals(75, hindi75.length)
 
         var retriedUri: String? = null
-        val sims = listOf(
-            com.mysmsapp.privatesms.core.telephony.ActiveSimSlot(
-                subscriptionId = 1,
-                simSlotIndex = 0,
-                carrierName = "Airtel",
-                displayName = "Airtel",
-                isDefaultSms = true,
-            ),
-            com.mysmsapp.privatesms.core.telephony.ActiveSimSlot(
-                subscriptionId = 2,
-                simSlotIndex = 1,
-                carrierName = "Jio",
-                displayName = "Jio",
-                isDefaultSms = false,
-            ),
-        )
-        val uiState = ConversationMoveUiState(
-            threadHeader = com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser.parse("Aarav Sharma"),
-            dateLabel = "Today",
-            messages = evaluated,
-            selectedMessageId = null,
-            activeSheetMode = ActiveSheetMode.NONE,
-            outboundMetaByMessageId = mapOf(
-                "sms:102" to OutboundMessageMeta(
-                    providerUri = "content://sms/102",
-                    status = OutboundMessageStatus.SENT,
-                    simLabel = "SIM 1",
+        val sims =
+            listOf(
+                com.mysmsapp.privatesms.core.telephony.ActiveSimSlot(
                     subscriptionId = 1,
+                    simSlotIndex = 0,
+                    carrierName = "Airtel",
+                    displayName = "Airtel",
+                    isDefaultSms = true,
                 ),
-                "sms:103" to OutboundMessageMeta(
-                    providerUri = "content://sms/103",
-                    status = OutboundMessageStatus.FAILED,
-                    simLabel = "SIM 1",
-                    subscriptionId = 1,
+                com.mysmsapp.privatesms.core.telephony.ActiveSimSlot(
+                    subscriptionId = 2,
+                    simSlotIndex = 1,
+                    carrierName = "Jio",
+                    displayName = "Jio",
+                    isDefaultSms = false,
                 ),
-            ),
-            replyDraft = hindi75,
-            availableSims = sims,
-            selectedSubscriptionId = 2,
-            hasReadPhoneStatePermission = true,
-            isSmsRoleHeld = true,
-        )
+            )
+        val uiState =
+            ConversationMoveUiState(
+                threadHeader =
+                    com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
+                        .parse("Aarav Sharma"),
+                dateLabel = "Today",
+                messages = evaluated,
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+                outboundMetaByMessageId =
+                    mapOf(
+                        "sms:102" to
+                            OutboundMessageMeta(
+                                providerUri = "content://sms/102",
+                                status = OutboundMessageStatus.SENT,
+                                simLabel = "SIM 1",
+                                subscriptionId = 1,
+                            ),
+                        "sms:103" to
+                            OutboundMessageMeta(
+                                providerUri = "content://sms/103",
+                                status = OutboundMessageStatus.FAILED,
+                                simLabel = "SIM 1",
+                                subscriptionId = 1,
+                            ),
+                    ),
+                replyDraft = hindi75,
+                availableSims = sims,
+                selectedSubscriptionId = 2,
+                hasReadPhoneStatePermission = true,
+                isSmsRoleHeld = true,
+            )
 
         composeRule.setContent {
             MySmsTheme {
                 Box(
-                    modifier = Modifier
-                        .width(390.dp)
-                        .height(844.dp),
+                    modifier =
+                        Modifier
+                            .width(390.dp)
+                            .height(844.dp),
                 ) {
                     ConversationMoveRuleScreen(
                         state = uiState,
@@ -397,12 +421,13 @@ class ConversationMoveRuleScreenTest {
 
     @Test
     fun `overflow menu displays Lock conversation to Vault and Move to Trash actions and invokes callbacks`() {
-        val controller = InboxMoveRuleController(
-            repository = repository,
-            senderHeader = "AX-HDFCBK-S",
-            initialMessages = threadMessages,
-            initialSheetMode = ActiveSheetMode.NONE
-        )
+        val controller =
+            InboxMoveRuleController(
+                repository = repository,
+                senderHeader = "AX-HDFCBK-S",
+                initialMessages = threadMessages,
+                initialSheetMode = ActiveSheetMode.NONE,
+            )
         runBlocking { controller.refresh() }
 
         var lockedToVaultCount = 0
@@ -412,9 +437,10 @@ class ConversationMoveRuleScreenTest {
             val state by controller.uiState.collectAsState()
             MySmsTheme {
                 Box(
-                    modifier = Modifier
-                        .width(390.dp)
-                        .height(844.dp)
+                    modifier =
+                        Modifier
+                            .width(390.dp)
+                            .height(844.dp),
                 ) {
                     ConversationMoveRuleScreen(
                         state = state,
@@ -447,100 +473,110 @@ class ConversationMoveRuleScreenTest {
     fun `renders multi-day conversation with clear visual hierarchy in light and dark themes`() {
         val dayOneBase = 1_764_833_600_000L // 2025-12-04
         val dayTwoBase = 1_764_920_000_000L // 2025-12-05
-        val threadItems = listOf(
-            IncomingSms(
-                messageId = "multi-1",
-                sender = "+91 98201 44120",
-                body = "Hey! Are we still on for the architecture review tomorrow?",
-                timestampEpochMs = dayOneBase,
-                formattedTime = "6:40 PM",
-            ),
-            IncomingSms(
-                messageId = "multi-2",
-                sender = "+91 98201 44120",
-                body = "Yes, 10 AM works great.",
-                timestampEpochMs = dayOneBase + 120_000L,
-                formattedTime = "6:42 PM",
-            ),
-            IncomingSms(
-                messageId = "multi-3",
-                sender = "+91 98201 44120",
-                body = "Did you reach the Pune office safely?",
-                timestampEpochMs = dayTwoBase,
-                formattedTime = "10:12 AM",
-            ),
-            IncomingSms(
-                messageId = "multi-4",
-                sender = "+91 98201 44120",
-                body = "On my way!",
-                timestampEpochMs = dayTwoBase + 60_000L,
-                formattedTime = "10:13 AM",
-            ),
-            IncomingSms(
-                messageId = "multi-5",
-                sender = "+91 98201 44120",
-                body = "Sending the gate pass code now: 482910",
-                timestampEpochMs = dayTwoBase + 120_000L,
-                formattedTime = "10:14 AM",
-            ),
-        )
+        val threadItems =
+            listOf(
+                IncomingSms(
+                    messageId = "multi-1",
+                    sender = "+91 98201 44120",
+                    body = "Hey! Are we still on for the architecture review tomorrow?",
+                    timestampEpochMs = dayOneBase,
+                    formattedTime = "6:40 PM",
+                ),
+                IncomingSms(
+                    messageId = "multi-2",
+                    sender = "+91 98201 44120",
+                    body = "Yes, 10 AM works great.",
+                    timestampEpochMs = dayOneBase + 120_000L,
+                    formattedTime = "6:42 PM",
+                ),
+                IncomingSms(
+                    messageId = "multi-3",
+                    sender = "+91 98201 44120",
+                    body = "Did you reach the Pune office safely?",
+                    timestampEpochMs = dayTwoBase,
+                    formattedTime = "10:12 AM",
+                ),
+                IncomingSms(
+                    messageId = "multi-4",
+                    sender = "+91 98201 44120",
+                    body = "On my way!",
+                    timestampEpochMs = dayTwoBase + 60_000L,
+                    formattedTime = "10:13 AM",
+                ),
+                IncomingSms(
+                    messageId = "multi-5",
+                    sender = "+91 98201 44120",
+                    body = "Sending the gate pass code now: 482910",
+                    timestampEpochMs = dayTwoBase + 120_000L,
+                    formattedTime = "10:14 AM",
+                ),
+            )
         val evaluated = runBlocking { repository.evaluateAndPersistBatch(threadItems) }
-        val sims = listOf(
-            com.mysmsapp.privatesms.core.telephony.ActiveSimSlot(
-                subscriptionId = 1,
-                simSlotIndex = 0,
-                carrierName = "Airtel",
-                displayName = "Airtel",
-                isDefaultSms = true,
-            ),
-            com.mysmsapp.privatesms.core.telephony.ActiveSimSlot(
-                subscriptionId = 2,
-                simSlotIndex = 1,
-                carrierName = "Jio",
-                displayName = "Jio",
-                isDefaultSms = false,
-            ),
-        )
-        val uiState = ConversationMoveUiState(
-            threadHeader = com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser.parse("Aarav Sharma"),
-            dateLabel = "Today",
-            messages = evaluated,
-            selectedMessageId = null,
-            activeSheetMode = ActiveSheetMode.NONE,
-            outboundMetaByMessageId = mapOf(
-                "multi-2" to OutboundMessageMeta(
-                    providerUri = "content://sms/202",
-                    status = OutboundMessageStatus.SENT,
-                    simLabel = "SIM 1",
+        val sims =
+            listOf(
+                com.mysmsapp.privatesms.core.telephony.ActiveSimSlot(
                     subscriptionId = 1,
+                    simSlotIndex = 0,
+                    carrierName = "Airtel",
+                    displayName = "Airtel",
+                    isDefaultSms = true,
                 ),
-                "multi-4" to OutboundMessageMeta(
-                    providerUri = "content://sms/204",
-                    status = OutboundMessageStatus.SENT,
-                    simLabel = "SIM 1",
-                    subscriptionId = 1,
+                com.mysmsapp.privatesms.core.telephony.ActiveSimSlot(
+                    subscriptionId = 2,
+                    simSlotIndex = 1,
+                    carrierName = "Jio",
+                    displayName = "Jio",
+                    isDefaultSms = false,
                 ),
-                "multi-5" to OutboundMessageMeta(
-                    providerUri = "content://sms/205",
-                    status = OutboundMessageStatus.FAILED,
-                    simLabel = "SIM 1",
-                    subscriptionId = 1,
-                ),
-            ),
-            replyDraft = "See you at Gate 2 in 5 mins",
-            availableSims = sims,
-            selectedSubscriptionId = 2,
-            hasReadPhoneStatePermission = true,
-            isSmsRoleHeld = true,
-        )
+            )
+        val uiState =
+            ConversationMoveUiState(
+                threadHeader =
+                    com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
+                        .parse("Aarav Sharma"),
+                dateLabel = "Today",
+                messages = evaluated,
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+                outboundMetaByMessageId =
+                    mapOf(
+                        "multi-2" to
+                            OutboundMessageMeta(
+                                providerUri = "content://sms/202",
+                                status = OutboundMessageStatus.SENT,
+                                simLabel = "SIM 1",
+                                subscriptionId = 1,
+                            ),
+                        "multi-4" to
+                            OutboundMessageMeta(
+                                providerUri = "content://sms/204",
+                                status = OutboundMessageStatus.SENT,
+                                simLabel = "SIM 1",
+                                subscriptionId = 1,
+                            ),
+                        "multi-5" to
+                            OutboundMessageMeta(
+                                providerUri = "content://sms/205",
+                                status = OutboundMessageStatus.FAILED,
+                                simLabel = "SIM 1",
+                                subscriptionId = 1,
+                            ),
+                    ),
+                replyDraft = "See you at Gate 2 in 5 mins",
+                availableSims = sims,
+                selectedSubscriptionId = 2,
+                hasReadPhoneStatePermission = true,
+                isSmsRoleHeld = true,
+            )
 
         var darkMode by androidx.compose.runtime.mutableStateOf(false)
         composeRule.setContent {
             MySmsTheme(darkTheme = darkMode) {
                 Box(
-                    modifier = Modifier
-                        .width(390.dp)
-                        .height(844.dp),
+                    modifier =
+                        Modifier
+                            .width(390.dp)
+                            .height(844.dp),
                 ) {
                     ConversationMoveRuleScreen(state = uiState)
                 }
@@ -569,22 +605,24 @@ class ConversationMoveRuleScreenTest {
     @OptIn(ExperimentalTestApi::class)
     @Test
     fun `Move and Why sheets render inside modal dialog without sibling scrim and dismiss on Back and Escape`() {
-        val controller = InboxMoveRuleController(
-            repository = repository,
-            senderHeader = "AX-HDFCBK-S",
-            initialMessages = threadMessages,
-            initialSelectedMessageId = "msg-loan-2",
-            initialSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
-        )
+        val controller =
+            InboxMoveRuleController(
+                repository = repository,
+                senderHeader = "AX-HDFCBK-S",
+                initialMessages = threadMessages,
+                initialSelectedMessageId = "msg-loan-2",
+                initialSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
+            )
         runBlocking { controller.refresh() }
 
         composeRule.setContent {
             val state by controller.uiState.collectAsState()
             MySmsTheme {
                 Box(
-                    modifier = Modifier
-                        .width(390.dp)
-                        .height(844.dp),
+                    modifier =
+                        Modifier
+                            .width(390.dp)
+                            .height(844.dp),
                 ) {
                     ConversationMoveRuleScreen(
                         state = state,
@@ -606,14 +644,16 @@ class ConversationMoveRuleScreenTest {
         // No sibling Box scrim exists; Move sheet is rendered in a modal Dialog window
         composeRule.onNodeWithTag("sheet_scrim").assertDoesNotExist()
         composeRule.onNode(isDialog()).assertIsDisplayed()
-        composeRule.onNode(hasTestTag("move_message_bottom_sheet") and hasAnyAncestor(isDialog()))
+        composeRule
+            .onNode(hasTestTag("move_message_bottom_sheet") and hasAnyAncestor(isDialog()))
             .assertIsDisplayed()
 
         // Switching to Why sheet keeps modal Dialog active
         composeRule.onNodeWithTag("why_is_this_here_card").performClick()
         composeRule.waitForIdle()
         composeRule.onNode(isDialog()).assertIsDisplayed()
-        composeRule.onNode(hasTestTag("why_is_this_here_sheet") and hasAnyAncestor(isDialog()))
+        composeRule
+            .onNode(hasTestTag("why_is_this_here_sheet") and hasAnyAncestor(isDialog()))
             .assertIsDisplayed()
 
         // Pressing Back dismisses Why sheet
@@ -627,7 +667,8 @@ class ConversationMoveRuleScreenTest {
         // Re-open Move sheet and verify Escape dismisses it
         composeRule.onNodeWithTag("sms_bubble_msg-loan-2").performClick()
         composeRule.waitForIdle()
-        composeRule.onNode(hasTestTag("move_message_bottom_sheet") and hasAnyAncestor(isDialog()))
+        composeRule
+            .onNode(hasTestTag("move_message_bottom_sheet") and hasAnyAncestor(isDialog()))
             .assertIsDisplayed()
         composeRule.onNodeWithTag("move_message_bottom_sheet").performKeyInput {
             pressKey(Key.Escape)
@@ -639,13 +680,14 @@ class ConversationMoveRuleScreenTest {
 
     @Test
     fun `maintains 48dp touch bounds and non-overlapping chips at 200 percent font scale`() {
-        val controller = InboxMoveRuleController(
-            repository = repository,
-            senderHeader = "AX-HDFCBK-S",
-            initialMessages = threadMessages,
-            initialSelectedMessageId = "msg-loan-2",
-            initialSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
-        )
+        val controller =
+            InboxMoveRuleController(
+                repository = repository,
+                senderHeader = "AX-HDFCBK-S",
+                initialMessages = threadMessages,
+                initialSelectedMessageId = "msg-loan-2",
+                initialSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
+            )
         runBlocking { controller.refresh() }
 
         composeRule.setContent {
@@ -656,9 +698,10 @@ class ConversationMoveRuleScreenTest {
             ) {
                 MySmsTheme {
                     Box(
-                        modifier = Modifier
-                            .width(390.dp)
-                            .height(844.dp),
+                        modifier =
+                            Modifier
+                                .width(390.dp)
+                                .height(844.dp),
                     ) {
                         ConversationMoveRuleScreen(
                             state = state,
@@ -686,15 +729,17 @@ class ConversationMoveRuleScreenTest {
     }
 
     private fun assertDestinationChipsAccessibleAt200Percent() {
-        val chipTags = listOf(
-            "dest_chip_TRANSACTIONS",
-            "dest_chip_PROMOTIONS",
-            "dest_chip_PERSONAL",
-            "dest_chip_CUSTOM_FOLDER",
-        )
-        val bounds = chipTags.map { tag ->
-            composeRule.onNodeWithTag(tag).getUnclippedBoundsInRoot()
-        }
+        val chipTags =
+            listOf(
+                "dest_chip_TRANSACTIONS",
+                "dest_chip_PROMOTIONS",
+                "dest_chip_PERSONAL",
+                "dest_chip_CUSTOM_FOLDER",
+            )
+        val bounds =
+            chipTags.map { tag ->
+                composeRule.onNodeWithTag(tag).getUnclippedBoundsInRoot()
+            }
         bounds.zipWithNext().forEachIndexed { idx, (leftChip, rightChip) ->
             assertTrue(
                 "Adjacent destination chips at 200% font scale must not overlap (${chipTags[idx]} vs ${chipTags[idx + 1]})",
@@ -711,31 +756,36 @@ class ConversationMoveRuleScreenTest {
 
     @Test
     fun `ConversationTopBar renders resolved contact name with raw phone number subtitle and initials`() {
-        val personalMessages = listOf(
-            IncomingSms(
-                messageId = "msg-contact-1",
-                sender = "+91 98201 44510",
-                body = "Hi! Are we still on for lunch today?",
-                timestampEpochMs = 1_764_920_040_000L,
-                formattedTime = "10:14 AM",
-            ),
-        )
+        val personalMessages =
+            listOf(
+                IncomingSms(
+                    messageId = "msg-contact-1",
+                    sender = "+91 98201 44510",
+                    body = "Hi! Are we still on for lunch today?",
+                    timestampEpochMs = 1_764_920_040_000L,
+                    formattedTime = "10:14 AM",
+                ),
+            )
         val evaluated = runBlocking { repository.evaluateAndPersistBatch(personalMessages) }
-        val uiState = ConversationMoveUiState(
-            threadHeader = com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser.parse("+91 98201 44510"),
-            contactDisplayName = "Ananya Sharma",
-            contactPhotoUri = null,
-            messages = evaluated,
-            selectedMessageId = null,
-            activeSheetMode = ActiveSheetMode.NONE,
-        )
+        val uiState =
+            ConversationMoveUiState(
+                threadHeader =
+                    com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
+                        .parse("+91 98201 44510"),
+                contactDisplayName = "Ananya Sharma",
+                contactPhotoUri = null,
+                messages = evaluated,
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+            )
 
         composeRule.setContent {
             MySmsTheme {
                 Box(
-                    modifier = Modifier
-                        .width(390.dp)
-                        .height(844.dp),
+                    modifier =
+                        Modifier
+                            .width(390.dp)
+                            .height(844.dp),
                 ) {
                     ConversationMoveRuleScreen(state = uiState)
                 }
@@ -743,10 +793,12 @@ class ConversationMoveRuleScreenTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Ananya Sharma")
+        composeRule
+            .onNodeWithText("Ananya Sharma")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
-        composeRule.onNodeWithText("+91 98201 44510")
+        composeRule
+            .onNodeWithText("+91 98201 44510")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
         composeRule.onNodeWithText("AS").assertIsDisplayed()
@@ -763,12 +815,21 @@ class ConversationMoveRuleScreenTest {
 
     @OptIn(ExperimentalRoborazziApi::class)
     private fun saveRootScreenshot(file: File) {
-        val roots = composeRule.onAllNodes(androidx.compose.ui.test.isRoot()).fetchSemanticsNodes()
+        val roots =
+            composeRule
+                .onAllNodes(
+                    androidx.compose.ui.test
+                        .isRoot(),
+                ).fetchSemanticsNodes()
         if (roots.size == 1) {
-            composeRule.onNode(androidx.compose.ui.test.isRoot()).captureRoboImage(
-                file = file,
-                roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record)
-            )
+            composeRule
+                .onNode(
+                    androidx.compose.ui.test
+                        .isRoot(),
+                ).captureRoboImage(
+                    file = file,
+                    roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record),
+                )
         } else {
             saveCompositeWindowScreenshot(file)
         }
@@ -776,12 +837,13 @@ class ConversationMoveRuleScreenTest {
 
     @Suppress("UNCHECKED_CAST")
     private fun saveCompositeWindowScreenshot(outputFile: File) {
-        val views: List<View> = runCatching {
-            val wmgClass = Class.forName("android.view.WindowManagerGlobal")
-            val instance = wmgClass.getMethod("getInstance").invoke(null)
-            val mViewsField = wmgClass.getDeclaredField("mViews").apply { isAccessible = true }
-            (mViewsField.get(instance) as List<View>).filter { it.isShown && it.width > 0 && it.height > 0 }
-        }.getOrElse { emptyList() }
+        val views: List<View> =
+            runCatching {
+                val wmgClass = Class.forName("android.view.WindowManagerGlobal")
+                val instance = wmgClass.getMethod("getInstance").invoke(null)
+                val mViewsField = wmgClass.getDeclaredField("mViews").apply { isAccessible = true }
+                (mViewsField.get(instance) as List<View>).filter { it.isShown && it.width > 0 && it.height > 0 }
+            }.getOrElse { emptyList() }
         require(views.isNotEmpty()) { "No root views found to render screenshot" }
         val baseRoot = views.first()
         val baseView = baseRoot.findViewById<View>(android.R.id.content) ?: baseRoot

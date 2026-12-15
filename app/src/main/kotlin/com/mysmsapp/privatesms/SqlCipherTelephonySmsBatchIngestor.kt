@@ -29,7 +29,6 @@ class SqlCipherTelephonySmsBatchIngestor(
     private val offlinePassbookRepository: OfflinePassbookRepository,
     private val ledgerEngine: PassbookLedgerEngine = PassbookLedgerEngine(),
 ) : TelephonySmsBatchIngestor {
-
     @Inject
     constructor(
         scopedInboxRepository: ScopedInboxRepository,
@@ -42,25 +41,25 @@ class SqlCipherTelephonySmsBatchIngestor(
 
     private val passbookDirty = AtomicBoolean(false)
 
-    override suspend fun ingestBatch(
-        messages: List<IngestedTelephonyMessage>,
-    ): Map<String, ClassificationDecision> {
+    override suspend fun ingestBatch(messages: List<IngestedTelephonyMessage>): Map<String, ClassificationDecision> {
         if (messages.isEmpty()) return emptyMap()
         val nowMs = System.currentTimeMillis()
-        val incoming = messages.map { msg ->
-            IncomingSms(
-                messageId = msg.smsId,
-                sender = msg.senderAddress,
-                body = msg.body,
-                timestampEpochMs = msg.timestampEpochMs,
-                formattedTime = msg.formattedTime,
-                simSlot = msg.simSlot,
+        val incoming =
+            messages.map { msg ->
+                IncomingSms(
+                    messageId = msg.smsId,
+                    sender = msg.senderAddress,
+                    body = msg.body,
+                    timestampEpochMs = msg.timestampEpochMs,
+                    formattedTime = msg.formattedTime,
+                    simSlot = msg.simSlot,
+                )
+            }
+        val evaluated =
+            scopedInboxRepository.evaluateAndPersistBatch(
+                messages = incoming,
+                nowEpochMs = nowMs,
             )
-        }
-        val evaluated = scopedInboxRepository.evaluateAndPersistBatch(
-            messages = incoming,
-            nowEpochMs = nowMs,
-        )
         val decisionById = evaluated.associate { it.sms.messageId to it.decision }
         if (evaluated.any { isFinancialDecision(it.decision) }) {
             passbookDirty.set(true)
@@ -72,11 +71,12 @@ class SqlCipherTelephonySmsBatchIngestor(
         pageSize: Int,
         findPresentIds: suspend (chunk: List<String>) -> Set<String>?,
     ): Int {
-        val result = offlinePassbookRepository.pruneMissingTelephonyIds(
-            pageSize = pageSize,
-            financialCategory = SmsCategory.TRANSACTIONS.name,
-            findPresentIds = findPresentIds,
-        )
+        val result =
+            offlinePassbookRepository.pruneMissingTelephonyIds(
+                pageSize = pageSize,
+                financialCategory = SmsCategory.TRANSACTIONS.name,
+                findPresentIds = findPresentIds,
+            )
         if (result.prunedFinancialCount > 0) {
             passbookDirty.set(true)
         }
@@ -91,12 +91,13 @@ class SqlCipherTelephonySmsBatchIngestor(
         val overrides = offlinePassbookRepository.getUserOverridesSnapshot()
         val nowMs = System.currentTimeMillis()
         val referenceTime = financialMessages.maxOfOrNull { it.timestampEpochMillis } ?: nowMs
-        val summary = ledgerEngine.processCorpus(
-            messages = financialMessages,
-            userOverrides = overrides,
-            referenceTimeEpochMillis = referenceTime,
-            alreadyGated = true,
-        )
+        val summary =
+            ledgerEngine.processCorpus(
+                messages = financialMessages,
+                userOverrides = overrides,
+                referenceTimeEpochMillis = referenceTime,
+                alreadyGated = true,
+            )
         offlinePassbookRepository.persistDerivedLedgerOnly(
             summary = summary,
             nowMillis = nowMs,
@@ -111,16 +112,17 @@ class SqlCipherTelephonySmsBatchIngestor(
     }
 
     companion object {
-        private val FINANCIAL_LABELS = setOf(
-            MessageLabel.BANKING,
-            MessageLabel.FINANCIAL_TRANSACTION,
-            MessageLabel.DEBIT,
-            MessageLabel.CREDIT,
-            MessageLabel.REFUND,
-            MessageLabel.BALANCE_UPDATE,
-            MessageLabel.BILL,
-            MessageLabel.MANDATE,
-            MessageLabel.LOAN,
-        )
+        private val FINANCIAL_LABELS =
+            setOf(
+                MessageLabel.BANKING,
+                MessageLabel.FINANCIAL_TRANSACTION,
+                MessageLabel.DEBIT,
+                MessageLabel.CREDIT,
+                MessageLabel.REFUND,
+                MessageLabel.BALANCE_UPDATE,
+                MessageLabel.BILL,
+                MessageLabel.MANDATE,
+                MessageLabel.LOAN,
+            )
     }
 }

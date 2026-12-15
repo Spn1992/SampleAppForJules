@@ -10,7 +10,9 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
 
-enum class BlockRuleType(val displayLabel: String) {
+enum class BlockRuleType(
+    val displayLabel: String,
+) {
     SENDER("Sender"),
     HEADER("Header"),
     PREFIX("Prefix"),
@@ -95,7 +97,10 @@ interface BlockRuleDao {
     suspend fun deleteRuleById(ruleId: String)
 
     @Query("DELETE FROM block_rules WHERE rule_type = :ruleType AND normalized_pattern = :normalizedPattern")
-    suspend fun deleteByTypeAndPattern(ruleType: String, normalizedPattern: String)
+    suspend fun deleteByTypeAndPattern(
+        ruleType: String,
+        normalizedPattern: String,
+    )
 }
 
 @Dao

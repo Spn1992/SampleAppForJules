@@ -2,12 +2,12 @@ package com.mysmsapp.privatesms.feature.backup.drive
 
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
-import java.net.URI
-import java.net.URLDecoder
-import java.nio.charset.StandardCharsets
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import java.net.URI
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets
 
 data class DriveOAuthToken(
     val accessToken: String,
@@ -28,8 +28,14 @@ data class DriveOAuthRequest(
 }
 
 sealed interface DriveOAuthRedirectResult {
-    data class AuthorizationCode(val code: String) : DriveOAuthRedirectResult
-    data class Cancelled(val reason: String = "Google Drive sign-in cancelled") : DriveOAuthRedirectResult
+    data class AuthorizationCode(
+        val code: String,
+    ) : DriveOAuthRedirectResult
+
+    data class Cancelled(
+        val reason: String = "Google Drive sign-in cancelled",
+    ) : DriveOAuthRedirectResult
+
     data class Failed(
         val errorType: DriveOAuthErrorType,
         val message: String,
@@ -37,8 +43,14 @@ sealed interface DriveOAuthRedirectResult {
 }
 
 sealed interface DriveOAuthResult {
-    data class Authorized(val token: DriveOAuthToken) : DriveOAuthResult
-    data class Cancelled(val reason: String = "Google Drive sign-in cancelled") : DriveOAuthResult
+    data class Authorized(
+        val token: DriveOAuthToken,
+    ) : DriveOAuthResult
+
+    data class Cancelled(
+        val reason: String = "Google Drive sign-in cancelled",
+    ) : DriveOAuthResult
+
     data class Failed(
         val errorType: DriveOAuthErrorType,
         val message: String,
@@ -54,11 +66,12 @@ interface DriveOAuthClient {
         redirectUriString: String,
         expectedState: String,
     ): DriveOAuthRedirectResult {
-        val parsedUri = runCatching { URI(redirectUriString) }.getOrNull()
-            ?: return DriveOAuthRedirectResult.Failed(
-                errorType = DriveOAuthErrorType.INVALID_GRANT,
-                message = "Invalid OAuth redirect URI",
-            )
+        val parsedUri =
+            runCatching { URI(redirectUriString) }.getOrNull()
+                ?: return DriveOAuthRedirectResult.Failed(
+                    errorType = DriveOAuthErrorType.INVALID_GRANT,
+                    message = "Invalid OAuth redirect URI",
+                )
         val params = parseQueryParams(parsedUri.rawQuery)
         val error = params["error"]
         if (!error.isNullOrBlank()) {
@@ -66,14 +79,16 @@ interface DriveOAuthClient {
                 return DriveOAuthRedirectResult.Cancelled("Google Drive sign-in cancelled")
             }
             val description = params["error_description"]
-            val errorType = DriveOAuthTokenTracker.classifyOAuthErrorPayload(
-                httpStatus = 400,
-                responseBody = "$error ${description.orEmpty()}",
-            )
+            val errorType =
+                DriveOAuthTokenTracker.classifyOAuthErrorPayload(
+                    httpStatus = 400,
+                    responseBody = "$error ${description.orEmpty()}",
+                )
             return DriveOAuthRedirectResult.Failed(
                 errorType = errorType,
-                message = description?.takeIf { it.isNotBlank() }
-                    ?: "Google Drive sign-in failed ($error)",
+                message =
+                    description?.takeIf { it.isNotBlank() }
+                        ?: "Google Drive sign-in failed ($error)",
             )
         }
         val state = params["state"]
@@ -123,27 +138,28 @@ interface DriveOAuthClient {
 object NoOpDriveOAuthClient : DriveOAuthClient {
     override val isSupportedInFlavor: Boolean = false
 
-    override fun createAuthorizationRequest(scopeMode: DriveSyncScopeMode): DriveOAuthRequest {
+    override fun createAuthorizationRequest(scopeMode: DriveSyncScopeMode): DriveOAuthRequest =
         throw UnsupportedOperationException("Google Drive OAuth is not available in this build flavor")
-    }
 
     override suspend fun exchangeAuthorizationCode(
         code: String,
         codeVerifier: String,
         redirectUri: String,
         nowEpochMs: Long,
-    ): DriveOAuthResult = DriveOAuthResult.Failed(
-        errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
-        message = "Google Drive OAuth is not available in this build flavor",
-    )
+    ): DriveOAuthResult =
+        DriveOAuthResult.Failed(
+            errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+            message = "Google Drive OAuth is not available in this build flavor",
+        )
 
     override suspend fun refreshAccessToken(
         refreshToken: String,
         nowEpochMs: Long,
-    ): DriveOAuthResult = DriveOAuthResult.Failed(
-        errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
-        message = "Google Drive OAuth is not available in this build flavor",
-    )
+    ): DriveOAuthResult =
+        DriveOAuthResult.Failed(
+            errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+            message = "Google Drive OAuth is not available in this build flavor",
+        )
 }
 
 object DriveOAuthRedirectBridge {

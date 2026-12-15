@@ -36,7 +36,6 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ComposeRecipientPickerTest {
-
     @get:Rule
     val composeRule = createComposeRule()
 
@@ -44,10 +43,15 @@ class ComposeRecipientPickerTest {
         override val packageName: String,
     ) : SmsRoleController {
         override val sdkInt: Int = 34
+
         override fun isSmsRoleAvailable(): Boolean = true
+
         override fun isSmsRoleHeld(): Boolean = true
+
         override fun isNotificationsPermissionGranted(): Boolean = true
+
         override fun createRequestSmsRoleIntent(): Intent = Intent()
+
         override fun createAppInfoSettingsIntent(): Intent = Intent()
     }
 
@@ -73,49 +77,65 @@ class ComposeRecipientPickerTest {
         ) = Unit
     }
 
-    private val noOpNotifications = object : SmsNotificationDispatcher {
-        override fun ensureChannelsRegistered() = Unit
-        override fun notifyIncomingSms(
-            messageUri: Uri?,
-            sender: String,
-            body: String,
-            subId: Int,
-            threadId: Long?,
-        ) = Unit
+    private val noOpNotifications =
+        object : SmsNotificationDispatcher {
+            override fun ensureChannelsRegistered() = Unit
 
-        override fun notifyIncomingMms(
-            mmsUri: Uri?,
-            sender: String?,
-            subject: String?,
-            retryableDownloadPending: Boolean,
-            subId: Int,
-            threadId: Long?,
-        ) = Unit
+            override fun notifyIncomingSms(
+                messageUri: Uri?,
+                sender: String,
+                body: String,
+                subId: Int,
+                threadId: Long?,
+            ) = Unit
 
-        override fun notifyFailedMessage(messageUri: Uri?, recipient: String) = Unit
-    }
+            override fun notifyIncomingMms(
+                mmsUri: Uri?,
+                sender: String?,
+                subject: String?,
+                retryableDownloadPending: Boolean,
+                subId: Int,
+                threadId: Long?,
+            ) = Unit
 
-    private val noOpSorter = object : BackgroundInboxSorter {
-        override val sortingState: StateFlow<InboxSortingState> =
-            MutableStateFlow(InboxSortingState.UpToDate(0))
-        override fun syncAuthorizationState() = Unit
-        override fun startInitialSortIfAuthorized() = Unit
-        override fun refreshInboxIfAuthorized() = Unit
-    }
+            override fun notifyFailedMessage(
+                messageUri: Uri?,
+                recipient: String,
+            ) = Unit
+        }
+
+    private val noOpSorter =
+        object : BackgroundInboxSorter {
+            override val sortingState: StateFlow<InboxSortingState> =
+                MutableStateFlow(InboxSortingState.UpToDate(0))
+
+            override fun syncAuthorizationState() = Unit
+
+            override fun startInitialSortIfAuthorized() = Unit
+
+            override fun refreshInboxIfAuthorized() = Unit
+        }
 
     private class FakeContactsResolver(
         private val granted: Boolean,
         private val contacts: List<ContactSummary>,
     ) : ContactsResolver {
         override fun hasReadContactsPermission(): Boolean = granted
+
         override fun lookupByPhoneNumber(address: String): ContactSummary? = null
-        override fun searchContacts(query: String, limit: Int): List<ContactSummary> {
+
+        override fun searchContacts(
+            query: String,
+            limit: Int,
+        ): List<ContactSummary> {
             if (!granted) return emptyList()
             val q = query.trim().lowercase()
-            return contacts.filter {
-                it.displayName.lowercase().contains(q) || it.phoneNumber.lowercase().contains(q)
-            }.take(limit)
+            return contacts
+                .filter {
+                    it.displayName.lowercase().contains(q) || it.phoneNumber.lowercase().contains(q)
+                }.take(limit)
         }
+
         override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> = emptyList()
     }
 
@@ -123,26 +143,30 @@ class ComposeRecipientPickerTest {
     fun selectingContactSuggestionPopulatesRecipientAndSendsToSelectedContact() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val gateway = RecordingSmsTransportGateway()
-        val custody = OutboundSmsCustodyHandler(
-            context = context,
-            smsTransportGateway = gateway,
-            notificationDispatcher = noOpNotifications,
-            backgroundInboxSorter = noOpSorter,
-        )
-        val contacts = FakeContactsResolver(
-            granted = true,
-            contacts = listOf(
-                ContactSummary(displayName = "Aarav Sharma", phoneNumber = "+919820100101"),
-                ContactSummary(displayName = "Meera Nair", phoneNumber = "+919820100202"),
-            ),
-        )
-        val viewModel = ComposeViewModel(
-            savedStateHandle = SavedStateHandle(),
-            smsRoleController = FakeSmsRoleController(context.packageName),
-            outboundSmsCustodyHandler = custody,
-            contactsResolver = contacts,
-            ioDispatcher = Dispatchers.Unconfined,
-        )
+        val custody =
+            OutboundSmsCustodyHandler(
+                context = context,
+                smsTransportGateway = gateway,
+                notificationDispatcher = noOpNotifications,
+                backgroundInboxSorter = noOpSorter,
+            )
+        val contacts =
+            FakeContactsResolver(
+                granted = true,
+                contacts =
+                    listOf(
+                        ContactSummary(displayName = "Aarav Sharma", phoneNumber = "+919820100101"),
+                        ContactSummary(displayName = "Meera Nair", phoneNumber = "+919820100202"),
+                    ),
+            )
+        val viewModel =
+            ComposeViewModel(
+                savedStateHandle = SavedStateHandle(),
+                smsRoleController = FakeSmsRoleController(context.packageName),
+                outboundSmsCustodyHandler = custody,
+                contactsResolver = contacts,
+                ioDispatcher = Dispatchers.Unconfined,
+            )
 
         composeRule.setContent {
             val state by viewModel.uiState.collectAsState()
@@ -177,20 +201,22 @@ class ComposeRecipientPickerTest {
     fun withoutContactsPermissionUserCanStillTypeShortCodeOrRequestRationale() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val gateway = RecordingSmsTransportGateway()
-        val custody = OutboundSmsCustodyHandler(
-            context = context,
-            smsTransportGateway = gateway,
-            notificationDispatcher = noOpNotifications,
-            backgroundInboxSorter = noOpSorter,
-        )
+        val custody =
+            OutboundSmsCustodyHandler(
+                context = context,
+                smsTransportGateway = gateway,
+                notificationDispatcher = noOpNotifications,
+                backgroundInboxSorter = noOpSorter,
+            )
         val contacts = FakeContactsResolver(granted = false, contacts = emptyList())
-        val viewModel = ComposeViewModel(
-            savedStateHandle = SavedStateHandle(),
-            smsRoleController = FakeSmsRoleController(context.packageName),
-            outboundSmsCustodyHandler = custody,
-            contactsResolver = contacts,
-            ioDispatcher = Dispatchers.Unconfined,
-        )
+        val viewModel =
+            ComposeViewModel(
+                savedStateHandle = SavedStateHandle(),
+                smsRoleController = FakeSmsRoleController(context.packageName),
+                outboundSmsCustodyHandler = custody,
+                contactsResolver = contacts,
+                ioDispatcher = Dispatchers.Unconfined,
+            )
 
         composeRule.setContent {
             val state by viewModel.uiState.collectAsState()
@@ -215,6 +241,9 @@ class ComposeRecipientPickerTest {
 
         composeRule.onNodeWithTag(ComposeTestTags.RECIPIENTS_INPUT).performTextInput("1909")
         composeRule.waitForIdle()
-        assertTrue(viewModel.uiState.value.parsedRecipients.contains("1909"))
+        assertTrue(
+            viewModel.uiState.value.parsedRecipients
+                .contains("1909"),
+        )
     }
 }

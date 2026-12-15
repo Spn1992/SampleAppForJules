@@ -136,17 +136,19 @@ fun BlockingScreen(
                 ) {
                     Column(modifier = Modifier.statusBarsPadding()) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 64.dp)
-                                .padding(horizontal = 4.dp),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 64.dp)
+                                    .padding(horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             IconButton(
                                 onClick = onBackClick,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("blocking_back_button"),
+                                modifier =
+                                    Modifier
+                                        .size(48.dp)
+                                        .testTag("blocking_back_button"),
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -171,9 +173,10 @@ fun BlockingScreen(
                             }
                             IconButton(
                                 onClick = onOpenReport1909,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("blocking_open_report_1909_button"),
+                                modifier =
+                                    Modifier
+                                        .size(48.dp)
+                                        .testTag("blocking_open_report_1909_button"),
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Report,
@@ -191,9 +194,10 @@ fun BlockingScreen(
                     onClick = onOpenAddRule,
                     containerColor = colors.primaryContainer,
                     contentColor = colors.onPrimaryContainer,
-                    modifier = Modifier
-                        .navigationBarsPadding()
-                        .testTag("blocking_add_rule_fab"),
+                    modifier =
+                        Modifier
+                            .navigationBarsPadding()
+                            .testTag("blocking_add_rule_fab"),
                 ) {
                     Icon(
                         imageVector = Icons.Default.Add,
@@ -203,22 +207,25 @@ fun BlockingScreen(
             },
         ) { innerPadding ->
             Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
             ) {
                 state.statusBannerMessage?.let { bannerText ->
                     Surface(
                         color = colors.secondaryContainer,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("blocking_status_banner")
-                            .semantics { liveRegion = LiveRegionMode.Polite },
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .testTag("blocking_status_banner")
+                                .semantics { liveRegion = LiveRegionMode.Polite },
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -243,10 +250,11 @@ fun BlockingScreen(
                     color = colors.surfaceContainerLow,
                     shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.7f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                        .testTag("blocking_carrier_honesty_card"),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .testTag("blocking_carrier_honesty_card"),
                 ) {
                     Row(
                         modifier = Modifier.padding(12.dp),
@@ -260,8 +268,9 @@ fun BlockingScreen(
                             modifier = Modifier.size(20.dp),
                         )
                         Text(
-                            text = "Blocking suppresses notifications and hides matching messages on this device. " +
-                                "No SMS app can stop your mobile carrier from delivering messages at the network level.",
+                            text =
+                                "Blocking suppresses notifications and hides matching messages on this device. " +
+                                    "No SMS app can stop your mobile carrier from delivering messages at the network level.",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant,
                         )
@@ -270,28 +279,31 @@ fun BlockingScreen(
 
                 // Rule type filter row
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     FilterChip(
                         selected = state.selectedFilter == null,
                         onClick = { onSelectFilter(null) },
                         label = { Text("All") },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("blocking_filter_ALL"),
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("blocking_filter_ALL"),
                     )
                     for (ruleType in BlockRuleType.entries) {
                         FilterChip(
                             selected = state.selectedFilter == ruleType,
                             onClick = { onSelectFilter(ruleType) },
                             label = { Text(ruleType.displayLabel) },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("blocking_filter_${ruleType.name}"),
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("blocking_filter_${ruleType.name}"),
                         )
                     }
                 }
@@ -301,9 +313,10 @@ fun BlockingScreen(
                 when (val content = state.contentState) {
                     BlockingContentState.Loading -> {
                         Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .testTag("blocking_loading_state"),
+                            modifier =
+                                Modifier
+                                    .fillMaxSize()
+                                    .testTag("blocking_loading_state"),
                             contentAlignment = Alignment.Center,
                         ) {
                             Column(
@@ -322,10 +335,11 @@ fun BlockingScreen(
 
                     is BlockingContentState.Error -> {
                         Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(24.dp)
-                                .testTag("blocking_error_state"),
+                            modifier =
+                                Modifier
+                                    .fillMaxSize()
+                                    .padding(24.dp)
+                                    .testTag("blocking_error_state"),
                             contentAlignment = Alignment.Center,
                         ) {
                             Column(
@@ -345,9 +359,10 @@ fun BlockingScreen(
                                 )
                                 Button(
                                     onClick = onRetryLoad,
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("blocking_retry_button"),
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("blocking_retry_button"),
                                 ) {
                                     Text("Retry")
                                 }
@@ -357,10 +372,11 @@ fun BlockingScreen(
 
                     BlockingContentState.Empty -> {
                         Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(24.dp)
-                                .testTag("blocking_empty_state"),
+                            modifier =
+                                Modifier
+                                    .fillMaxSize()
+                                    .padding(24.dp)
+                                    .testTag("blocking_empty_state"),
                             contentAlignment = Alignment.Center,
                         ) {
                             Column(
@@ -386,9 +402,10 @@ fun BlockingScreen(
                                 Spacer(modifier = Modifier.height(4.dp))
                                 OutlinedButton(
                                     onClick = onOpenAddRule,
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("blocking_empty_add_button"),
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("blocking_empty_add_button"),
                                 ) {
                                     Text("Add block rule")
                                 }
@@ -398,15 +415,17 @@ fun BlockingScreen(
 
                     is BlockingContentState.Populated -> {
                         LazyColumn(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .testTag("blocking_rules_list"),
-                            contentPadding = PaddingValues(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = 4.dp,
-                                bottom = 96.dp,
-                            ),
+                            modifier =
+                                Modifier
+                                    .fillMaxSize()
+                                    .testTag("blocking_rules_list"),
+                            contentPadding =
+                                PaddingValues(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    top = 4.dp,
+                                    bottom = 96.dp,
+                                ),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             items(content.rules, key = { it.ruleId }) { rule ->
@@ -456,14 +475,16 @@ private fun BlockRuleCard(
         color = colors.surfaceContainerLow,
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.65f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("block_rule_item_${rule.ruleId}"),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("block_rule_item_${rule.ruleId}"),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -492,9 +513,10 @@ private fun BlockRuleCard(
             }
             IconButton(
                 onClick = onRemoveClick,
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("remove_block_rule_${rule.ruleId}"),
+                modifier =
+                    Modifier
+                        .size(48.dp)
+                        .testTag("remove_block_rule_${rule.ruleId}"),
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Delete,
@@ -518,27 +540,30 @@ private fun AddBlockRuleOverlay(
 ) {
     val colors = MaterialTheme.colorScheme
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.onSurface.copy(alpha = 0.45f))
-            .clickable(onClick = onDismiss)
-            .testTag("add_block_rule_overlay"),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(colors.onSurface.copy(alpha = 0.45f))
+                .clickable(onClick = onDismiss)
+                .testTag("add_block_rule_overlay"),
         contentAlignment = Alignment.Center,
     ) {
         Surface(
             color = colors.surfaceContainerLowest,
             shape = RoundedCornerShape(24.dp),
             shadowElevation = 12.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .clickable(enabled = false, onClick = {})
-                .testTag("add_block_rule_card"),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .clickable(enabled = false, onClick = {})
+                    .testTag("add_block_rule_card"),
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
@@ -548,9 +573,10 @@ private fun AddBlockRuleOverlay(
                     modifier = Modifier.semantics { heading() },
                 )
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     for (type in BlockRuleType.entries) {
@@ -558,9 +584,10 @@ private fun AddBlockRuleOverlay(
                             selected = type == selectedType,
                             onClick = { onSelectType(type) },
                             label = { Text(type.displayLabel) },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("draft_rule_type_${type.name}"),
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("draft_rule_type_${type.name}"),
                         )
                     }
                 }
@@ -582,9 +609,10 @@ private fun AddBlockRuleOverlay(
                     supportingText = errorText?.let { err -> { Text(err) } },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("add_block_rule_input"),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("add_block_rule_input"),
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -592,9 +620,10 @@ private fun AddBlockRuleOverlay(
                 ) {
                     TextButton(
                         onClick = onDismiss,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("add_block_rule_cancel"),
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("add_block_rule_cancel"),
                     ) {
                         Text("Cancel")
                     }
@@ -602,9 +631,10 @@ private fun AddBlockRuleOverlay(
                     Button(
                         onClick = onSave,
                         shape = CircleShape,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("add_block_rule_save"),
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("add_block_rule_save"),
                     ) {
                         Text("Save rule")
                     }
@@ -625,27 +655,30 @@ private fun Report1909ConfirmationOverlay(
 ) {
     val colors = MaterialTheme.colorScheme
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.onSurface.copy(alpha = 0.45f))
-            .clickable(enabled = !isSubmitting, onClick = onDismiss)
-            .testTag("report_1909_overlay"),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(colors.onSurface.copy(alpha = 0.45f))
+                .clickable(enabled = !isSubmitting, onClick = onDismiss)
+                .testTag("report_1909_overlay"),
         contentAlignment = Alignment.Center,
     ) {
         Surface(
             color = colors.surfaceContainerLowest,
             shape = RoundedCornerShape(24.dp),
             shadowElevation = 12.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .clickable(enabled = false, onClick = {})
-                .testTag("report_1909_confirmation_card"),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .clickable(enabled = false, onClick = {})
+                    .testTag("report_1909_confirmation_card"),
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
@@ -655,8 +688,9 @@ private fun Report1909ConfirmationOverlay(
                     modifier = Modifier.semantics { heading() },
                 )
                 Text(
-                    text = "This will queue an outbound SMS from your SIM to India TRAI DND short code 1909. " +
-                        "Standard carrier policies apply; no data is sent over the internet.",
+                    text =
+                        "This will queue an outbound SMS from your SIM to India TRAI DND short code 1909. " +
+                            "Standard carrier policies apply; no data is sent over the internet.",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
                 )
@@ -666,9 +700,10 @@ private fun Report1909ConfirmationOverlay(
                     label = { Text("Spam sender / header") },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("report_1909_sender_input"),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("report_1909_sender_input"),
                 )
                 OutlinedTextField(
                     value = draft.messageExcerpt,
@@ -676,9 +711,10 @@ private fun Report1909ConfirmationOverlay(
                     label = { Text("Complaint description") },
                     maxLines = 3,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("report_1909_excerpt_input"),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("report_1909_excerpt_input"),
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -687,9 +723,10 @@ private fun Report1909ConfirmationOverlay(
                     TextButton(
                         onClick = onDismiss,
                         enabled = !isSubmitting,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("report_1909_cancel_button"),
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("report_1909_cancel_button"),
                     ) {
                         Text("Cancel")
                     }
@@ -698,13 +735,15 @@ private fun Report1909ConfirmationOverlay(
                         onClick = onConfirmSend,
                         enabled = !isSubmitting,
                         shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.error,
-                            contentColor = colors.onError,
-                        ),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("report_1909_confirm_send_button"),
+                        colors =
+                            ButtonDefaults.buttonColors(
+                                containerColor = colors.error,
+                                contentColor = colors.onError,
+                            ),
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("report_1909_confirm_send_button"),
                     ) {
                         Text(if (isSubmitting) "Queuing…" else "Send SMS to 1909")
                     }

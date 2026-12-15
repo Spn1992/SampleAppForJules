@@ -52,10 +52,11 @@ fun PrivateSmsPrimaryButton(
         modifier = modifier.heightIn(min = 48.dp),
         enabled = enabled,
         shape = shape,
-        colors = ButtonDefaults.buttonColors(
-            containerColor = colorPair.container,
-            contentColor = colorPair.content,
-        ),
+        colors =
+            ButtonDefaults.buttonColors(
+                containerColor = colorPair.container,
+                contentColor = colorPair.content,
+            ),
         contentPadding = contentPadding,
         content = content,
     )
@@ -80,9 +81,10 @@ fun PrivateSmsAccentTextButton(
         modifier = modifier.heightIn(min = 48.dp),
         enabled = enabled,
         shape = shape,
-        colors = ButtonDefaults.textButtonColors(
-            contentColor = accent,
-        ),
+        colors =
+            ButtonDefaults.textButtonColors(
+                contentColor = accent,
+            ),
         contentPadding = contentPadding,
         content = content,
     )
@@ -108,14 +110,15 @@ fun PrivateSmsSwitch(
         modifier = modifier,
         enabled = enabled,
         thumbContent = thumbContent,
-        colors = SwitchDefaults.colors(
-            checkedThumbColor = actionColors.content,
-            checkedTrackColor = actionColors.container,
-            checkedIconColor = actionColors.container,
-            uncheckedThumbColor = scheme.outline,
-            uncheckedTrackColor = scheme.surfaceContainerHighest,
-            uncheckedBorderColor = scheme.outline,
-        ),
+        colors =
+            SwitchDefaults.colors(
+                checkedThumbColor = actionColors.content,
+                checkedTrackColor = actionColors.container,
+                checkedIconColor = actionColors.container,
+                uncheckedThumbColor = scheme.outline,
+                uncheckedTrackColor = scheme.surfaceContainerHighest,
+                uncheckedBorderColor = scheme.outline,
+            ),
     )
 }
 
@@ -159,10 +162,11 @@ fun PrivateSmsSelectionTopBar(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = if (bottomContent != null) 52.dp else 64.dp)
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = if (bottomContent != null) 52.dp else 64.dp)
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {

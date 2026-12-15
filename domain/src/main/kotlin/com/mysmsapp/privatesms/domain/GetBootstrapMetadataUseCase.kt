@@ -14,8 +14,10 @@ interface BootstrapRepository {
     fun readBootstrapMetadata(): BootstrapMetadata
 }
 
-class GetBootstrapMetadataUseCase @Inject constructor(
-    private val repository: BootstrapRepository,
-) {
-    operator fun invoke(): BootstrapMetadata = repository.readBootstrapMetadata()
-}
+class GetBootstrapMetadataUseCase
+    @Inject
+    constructor(
+        private val repository: BootstrapRepository,
+    ) {
+        operator fun invoke(): BootstrapMetadata = repository.readBootstrapMetadata()
+    }

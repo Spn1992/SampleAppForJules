@@ -23,26 +23,24 @@ object SafBackupFolderManager {
      * Builds an [Intent.ACTION_OPEN_DOCUMENT_TREE] intent for persistent folder selection
      * across local storage, Syncthing, Nextcloud, and the Google Drive DocumentsProvider.
      */
-    fun createOpenDocumentTreeIntent(initialUri: Uri? = null): Intent {
-        return Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+    fun createOpenDocumentTreeIntent(initialUri: Uri? = null): Intent =
+        Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
             addFlags(OPEN_TREE_INTENT_FLAGS)
             if (initialUri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 putExtra(DocumentsContract.EXTRA_INITIAL_URI, initialUri)
             }
         }
-    }
 
     /**
      * Builds an [Intent.ACTION_OPEN_DOCUMENT] intent for selecting a `.psmsbak` archive
      * (including archives downloaded from Google Drive in a web browser).
      */
-    fun createOpenBackupFileIntent(): Intent {
-        return Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+    fun createOpenBackupFileIntent(): Intent =
+        Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-    }
 
     /**
      * Takes a persistable read/write URI permission on [treeUri] and returns the resolved
@@ -67,11 +65,10 @@ object SafBackupFolderManager {
     fun hasPersistedReadWritePermission(
         contentResolver: ContentResolver,
         treeUri: Uri,
-    ): Boolean {
-        return contentResolver.persistedUriPermissions.any { perm ->
+    ): Boolean =
+        contentResolver.persistedUriPermissions.any { perm ->
             perm.uri == treeUri && perm.isReadPermission && perm.isWritePermission
         }
-    }
 
     fun detectProviderType(authority: String?): SafProviderType {
         val normalized = authority?.lowercase().orEmpty()
@@ -92,27 +89,29 @@ object SafBackupFolderManager {
     }
 
     fun extractDisplayPath(treeUri: Uri): String {
-        val rawDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }
-            .getOrNull()
-            ?: treeUri.lastPathSegment
-            ?: treeUri.path
-            ?: "Backups"
+        val rawDocId =
+            runCatching { DocumentsContract.getTreeDocumentId(treeUri) }
+                .getOrNull()
+                ?: treeUri.lastPathSegment
+                ?: treeUri.path
+                ?: "Backups"
 
-        val decoded = runCatching {
-            URLDecoder.decode(rawDocId, StandardCharsets.UTF_8.name())
-        }.getOrDefault(rawDocId)
+        val decoded =
+            runCatching {
+                URLDecoder.decode(rawDocId, StandardCharsets.UTF_8.name())
+            }.getOrDefault(rawDocId)
 
-        val cleaned = decoded
-            .substringAfter("tree/", decoded)
-            .let { doc ->
-                when {
-                    doc.startsWith("primary:") -> doc.removePrefix("primary:")
-                    doc.startsWith("home:") -> "Documents/" + doc.removePrefix("home:")
-                    doc.contains(':') -> doc.substringAfter(':')
-                    else -> doc
-                }
-            }
-            .trim('/')
+        val cleaned =
+            decoded
+                .substringAfter("tree/", decoded)
+                .let { doc ->
+                    when {
+                        doc.startsWith("primary:") -> doc.removePrefix("primary:")
+                        doc.startsWith("home:") -> "Documents/" + doc.removePrefix("home:")
+                        doc.contains(':') -> doc.substringAfter(':')
+                        else -> doc
+                    }
+                }.trim('/')
 
         return cleaned.ifBlank { "SMSBackups" }
     }

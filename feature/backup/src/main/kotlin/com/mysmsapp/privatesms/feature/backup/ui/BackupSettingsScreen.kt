@@ -33,7 +33,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -84,7 +83,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import com.mysmsapp.privatesms.core.designsystem.component.SelectableRadioRow
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -97,8 +95,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
@@ -106,11 +102,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentTextButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSwitch
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.designsystem.component.SelectableRadioRow
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheet
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
@@ -125,12 +124,12 @@ import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectBridge
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupFolderManager
-import java.util.Locale
-import kotlin.math.ceil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
+import kotlin.math.ceil
 
 @Composable
 fun BackupSettingsRoute(
@@ -153,13 +152,14 @@ fun BackupSettingsRoute(
 
     // Clear any displayed recovery key immediately when backgrounding or leaving the screen.
     DisposableEffect(lifecycleOwner, viewModel) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
-                showRecoveryPinSheet = false
-                recoveryAuthError = null
-                viewModel.onDismissRecoveryKeyDialog()
+        val observer =
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_STOP) {
+                    showRecoveryPinSheet = false
+                    recoveryAuthError = null
+                    viewModel.onDismissRecoveryKeyDialog()
+                }
             }
-        }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
@@ -170,11 +170,12 @@ fun BackupSettingsRoute(
     LaunchedEffect(throttledUntilMillis, authSessionManager) {
         while (true) {
             val remainingMs = authSessionManager.remainingThrottleMillis()
-            remainingThrottleSeconds = if (remainingMs > 0L) {
-                ceil(remainingMs / 1000.0).toLong()
-            } else {
-                0L
-            }
+            remainingThrottleSeconds =
+                if (remainingMs > 0L) {
+                    ceil(remainingMs / 1000.0).toLong()
+                } else {
+                    0L
+                }
             if (remainingMs <= 0L) break
             delay(250L)
         }
@@ -193,12 +194,13 @@ fun BackupSettingsRoute(
         }
         biometricAuthenticator.authenticate(
             activity = activity,
-            request = VaultBiometricPromptRequest(
-                title = "View recovery key",
-                subtitle = "Authenticate to view your 256-bit backup recovery key",
-                negativeButtonText = "Use Vault PIN",
-                allowDeviceCredentialFallback = true,
-            ),
+            request =
+                VaultBiometricPromptRequest(
+                    title = "View recovery key",
+                    subtitle = "Authenticate to view your 256-bit backup recovery key",
+                    negativeButtonText = "Use Vault PIN",
+                    allowDeviceCredentialFallback = true,
+                ),
             onResult = { result ->
                 when (result) {
                     VaultBiometricAuthResult.Succeeded -> {
@@ -239,57 +241,62 @@ fun BackupSettingsRoute(
         )
     }
 
-    val openDocumentTreeLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree(),
-    ) { selectedTreeUri: Uri? ->
-        if (selectedTreeUri != null) {
-            val persistedConfig = SafBackupFolderManager.persistSelectedTreeUri(
-                contentResolver = context.contentResolver,
-                treeUri = selectedTreeUri,
-            )
-            viewModel.onSafFolderPersisted(persistedConfig)
+    val openDocumentTreeLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocumentTree(),
+        ) { selectedTreeUri: Uri? ->
+            if (selectedTreeUri != null) {
+                val persistedConfig =
+                    SafBackupFolderManager.persistSelectedTreeUri(
+                        contentResolver = context.contentResolver,
+                        treeUri = selectedTreeUri,
+                    )
+                viewModel.onSafFolderPersisted(persistedConfig)
+            }
         }
-    }
 
-    val openBackupDocumentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { selectedFileUri: Uri? ->
-        if (selectedFileUri != null) {
-            var displayName: String? = null
-            var sizeBytes: Long? = null
-            runCatching {
-                context.contentResolver.query(
-                    selectedFileUri,
-                    arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
-                    null,
-                    null,
-                    null,
-                )?.use { cursor ->
-                    if (cursor.moveToFirst()) {
-                        val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                        if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
-                            displayName = cursor.getString(nameIdx)?.takeIf { it.isNotBlank() }
+    val openBackupDocumentLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocument(),
+        ) { selectedFileUri: Uri? ->
+            if (selectedFileUri != null) {
+                var displayName: String? = null
+                var sizeBytes: Long? = null
+                runCatching {
+                    context.contentResolver
+                        .query(
+                            selectedFileUri,
+                            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                            null,
+                            null,
+                            null,
+                        )?.use { cursor ->
+                            if (cursor.moveToFirst()) {
+                                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                                if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
+                                    displayName = cursor.getString(nameIdx)?.takeIf { it.isNotBlank() }
+                                }
+                                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                                if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                                    sizeBytes = cursor.getLong(sizeIdx).takeIf { it >= 0L }
+                                }
+                            }
                         }
-                        val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                        if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
-                            sizeBytes = cursor.getLong(sizeIdx).takeIf { it >= 0L }
-                        }
-                    }
                 }
+                if (displayName == null) {
+                    displayName =
+                        selectedFileUri.lastPathSegment
+                            ?.substringAfterLast('/')
+                            ?.substringAfterLast(':')
+                            ?.takeIf { it.isNotBlank() }
+                }
+                viewModel.onRestoreArchiveUriSelected(
+                    uriString = selectedFileUri.toString(),
+                    displayName = displayName,
+                    sizeBytes = sizeBytes,
+                )
             }
-            if (displayName == null) {
-                displayName = selectedFileUri.lastPathSegment
-                    ?.substringAfterLast('/')
-                    ?.substringAfterLast(':')
-                    ?.takeIf { it.isNotBlank() }
-            }
-            viewModel.onRestoreArchiveUriSelected(
-                uriString = selectedFileUri.toString(),
-                displayName = displayName,
-                sizeBytes = sizeBytes,
-            )
         }
-    }
 
     LaunchedEffect(viewModel) {
         DriveOAuthRedirectBridge.redirectUris.collect { redirectUri ->
@@ -301,12 +308,13 @@ fun BackupSettingsRoute(
     LaunchedEffect(pendingOAuthUrl) {
         if (pendingOAuthUrl != null) {
             viewModel.onDriveOAuthBrowserLaunched()
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(pendingOAuthUrl)).apply {
-                addCategory(Intent.CATEGORY_BROWSABLE)
-                if (context.findHostActivity() == null) {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val intent =
+                Intent(Intent.ACTION_VIEW, Uri.parse(pendingOAuthUrl)).apply {
+                    addCategory(Intent.CATEGORY_BROWSABLE)
+                    if (context.findHostActivity() == null) {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
                 }
-            }
             try {
                 context.startActivity(intent)
             } catch (_: ActivityNotFoundException) {
@@ -357,18 +365,18 @@ fun BackupSettingsRoute(
         if (showRecoveryPinSheet) {
             FlagSecureScreenEffect(enabled = true)
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.45f))
-                    .pointerInput(Unit) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                event.changes.forEach { it.consume() }
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    event.changes.forEach { it.consume() }
+                                }
                             }
-                        }
-                    }
-                    .testTag("recovery_key_pin_gate_overlay"),
+                        }.testTag("recovery_key_pin_gate_overlay"),
                 contentAlignment = Alignment.BottomCenter,
             ) {
                 SharedVaultPinSheet(
@@ -389,20 +397,22 @@ fun BackupSettingsRoute(
                             isVerifyingPin = true
                             scope.launch {
                                 try {
-                                    val matched = withContext(Dispatchers.Default) {
-                                        authSessionManager.unlockWithPin(pin)
-                                    }
+                                    val matched =
+                                        withContext(Dispatchers.Default) {
+                                            authSessionManager.unlockWithPin(pin)
+                                        }
                                     if (matched) {
                                         showRecoveryPinSheet = false
                                         recoveryAuthError = null
                                         viewModel.onRecoveryKeyAuthenticated()
                                     } else {
                                         val remMs = authSessionManager.remainingThrottleMillis()
-                                        remainingThrottleSeconds = if (remMs > 0L) {
-                                            ceil(remMs / 1000.0).toLong()
-                                        } else {
-                                            0L
-                                        }
+                                        remainingThrottleSeconds =
+                                            if (remMs > 0L) {
+                                                ceil(remMs / 1000.0).toLong()
+                                            } else {
+                                                0L
+                                            }
                                         recoveryAuthError = "Incorrect Vault PIN. Try again."
                                     }
                                 } finally {
@@ -420,11 +430,12 @@ fun BackupSettingsRoute(
     }
 }
 
-private tailrec fun Context.findHostActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findHostActivity()
-    else -> null
-}
+private tailrec fun Context.findHostActivity(): Activity? =
+    when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext.findHostActivity()
+        else -> null
+    }
 
 @Composable
 fun BackupSettingsScreen(
@@ -465,11 +476,12 @@ fun BackupSettingsScreen(
             },
         ) { innerPadding ->
             Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 val recoveryNotice = state.credentialRecoveryNotice
@@ -507,10 +519,11 @@ fun BackupSettingsScreen(
                     Surface(
                         color = MaterialTheme.colorScheme.errorContainer,
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics { liveRegion = LiveRegionMode.Polite }
-                            .testTag("recovery_auth_error_banner"),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .semantics { liveRegion = LiveRegionMode.Polite }
+                                .testTag("recovery_auth_error_banner"),
                     ) {
                         Text(
                             text = recoveryAuthError,
@@ -525,10 +538,11 @@ fun BackupSettingsScreen(
                     AccessibleStatusBanner(
                         message = state.statusMessage,
                         severity = AccessibleStatusBannerSeverity.Info,
-                        modifier = Modifier
-                            .padding(horizontal = 4.dp)
-                            .semantics { liveRegion = LiveRegionMode.Polite }
-                            .testTag("status_feedback_text"),
+                        modifier =
+                            Modifier
+                                .padding(horizontal = 4.dp)
+                                .semantics { liveRegion = LiveRegionMode.Polite }
+                                .testTag("status_feedback_text"),
                     )
                 }
             }
@@ -616,10 +630,11 @@ fun BackupSettingsScreen(
                             text = state.printableRecoveryKey,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 13.sp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp)
-                                .testTag("recovery_key_value"),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp)
+                                    .testTag("recovery_key_value"),
                         )
                     }
                 }
@@ -715,9 +730,7 @@ fun BackupSettingsScreen(
 }
 
 @Composable
-private fun BackupTopBar(
-    onNavigateBack: () -> Unit,
-) {
+private fun BackupTopBar(onNavigateBack: () -> Unit) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
         modifier = Modifier.fillMaxWidth(),
@@ -747,10 +760,11 @@ private fun BackupTopBar(
                     )
                 }
             },
-            modifier = Modifier
-                .statusBarsPadding()
-                .heightIn(min = 64.dp)
-                .padding(horizontal = 8.dp),
+            modifier =
+                Modifier
+                    .statusBarsPadding()
+                    .heightIn(min = 64.dp)
+                    .padding(horizontal = 8.dp),
         )
     }
 }
@@ -767,9 +781,10 @@ private fun PrimarySafBackupCard(
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(12.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("primary_saf_card"),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("primary_saf_card"),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -808,11 +823,12 @@ private fun PrimarySafBackupCard(
                 }
             } else {
                 Surface(
-                    color = if (saf == null) {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
-                    } else {
-                        MaterialTheme.colorScheme.errorContainer
-                    },
+                    color =
+                        if (saf == null) {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        } else {
+                            MaterialTheme.colorScheme.errorContainer
+                        },
                     shape = CircleShape,
                     modifier = Modifier.testTag("saf_inactive_badge"),
                 ) {
@@ -824,25 +840,28 @@ private fun PrimarySafBackupCard(
                         Icon(
                             imageVector = Icons.Filled.Warning,
                             contentDescription = null,
-                            tint = if (saf == null) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else {
-                                MaterialTheme.colorScheme.onErrorContainer
-                            },
+                            tint =
+                                if (saf == null) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                },
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = if (saf == null) {
-                                "Not configured · No Google Auth Needed"
-                            } else {
-                                "Permission lost · Re-select SAF folder"
-                            },
+                            text =
+                                if (saf == null) {
+                                    "Not configured · No Google Auth Needed"
+                                } else {
+                                    "Permission lost · Re-select SAF folder"
+                                },
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (saf == null) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else {
-                                MaterialTheme.colorScheme.onErrorContainer
-                            },
+                            color =
+                                if (saf == null) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                },
                         )
                     }
                 }
@@ -895,9 +914,10 @@ private fun PrimarySafBackupCard(
                     enabled = isSafActive && !state.isBackingUp,
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("backup_now_btn"),
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .testTag("backup_now_btn"),
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Backup,
@@ -915,13 +935,15 @@ private fun PrimarySafBackupCard(
                     onClick = onChangeSafFolder,
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.primary,
-                    ),
+                    colors =
+                        ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.primary,
+                        ),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("change_saf_folder_btn"),
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("change_saf_folder_btn"),
                 ) {
                     Text(
                         text = if (saf == null) "Choose folder" else "Change folder",
@@ -945,18 +967,20 @@ private fun OptionalDriveSyncCard(
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(12.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("optional_drive_card"),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("optional_drive_card"),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -967,11 +991,12 @@ private fun OptionalDriveSyncCard(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = if (state.isDriveSupportedInFlavor) {
-                            "Encrypted mirror of local archives"
-                        } else {
-                            "Disabled in offline flavor (no INTERNET permission)"
-                        },
+                        text =
+                            if (state.isDriveSupportedInFlavor) {
+                                "Encrypted mirror of local archives"
+                            } else {
+                                "Disabled in offline flavor (no INTERNET permission)"
+                            },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -981,27 +1006,29 @@ private fun OptionalDriveSyncCard(
                     checked = driveEnabled,
                     onCheckedChange = onToggleDriveSync,
                     enabled = state.isDriveSupportedInFlavor,
-                    thumbContent = if (driveEnabled) {
-                        {
-                            Icon(
-                                imageVector = Icons.Filled.Check,
-                                contentDescription = null,
-                                tint = LocalPrivateSmsExtendedColors.current.primaryAction.container,
-                                modifier = Modifier.size(14.dp),
-                            )
-                        }
-                    } else {
-                        null
-                    },
+                    thumbContent =
+                        if (driveEnabled) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = null,
+                                    tint = LocalPrivateSmsExtendedColors.current.primaryAction.container,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        } else {
+                            null
+                        },
                     modifier = Modifier.testTag("drive_sync_switch"),
                 )
             }
 
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .alpha(if (driveEnabled) 1f else 0.55f)
-                    .selectableGroup(),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .alpha(if (driveEnabled) 1f else 0.55f)
+                        .selectableGroup(),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 DriveSyncScopeMode.entries.forEach { mode ->
@@ -1020,9 +1047,10 @@ private fun OptionalDriveSyncCard(
                 Surface(
                     color = MaterialTheme.colorScheme.tertiaryContainer,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("drive_oauth_warning_banner"),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("drive_oauth_warning_banner"),
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1038,9 +1066,10 @@ private fun OptionalDriveSyncCard(
                                 imageVector = Icons.Filled.Warning,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                modifier = Modifier
-                                    .padding(top = 2.dp)
-                                    .size(20.dp),
+                                modifier =
+                                    Modifier
+                                        .padding(top = 2.dp)
+                                        .size(20.dp),
                             )
                             Text(
                                 text = alert.message,
@@ -1051,9 +1080,10 @@ private fun OptionalDriveSyncCard(
 
                         TextButton(
                             onClick = onReconnectDriveOAuth,
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("drive_reconnect_btn"),
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("drive_reconnect_btn"),
                         ) {
                             Text(
                                 text = alert.actionLabel,
@@ -1075,10 +1105,11 @@ private fun DriveScopeRadioRow(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
-    val rowTag = when (mode) {
-        DriveSyncScopeMode.DRIVE_FILE_VISIBLE -> "radio_drive_file_visible"
-        DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN -> "radio_drive_appdata_hidden"
-    }
+    val rowTag =
+        when (mode) {
+            DriveSyncScopeMode.DRIVE_FILE_VISIBLE -> "radio_drive_file_visible"
+            DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN -> "radio_drive_appdata_hidden"
+        }
     SelectableRadioRow(
         title = mode.title,
         subtitle = mode.subtitle,
@@ -1146,16 +1177,18 @@ private fun ScheduleAndEncryptionSection(
             onClick = onClickRestoreFile,
             enabled = !state.isRestoring,
             shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                contentColor = MaterialTheme.colorScheme.primary,
-            ),
+            colors =
+                ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = MaterialTheme.colorScheme.primary,
+                ),
             elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
-            modifier = Modifier
-                .padding(top = 4.dp)
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .testTag("restore_psmsbak_btn"),
+            modifier =
+                Modifier
+                    .padding(top = 4.dp)
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("restore_psmsbak_btn"),
         ) {
             Icon(
                 imageVector = Icons.Outlined.Restore,
@@ -1171,9 +1204,10 @@ private fun ScheduleAndEncryptionSection(
 
         if (state.isRestoring) {
             LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("restore_progress_indicator"),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag("restore_progress_indicator"),
                 color = LocalPrivateSmsExtendedColors.current.accentForeground,
                 trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             )
@@ -1190,9 +1224,10 @@ private fun CredentialRecoveryNoticeBanner(
     Surface(
         color = MaterialTheme.colorScheme.tertiaryContainer,
         shape = RoundedCornerShape(12.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("credential_recovery_notice_banner"),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("credential_recovery_notice_banner"),
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -1206,9 +1241,10 @@ private fun CredentialRecoveryNoticeBanner(
                     imageVector = Icons.Filled.Warning,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                    modifier = Modifier
-                        .padding(top = 2.dp)
-                        .size(20.dp),
+                    modifier =
+                        Modifier
+                            .padding(top = 2.dp)
+                            .size(20.dp),
                 )
                 Text(
                     text = message,
@@ -1222,9 +1258,10 @@ private fun CredentialRecoveryNoticeBanner(
             ) {
                 TextButton(
                     onClick = onDismiss,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("recovery_notice_dismiss_btn"),
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("recovery_notice_dismiss_btn"),
                 ) {
                     Text(
                         text = "Dismiss",
@@ -1233,9 +1270,10 @@ private fun CredentialRecoveryNoticeBanner(
                 }
                 TextButton(
                     onClick = onViewRecoveryKey,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("recovery_notice_view_key_btn"),
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("recovery_notice_view_key_btn"),
                 ) {
                     Text(
                         text = "View recovery key",
@@ -1266,16 +1304,16 @@ private fun RestoreUnlockBottomSheet(
     }
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.40f))
-            .clickable(
-                enabled = !isRestoring,
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = dismissAndClear,
-            )
-            .testTag("restore_unlock_modal"),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.40f))
+                .clickable(
+                    enabled = !isRestoring,
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = dismissAndClear,
+                ).testTag("restore_unlock_modal"),
         contentAlignment = Alignment.BottomCenter,
     ) {
         Surface(
@@ -1283,19 +1321,21 @@ private fun RestoreUnlockBottomSheet(
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
             shadowElevation = 12.dp,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                ),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 24.dp, vertical = 16.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 24.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 RestoreUnlockArchiveHeader(pendingUnlock = pendingUnlock)
@@ -1320,9 +1360,10 @@ private fun RestoreUnlockBottomSheet(
                 )
                 if (isRestoring) {
                     LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("unlock_progress_indicator"),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .testTag("unlock_progress_indicator"),
                         color = LocalPrivateSmsExtendedColors.current.accentForeground,
                         trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     )
@@ -1348,11 +1389,12 @@ private fun RestoreUnlockArchiveHeader(pendingUnlock: PendingRestoreUnlock) {
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            modifier = Modifier
-                .width(36.dp)
-                .height(4.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+            modifier =
+                Modifier
+                    .width(36.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
         )
     }
 
@@ -1416,9 +1458,10 @@ private fun RestoreUnlockModeToggle(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(3.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             UnlockModeSegmentButton(
@@ -1426,18 +1469,20 @@ private fun RestoreUnlockModeToggle(
                 selected = mode == RestoreUnlockMode.PASSPHRASE,
                 enabled = enabled,
                 onClick = { onSelectMode(RestoreUnlockMode.PASSPHRASE) },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("unlock_mode_passphrase"),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .testTag("unlock_mode_passphrase"),
             )
             UnlockModeSegmentButton(
                 label = "Recovery key",
                 selected = mode == RestoreUnlockMode.RECOVERY_KEY,
                 enabled = enabled,
                 onClick = { onSelectMode(RestoreUnlockMode.RECOVERY_KEY) },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("unlock_mode_recovery_key"),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .testTag("unlock_mode_recovery_key"),
             )
         }
     }
@@ -1464,14 +1509,15 @@ private fun RestoreUnlockCredentialInput(
             label = {
                 Text(text = if (isPassphrase) "Backup passphrase" else "Printable recovery key")
             },
-            textStyle = if (isPassphrase) {
-                MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface)
-            } else {
-                MaterialTheme.typography.bodyMedium.copy(
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            },
+            textStyle =
+                if (isPassphrase) {
+                    MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface)
+                } else {
+                    MaterialTheme.typography.bodyMedium.copy(
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                },
             placeholder = {
                 Text(
                     text = if (isPassphrase) "Enter backup passphrase" else "K7M9-P4Q2-W8X3-R5T6...",
@@ -1479,32 +1525,36 @@ private fun RestoreUnlockCredentialInput(
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                 )
             },
-            trailingIcon = if (isPassphrase) {
-                {
-                    PassphraseVisibilityToggleButton(
-                        showSecret = showSecret,
-                        enabled = enabled,
-                        onToggle = onToggleShowSecret,
-                        testTag = "unlock_visibility_toggle",
-                    )
-                }
-            } else {
-                null
-            },
-            visualTransformation = if (isPassphrase && !showSecret) {
-                PasswordVisualTransformation()
-            } else {
-                VisualTransformation.None
-            },
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                focusedContainerColor = MaterialTheme.colorScheme.surface,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("unlock_credential_input"),
+            trailingIcon =
+                if (isPassphrase) {
+                    {
+                        PassphraseVisibilityToggleButton(
+                            showSecret = showSecret,
+                            enabled = enabled,
+                            onToggle = onToggleShowSecret,
+                            testTag = "unlock_visibility_toggle",
+                        )
+                    }
+                } else {
+                    null
+                },
+            visualTransformation =
+                if (isPassphrase && !showSecret) {
+                    PasswordVisualTransformation()
+                } else {
+                    VisualTransformation.None
+                },
+            colors =
+                OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                    focusedContainerColor = MaterialTheme.colorScheme.surface,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                ),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .testTag("unlock_credential_input"),
         )
 
         Text(
@@ -1519,10 +1569,11 @@ private fun RestoreUnlockCredentialInput(
                 text = errorText,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
-                modifier = Modifier
-                    .padding(horizontal = 4.dp)
-                    .semantics { liveRegion = LiveRegionMode.Polite }
-                    .testTag("unlock_error_text"),
+                modifier =
+                    Modifier
+                        .padding(horizontal = 4.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .testTag("unlock_error_text"),
             )
         }
     }
@@ -1556,13 +1607,14 @@ private fun RestoreUnlockSavedKeyRow(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(enabled = !isRestoring) {
-                onCheckedChange(!useSavedDeviceKey)
-            },
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(enabled = !isRestoring) {
+                    onCheckedChange(!useSavedDeviceKey)
+                },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -1570,10 +1622,11 @@ private fun RestoreUnlockSavedKeyRow(
             checked = useSavedDeviceKey,
             onCheckedChange = onCheckedChange,
             enabled = !isRestoring,
-            colors = CheckboxDefaults.colors(
-                checkedColor = MaterialTheme.colorScheme.primaryContainer,
-                checkmarkColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            ),
+            colors =
+                CheckboxDefaults.colors(
+                    checkedColor = MaterialTheme.colorScheme.primaryContainer,
+                    checkmarkColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                ),
             modifier = Modifier.testTag("unlock_use_device_key_checkbox"),
         )
         Text(
@@ -1603,26 +1656,29 @@ private fun RestoreUnlockActionButtons(
                 if (useSavedDeviceKey) {
                     onUseSavedDeviceKey()
                 } else {
-                    val credential = when (mode) {
-                        RestoreUnlockMode.PASSPHRASE ->
-                            BackupUnlockCredential.Passphrase(secretInput.toCharArray())
-                        RestoreUnlockMode.RECOVERY_KEY ->
-                            BackupUnlockCredential.RecoveryKey(secretInput.trim())
-                    }
+                    val credential =
+                        when (mode) {
+                            RestoreUnlockMode.PASSPHRASE ->
+                                BackupUnlockCredential.Passphrase(secretInput.toCharArray())
+                            RestoreUnlockMode.RECOVERY_KEY ->
+                                BackupUnlockCredential.RecoveryKey(secretInput.trim())
+                        }
                     onConfirmUnlock(credential)
                 }
             },
             enabled = (useSavedDeviceKey || secretInput.isNotBlank()) && !isRestoring,
             shape = CircleShape,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            ),
+            colors =
+                ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                ),
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .testTag("unlock_confirm_btn"),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("unlock_confirm_btn"),
         ) {
             Text(
                 text = if (isRestoring) "Decrypting..." else "Decrypt & restore",
@@ -1635,14 +1691,16 @@ private fun RestoreUnlockActionButtons(
             enabled = !isRestoring,
             shape = CircleShape,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            colors = ButtonDefaults.outlinedButtonColors(
-                contentColor = MaterialTheme.colorScheme.onSurface,
-            ),
+            colors =
+                ButtonDefaults.outlinedButtonColors(
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                ),
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .testTag("unlock_cancel_btn"),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("unlock_cancel_btn"),
         ) {
             Text(
                 text = "Cancel",
@@ -1652,22 +1710,27 @@ private fun RestoreUnlockActionButtons(
     }
 }
 
-private fun evaluatePassphraseStrengthLabel(passphrase: String): String = when {
-    passphrase.isEmpty() -> "Minimum ${BackupSettingsViewModel.MIN_PASSPHRASE_LENGTH} characters"
-    passphrase.length < BackupSettingsViewModel.MIN_PASSPHRASE_LENGTH ->
-        "Strength: Too short (min ${BackupSettingsViewModel.MIN_PASSPHRASE_LENGTH} chars)"
-    passphrase.length < 12 -> "Strength: Fair"
-    passphrase.any { it.isDigit() } && passphrase.any { !it.isLetterOrDigit() } ->
-        "Strength: Strong"
-    else -> "Strength: Good"
-}
+private fun evaluatePassphraseStrengthLabel(passphrase: String): String =
+    when {
+        passphrase.isEmpty() -> "Minimum ${BackupSettingsViewModel.MIN_PASSPHRASE_LENGTH} characters"
+        passphrase.length < BackupSettingsViewModel.MIN_PASSPHRASE_LENGTH ->
+            "Strength: Too short (min ${BackupSettingsViewModel.MIN_PASSPHRASE_LENGTH} chars)"
+        passphrase.length < 12 -> "Strength: Fair"
+        passphrase.any { it.isDigit() } && passphrase.any { !it.isLetterOrDigit() } ->
+            "Strength: Strong"
+        else -> "Strength: Good"
+    }
 
-private fun validateNewPassphrase(passphrase: String, confirmPassphrase: String): String? = when {
-    passphrase.length < BackupSettingsViewModel.MIN_PASSPHRASE_LENGTH ->
-        "Passphrase must be at least ${BackupSettingsViewModel.MIN_PASSPHRASE_LENGTH} characters"
-    passphrase != confirmPassphrase -> "Passphrases do not match"
-    else -> null
-}
+private fun validateNewPassphrase(
+    passphrase: String,
+    confirmPassphrase: String,
+): String? =
+    when {
+        passphrase.length < BackupSettingsViewModel.MIN_PASSPHRASE_LENGTH ->
+            "Passphrase must be at least ${BackupSettingsViewModel.MIN_PASSPHRASE_LENGTH} characters"
+        passphrase != confirmPassphrase -> "Passphrases do not match"
+        else -> null
+    }
 
 @Composable
 private fun SetBackupPassphraseDialog(
@@ -1682,11 +1745,12 @@ private fun SetBackupPassphraseDialog(
     var localError by remember { mutableStateOf<String?>(null) }
 
     val strengthLabel = remember(newPassphrase) { evaluatePassphraseStrengthLabel(newPassphrase) }
-    val passwordTransformation = if (showPassphrase) {
-        VisualTransformation.None
-    } else {
-        PasswordVisualTransformation()
-    }
+    val passwordTransformation =
+        if (showPassphrase) {
+            VisualTransformation.None
+        } else {
+            PasswordVisualTransformation()
+        }
     val clearAndDismiss = {
         newPassphrase = ""
         confirmPassphrase = ""
@@ -1694,35 +1758,37 @@ private fun SetBackupPassphraseDialog(
     }
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.40f))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = clearAndDismiss,
-            )
-            .padding(horizontal = 24.dp)
-            .testTag("set_passphrase_dialog"),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.40f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = clearAndDismiss,
+                ).padding(horizontal = 24.dp)
+                .testTag("set_passphrase_dialog"),
         contentAlignment = Alignment.Center,
     ) {
         Surface(
             color = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(28.dp),
             shadowElevation = 12.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                ),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(24.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
@@ -1754,9 +1820,10 @@ private fun SetBackupPassphraseDialog(
                             onToggle = { showPassphrase = !showPassphrase },
                         )
                     },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("new_passphrase_input"),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("new_passphrase_input"),
                 )
 
                 OutlinedTextField(
@@ -1768,9 +1835,10 @@ private fun SetBackupPassphraseDialog(
                     singleLine = true,
                     label = { Text("Confirm passphrase") },
                     visualTransformation = passwordTransformation,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("confirm_passphrase_input"),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("confirm_passphrase_input"),
                 )
 
                 Text(
@@ -1786,16 +1854,18 @@ private fun SetBackupPassphraseDialog(
                         text = displayError,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier
-                            .semantics { liveRegion = LiveRegionMode.Polite }
-                            .testTag("passphrase_error_text"),
+                        modifier =
+                            Modifier
+                                .semantics { liveRegion = LiveRegionMode.Polite }
+                                .testTag("passphrase_error_text"),
                     )
                 }
 
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -1839,10 +1909,11 @@ private fun UnlockModeSegmentButton(
     Surface(
         color = if (selected) selectedColors.container else Color.Transparent,
         shape = CircleShape,
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .clip(CircleShape)
-            .clickable(enabled = enabled, role = Role.Tab, onClick = onClick),
+        modifier =
+            modifier
+                .heightIn(min = 48.dp)
+                .clip(CircleShape)
+                .clickable(enabled = enabled, role = Role.Tab, onClick = onClick),
     ) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
@@ -1860,11 +1931,12 @@ private fun UnlockModeSegmentButton(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
-                color = if (selected) {
-                    selectedColors.content
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
+                color =
+                    if (selected) {
+                        selectedColors.content
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
             )
         }
     }
@@ -1887,12 +1959,13 @@ private fun SettingsActionRow(
     testTag: String,
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .testTag(testTag),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {

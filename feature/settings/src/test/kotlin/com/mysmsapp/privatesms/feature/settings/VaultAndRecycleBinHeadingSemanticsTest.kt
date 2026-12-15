@@ -22,20 +22,20 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = RobolectricDeviceQualifiers.Pixel7)
 class VaultAndRecycleBinHeadingSemanticsTest {
-
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
-    private val sampleInventory = VaultTrashInventory(
-        vaultConversationCount = 2,
-        vaultMessageCount = 4,
-        vaultMmsPhotoCount = 1,
-        isVaultBiometricLocked = true,
-        recycleBinMessageCount = 3,
-        recycleBinMmsCount = 1,
-        recycleBinLeadItemTitle = "Clinic Lab Report",
-        hiddenThreads = emptyList(),
-    )
+    private val sampleInventory =
+        VaultTrashInventory(
+            vaultConversationCount = 2,
+            vaultMessageCount = 4,
+            vaultMmsPhotoCount = 1,
+            isVaultBiometricLocked = true,
+            recycleBinMessageCount = 3,
+            recycleBinMmsCount = 1,
+            recycleBinLeadItemTitle = "Clinic Lab Report",
+            hiddenThreads = emptyList(),
+        )
 
     @Test
     fun vaultAndRecycleBinScreen_exposesHeadingSemanticsOnTopBarAndSectionHeaders() {
@@ -55,16 +55,20 @@ class VaultAndRecycleBinHeadingSemanticsTest {
         composeRule.waitForIdle()
 
         val activity = composeRule.activity
-        composeRule.onNodeWithText(activity.getString(R.string.vault_bin_screen_title))
+        composeRule
+            .onNodeWithText(activity.getString(R.string.vault_bin_screen_title))
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
-        composeRule.onNodeWithText(activity.getString(R.string.private_vault_title))
+        composeRule
+            .onNodeWithText(activity.getString(R.string.private_vault_title))
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
-        composeRule.onNodeWithText(activity.getString(R.string.recycle_bin_title))
+        composeRule
+            .onNodeWithText(activity.getString(R.string.recycle_bin_title))
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
-        composeRule.onNodeWithText(activity.getString(R.string.offboarding_card_title))
+        composeRule
+            .onNodeWithText(activity.getString(R.string.offboarding_card_title))
             .performScrollTo()
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
@@ -85,7 +89,8 @@ class VaultAndRecycleBinHeadingSemanticsTest {
         composeRule.waitForIdle()
 
         val activity = composeRule.activity
-        composeRule.onNodeWithText(activity.getString(R.string.offboarding_flow_title))
+        composeRule
+            .onNodeWithText(activity.getString(R.string.offboarding_flow_title))
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
     }
@@ -107,10 +112,12 @@ class VaultAndRecycleBinHeadingSemanticsTest {
         composeRule.waitForIdle()
 
         val activity = composeRule.activity
-        composeRule.onNodeWithText(activity.getString(R.string.private_vault_title))
+        composeRule
+            .onNodeWithText(activity.getString(R.string.private_vault_title))
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
-        composeRule.onNodeWithText(activity.getString(R.string.vault_detail_locked_title))
+        composeRule
+            .onNodeWithText(activity.getString(R.string.vault_detail_locked_title))
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
     }
@@ -132,7 +139,8 @@ class VaultAndRecycleBinHeadingSemanticsTest {
         composeRule.waitForIdle()
 
         val activity = composeRule.activity
-        composeRule.onNodeWithText(activity.getString(R.string.recycle_bin_title))
+        composeRule
+            .onNodeWithText(activity.getString(R.string.recycle_bin_title))
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
     }

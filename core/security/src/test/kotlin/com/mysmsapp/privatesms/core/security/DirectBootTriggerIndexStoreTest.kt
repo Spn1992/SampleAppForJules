@@ -5,10 +5,6 @@ import android.os.Build
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.model.DirectBootItemType
 import com.mysmsapp.privatesms.core.model.DirectBootTriggerEntry
-import java.nio.charset.StandardCharsets
-import java.security.GeneralSecurityException
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -19,11 +15,14 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.nio.charset.StandardCharsets
+import java.security.GeneralSecurityException
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
 class DirectBootTriggerIndexStoreTest {
-
     private lateinit var appContext: Context
     private lateinit var fixedWrappingKeyProvider: DirectBootWrappingKeyProvider
 
@@ -31,9 +30,10 @@ class DirectBootTriggerIndexStoreTest {
     fun setUp() {
         appContext = ApplicationProvider.getApplicationContext()
         val fixedKey: SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
-        fixedWrappingKeyProvider = object : DirectBootWrappingKeyProvider {
-            override fun getOrCreateWrappingKey(): SecretKey = fixedKey
-        }
+        fixedWrappingKeyProvider =
+            object : DirectBootWrappingKeyProvider {
+                override fun getOrCreateWrappingKey(): SecretKey = fixedKey
+            }
         val dpDir = appContext.createDeviceProtectedStorageContext().noBackupFilesDir
         dpDir.listFiles()?.forEach { it.deleteRecursively() }
     }
@@ -76,11 +76,12 @@ class DirectBootTriggerIndexStoreTest {
         assertEquals(DirectBootItemType.TRAVEL_REMINDER, entries[1].itemType)
         assertFalse(entries[1].firedWhileLocked)
 
-        val marked = store2.markFiredWhileLocked(
-            itemType = DirectBootItemType.TRAVEL_REMINDER,
-            scheduleUuid = travelUuid,
-            nowEpochMillis = 1_765_000_200_000L,
-        )
+        val marked =
+            store2.markFiredWhileLocked(
+                itemType = DirectBootItemType.TRAVEL_REMINDER,
+                scheduleUuid = travelUuid,
+                nowEpochMillis = 1_765_000_200_000L,
+            )
         assertNotNull(marked)
         assertTrue(store2.readEntries().first { it.scheduleUuid == travelUuid }.firedWhileLocked)
     }
@@ -111,13 +112,14 @@ class DirectBootTriggerIndexStoreTest {
 
     @Test
     fun `strictly forbids storing PII phone numbers PNRs amounts or SMS bodies in DirectBootTriggerEntry`() {
-        val forbiddenInputs = listOf(
-            "+919820144120",
-            "PNR-8421904412",
-            "INR 18,450.00",
-            "नमस्ते माँ, मैं ट्रेन में बैठ गया हूँ",
-            "sqlcipher_master_key",
-        )
+        val forbiddenInputs =
+            listOf(
+                "+919820144120",
+                "PNR-8421904412",
+                "INR 18,450.00",
+                "नमस्ते माँ, मैं ट्रेन में बैठ गया हूँ",
+                "sqlcipher_master_key",
+            )
         for (forbidden in forbiddenInputs) {
             try {
                 DirectBootTriggerEntry(

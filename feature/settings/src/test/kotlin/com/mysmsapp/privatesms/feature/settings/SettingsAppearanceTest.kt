@@ -22,7 +22,6 @@ import com.mysmsapp.privatesms.core.designsystem.theme.InMemoryThemePreferenceSt
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreferenceState
-import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InstallSourceClassification
 import com.mysmsapp.privatesms.core.model.OemSkin
 import com.mysmsapp.privatesms.core.telephony.DefaultBackgroundInboxSorter
@@ -32,8 +31,6 @@ import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
 import com.mysmsapp.privatesms.core.telephony.TelephonyInboxCounter
-import java.io.File
-import java.io.FileOutputStream
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -47,12 +44,13 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.io.FileOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h844dp-xxhdpi")
 class SettingsAppearanceTest {
-
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
@@ -61,12 +59,13 @@ class SettingsAppearanceTest {
     fun `appearance card switches theme modes, toggles dynamic colour, and meets 48dp touch targets`() =
         runTest {
             val dispatcher = UnconfinedTestDispatcher(testScheduler)
-            val themeStore = InMemoryThemePreferenceStore(
-                ThemePreferenceState(
-                    themePreference = ThemePreference.DARK,
-                    dynamicColor = false,
-                ),
-            )
+            val themeStore =
+                InMemoryThemePreferenceStore(
+                    ThemePreferenceState(
+                        themePreference = ThemePreference.DARK,
+                        dynamicColor = false,
+                    ),
+                )
             val viewModel = createViewModel(dispatcher = dispatcher, themeStore = themeStore)
 
             composeRule.activityRule.scenario.onActivity { it.actionBar?.hide() }
@@ -96,10 +95,12 @@ class SettingsAppearanceTest {
 
             // Verify card and initial Dark state
             composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_APPEARANCE_CARD).assertIsDisplayed()
-            composeRule.onNodeWithTag(SettingsTestTags.themeOption(ThemePreference.DARK))
+            composeRule
+                .onNodeWithTag(SettingsTestTags.themeOption(ThemePreference.DARK))
                 .assertIsDisplayed()
                 .assertIsSelected()
-            composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_DYNAMIC_COLOR_SWITCH)
+            composeRule
+                .onNodeWithTag(SettingsTestTags.SETTINGS_DYNAMIC_COLOR_SWITCH)
                 .assertIsDisplayed()
                 .assertIsOff()
 
@@ -139,13 +140,15 @@ class SettingsAppearanceTest {
 
     private fun assertAppearanceTouchTargets() {
         ThemePreference.entries.forEach { option ->
-            composeRule.onNodeWithTag(SettingsTestTags.themeOption(option))
+            composeRule
+                .onNodeWithTag(SettingsTestTags.themeOption(option))
                 .assertHeightIsAtLeast(48.dp)
                 .assertWidthIsAtLeast(48.dp)
         }
-        val switchNode = composeRule
-            .onNodeWithTag(SettingsTestTags.SETTINGS_DYNAMIC_COLOR_SWITCH)
-            .fetchSemanticsNode()
+        val switchNode =
+            composeRule
+                .onNodeWithTag(SettingsTestTags.SETTINGS_DYNAMIC_COLOR_SWITCH)
+                .fetchSemanticsNode()
         val minTouchPx = with(composeRule.density) { 48.dp.toPx() }
         assertTrue(
             "Expected switch touch height >= 48dp, got ${switchNode.touchBoundsInRoot.height}px (min ${minTouchPx}px)",
@@ -180,21 +183,24 @@ class SettingsAppearanceTest {
         val roleController = FakeRoleController(roleHeld = true)
         val onboardingStore = FakeCompletedStore()
         val guard = TelephonyAccessGuard(onboardingStore, roleController)
-        val sorter = DefaultBackgroundInboxSorter(
-            onboardingStateStore = onboardingStore,
-            smsRoleController = roleController,
-            accessGuard = guard,
-            inboxCounter = object : TelephonyInboxCounter {
-                override suspend fun countInboxMessagesReadOnly(): Int = 120
-            },
-            ioDispatcher = dispatcher,
-        )
-        val detector = object : InstallSourceDetector {
-            override fun classifyInstallSource(): InstallSourceClassification =
-                InstallSourceClassification.fromApi33InstallSource(34, 2)
+        val sorter =
+            DefaultBackgroundInboxSorter(
+                onboardingStateStore = onboardingStore,
+                smsRoleController = roleController,
+                accessGuard = guard,
+                inboxCounter =
+                    object : TelephonyInboxCounter {
+                        override suspend fun countInboxMessagesReadOnly(): Int = 120
+                    },
+                ioDispatcher = dispatcher,
+            )
+        val detector =
+            object : InstallSourceDetector {
+                override fun classifyInstallSource(): InstallSourceClassification =
+                    InstallSourceClassification.fromApi33InstallSource(34, 2)
 
-            override fun detectOemSkin(): OemSkin = OemSkin.PIXEL
-        }
+                override fun detectOemSkin(): OemSkin = OemSkin.PIXEL
+            }
         return SettingsViewModel(
             installSourceDetector = detector,
             smsRoleController = roleController,
@@ -206,19 +212,28 @@ class SettingsAppearanceTest {
     private class FakeCompletedStore : OnboardingStateStore {
         private val flow = MutableStateFlow(OnboardingCompletionState.Completed)
         override val completionState: StateFlow<OnboardingCompletionState> = flow
+
         override fun completionStateSync(): OnboardingCompletionState = OnboardingCompletionState.Completed
+
         override suspend fun markOnboardingCompleted() = Unit
+
         override suspend fun resetOnboarding() = Unit
     }
 
-    private class FakeRoleController(var roleHeld: Boolean) : SmsRoleController {
+    private class FakeRoleController(
+        var roleHeld: Boolean,
+    ) : SmsRoleController {
         override val packageName: String = "com.mysmsapp.privatesms"
         override val sdkInt: Int = 34
+
         override fun isSmsRoleAvailable(): Boolean = true
+
         override fun isSmsRoleHeld(): Boolean = roleHeld
+
         override fun isNotificationsPermissionGranted(): Boolean = true
+
         override fun createRequestSmsRoleIntent(): Intent = Intent("TEST_ROLE")
-        override fun createAppInfoSettingsIntent(): Intent =
-            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+
+        override fun createAppInfoSettingsIntent(): Intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
     }
 }

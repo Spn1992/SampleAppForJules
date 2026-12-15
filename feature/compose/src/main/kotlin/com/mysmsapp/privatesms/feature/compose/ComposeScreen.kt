@@ -17,20 +17,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,20 +35,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.ContactPage
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PersonAdd
-import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Videocam
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -62,7 +51,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -92,13 +80,15 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
-import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
-import com.mysmsapp.privatesms.core.designsystem.component.SimSelectorChip
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendSheetTestTags
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
@@ -122,14 +112,6 @@ import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
 import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
 import dagger.hilt.android.lifecycle.HiltViewModel
-import java.time.Instant
-import java.time.LocalTime
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
-import java.util.UUID
-import javax.inject.Inject
-import kotlin.math.max
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -140,6 +122,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.UUID
+import javax.inject.Inject
+import kotlin.math.max
 
 private const val COMPOSE_DRAFT_DEBOUNCE_MS = 400L
 
@@ -194,16 +184,18 @@ object SchedulePresetCalculator {
         return when (preset) {
             SchedulePresetOption.TONIGHT -> {
                 val tonight = nowZdt.toLocalDate().atTime(LocalTime.of(20, 0)).atZone(zoneId)
-                val target = if (tonight.isAfter(nowZdt.plusMinutes(1))) {
-                    tonight
-                } else {
-                    tonight.plusDays(1)
-                }
+                val target =
+                    if (tonight.isAfter(nowZdt.plusMinutes(1))) {
+                        tonight
+                    } else {
+                        tonight.plusDays(1)
+                    }
                 target.toInstant().toEpochMilli()
             }
 
             SchedulePresetOption.TOMORROW_MORNING -> {
-                nowZdt.toLocalDate()
+                nowZdt
+                    .toLocalDate()
                     .plusDays(1)
                     .atTime(LocalTime.of(8, 30))
                     .atZone(zoneId)
@@ -213,7 +205,8 @@ object SchedulePresetCalculator {
 
             SchedulePresetOption.CUSTOM -> {
                 customEpochMillis
-                    ?: nowZdt.toLocalDate()
+                    ?: nowZdt
+                        .toLocalDate()
                         .plusDays(1)
                         .atTime(LocalTime.of(9, 0))
                         .atZone(zoneId)
@@ -257,35 +250,39 @@ data class ComposeUiState(
     val isDraftSaved: Boolean = false,
 ) {
     val parsedRecipients: List<String>
-        get() = recipients
-            .split(',', ';')
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .distinct()
+        get() =
+            recipients
+                .split(',', ';')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
 
     val isMmsMode: Boolean
         get() = pendingAttachments.isNotEmpty() || parsedRecipients.size > 1
 
     val canSend: Boolean
-        get() = isSmsRoleHeld &&
-            !isSending &&
-            parsedRecipients.isNotEmpty() &&
-            (body.isNotBlank() || pendingAttachments.isNotEmpty())
+        get() =
+            isSmsRoleHeld &&
+                !isSending &&
+                parsedRecipients.isNotEmpty() &&
+                (body.isNotBlank() || pendingAttachments.isNotEmpty())
 
     val canSchedule: Boolean
-        get() = isSmsRoleHeld &&
-            !isSending &&
-            parsedRecipients.isNotEmpty() &&
-            body.isNotBlank() &&
-            pendingAttachments.isEmpty()
+        get() =
+            isSmsRoleHeld &&
+                !isSending &&
+                parsedRecipients.isNotEmpty() &&
+                body.isNotBlank() &&
+                pendingAttachments.isEmpty()
 
     val isEditingScheduledSms: Boolean
         get() = !editingScheduleUuid.isNullOrBlank()
 
     val selectedSim: ActiveSimSlot?
-        get() = availableSims.firstOrNull { it.subscriptionId == selectedSubscriptionId }
-            ?: availableSims.firstOrNull { it.isDefaultSms }
-            ?: availableSims.firstOrNull()
+        get() =
+            availableSims.firstOrNull { it.subscriptionId == selectedSubscriptionId }
+                ?: availableSims.firstOrNull { it.isDefaultSms }
+                ?: availableSims.firstOrNull()
 
     val selectedSimChipLabel: String
         get() = selectedSim?.chipLabel ?: "Default SIM"
@@ -316,7 +313,6 @@ class ComposeViewModel(
     private val contactsResolver: ContactsResolver = EmptyContactsResolver,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
-
     @Inject
     @Suppress("LongParameterList")
     constructor(
@@ -356,18 +352,22 @@ class ComposeViewModel(
 
     private val initialRecipients = savedStateHandle.get<String>(ComposeDestination.ARG_RECIPIENTS).orEmpty()
     private val initialBody = savedStateHandle.get<String>(ComposeDestination.ARG_BODY).orEmpty()
-    private val initialScheduleUuid = savedStateHandle.get<String>(ComposeDestination.ARG_SCHEDULE_UUID)
-        ?.takeIf { it.isNotBlank() }
-    private val initialOpenScheduleSheet = savedStateHandle.get<Boolean>(ComposeDestination.ARG_OPEN_SCHEDULE_SHEET)
-        ?: false
+    private val initialScheduleUuid =
+        savedStateHandle
+            .get<String>(ComposeDestination.ARG_SCHEDULE_UUID)
+            ?.takeIf { it.isNotBlank() }
+    private val initialOpenScheduleSheet =
+        savedStateHandle.get<Boolean>(ComposeDestination.ARG_OPEN_SCHEDULE_SHEET)
+            ?: false
 
     private val _uiState = MutableStateFlow(buildInitialUiState())
     val uiState: StateFlow<ComposeUiState> = _uiState.asStateFlow()
-    private val draftStorage = ComposeDraftStorage(
-        appMetadataDao = appMetadataDao,
-        telephonyThreadRepository = telephonyThreadRepository,
-        ioDispatcher = ioDispatcher,
-    )
+    private val draftStorage =
+        ComposeDraftStorage(
+            appMetadataDao = appMetadataDao,
+            telephonyThreadRepository = telephonyThreadRepository,
+            ioDispatcher = ioDispatcher,
+        )
     private var draftPersistJob: Job? = null
 
     init {
@@ -395,23 +395,25 @@ class ComposeViewModel(
         }
     }
 
-    private fun buildInitialUiState(): ComposeUiState = ComposeViewModelHelpers.buildInitialUiState(
-        activeSimProvider = activeSimProvider,
-        smsRoleController = smsRoleController,
-        contactsResolver = contactsResolver,
-        initialRecipients = initialRecipients,
-        initialBody = initialBody,
-        initialScheduleUuid = initialScheduleUuid,
-        initialOpenScheduleSheet = initialOpenScheduleSheet,
-        canScheduleExactAlarms = exactAlarmCapability?.canScheduleExactAlarms() ?: true,
-    )
+    private fun buildInitialUiState(): ComposeUiState =
+        ComposeViewModelHelpers.buildInitialUiState(
+            activeSimProvider = activeSimProvider,
+            smsRoleController = smsRoleController,
+            contactsResolver = contactsResolver,
+            initialRecipients = initialRecipients,
+            initialBody = initialBody,
+            initialScheduleUuid = initialScheduleUuid,
+            initialOpenScheduleSheet = initialOpenScheduleSheet,
+            canScheduleExactAlarms = exactAlarmCapability?.canScheduleExactAlarms() ?: true,
+        )
 
     private fun loadScheduledMessageForEdit(scheduleUuid: String) {
         val dao = scheduledMessageLedgerDao ?: return
         viewModelScope.launch {
-            val loaded = withContext(ioDispatcher) {
-                dao.getWithParts(scheduleUuid)
-            } ?: return@launch
+            val loaded =
+                withContext(ioDispatcher) {
+                    dao.getWithParts(scheduleUuid)
+                } ?: return@launch
             _uiState.update { current ->
                 current.copy(
                     recipients = loaded.message.recipientAddress,
@@ -426,7 +428,10 @@ class ComposeViewModel(
         }
     }
 
-    fun applyDraft(recipients: String, body: String) {
+    fun applyDraft(
+        recipients: String,
+        body: String,
+    ) {
         _uiState.update {
             it.copy(
                 recipients = recipients,
@@ -442,13 +447,14 @@ class ComposeViewModel(
         val hasPerm = activeSimProvider.hasReadPhoneStatePermission()
         val sims = if (hasPerm) activeSimProvider.getActiveSims() else emptyList()
         _uiState.update { current ->
-            val retainedSubId = if (sims.any { it.subscriptionId == current.selectedSubscriptionId }) {
-                current.selectedSubscriptionId
-            } else {
-                sims.firstOrNull { it.isDefaultSms }?.subscriptionId
-                    ?: sims.firstOrNull()?.subscriptionId
-                    ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
-            }
+            val retainedSubId =
+                if (sims.any { it.subscriptionId == current.selectedSubscriptionId }) {
+                    current.selectedSubscriptionId
+                } else {
+                    sims.firstOrNull { it.isDefaultSms }?.subscriptionId
+                        ?: sims.firstOrNull()?.subscriptionId
+                        ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
+                }
             current.copy(
                 isSmsRoleHeld = smsRoleController.isSmsRoleHeld(),
                 hasReadPhoneStatePermission = hasPerm,
@@ -518,11 +524,12 @@ class ComposeViewModel(
         contactSearchJob?.cancel()
         _uiState.update { current ->
             current.copy(
-                recipients = ComposeRecipientHelpers.mergeRecipientNumber(
-                    current.recipients,
-                    contact.phoneNumber,
-                    replaceTrailingToken = true,
-                ),
+                recipients =
+                    ComposeRecipientHelpers.mergeRecipientNumber(
+                        current.recipients,
+                        contact.phoneNumber,
+                        replaceTrailingToken = true,
+                    ),
                 contactSuggestions = emptyList(),
                 multiNumberContactChoices = emptyList(),
                 statusMessage = null,
@@ -535,9 +542,10 @@ class ComposeViewModel(
     fun onPickedContactUri(contactUri: Uri?) {
         if (contactUri == null) return
         viewModelScope.launch {
-            val matches = withContext(ioDispatcher) {
-                contactsResolver.resolveContactFromPickedUri(contactUri)
-            }
+            val matches =
+                withContext(ioDispatcher) {
+                    contactsResolver.resolveContactFromPickedUri(contactUri)
+                }
             when {
                 matches.isEmpty() -> {
                     _uiState.update {
@@ -549,11 +557,12 @@ class ComposeViewModel(
                     _uiState.update { current ->
                         val replaceTrailing = ComposeRecipientHelpers.activeRecipientToken(current.recipients).any { ch -> ch.isLetter() }
                         current.copy(
-                            recipients = ComposeRecipientHelpers.mergeRecipientNumber(
-                                currentRecipients = current.recipients,
-                                newNumber = chosen.phoneNumber,
-                                replaceTrailingToken = replaceTrailing,
-                            ),
+                            recipients =
+                                ComposeRecipientHelpers.mergeRecipientNumber(
+                                    currentRecipients = current.recipients,
+                                    newNumber = chosen.phoneNumber,
+                                    replaceTrailingToken = replaceTrailing,
+                                ),
                             contactSuggestions = emptyList(),
                             multiNumberContactChoices = emptyList(),
                             statusMessage = null,
@@ -579,11 +588,12 @@ class ComposeViewModel(
         _uiState.update { current ->
             val replaceTrailing = ComposeRecipientHelpers.activeRecipientToken(current.recipients).any { ch -> ch.isLetter() }
             current.copy(
-                recipients = ComposeRecipientHelpers.mergeRecipientNumber(
-                    currentRecipients = current.recipients,
-                    newNumber = contact.phoneNumber,
-                    replaceTrailingToken = replaceTrailing,
-                ),
+                recipients =
+                    ComposeRecipientHelpers.mergeRecipientNumber(
+                        currentRecipients = current.recipients,
+                        newNumber = contact.phoneNumber,
+                        replaceTrailingToken = replaceTrailing,
+                    ),
                 multiNumberContactChoices = emptyList(),
                 contactSuggestions = emptyList(),
                 statusMessage = null,
@@ -604,18 +614,20 @@ class ComposeViewModel(
             _uiState.update { it.copy(contactSuggestions = emptyList()) }
             return
         }
-        contactSearchJob = viewModelScope.launch {
-            val suggestions = withContext(ioDispatcher) {
-                contactsResolver.searchContacts(activeToken, limit = ContactsResolver.DEFAULT_SEARCH_LIMIT)
-            }
-            _uiState.update { current ->
-                if (ComposeRecipientHelpers.activeRecipientToken(current.recipients) == activeToken) {
-                    current.copy(contactSuggestions = suggestions)
-                } else {
-                    current
+        contactSearchJob =
+            viewModelScope.launch {
+                val suggestions =
+                    withContext(ioDispatcher) {
+                        contactsResolver.searchContacts(activeToken, limit = ContactsResolver.DEFAULT_SEARCH_LIMIT)
+                    }
+                _uiState.update { current ->
+                    if (ComposeRecipientHelpers.activeRecipientToken(current.recipients) == activeToken) {
+                        current.copy(contactSuggestions = suggestions)
+                    } else {
+                        current
+                    }
                 }
             }
-        }
     }
 
     fun onBodyChanged(next: String) {
@@ -644,22 +656,24 @@ class ComposeViewModel(
     private fun scheduleDraftPersist() {
         if (_uiState.value.isEditingScheduledSms) return
         draftPersistJob?.cancel()
-        draftPersistJob = viewModelScope.launch {
-            delay(COMPOSE_DRAFT_DEBOUNCE_MS)
-            persistDraftSnapshot(_uiState.value)
-        }
+        draftPersistJob =
+            viewModelScope.launch {
+                delay(COMPOSE_DRAFT_DEBOUNCE_MS)
+                persistDraftSnapshot(_uiState.value)
+            }
     }
 
     private suspend fun persistDraftSnapshot(snapshot: ComposeUiState) {
         if (snapshot.sentSuccessfully || snapshot.scheduledSuccessfully || snapshot.isEditingScheduledSms) {
             return
         }
-        val hasContent = draftStorage.persist(
-            recipients = snapshot.recipients,
-            parsedRecipients = snapshot.parsedRecipients,
-            body = snapshot.body,
-            roleHeld = smsRoleController.isSmsRoleHeld(),
-        )
+        val hasContent =
+            draftStorage.persist(
+                recipients = snapshot.recipients,
+                parsedRecipients = snapshot.parsedRecipients,
+                body = snapshot.body,
+                roleHeld = smsRoleController.isSmsRoleHeld(),
+            )
         _uiState.update { current ->
             if (current.recipients == snapshot.recipients && current.body == snapshot.body) {
                 current.copy(isDraftSaved = hasContent)
@@ -680,13 +694,18 @@ class ComposeViewModel(
     fun onAddAttachment(uri: Uri) {
         val loader = mmsAttachmentUriLoader
         viewModelScope.launch {
-            val attachment = withContext(ioDispatcher) {
-                loader?.inspectUri(uri) ?: DraftMmsAttachment(
-                    uri = uri.toString(),
-                    contentType = "image/jpeg",
-                    displayName = uri.lastPathSegment?.substringAfterLast('/').orEmpty().ifBlank { "attachment" },
-                )
-            }
+            val attachment =
+                withContext(ioDispatcher) {
+                    loader?.inspectUri(uri) ?: DraftMmsAttachment(
+                        uri = uri.toString(),
+                        contentType = "image/jpeg",
+                        displayName =
+                            uri.lastPathSegment
+                                ?.substringAfterLast('/')
+                                .orEmpty()
+                                .ifBlank { "attachment" },
+                    )
+                }
             var updatedAttachments: List<DraftMmsAttachment>? = null
             _uiState.update { current ->
                 if (current.pendingAttachments.any { it.uri == attachment.uri }) {
@@ -730,16 +749,17 @@ class ComposeViewModel(
         val body = snapshot.body
         val subId = snapshot.selectedSubscriptionId
         viewModelScope.launch {
-            val budget = withContext(ioDispatcher) {
-                ComposeViewModelHelpers.estimateComposeMmsBudget(
-                    attachments = attachments,
-                    body = body,
-                    subId = subId,
-                    carrierConfigResolver = mmsCarrierConfigResolver,
-                    attachmentUriLoader = mmsAttachmentUriLoader,
-                    attachmentPreparer = mmsAttachmentPreparer,
-                )
-            }
+            val budget =
+                withContext(ioDispatcher) {
+                    ComposeViewModelHelpers.estimateComposeMmsBudget(
+                        attachments = attachments,
+                        body = body,
+                        subId = subId,
+                        carrierConfigResolver = mmsCarrierConfigResolver,
+                        attachmentUriLoader = mmsAttachmentUriLoader,
+                        attachmentPreparer = mmsAttachmentPreparer,
+                    )
+                }
             _uiState.update { current ->
                 if (current.pendingAttachments == attachments) {
                     current.copy(mmsBudget = budget.withTextBody(current.body))
@@ -754,8 +774,9 @@ class ComposeViewModel(
         val snapshot = _uiState.value
         if (!snapshot.canSchedule) return
         val canExact = exactAlarmCapability?.canScheduleExactAlarms() ?: true
-        val defaultCustom = snapshot.customScheduledEpochMillis
-            ?: SchedulePresetCalculator.computePresetEpochMillis(SchedulePresetOption.CUSTOM)
+        val defaultCustom =
+            snapshot.customScheduledEpochMillis
+                ?: SchedulePresetCalculator.computePresetEpochMillis(SchedulePresetOption.CUSTOM)
         _uiState.update {
             it.copy(
                 showScheduleSheet = true,
@@ -774,21 +795,24 @@ class ComposeViewModel(
     fun onSelectSchedulePreset(preset: SchedulePresetOption) {
         val now = System.currentTimeMillis()
         _uiState.update { current ->
-            val customMillis = if (preset == SchedulePresetOption.CUSTOM && current.customScheduledEpochMillis == null) {
-                SchedulePresetCalculator.computePresetEpochMillis(SchedulePresetOption.CUSTOM, now)
-            } else {
-                current.customScheduledEpochMillis
-            }
-            val targetMillis = SchedulePresetCalculator.computePresetEpochMillis(
-                preset = preset,
-                nowEpochMillis = now,
-                customEpochMillis = customMillis,
-            )
-            val error = if (ScheduleSendTimeCalculator.isFutureTimestamp(targetMillis, now)) {
-                null
-            } else {
-                "Choose a future date and time"
-            }
+            val customMillis =
+                if (preset == SchedulePresetOption.CUSTOM && current.customScheduledEpochMillis == null) {
+                    SchedulePresetCalculator.computePresetEpochMillis(SchedulePresetOption.CUSTOM, now)
+                } else {
+                    current.customScheduledEpochMillis
+                }
+            val targetMillis =
+                SchedulePresetCalculator.computePresetEpochMillis(
+                    preset = preset,
+                    nowEpochMillis = now,
+                    customEpochMillis = customMillis,
+                )
+            val error =
+                if (ScheduleSendTimeCalculator.isFutureTimestamp(targetMillis, now)) {
+                    null
+                } else {
+                    "Choose a future date and time"
+                }
             current.copy(
                 selectedPreset = preset,
                 customScheduledEpochMillis = customMillis,
@@ -797,7 +821,10 @@ class ComposeViewModel(
         }
     }
 
-    fun onAdjustCustomSchedule(deltaDays: Long = 0L, deltaMinutes: Long = 0L) {
+    fun onAdjustCustomSchedule(
+        deltaDays: Long = 0L,
+        deltaMinutes: Long = 0L,
+    ) {
         val now = System.currentTimeMillis()
         _uiState.update { current ->
             ComposeViewModelHelpers.adjustCustomSchedule(current, now, deltaDays, deltaMinutes)
@@ -832,19 +859,21 @@ class ComposeViewModel(
             return
         }
 
-        val scheduledEpochMillis = SchedulePresetCalculator.computePresetEpochMillis(
-            preset = snapshot.selectedPreset,
-            nowEpochMillis = nowEpochMillis,
-            customEpochMillis = snapshot.customScheduledEpochMillis,
-        )
+        val scheduledEpochMillis =
+            SchedulePresetCalculator.computePresetEpochMillis(
+                preset = snapshot.selectedPreset,
+                nowEpochMillis = nowEpochMillis,
+                customEpochMillis = snapshot.customScheduledEpochMillis,
+            )
         if (!ScheduleSendTimeCalculator.isFutureTimestamp(scheduledEpochMillis, nowEpochMillis)) {
             _uiState.update {
                 it.copy(scheduleValidationError = "Choose a future date and time")
             }
             return
         }
-        val effectiveSubId = snapshot.selectedSubscriptionId
-            .takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID }
+        val effectiveSubId =
+            snapshot.selectedSubscriptionId
+                .takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID }
         val simLabel = snapshot.selectedSim?.chipLabel
 
         _uiState.update {
@@ -856,19 +885,20 @@ class ComposeViewModel(
             )
         }
         viewModelScope.launch {
-            val outcome = runCatching {
-                withContext(ioDispatcher) {
-                    ComposeViewModelHelpers.scheduleRecipientsInLedger(
-                        dispatcher = dispatcher,
-                        recipientList = recipientList,
-                        snapshot = snapshot,
-                        effectiveSubId = effectiveSubId,
-                        simLabel = simLabel,
-                        scheduledEpochMillis = scheduledEpochMillis,
-                        nowEpochMillis = nowEpochMillis,
-                    )
+            val outcome =
+                runCatching {
+                    withContext(ioDispatcher) {
+                        ComposeViewModelHelpers.scheduleRecipientsInLedger(
+                            dispatcher = dispatcher,
+                            recipientList = recipientList,
+                            snapshot = snapshot,
+                            effectiveSubId = effectiveSubId,
+                            simLabel = simLabel,
+                            scheduledEpochMillis = scheduledEpochMillis,
+                            nowEpochMillis = nowEpochMillis,
+                        )
+                    }
                 }
-            }
             if (outcome.isSuccess) {
                 clearPersistedDraft(recipientList)
             }
@@ -911,13 +941,14 @@ class ComposeViewModel(
 
         _uiState.update { it.copy(isSending = true, statusMessage = null) }
         viewModelScope.launch {
-            val result = withContext(ioDispatcher) {
-                outboundSmsCustodyHandler.sendAndPersistSms(
-                    recipients = recipientList,
-                    body = snapshot.body,
-                    subId = snapshot.selectedSubscriptionId,
-                )
-            }
+            val result =
+                withContext(ioDispatcher) {
+                    outboundSmsCustodyHandler.sendAndPersistSms(
+                        recipients = recipientList,
+                        body = snapshot.body,
+                        subId = snapshot.selectedSubscriptionId,
+                    )
+                }
             if (result is OutboundSmsResult.Sent) {
                 clearPersistedDraft(recipientList)
             }
@@ -925,13 +956,17 @@ class ComposeViewModel(
         }
     }
 
-    private fun sendMms(snapshot: ComposeUiState, recipientList: List<String>) {
+    private fun sendMms(
+        snapshot: ComposeUiState,
+        recipientList: List<String>,
+    ) {
         val coordinator = mmsTransportCoordinator ?: return
         _uiState.update { it.copy(isSending = true, statusMessage = null) }
         viewModelScope.launch {
-            val result = withContext(ioDispatcher) {
-                ComposeViewModelHelpers.dispatchComposeMms(coordinator, mmsAttachmentUriLoader, snapshot, recipientList)
-            }
+            val result =
+                withContext(ioDispatcher) {
+                    ComposeViewModelHelpers.dispatchComposeMms(coordinator, mmsAttachmentUriLoader, snapshot, recipientList)
+                }
             if (result is MmsSubmissionResult.InFlight) {
                 clearPersistedDraft(recipientList)
             }
@@ -954,12 +989,14 @@ private object ComposeViewModelHelpers {
     ): ComposeUiState {
         val hasPerm = activeSimProvider.hasReadPhoneStatePermission()
         val sims = if (hasPerm) activeSimProvider.getActiveSims() else emptyList()
-        val defaultSubId = sims.firstOrNull { it.isDefaultSms }?.subscriptionId
-            ?: sims.firstOrNull()?.subscriptionId
-            ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
-        val canOpenSheetImmediately = initialOpenScheduleSheet &&
-            initialRecipients.isNotBlank() &&
-            initialBody.isNotBlank()
+        val defaultSubId =
+            sims.firstOrNull { it.isDefaultSms }?.subscriptionId
+                ?: sims.firstOrNull()?.subscriptionId
+                ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
+        val canOpenSheetImmediately =
+            initialOpenScheduleSheet &&
+                initialRecipients.isNotBlank() &&
+                initialBody.isNotBlank()
         return ComposeUiState(
             recipients = initialRecipients,
             body = initialBody,
@@ -980,18 +1017,21 @@ private object ComposeViewModelHelpers {
         deltaDays: Long,
         deltaMinutes: Long,
     ): ComposeUiState {
-        val baseMillis = current.customScheduledEpochMillis
-            ?: SchedulePresetCalculator.computePresetEpochMillis(SchedulePresetOption.CUSTOM, nowEpochMillis)
-        val adjusted = ScheduleSendTimeCalculator.adjustCustomEpochMillis(
-            baseEpochMillis = baseMillis,
-            deltaDays = deltaDays,
-            deltaMinutes = deltaMinutes,
-        )
-        val error = if (ScheduleSendTimeCalculator.isFutureTimestamp(adjusted, nowEpochMillis)) {
-            null
-        } else {
-            "Choose a future date and time"
-        }
+        val baseMillis =
+            current.customScheduledEpochMillis
+                ?: SchedulePresetCalculator.computePresetEpochMillis(SchedulePresetOption.CUSTOM, nowEpochMillis)
+        val adjusted =
+            ScheduleSendTimeCalculator.adjustCustomEpochMillis(
+                baseEpochMillis = baseMillis,
+                deltaDays = deltaDays,
+                deltaMinutes = deltaMinutes,
+            )
+        val error =
+            if (ScheduleSendTimeCalculator.isFutureTimestamp(adjusted, nowEpochMillis)) {
+                null
+            } else {
+                "Choose a future date and time"
+            }
         return current.copy(
             selectedPreset = SchedulePresetOption.CUSTOM,
             customScheduledEpochMillis = adjusted,
@@ -1004,44 +1044,49 @@ private object ComposeViewModelHelpers {
         succeeded: Boolean,
         scheduledEpochMillis: Long,
         isEditing: Boolean,
-    ): ComposeUiState = if (succeeded) {
-        val formatted = SchedulePresetCalculator.formatScheduleTime(scheduledEpochMillis)
-        val confirmation = if (isEditing) {
-            "Updated scheduled SMS for $formatted."
+    ): ComposeUiState =
+        if (succeeded) {
+            val formatted = SchedulePresetCalculator.formatScheduleTime(scheduledEpochMillis)
+            val confirmation =
+                if (isEditing) {
+                    "Updated scheduled SMS for $formatted."
+                } else {
+                    "Scheduled SMS for $formatted."
+                }
+            current.copy(
+                isSending = false,
+                scheduledSuccessfully = true,
+                isDraftSaved = false,
+                scheduledConfirmationMessage = confirmation,
+                statusMessage = confirmation,
+            )
         } else {
-            "Scheduled SMS for $formatted."
+            current.copy(
+                isSending = false,
+                scheduledSuccessfully = false,
+                statusMessage = "Unable to schedule SMS. Please try again.",
+            )
         }
-        current.copy(
-            isSending = false,
-            scheduledSuccessfully = true,
-            isDraftSaved = false,
-            scheduledConfirmationMessage = confirmation,
-            statusMessage = confirmation,
-        )
-    } else {
-        current.copy(
-            isSending = false,
-            scheduledSuccessfully = false,
-            statusMessage = "Unable to schedule SMS. Please try again.",
-        )
-    }
 
     fun applySmsSubmissionResult(
         current: ComposeUiState,
         result: OutboundSmsResult,
-    ): ComposeUiState = when (result) {
-        is OutboundSmsResult.Sent -> current.copy(
-            isSending = false,
-            sentSuccessfully = true,
-            isDraftSaved = false,
-            statusMessage = "Message queued in outbox for sending.",
-        )
-        is OutboundSmsResult.Failed -> current.copy(
-            isSending = false,
-            sentSuccessfully = false,
-            statusMessage = "Message failed to send. Saved in failed messages for retry.",
-        )
-    }
+    ): ComposeUiState =
+        when (result) {
+            is OutboundSmsResult.Sent ->
+                current.copy(
+                    isSending = false,
+                    sentSuccessfully = true,
+                    isDraftSaved = false,
+                    statusMessage = "Message queued in outbox for sending.",
+                )
+            is OutboundSmsResult.Failed ->
+                current.copy(
+                    isSending = false,
+                    sentSuccessfully = false,
+                    statusMessage = "Message failed to send. Saved in failed messages for retry.",
+                )
+        }
 
     @Suppress("LongParameterList")
     fun estimateComposeMmsBudget(
@@ -1063,10 +1108,11 @@ private object ComposeViewModelHelpers {
                 subscriptionId = subId,
             )
         }
-        val maxBytes = carrierConfigResolver?.let { r ->
-            val effectiveSubId = if (subId >= 0) subId else SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
-            runCatching { r.resolveForSubscription(effectiveSubId).maxMessageSizeBytes }.getOrNull()
-        } ?: com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfig.DEFAULT_MAX_MESSAGE_SIZE_BYTES
+        val maxBytes =
+            carrierConfigResolver?.let { r ->
+                val effectiveSubId = if (subId >= 0) subId else SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+                runCatching { r.resolveForSubscription(effectiveSubId).maxMessageSizeBytes }.getOrNull()
+            } ?: com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfig.DEFAULT_MAX_MESSAGE_SIZE_BYTES
         return MmsDraftBudgetState.fromFallbackSizes(
             attachments = attachments,
             textBody = body,
@@ -1118,21 +1164,23 @@ private object ComposeViewModelHelpers {
         snapshot: ComposeUiState,
         recipientList: List<String>,
     ): MmsSubmissionResult? {
-        val inputs = if (snapshot.pendingAttachments.isNotEmpty()) {
-            snapshot.pendingAttachments.mapNotNull { att ->
-                runCatching { Uri.parse(att.uri) }.getOrNull()?.let { uri -> loader?.readAttachmentInput(uri) }
+        val inputs =
+            if (snapshot.pendingAttachments.isNotEmpty()) {
+                snapshot.pendingAttachments.mapNotNull { att ->
+                    runCatching { Uri.parse(att.uri) }.getOrNull()?.let { uri -> loader?.readAttachmentInput(uri) }
+                }
+            } else {
+                emptyList()
             }
-        } else {
-            emptyList()
-        }
         if (snapshot.pendingAttachments.isNotEmpty() && inputs.isEmpty()) {
             return null
         }
-        val effectiveSubId = if (snapshot.selectedSubscriptionId >= 0) {
-            snapshot.selectedSubscriptionId
-        } else {
-            SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
-        }
+        val effectiveSubId =
+            if (snapshot.selectedSubscriptionId >= 0) {
+                snapshot.selectedSubscriptionId
+            } else {
+                SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+            }
         return coordinator.sendMultimediaMessage(
             OutboundMmsRequest(
                 recipients = recipientList,
@@ -1146,26 +1194,30 @@ private object ComposeViewModelHelpers {
     fun applyMmsSubmissionResult(
         current: ComposeUiState,
         result: MmsSubmissionResult?,
-    ): ComposeUiState = when (result) {
-        null -> current.copy(
-            isSending = false,
-            sentSuccessfully = false,
-            statusMessage = "Could not read selected attachment. Please pick the file again.",
-        )
-        is MmsSubmissionResult.InFlight -> current.copy(
-            isSending = false,
-            sentSuccessfully = true,
-            isDraftSaved = false,
-            pendingAttachments = emptyList(),
-            mmsBudget = null,
-            statusMessage = "MMS queued in outbox for sending.",
-        )
-        is MmsSubmissionResult.Rejected -> current.copy(
-            isSending = false,
-            sentSuccessfully = false,
-            statusMessage = result.error.userMessage,
-        )
-    }
+    ): ComposeUiState =
+        when (result) {
+            null ->
+                current.copy(
+                    isSending = false,
+                    sentSuccessfully = false,
+                    statusMessage = "Could not read selected attachment. Please pick the file again.",
+                )
+            is MmsSubmissionResult.InFlight ->
+                current.copy(
+                    isSending = false,
+                    sentSuccessfully = true,
+                    isDraftSaved = false,
+                    pendingAttachments = emptyList(),
+                    mmsBudget = null,
+                    statusMessage = "MMS queued in outbox for sending.",
+                )
+            is MmsSubmissionResult.Rejected ->
+                current.copy(
+                    isSending = false,
+                    sentSuccessfully = false,
+                    statusMessage = result.error.userMessage,
+                )
+        }
 }
 
 @Composable
@@ -1212,45 +1264,50 @@ fun ComposeRoute(
 
     var pendingPickAfterPermission by remember { mutableStateOf(false) }
 
-    val phoneStatePermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        viewModel.onSimPermissionResult(granted)
-    }
-
-    val pickContactLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickContact(),
-    ) { uri ->
-        viewModel.onPickedContactUri(uri)
-    }
-
-    val contactsPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        viewModel.onContactsPermissionResult(granted)
-        if (granted && pendingPickAfterPermission) {
-            pendingPickAfterPermission = false
-            pickContactLauncher.launch(null)
-        } else {
-            pendingPickAfterPermission = false
+    val phoneStatePermissionLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission(),
+        ) { granted ->
+            viewModel.onSimPermissionResult(granted)
         }
-    }
 
-    val visualMediaPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia(),
-    ) { uri ->
-        if (uri != null) {
-            viewModel.onAddAttachment(uri)
+    val pickContactLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.PickContact(),
+        ) { uri ->
+            viewModel.onPickedContactUri(uri)
         }
-    }
 
-    val documentPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri != null) {
-            viewModel.onAddAttachment(uri)
+    val contactsPermissionLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission(),
+        ) { granted ->
+            viewModel.onContactsPermissionResult(granted)
+            if (granted && pendingPickAfterPermission) {
+                pendingPickAfterPermission = false
+                pickContactLauncher.launch(null)
+            } else {
+                pendingPickAfterPermission = false
+            }
         }
-    }
+
+    val visualMediaPickerLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.PickVisualMedia(),
+        ) { uri ->
+            if (uri != null) {
+                viewModel.onAddAttachment(uri)
+            }
+        }
+
+    val documentPickerLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocument(),
+        ) { uri ->
+            if (uri != null) {
+                viewModel.onAddAttachment(uri)
+            }
+        }
 
     val launchContactPicker: () -> Unit = {
         if (uiState.hasReadContactsPermission) {
@@ -1313,10 +1370,11 @@ private object ComposeScreenHeader {
         onBackClick: () -> Unit,
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -1326,9 +1384,10 @@ private object ComposeScreenHeader {
             ) {
                 IconButton(
                     onClick = onBackClick,
-                    modifier = Modifier
-                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                        .testTag(ComposeTestTags.BACK_BUTTON),
+                    modifier =
+                        Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag(ComposeTestTags.BACK_BUTTON),
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -1351,9 +1410,10 @@ private object ComposeScreenHeader {
     fun RoleWarningBanner(isSmsRoleHeld: Boolean) {
         if (!isSmsRoleHeld) {
             Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag(ComposeTestTags.ROLE_WARNING_BANNER),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(ComposeTestTags.ROLE_WARNING_BANNER),
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.errorContainer,
             ) {
@@ -1420,13 +1480,14 @@ fun ComposeScreen(
             },
         ) { innerPadding ->
             Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .consumeWindowInsets(innerPadding)
-                    .imePadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                    .verticalScroll(rememberScrollState()),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .consumeWindowInsets(innerPadding)
+                        .imePadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 if (!uiState.isSmsRoleHeld) {
@@ -1441,9 +1502,10 @@ fun ComposeScreen(
                     OutlinedTextField(
                         value = uiState.recipients,
                         onValueChange = onRecipientsChanged,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag(ComposeTestTags.RECIPIENTS_INPUT),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .testTag(ComposeTestTags.RECIPIENTS_INPUT),
                         label = { Text("To") },
                         placeholder = { Text("Name or phone number") },
                         singleLine = true,
@@ -1451,9 +1513,10 @@ fun ComposeScreen(
                         trailingIcon = {
                             IconButton(
                                 onClick = onPickContactClick,
-                                modifier = Modifier
-                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                    .testTag(ComposeTestTags.PICK_CONTACT_BUTTON),
+                                modifier =
+                                    Modifier
+                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                        .testTag(ComposeTestTags.PICK_CONTACT_BUTTON),
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.PersonAdd,
@@ -1476,10 +1539,11 @@ fun ComposeScreen(
                 OutlinedTextField(
                     value = uiState.body,
                     onValueChange = onBodyChanged,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 112.dp)
-                        .testTag(ComposeTestTags.BODY_INPUT),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 112.dp)
+                            .testTag(ComposeTestTags.BODY_INPUT),
                     label = { Text("Message") },
                     placeholder = { Text("Write an SMS or MMS message") },
                     shape = RoundedCornerShape(12.dp),
@@ -1503,10 +1567,11 @@ fun ComposeScreen(
 
                 uiState.statusMessage?.let { message ->
                     Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag(ComposeTestTags.STATUS_BANNER)
-                            .semantics { liveRegion = LiveRegionMode.Polite },
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .testTag(ComposeTestTags.STATUS_BANNER)
+                                .semantics { liveRegion = LiveRegionMode.Polite },
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceContainer,
                     ) {
@@ -1528,20 +1593,22 @@ fun ComposeScreen(
                     OutlinedButton(
                         onClick = onScheduleClick,
                         enabled = uiState.canSchedule,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag(ComposeTestTags.SCHEDULE_BUTTON)
-                            .semantics { contentDescription = "Schedule send" },
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag(ComposeTestTags.SCHEDULE_BUTTON)
+                                .semantics { contentDescription = "Schedule send" },
                         shape = CircleShape,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Schedule,
                             contentDescription = null,
-                            modifier = Modifier
-                                .padding(end = 6.dp)
-                                .size(18.dp),
+                            modifier =
+                                Modifier
+                                    .padding(end = 6.dp)
+                                    .size(18.dp),
                         )
                         Text("Schedule send")
                     }
@@ -1549,9 +1616,10 @@ fun ComposeScreen(
                     PrivateSmsPrimaryButton(
                         onClick = onSendClick,
                         enabled = uiState.canSend,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag(ComposeTestTags.SEND_BUTTON),
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .testTag(ComposeTestTags.SEND_BUTTON),
                     ) {
                         Text(if (uiState.isMmsMode) "Send MMS" else "Send SMS")
                     }
@@ -1569,10 +1637,11 @@ fun ComposeScreen(
             val segmentMetrics = remember(uiState.body) { SmsSegmentCounter.calculate(uiState.body) }
             val partLabel = if (segmentMetrics.segmentCount == 1) "1 SMS part" else "${segmentMetrics.segmentCount} SMS parts"
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f))
-                    .clickable(onClick = onDismissScheduleSheet),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f))
+                        .clickable(onClick = onDismissScheduleSheet),
             )
             ScheduleSendBottomSheet(
                 selectedPreset = uiState.selectedPreset.toSharedPreset(),
@@ -1589,32 +1658,35 @@ fun ComposeScreen(
                 onAdjustCustomSchedule = onAdjustCustomSchedule,
                 onConfirmClick = onConfirmScheduleClick,
                 onCancelClick = onDismissScheduleSheet,
-                testTags = ScheduleSendSheetTestTags(
-                    sheet = ComposeTestTags.SCHEDULE_SHEET,
-                    presetLaterToday = ComposeTestTags.SCHEDULE_PRESET_TONIGHT,
-                    presetTomorrowMorning = ComposeTestTags.SCHEDULE_PRESET_TOMORROW,
-                    presetCustom = ComposeTestTags.SCHEDULE_PRESET_CUSTOM,
-                    customPlusDay = ComposeTestTags.CUSTOM_DATE_PLUS_DAY,
-                    customPlusHour = ComposeTestTags.CUSTOM_TIME_PLUS_HOUR,
-                    confirmButton = ComposeTestTags.CONFIRM_SCHEDULE_BUTTON,
-                ),
+                testTags =
+                    ScheduleSendSheetTestTags(
+                        sheet = ComposeTestTags.SCHEDULE_SHEET,
+                        presetLaterToday = ComposeTestTags.SCHEDULE_PRESET_TONIGHT,
+                        presetTomorrowMorning = ComposeTestTags.SCHEDULE_PRESET_TOMORROW,
+                        presetCustom = ComposeTestTags.SCHEDULE_PRESET_CUSTOM,
+                        customPlusDay = ComposeTestTags.CUSTOM_DATE_PLUS_DAY,
+                        customPlusHour = ComposeTestTags.CUSTOM_TIME_PLUS_HOUR,
+                        confirmButton = ComposeTestTags.CONFIRM_SCHEDULE_BUTTON,
+                    ),
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
     }
 }
 
-private fun SchedulePresetOption.toSharedPreset(): ScheduleSendPreset = when (this) {
-    SchedulePresetOption.TONIGHT -> ScheduleSendPreset.LATER_TODAY
-    SchedulePresetOption.TOMORROW_MORNING -> ScheduleSendPreset.TOMORROW_MORNING
-    SchedulePresetOption.CUSTOM -> ScheduleSendPreset.CUSTOM
-}
+private fun SchedulePresetOption.toSharedPreset(): ScheduleSendPreset =
+    when (this) {
+        SchedulePresetOption.TONIGHT -> ScheduleSendPreset.LATER_TODAY
+        SchedulePresetOption.TOMORROW_MORNING -> ScheduleSendPreset.TOMORROW_MORNING
+        SchedulePresetOption.CUSTOM -> ScheduleSendPreset.CUSTOM
+    }
 
-private fun ScheduleSendPreset.toComposePreset(): SchedulePresetOption = when (this) {
-    ScheduleSendPreset.LATER_TODAY -> SchedulePresetOption.TONIGHT
-    ScheduleSendPreset.TOMORROW_MORNING -> SchedulePresetOption.TOMORROW_MORNING
-    ScheduleSendPreset.CUSTOM -> SchedulePresetOption.CUSTOM
-}
+private fun ScheduleSendPreset.toComposePreset(): SchedulePresetOption =
+    when (this) {
+        ScheduleSendPreset.LATER_TODAY -> SchedulePresetOption.TONIGHT
+        ScheduleSendPreset.TOMORROW_MORNING -> SchedulePresetOption.TOMORROW_MORNING
+        ScheduleSendPreset.CUSTOM -> SchedulePresetOption.CUSTOM
+    }
 
 @Composable
 private fun ContactSuggestionsCard(
@@ -1624,9 +1696,10 @@ private fun ContactSuggestionsCard(
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag(ComposeTestTags.CONTACT_SUGGESTIONS_CARD),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(ComposeTestTags.CONTACT_SUGGESTIONS_CARD),
         shape = RoundedCornerShape(12.dp),
         color = colors.surfaceContainerLowest,
         border = BorderStroke(1.dp, colors.outlineVariant),
@@ -1635,12 +1708,13 @@ private fun ContactSuggestionsCard(
         Column(modifier = Modifier.fillMaxWidth()) {
             suggestions.forEachIndexed { index, contact ->
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 56.dp)
-                        .clickable { onSelectContact(contact) }
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
-                        .testTag(ComposeTestTags.contactSuggestionRow(index)),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .clickable { onSelectContact(contact) }
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                            .testTag(ComposeTestTags.contactSuggestionRow(index)),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
@@ -1673,13 +1747,14 @@ private fun ContactSuggestionsCard(
             }
 
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .background(colors.surfaceContainerLow.copy(alpha = 0.5f))
-                    .clickable(onClick = onOpenSystemContacts)
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                    .testTag(ComposeTestTags.OPEN_SYSTEM_CONTACTS_BUTTON),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .background(colors.surfaceContainerLow.copy(alpha = 0.5f))
+                        .clickable(onClick = onOpenSystemContacts)
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .testTag(ComposeTestTags.OPEN_SYSTEM_CONTACTS_BUTTON),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -1708,20 +1783,22 @@ private fun ContactSuggestionAvatar(
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = photoUri) {
-        value = if (photoUri.isNullOrBlank()) {
-            null
-        } else {
-            withContext(Dispatchers.IO) {
-                decodeSampledComposeThumbnail(context, photoUri, maxDimensionPx = 128)
+        value =
+            if (photoUri.isNullOrBlank()) {
+                null
+            } else {
+                withContext(Dispatchers.IO) {
+                    decodeSampledComposeThumbnail(context, photoUri, maxDimensionPx = 128)
+                }
             }
-        }
     }
 
     Box(
-        modifier = Modifier
-            .size(40.dp)
-            .clip(CircleShape)
-            .background(colors.secondaryContainer),
+        modifier =
+            Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(colors.secondaryContainer),
         contentAlignment = Alignment.Center,
     ) {
         val loaded = bitmap
@@ -1743,236 +1820,18 @@ private fun ContactSuggestionAvatar(
 }
 
 @Composable
-private fun ScheduleSendBottomSheet(
-    selectedPreset: SchedulePresetOption,
-    customScheduledEpochMillis: Long?,
-    isEditing: Boolean,
-    onSelectPreset: (SchedulePresetOption) -> Unit,
-    onAdjustCustomSchedule: (Long, Long) -> Unit,
-    onConfirmScheduleClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag(ComposeTestTags.SCHEDULE_SHEET),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        tonalElevation = 4.dp,
-        shadowElevation = 8.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .width(36.dp)
-                    .height(4.dp)
-                    .background(
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                        shape = CircleShape,
-                    ),
-            )
-
-            Column(
-                modifier = Modifier.padding(horizontal = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = "Schedule send",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.semantics { heading() },
-                )
-                Text(
-                    text = "Saves to All Messages once sent · Direct Boot ready",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            SchedulePresetRow(
-                label = "Tonight, 8:00 PM",
-                selected = selectedPreset == SchedulePresetOption.TONIGHT,
-                showChevron = false,
-                onClick = { onSelectPreset(SchedulePresetOption.TONIGHT) },
-                testTag = ComposeTestTags.SCHEDULE_PRESET_TONIGHT,
-            )
-
-            SchedulePresetRow(
-                label = "Tomorrow, 8:30 AM",
-                selected = selectedPreset == SchedulePresetOption.TOMORROW_MORNING,
-                showChevron = false,
-                onClick = { onSelectPreset(SchedulePresetOption.TOMORROW_MORNING) },
-                testTag = ComposeTestTags.SCHEDULE_PRESET_TOMORROW,
-            )
-
-            val customLabel = if (selectedPreset == SchedulePresetOption.CUSTOM && customScheduledEpochMillis != null) {
-                "Pick date & time · ${SchedulePresetCalculator.formatScheduleTime(customScheduledEpochMillis)}"
-            } else {
-                "Pick date & time"
-            }
-            SchedulePresetRow(
-                label = customLabel,
-                selected = selectedPreset == SchedulePresetOption.CUSTOM,
-                showChevron = selectedPreset != SchedulePresetOption.CUSTOM,
-                onClick = { onSelectPreset(SchedulePresetOption.CUSTOM) },
-                testTag = ComposeTestTags.SCHEDULE_PRESET_CUSTOM,
-            )
-
-            if (selectedPreset == SchedulePresetOption.CUSTOM) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = { onAdjustCustomSchedule(-1L, 0L) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Text("-1 Day")
-                    }
-                    OutlinedButton(
-                        onClick = { onAdjustCustomSchedule(1L, 0L) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag(ComposeTestTags.CUSTOM_DATE_PLUS_DAY),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Text("+1 Day")
-                    }
-                    OutlinedButton(
-                        onClick = { onAdjustCustomSchedule(0L, 60L) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag(ComposeTestTags.CUSTOM_TIME_PLUS_HOUR),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Text("+1 Hr")
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(2.dp))
-
-            PrivateSmsPrimaryButton(
-                onClick = onConfirmScheduleClick,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag(ComposeTestTags.CONFIRM_SCHEDULE_BUTTON),
-            ) {
-                Text(if (isEditing) "Update schedule" else "Confirm schedule")
-            }
-        }
-    }
-}
-
-@Composable
-private fun SchedulePresetRow(
-    label: String,
-    selected: Boolean,
-    showChevron: Boolean,
-    onClick: () -> Unit,
-    testTag: String,
-) {
-    val backgroundColor = if (selected) {
-        MaterialTheme.colorScheme.secondaryContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerLowest
-    }
-    val border = if (selected) {
-        null
-    } else {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-    }
-    val iconTint = if (selected) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
-
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 52.dp)
-            .testTag(testTag)
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
-        color = backgroundColor,
-        border = border,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.weight(1f),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Schedule,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(20.dp),
-                )
-                Text(
-                    text = label,
-                    style = if (selected) {
-                        MaterialTheme.typography.titleMedium
-                    } else {
-                        MaterialTheme.typography.bodyLarge
-                    },
-                    color = if (selected) {
-                        MaterialTheme.colorScheme.onSecondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                )
-            }
-            when {
-                selected -> Icon(
-                    imageVector = Icons.Filled.CheckCircle,
-                    contentDescription = "Selected",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
-                )
-                showChevron -> Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun ComposeAttachmentStrip(
     attachments: List<DraftMmsAttachment>,
     onRemoveAttachment: (String) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(top = 4.dp, bottom = 2.dp)
-            .testTag(ComposeTestTags.ATTACHMENT_STRIP),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(top = 4.dp, bottom = 2.dp)
+                .testTag(ComposeTestTags.ATTACHMENT_STRIP),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1984,23 +1843,26 @@ private fun ComposeAttachmentStrip(
                     ComposeLocalThumbnail(
                         uriString = attachment.uri,
                         contentDescription = attachment.displayName,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(12.dp)),
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(12.dp)),
                     )
                     IconButton(
                         onClick = { onRemoveAttachment(attachment.uri) },
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .offset(x = 12.dp, y = (-12).dp)
-                            .size(48.dp)
-                            .testTag("compose_remove_attachment_$index"),
+                        modifier =
+                            Modifier
+                                .align(Alignment.TopEnd)
+                                .offset(x = 12.dp, y = (-12).dp)
+                                .size(48.dp)
+                                .testTag("compose_remove_attachment_$index"),
                     ) {
                         Box(
-                            modifier = Modifier
-                                .size(22.dp)
-                                .clip(CircleShape)
-                                .background(colors.inverseSurface.copy(alpha = 0.85f)),
+                            modifier =
+                                Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.inverseSurface.copy(alpha = 0.85f)),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
@@ -2013,12 +1875,13 @@ private fun ComposeAttachmentStrip(
                     }
                 }
             } else {
-                val chipIcon = when {
-                    attachment.isVCard -> Icons.Outlined.ContactPage
-                    attachment.isAudio -> Icons.Outlined.AudioFile
-                    attachment.isVideo -> Icons.Outlined.Videocam
-                    else -> Icons.Outlined.Description
-                }
+                val chipIcon =
+                    when {
+                        attachment.isVCard -> Icons.Outlined.ContactPage
+                        attachment.isAudio -> Icons.Outlined.AudioFile
+                        attachment.isVideo -> Icons.Outlined.Videocam
+                        else -> Icons.Outlined.Description
+                    }
                 Surface(
                     color = colors.surfaceContainerLow,
                     shape = RoundedCornerShape(12.dp),
@@ -2046,9 +1909,10 @@ private fun ComposeAttachmentStrip(
                         )
                         IconButton(
                             onClick = { onRemoveAttachment(attachment.uri) },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("compose_remove_attachment_$index"),
+                            modifier =
+                                Modifier
+                                    .size(48.dp)
+                                    .testTag("compose_remove_attachment_$index"),
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
@@ -2072,9 +1936,10 @@ private fun ComposeLocalThumbnail(
 ) {
     val context = LocalContext.current
     val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = uriString) {
-        value = withContext(Dispatchers.IO) {
-            decodeSampledComposeThumbnail(context, uriString, maxDimensionPx = 192)
-        }
+        value =
+            withContext(Dispatchers.IO) {
+                decodeSampledComposeThumbnail(context, uriString, maxDimensionPx = 192)
+            }
     }
 
     val loaded = bitmap
@@ -2112,12 +1977,13 @@ private fun decodeSampledComposeThumbnail(
     val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
     val resolver = context.contentResolver
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    val boundsOk = runCatching {
-        resolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, bounds)
-        }
-        bounds.outWidth > 0 && bounds.outHeight > 0
-    }.getOrDefault(false)
+    val boundsOk =
+        runCatching {
+            resolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+            }
+            bounds.outWidth > 0 && bounds.outHeight > 0
+        }.getOrDefault(false)
     if (!boundsOk) return null
 
     var sampleSize = 1
@@ -2127,9 +1993,10 @@ private fun decodeSampledComposeThumbnail(
         sampleSize *= 2
     }
 
-    val decodeOpts = BitmapFactory.Options().apply {
-        inSampleSize = max(1, sampleSize)
-    }
+    val decodeOpts =
+        BitmapFactory.Options().apply {
+            inSampleSize = max(1, sampleSize)
+        }
     return runCatching {
         resolver.openInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, decodeOpts)?.asImageBitmap()

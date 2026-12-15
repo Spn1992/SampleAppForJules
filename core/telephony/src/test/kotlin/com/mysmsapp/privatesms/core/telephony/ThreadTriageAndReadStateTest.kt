@@ -29,7 +29,6 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
 class ThreadTriageAndReadStateTest {
-
     @Test
     @Suppress("LongMethod")
     fun `loadThreadsReadOnly joins encrypted triage flags and sorts pinned threads above newer unpinned threads`() =
@@ -47,9 +46,11 @@ class ThreadTriageAndReadStateTest {
             // Thread 3: newest, will be archived
             provider.rows += TriageSmsRow(4L, 30L, "JD-OFFERS-P", "50% off festive sale today", now, read = 0)
 
-            val db = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
-                .allowMainThreadQueries()
-                .build()
+            val db =
+                Room
+                    .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                    .allowMainThreadQueries()
+                    .build()
             try {
                 val triageDao = db.threadTriageStateDao()
                 triageDao.upsert(
@@ -86,12 +87,13 @@ class ThreadTriageAndReadStateTest {
                 val onboardingStore = TriageFakeOnboardingStore(OnboardingCompletionState.Completed)
                 val roleController = TriageFakeRoleController(held = true)
                 val guard = TelephonyAccessGuard(onboardingStore, roleController)
-                val loader = ContentResolverTelephonyInboxThreadLoader(
-                    context = context,
-                    accessGuard = guard,
-                    ioDispatcher = StandardTestDispatcher(testScheduler),
-                    threadTriageStateDao = triageDao,
-                )
+                val loader =
+                    ContentResolverTelephonyInboxThreadLoader(
+                        context = context,
+                        accessGuard = guard,
+                        ioDispatcher = StandardTestDispatcher(testScheduler),
+                        threadTriageStateDao = triageDao,
+                    )
 
                 val threads = loader.loadThreadsReadOnly()
                 assertEquals(3, threads.size)
@@ -135,26 +137,30 @@ class ThreadTriageAndReadStateTest {
             val roleController = TriageFakeRoleController(held = false)
             val guard = TelephonyAccessGuard(onboardingStore, roleController)
             val dispatcher = StandardTestDispatcher(testScheduler)
-            val loader = ContentResolverTelephonyInboxThreadLoader(
-                context = context,
-                accessGuard = guard,
-                ioDispatcher = dispatcher,
-            )
-            val repo = AndroidTelephonyThreadRepository(
-                context = context,
-                accessGuard = guard,
-                backgroundInboxSorter = DefaultBackgroundInboxSorter(
-                    onboardingStateStore = onboardingStore,
-                    smsRoleController = roleController,
+            val loader =
+                ContentResolverTelephonyInboxThreadLoader(
+                    context = context,
                     accessGuard = guard,
-                    inboxCounter = object : TelephonyInboxCounter {
-                        override suspend fun countInboxMessagesReadOnly(): Int = provider.rows.size
-                    },
                     ioDispatcher = dispatcher,
-                    threadLoader = loader,
-                ),
-                ioDispatcher = dispatcher,
-            )
+                )
+            val repo =
+                AndroidTelephonyThreadRepository(
+                    context = context,
+                    accessGuard = guard,
+                    backgroundInboxSorter =
+                        DefaultBackgroundInboxSorter(
+                            onboardingStateStore = onboardingStore,
+                            smsRoleController = roleController,
+                            accessGuard = guard,
+                            inboxCounter =
+                                object : TelephonyInboxCounter {
+                                    override suspend fun countInboxMessagesReadOnly(): Int = provider.rows.size
+                                },
+                            ioDispatcher = dispatcher,
+                            threadLoader = loader,
+                        ),
+                    ioDispatcher = dispatcher,
+                )
 
             // ROLE_SMS NOT held -> write must be rejected cleanly with zero provider updates
             assertEquals(0, repo.markThreadAsRead(threadId = 10L, fallbackAddress = "+919800000001"))
@@ -197,29 +203,32 @@ class TriageFakeSmsProvider : ContentProvider() {
         selectionArgs: Array<out String>?,
         sortOrder: String?,
     ): Cursor {
-        val cols = projection ?: arrayOf(
-            Telephony.Sms._ID,
-            Telephony.Sms.THREAD_ID,
-            Telephony.Sms.ADDRESS,
-            Telephony.Sms.BODY,
-            Telephony.Sms.DATE,
-            Telephony.Sms.READ,
-            Telephony.Sms.TYPE,
-        )
-        var filtered = if (selection?.contains(Telephony.Sms.THREAD_ID) == true && selectionArgs?.isNotEmpty() == true) {
-            val tid = selectionArgs[0].toLongOrNull()
-            rows.filter { it.threadId == tid }
-        } else {
-            rows.toList()
-        }
+        val cols =
+            projection ?: arrayOf(
+                Telephony.Sms._ID,
+                Telephony.Sms.THREAD_ID,
+                Telephony.Sms.ADDRESS,
+                Telephony.Sms.BODY,
+                Telephony.Sms.DATE,
+                Telephony.Sms.READ,
+                Telephony.Sms.TYPE,
+            )
+        var filtered =
+            if (selection?.contains(Telephony.Sms.THREAD_ID) == true && selectionArgs?.isNotEmpty() == true) {
+                val tid = selectionArgs[0].toLongOrNull()
+                rows.filter { it.threadId == tid }
+            } else {
+                rows.toList()
+            }
         if (selection?.contains("${Telephony.Sms.READ} = 0") == true) {
             filtered = filtered.filter { it.read == 0 }
         }
-        val ordered = if (sortOrder?.contains("DESC", ignoreCase = true) == true) {
-            filtered.sortedByDescending { it.dateMs }
-        } else {
-            filtered.sortedBy { it.dateMs }
-        }
+        val ordered =
+            if (sortOrder?.contains("DESC", ignoreCase = true) == true) {
+                filtered.sortedByDescending { it.dateMs }
+            } else {
+                filtered.sortedBy { it.dateMs }
+            }
         val cursor = MatrixCursor(cols)
         for (row in ordered) {
             cursor.addRow(
@@ -250,23 +259,26 @@ class TriageFakeSmsProvider : ContentProvider() {
         val newRead = values?.getAsInteger(Telephony.Sms.READ) ?: return 0
         var count = 0
         val uriRowId = uri.lastPathSegment?.toLongOrNull()
-        val threadTarget = if (selection?.contains(Telephony.Sms.THREAD_ID) == true) {
-            selectionArgs?.firstOrNull()?.toLongOrNull()
-        } else {
-            null
-        }
-        val idTarget = when {
-            uriRowId != null -> uriRowId
-            threadTarget == null && selection?.contains(Telephony.Sms._ID) == true ->
+        val threadTarget =
+            if (selection?.contains(Telephony.Sms.THREAD_ID) == true) {
                 selectionArgs?.firstOrNull()?.toLongOrNull()
-            else -> null
-        }
-        for (row in rows) {
-            val matches = when {
-                threadTarget != null -> row.threadId == threadTarget
-                idTarget != null -> row.id == idTarget
-                else -> false
+            } else {
+                null
             }
+        val idTarget =
+            when {
+                uriRowId != null -> uriRowId
+                threadTarget == null && selection?.contains(Telephony.Sms._ID) == true ->
+                    selectionArgs?.firstOrNull()?.toLongOrNull()
+                else -> null
+            }
+        for (row in rows) {
+            val matches =
+                when {
+                    threadTarget != null -> row.threadId == threadTarget
+                    idTarget != null -> row.id == idTarget
+                    else -> false
+                }
             if (matches) {
                 row.read = newRead
                 count++
@@ -276,8 +288,17 @@ class TriageFakeSmsProvider : ContentProvider() {
     }
 
     override fun getType(uri: Uri): String? = null
-    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
-    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+
+    override fun insert(
+        uri: Uri,
+        values: ContentValues?,
+    ): Uri? = null
+
+    override fun delete(
+        uri: Uri,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = 0
 }
 
 private class TriageFakeOnboardingStore(
@@ -285,10 +306,13 @@ private class TriageFakeOnboardingStore(
 ) : OnboardingStateStore {
     val state = MutableStateFlow(initial)
     override val completionState: StateFlow<OnboardingCompletionState> = state
+
     override fun completionStateSync(): OnboardingCompletionState = state.value
+
     override suspend fun markOnboardingCompleted() {
         state.value = OnboardingCompletionState.Completed
     }
+
     override suspend fun resetOnboarding() {
         state.value = OnboardingCompletionState.Incomplete
     }
@@ -299,9 +323,14 @@ private class TriageFakeRoleController(
 ) : SmsRoleController {
     override val packageName: String = "com.mysmsapp.privatesms.test"
     override val sdkInt: Int = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+
     override fun isSmsRoleAvailable(): Boolean = true
+
     override fun isSmsRoleHeld(): Boolean = held
+
     override fun isNotificationsPermissionGranted(): Boolean = true
+
     override fun createRequestSmsRoleIntent(): Intent = Intent()
+
     override fun createAppInfoSettingsIntent(): Intent = Intent()
 }

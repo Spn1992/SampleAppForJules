@@ -28,29 +28,31 @@ import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedCo
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import javax.inject.Inject
+import javax.inject.Singleton
 
 /**
  * Inbox repository exposing strictly `PROVIDER_BACKED` visible chats (`SPEC.md` Section 4.1).
  * `VAULT_OWNED` and `TRASH_OWNED` records are excluded at the Room query level.
  */
 @Singleton
-class InboxMessagesRepository @Inject constructor(
-    private val dao: VaultTrashDao,
-) {
-    fun observeVisibleInboxMessages(): Flow<List<MessageMetaRecord>> {
-        return dao.observeMessagesByState(MessageStorageState.PROVIDER_BACKED)
-            .map { rows -> rows.map { it.toDomainModel() } }
-    }
+class InboxMessagesRepository
+    @Inject
+    constructor(
+        private val dao: VaultTrashDao,
+    ) {
+        fun observeVisibleInboxMessages(): Flow<List<MessageMetaRecord>> =
+            dao
+                .observeMessagesByState(MessageStorageState.PROVIDER_BACKED)
+                .map { rows -> rows.map { it.toDomainModel() } }
 
-    suspend fun getVisibleInboxMessages(): List<MessageMetaRecord> {
-        return dao.getMessagesByState(MessageStorageState.PROVIDER_BACKED)
-            .map { it.toDomainModel() }
+        suspend fun getVisibleInboxMessages(): List<MessageMetaRecord> =
+            dao
+                .getMessagesByState(MessageStorageState.PROVIDER_BACKED)
+                .map { it.toDomainModel() }
     }
-}
 
 /**
  * Role banner displayed in Inbox and Settings (`SPEC.md` Section 4.1 & Requirement 8):
@@ -70,9 +72,10 @@ fun DefaultSmsRoleBanner(
     val extended = LocalPrivateSmsExtendedColors.current
     if (!isDefaultSmsApp) {
         Surface(
-            modifier = modifier
-                .fillMaxWidth()
-                .testTag("role_banner_not_default"),
+            modifier =
+                modifier
+                    .fillMaxWidth()
+                    .testTag("role_banner_not_default"),
             shape = RoundedCornerShape(12.dp),
             color = extended.secondaryFixed.copy(alpha = 0.45f),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f)),
@@ -97,14 +100,15 @@ fun DefaultSmsRoleBanner(
                     )
                 }
                 Text(
-                    text = if (inventory.hasHiddenItems) {
-                        stringResource(
-                            R.string.role_banner_inactive_with_hidden_body,
-                            inventory.totalHiddenMessageCount,
-                        )
-                    } else {
-                        stringResource(R.string.role_banner_inactive_body)
-                    },
+                    text =
+                        if (inventory.hasHiddenItems) {
+                            stringResource(
+                                R.string.role_banner_inactive_with_hidden_body,
+                                inventory.totalHiddenMessageCount,
+                            )
+                        } else {
+                            stringResource(R.string.role_banner_inactive_body)
+                        },
                     style = MaterialTheme.typography.bodySmall,
                     color = extended.onSecondaryFixedVariant,
                 )
@@ -131,17 +135,19 @@ fun DefaultSmsRoleBanner(
         }
     } else if (inventory.hasHiddenItems) {
         Surface(
-            modifier = modifier
-                .fillMaxWidth()
-                .testTag("role_banner_offboarding_guard"),
+            modifier =
+                modifier
+                    .fillMaxWidth()
+                    .testTag("role_banner_offboarding_guard"),
             shape = RoundedCornerShape(12.dp),
             color = extended.secondaryFixed.copy(alpha = 0.35f),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.20f)),
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -162,11 +168,12 @@ fun DefaultSmsRoleBanner(
                             color = extended.onSecondaryFixed,
                         )
                         Text(
-                            text = stringResource(
-                                R.string.role_banner_switch_guard_subtitle,
-                                inventory.vaultConversationCount,
-                                inventory.recycleBinMessageCount,
-                            ),
+                            text =
+                                stringResource(
+                                    R.string.role_banner_switch_guard_subtitle,
+                                    inventory.vaultConversationCount,
+                                    inventory.recycleBinMessageCount,
+                                ),
                             style = MaterialTheme.typography.bodySmall,
                             color = extended.onSecondaryFixedVariant,
                         )
@@ -174,9 +181,10 @@ fun DefaultSmsRoleBanner(
                 }
                 TextButton(
                     onClick = onOpenGuidedOffboarding,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("role_banner_open_offboarding_btn"),
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("role_banner_open_offboarding_btn"),
                 ) {
                     Text(
                         text = stringResource(R.string.role_banner_switch_guard_action),

@@ -17,7 +17,6 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
@@ -36,7 +35,6 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
 class MySmsModalBottomSheetTest {
-
     @get:Rule
     val composeRule = createComposeRule()
 
@@ -58,9 +56,10 @@ class MySmsModalBottomSheetTest {
                     ) {
                         Button(
                             onClick = {},
-                            modifier = Modifier
-                                .padding(16.dp)
-                                .testTag("sheet_action_button"),
+                            modifier =
+                                Modifier
+                                    .padding(16.dp)
+                                    .testTag("sheet_action_button"),
                         ) {
                             Text("Sheet Action")
                         }
@@ -71,9 +70,11 @@ class MySmsModalBottomSheetTest {
         composeRule.waitForIdle()
 
         composeRule.onNode(isDialog()).assertIsDisplayed()
-        composeRule.onNode(hasTestTag("sample_modal_sheet") and hasAnyAncestor(isDialog()))
+        composeRule
+            .onNode(hasTestTag("sample_modal_sheet") and hasAnyAncestor(isDialog()))
             .assertIsDisplayed()
-        composeRule.onNode(hasTestTag("sheet_action_button") and hasAnyAncestor(isDialog()))
+        composeRule
+            .onNode(hasTestTag("sheet_action_button") and hasAnyAncestor(isDialog()))
             .assertIsDisplayed()
 
         // Hardware Escape triggers onDismissRequest
@@ -105,9 +106,10 @@ class MySmsModalBottomSheetTest {
                     ) {
                         Button(
                             onClick = {},
-                            modifier = Modifier
-                                .padding(16.dp)
-                                .testTag("consent_action_button"),
+                            modifier =
+                                Modifier
+                                    .padding(16.dp)
+                                    .testTag("consent_action_button"),
                         ) {
                             Text("Consent Action")
                         }
@@ -148,9 +150,10 @@ class MySmsModalBottomSheetTest {
                     ) {
                         Button(
                             onClick = {},
-                            modifier = Modifier
-                                .padding(16.dp)
-                                .testTag("back_test_button"),
+                            modifier =
+                                Modifier
+                                    .padding(16.dp)
+                                    .testTag("back_test_button"),
                         ) {
                             Text("Action")
                         }

@@ -9,8 +9,9 @@ class AndroidComposeConventionPlugin : Plugin<Project> {
         with(target) {
             pluginManager.apply("org.jetbrains.kotlin.plugin.compose")
 
-            val commonExtension = extensions.findByType(CommonExtension::class.java)
-                ?: error("privatesms.android.compose requires an Android plugin to be applied first")
+            val commonExtension =
+                extensions.findByType(CommonExtension::class.java)
+                    ?: error("privatesms.android.compose requires an Android plugin to be applied first")
 
             commonExtension.apply {
                 buildFeatures {

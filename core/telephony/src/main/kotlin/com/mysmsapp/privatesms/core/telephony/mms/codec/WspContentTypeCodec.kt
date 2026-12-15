@@ -24,38 +24,39 @@ data class WspContentType(
  * and Appendix A Tables 38 (Well-Known Parameter Assignments) & 40 (Well-Known Content Types).
  */
 internal object WspContentTypeCodec {
-
     // WAP-230 Appendix A Table 40 well-known content-type numbers (0x00..0x4E)
-    private val wellKnownCodeToMime: Map<Int, String> = mapOf(
-        0x00 to "*/*",
-        0x01 to "text/*",
-        0x02 to "text/html",
-        0x03 to "text/plain",
-        0x04 to "text/x-hdml",
-        0x05 to "text/x-ttml",
-        0x06 to "text/x-vcalendar",
-        0x07 to "text/x-vcard",
-        0x08 to "text/vnd.wap.wml",
-        0x1C to "image/*",
-        0x1D to "image/gif",
-        0x1E to "image/jpeg",
-        0x1F to "image/tiff",
-        0x20 to "image/png",
-        0x21 to "image/vnd.wap.wbmp",
-        0x22 to "application/vnd.wap.multipart.*",
-        0x23 to "application/vnd.wap.multipart.mixed",
-        0x24 to "application/vnd.wap.multipart.form-data",
-        0x25 to "application/vnd.wap.multipart.byteranges",
-        0x26 to "application/vnd.wap.multipart.alternative",
-        0x2E to "application/octet-stream",
-        0x33 to "application/vnd.wap.multipart.related",
-    )
+    private val wellKnownCodeToMime: Map<Int, String> =
+        mapOf(
+            0x00 to "*/*",
+            0x01 to "text/*",
+            0x02 to "text/html",
+            0x03 to "text/plain",
+            0x04 to "text/x-hdml",
+            0x05 to "text/x-ttml",
+            0x06 to "text/x-vcalendar",
+            0x07 to "text/x-vcard",
+            0x08 to "text/vnd.wap.wml",
+            0x1C to "image/*",
+            0x1D to "image/gif",
+            0x1E to "image/jpeg",
+            0x1F to "image/tiff",
+            0x20 to "image/png",
+            0x21 to "image/vnd.wap.wbmp",
+            0x22 to "application/vnd.wap.multipart.*",
+            0x23 to "application/vnd.wap.multipart.mixed",
+            0x24 to "application/vnd.wap.multipart.form-data",
+            0x25 to "application/vnd.wap.multipart.byteranges",
+            0x26 to "application/vnd.wap.multipart.alternative",
+            0x2E to "application/octet-stream",
+            0x33 to "application/vnd.wap.multipart.related",
+        )
 
-    private val multipartMimeToCode: Map<String, Int> = mapOf(
-        "application/vnd.wap.multipart.related" to 0x33,
-        "application/vnd.wap.multipart.mixed" to 0x23,
-        "application/vnd.wap.multipart.alternative" to 0x26,
-    )
+    private val multipartMimeToCode: Map<String, Int> =
+        mapOf(
+            "application/vnd.wap.multipart.related" to 0x33,
+            "application/vnd.wap.multipart.mixed" to 0x23,
+            "application/vnd.wap.multipart.alternative" to 0x26,
+        )
 
     // WAP-230 Appendix A Table 38 well-known parameter tokens
     private const val PARAM_Q: Int = 0x00
@@ -80,15 +81,19 @@ internal object WspContentTypeCodec {
     const val MIME_MULTIPART_MIXED: String = "application/vnd.wap.multipart.mixed"
     const val MIME_SMIL: String = "application/smil"
 
-    fun encode(writer: WspByteWriter, contentType: WspContentType) {
+    fun encode(
+        writer: WspByteWriter,
+        contentType: WspContentType,
+    ) {
         val normalized = contentType.normalizedMimeType
-        val hasParams = contentType.charsetMibEnum != null ||
-            contentType.typeParam != null ||
-            contentType.startParam != null ||
-            contentType.startInfoParam != null ||
-            contentType.nameParam != null ||
-            contentType.filenameParam != null ||
-            contentType.extraParameters.isNotEmpty()
+        val hasParams =
+            contentType.charsetMibEnum != null ||
+                contentType.typeParam != null ||
+                contentType.startParam != null ||
+                contentType.startInfoParam != null ||
+                contentType.nameParam != null ||
+                contentType.filenameParam != null ||
+                contentType.extraParameters.isNotEmpty()
 
         val wellKnownMultipart = multipartMimeToCode[normalized]
         if (!hasParams) {
@@ -105,9 +110,10 @@ internal object WspContentTypeCodec {
         if (wellKnownMultipart != null) {
             inner.writeShortInteger(wellKnownMultipart)
         } else {
-            val wellKnownSimple = wellKnownCodeToMime.entries
-                .firstOrNull { it.value == normalized }
-                ?.key
+            val wellKnownSimple =
+                wellKnownCodeToMime.entries
+                    .firstOrNull { it.value == normalized }
+                    ?.key
             if (wellKnownSimple != null) {
                 inner.writeShortInteger(wellKnownSimple)
             } else {
@@ -167,11 +173,12 @@ internal object WspContentTypeCodec {
                         "Empty WSP Content-general-form",
                     )
                 }
-                val slice = reader.readBoundedSlice(
-                    byteCount = generalLength,
-                    capBytes = reader.limits.maxPartHeaderBytes,
-                    capReason = MmsDecodeFailureReason.HEADER_EXCEEDS_MAX_BYTES,
-                )
+                val slice =
+                    reader.readBoundedSlice(
+                        byteCount = generalLength,
+                        capBytes = reader.limits.maxPartHeaderBytes,
+                        capReason = MmsDecodeFailureReason.HEADER_EXCEEDS_MAX_BYTES,
+                    )
                 val mediaType = readMediaType(slice)
                 parseParameters(slice, mediaType)
             }
@@ -219,7 +226,10 @@ internal object WspContentTypeCodec {
         }
     }
 
-    private fun parseParameters(slice: BoundedWspReader, mimeType: String): WspContentType {
+    private fun parseParameters(
+        slice: BoundedWspReader,
+        mimeType: String,
+    ): WspContentType {
         var charsetMib: Int? = null
         var typeParam: String? = null
         var startParam: String? = null
@@ -318,8 +328,7 @@ internal object WspContentTypeCodec {
         }
     }
 
-    private fun readTextOrQuotedParameterValue(slice: BoundedWspReader): String =
-        slice.readNullTerminatedAscii(stripDoubleQuote = true)
+    private fun readTextOrQuotedParameterValue(slice: BoundedWspReader): String = slice.readNullTerminatedAscii(stripDoubleQuote = true)
 
     private fun readGenericParameterAsText(slice: BoundedWspReader): String {
         val next = slice.peekUnsignedByte()

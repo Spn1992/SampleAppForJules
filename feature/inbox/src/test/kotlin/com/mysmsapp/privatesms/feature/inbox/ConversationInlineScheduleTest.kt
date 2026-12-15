@@ -25,8 +25,6 @@ import com.mysmsapp.privatesms.core.model.TraiSuffix
 import com.mysmsapp.privatesms.core.model.WhyIsThisHereInfo
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
-import java.io.File
-import java.io.FileOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -35,12 +33,13 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.io.FileOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h844dp-xxhdpi")
 class ConversationInlineScheduleTest {
-
     @get:Rule
     val composeRule = createComposeRule()
 
@@ -50,105 +49,116 @@ class ConversationInlineScheduleTest {
         var confirmClicks = 0
 
         val now = System.currentTimeMillis()
-        val tomorrowMillis = ScheduleSendTimeCalculator.computePresetEpochMillis(
-            preset = ScheduleSendPreset.TOMORROW_MORNING,
-            nowEpochMillis = now,
-        )
+        val tomorrowMillis =
+            ScheduleSendTimeCalculator.computePresetEpochMillis(
+                preset = ScheduleSendPreset.TOMORROW_MORNING,
+                nowEpochMillis = now,
+            )
         val header = TraiHeaderParser.parse("Rohan Sharma")
-        val explanation = WhyIsThisHereInfo(
-            traiSuffix = TraiSuffix.NONE,
-            traiSignalSummary = "Personal contact",
-            traiPriorWeight = 0.0,
-            winningRuleId = "personal_default",
-            winningSignalSummary = "Personal conversation",
-            compactCardSummary = "Personal",
-            passbookNote = "Not a financial SMS",
-        )
+        val explanation =
+            WhyIsThisHereInfo(
+                traiSuffix = TraiSuffix.NONE,
+                traiSignalSummary = "Personal contact",
+                traiPriorWeight = 0.0,
+                winningRuleId = "personal_default",
+                winningSignalSummary = "Personal conversation",
+                compactCardSummary = "Personal",
+                passbookNote = "Not a financial SMS",
+            )
 
-        val state = ConversationMoveUiState(
-            threadHeader = header,
-            messages = listOf(
-                EvaluatedSmsMessage(
-                    sms = IncomingSms(
-                        messageId = "msg-1",
-                        sender = "+91 98201 44120",
-                        body = "Hey! Let's finalize the Diwali dinner timing tonight.",
-                        timestampEpochMs = now - 600_000L,
-                        formattedTime = "6:12 PM",
+        val state =
+            ConversationMoveUiState(
+                threadHeader = header,
+                messages =
+                    listOf(
+                        EvaluatedSmsMessage(
+                            sms =
+                                IncomingSms(
+                                    messageId = "msg-1",
+                                    sender = "+91 98201 44120",
+                                    body = "Hey! Let's finalize the Diwali dinner timing tonight.",
+                                    timestampEpochMs = now - 600_000L,
+                                    formattedTime = "6:12 PM",
+                                ),
+                            decision =
+                                ClassificationDecision(
+                                    messageId = "msg-1",
+                                    category = SmsCategory.PERSONAL,
+                                    labels = emptySet(),
+                                    transactionScore = 0.0,
+                                    promotionScore = 0.0,
+                                    confidence = 0.99,
+                                    traiHeader = header,
+                                    normalizedTemplateHash = "hash-1",
+                                    winningRuleId = "personal_default",
+                                    rulePackVersion = "1.0",
+                                    whyIsThisHere = explanation,
+                                ),
+                            financialTransaction = null,
+                        ),
+                        EvaluatedSmsMessage(
+                            sms =
+                                IncomingSms(
+                                    messageId = "msg-2",
+                                    sender = "+91 98201 44120",
+                                    body = "Sounds good, I'll confirm with everyone and text you back!",
+                                    timestampEpochMs = now - 300_000L,
+                                    formattedTime = "6:15 PM",
+                                ),
+                            decision =
+                                ClassificationDecision(
+                                    messageId = "msg-2",
+                                    category = SmsCategory.PERSONAL,
+                                    labels = emptySet(),
+                                    transactionScore = 0.0,
+                                    promotionScore = 0.0,
+                                    confidence = 0.99,
+                                    traiHeader = header,
+                                    normalizedTemplateHash = "hash-2",
+                                    winningRuleId = "personal_default",
+                                    rulePackVersion = "1.0",
+                                    whyIsThisHere = explanation,
+                                ),
+                            financialTransaction = null,
+                        ),
                     ),
-                    decision = ClassificationDecision(
-                        messageId = "msg-1",
-                        category = SmsCategory.PERSONAL,
-                        labels = emptySet(),
-                        transactionScore = 0.0,
-                        promotionScore = 0.0,
-                        confidence = 0.99,
-                        traiHeader = header,
-                        normalizedTemplateHash = "hash-1",
-                        winningRuleId = "personal_default",
-                        rulePackVersion = "1.0",
-                        whyIsThisHere = explanation,
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+                outboundMetaByMessageId =
+                    mapOf(
+                        "msg-2" to
+                            OutboundMessageMeta(
+                                providerUri = "content://sms/2",
+                                status = OutboundMessageStatus.SENT,
+                                simLabel = "SIM 1 · Airtel",
+                                subscriptionId = 1,
+                            ),
                     ),
-                    financialTransaction = null,
-                ),
-                EvaluatedSmsMessage(
-                    sms = IncomingSms(
-                        messageId = "msg-2",
-                        sender = "+91 98201 44120",
-                        body = "Sounds good, I'll confirm with everyone and text you back!",
-                        timestampEpochMs = now - 300_000L,
-                        formattedTime = "6:15 PM",
+                replyDraft = "Happy Diwali! See you at 8 PM tomorrow.",
+                availableSims =
+                    listOf(
+                        ActiveSimSlot(
+                            subscriptionId = 1,
+                            simSlotIndex = 0,
+                            displayName = "Airtel",
+                            carrierName = "Airtel",
+                            isDefaultSms = true,
+                        ),
+                        ActiveSimSlot(
+                            subscriptionId = 2,
+                            simSlotIndex = 1,
+                            displayName = "Jio",
+                            carrierName = "Jio",
+                            isDefaultSms = false,
+                        ),
                     ),
-                    decision = ClassificationDecision(
-                        messageId = "msg-2",
-                        category = SmsCategory.PERSONAL,
-                        labels = emptySet(),
-                        transactionScore = 0.0,
-                        promotionScore = 0.0,
-                        confidence = 0.99,
-                        traiHeader = header,
-                        normalizedTemplateHash = "hash-2",
-                        winningRuleId = "personal_default",
-                        rulePackVersion = "1.0",
-                        whyIsThisHere = explanation,
-                    ),
-                    financialTransaction = null,
-                ),
-            ),
-            selectedMessageId = null,
-            activeSheetMode = ActiveSheetMode.NONE,
-            outboundMetaByMessageId = mapOf(
-                "msg-2" to OutboundMessageMeta(
-                    providerUri = "content://sms/2",
-                    status = OutboundMessageStatus.SENT,
-                    simLabel = "SIM 1 · Airtel",
-                    subscriptionId = 1,
-                ),
-            ),
-            replyDraft = "Happy Diwali! See you at 8 PM tomorrow.",
-            availableSims = listOf(
-                ActiveSimSlot(
-                    subscriptionId = 1,
-                    simSlotIndex = 0,
-                    displayName = "Airtel",
-                    carrierName = "Airtel",
-                    isDefaultSms = true,
-                ),
-                ActiveSimSlot(
-                    subscriptionId = 2,
-                    simSlotIndex = 1,
-                    displayName = "Jio",
-                    carrierName = "Jio",
-                    isDefaultSms = false,
-                ),
-            ),
-            selectedSubscriptionId = 1,
-            hasReadPhoneStatePermission = true,
-            showScheduleSheet = true,
-            selectedSchedulePreset = ScheduleSendPreset.TOMORROW_MORNING,
-            customScheduledEpochMillis = tomorrowMillis,
-            canScheduleExactAlarms = true,
-        )
+                selectedSubscriptionId = 1,
+                hasReadPhoneStatePermission = true,
+                showScheduleSheet = true,
+                selectedSchedulePreset = ScheduleSendPreset.TOMORROW_MORNING,
+                customScheduledEpochMillis = tomorrowMillis,
+                canScheduleExactAlarms = true,
+            )
 
         composeRule.setContent {
             MySmsTheme {
@@ -171,7 +181,8 @@ class ConversationInlineScheduleTest {
         composeRule.waitForIdle()
 
         // Verify schedule clock button in ConversationReplyBar meets >= 48dp touch target & TalkBack label
-        composeRule.onNodeWithTag("conversation_schedule_button")
+        composeRule
+            .onNodeWithTag("conversation_schedule_button")
             .assertIsDisplayed()
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
@@ -184,7 +195,8 @@ class ConversationInlineScheduleTest {
         composeRule.onNodeWithText("Tomorrow morning").assertIsDisplayed()
         composeRule.onNodeWithText("Pick date & time").assertIsDisplayed()
         composeRule.onNodeWithText("Exact timing enabled · Works after reboot").assertIsDisplayed()
-        composeRule.onNodeWithTag(ScheduleSendSheetTestTags.Default.confirmButton)
+        composeRule
+            .onNodeWithTag(ScheduleSendSheetTestTags.Default.confirmButton)
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
 
@@ -201,13 +213,14 @@ class ConversationInlineScheduleTest {
     @Test
     fun `ConversationMoveRuleScreen displays confirmation banner with View queue action after scheduling`() {
         var viewQueueClicks = 0
-        val state = ConversationMoveUiState(
-            threadHeader = TraiHeaderParser.parse("Rohan Sharma"),
-            messages = emptyList(),
-            selectedMessageId = null,
-            activeSheetMode = ActiveSheetMode.NONE,
-            scheduleConfirmationMessage = "Scheduled for Tomorrow, 8:30 AM",
-        )
+        val state =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("Rohan Sharma"),
+                messages = emptyList(),
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+                scheduleConfirmationMessage = "Scheduled for Tomorrow, 8:30 AM",
+            )
 
         composeRule.setContent {
             MySmsTheme {
@@ -231,7 +244,8 @@ class ConversationInlineScheduleTest {
 
         composeRule.onNodeWithTag("conversation_schedule_confirmation_banner").assertIsDisplayed()
         composeRule.onNodeWithText("Scheduled for Tomorrow, 8:30 AM").assertIsDisplayed()
-        composeRule.onNodeWithTag("conversation_open_scheduler_button")
+        composeRule
+            .onNodeWithTag("conversation_open_scheduler_button")
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
             .performClick()

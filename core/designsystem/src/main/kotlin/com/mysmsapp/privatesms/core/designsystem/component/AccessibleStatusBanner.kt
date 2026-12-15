@@ -46,33 +46,37 @@ private data class AccessibleStatusBannerColors(
 private fun colorsFor(severity: AccessibleStatusBannerSeverity): AccessibleStatusBannerColors {
     val scheme = MaterialTheme.colorScheme
     return when (severity) {
-        AccessibleStatusBannerSeverity.Info -> AccessibleStatusBannerColors(
-            containerColor = scheme.secondaryContainer,
-            contentColor = scheme.onSecondaryContainer,
-            iconTint = scheme.onSecondaryContainer,
-            border = null,
-        )
+        AccessibleStatusBannerSeverity.Info ->
+            AccessibleStatusBannerColors(
+                containerColor = scheme.secondaryContainer,
+                contentColor = scheme.onSecondaryContainer,
+                iconTint = scheme.onSecondaryContainer,
+                border = null,
+            )
 
-        AccessibleStatusBannerSeverity.Progress -> AccessibleStatusBannerColors(
-            containerColor = scheme.surfaceContainer,
-            contentColor = scheme.onSurfaceVariant,
-            iconTint = scheme.primary,
-            border = null,
-        )
+        AccessibleStatusBannerSeverity.Progress ->
+            AccessibleStatusBannerColors(
+                containerColor = scheme.surfaceContainer,
+                contentColor = scheme.onSurfaceVariant,
+                iconTint = scheme.primary,
+                border = null,
+            )
 
-        AccessibleStatusBannerSeverity.Warning -> AccessibleStatusBannerColors(
-            containerColor = scheme.errorContainer,
-            contentColor = scheme.onErrorContainer,
-            iconTint = scheme.error,
-            border = null,
-        )
+        AccessibleStatusBannerSeverity.Warning ->
+            AccessibleStatusBannerColors(
+                containerColor = scheme.errorContainer,
+                contentColor = scheme.onErrorContainer,
+                iconTint = scheme.error,
+                border = null,
+            )
 
-        AccessibleStatusBannerSeverity.SecurityAlert -> AccessibleStatusBannerColors(
-            containerColor = scheme.errorContainer,
-            contentColor = scheme.onErrorContainer,
-            iconTint = scheme.error,
-            border = BorderStroke(1.dp, scheme.error.copy(alpha = 0.5f)),
-        )
+        AccessibleStatusBannerSeverity.SecurityAlert ->
+            AccessibleStatusBannerColors(
+                containerColor = scheme.errorContainer,
+                contentColor = scheme.onErrorContainer,
+                iconTint = scheme.error,
+                border = BorderStroke(1.dp, scheme.error.copy(alpha = 0.5f)),
+            )
     }
 }
 
@@ -96,11 +100,12 @@ fun AccessibleStatusBanner(
     val cornerRadius = if (severity == AccessibleStatusBannerSeverity.SecurityAlert) 14.dp else 12.dp
 
     Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .semantics(mergeDescendants = true) {
-                liveRegion = severity.liveRegionMode
-            },
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .semantics(mergeDescendants = true) {
+                    liveRegion = severity.liveRegionMode
+                },
         shape = RoundedCornerShape(cornerRadius),
         color = bannerColors.containerColor,
         border = bannerColors.border,
@@ -119,9 +124,10 @@ fun AccessibleStatusBanner(
                         imageVector = leadingIcon,
                         contentDescription = leadingIconContentDescription,
                         tint = bannerColors.iconTint,
-                        modifier = Modifier
-                            .size(if (hasTitle) 22.dp else 18.dp)
-                            .padding(top = if (hasTitle) 1.dp else 0.dp),
+                        modifier =
+                            Modifier
+                                .size(if (hasTitle) 22.dp else 18.dp)
+                                .padding(top = if (hasTitle) 1.dp else 0.dp),
                     )
                 }
 

@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.backup.restore
 import android.provider.Telephony
 import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
 import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
@@ -12,8 +13,6 @@ import com.mysmsapp.privatesms.core.model.RestoreSummary
 import com.mysmsapp.privatesms.core.model.SenderRuleRecord
 import com.mysmsapp.privatesms.core.model.SidecarBlobReference
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
-import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
-import com.mysmsapp.privatesms.core.security.BackupUnlockCredential as CoreBackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
 import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
@@ -21,7 +20,6 @@ import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.feature.backup.BackupArchiveNdjsonCodec
 import com.mysmsapp.privatesms.feature.backup.BackupArtifactStore
 import com.mysmsapp.privatesms.feature.backup.BackupStorageKind
-import com.mysmsapp.privatesms.feature.backup.BackupUnlockCredential as StreamingUnlockCredential
 import com.mysmsapp.privatesms.feature.backup.MmsAddressRole
 import com.mysmsapp.privatesms.feature.backup.MmsFingerprintInput
 import com.mysmsapp.privatesms.feature.backup.MmsPartDigest
@@ -31,22 +29,24 @@ import com.mysmsapp.privatesms.feature.backup.RestoreFingerprinter
 import com.mysmsapp.privatesms.feature.backup.SenderAddressNormalizer
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupEngine
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
-import java.io.PushbackInputStream
 import java.security.GeneralSecurityException
 import java.util.UUID
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
+import com.mysmsapp.privatesms.core.security.BackupUnlockCredential as CoreBackupUnlockCredential
+import com.mysmsapp.privatesms.feature.backup.BackupUnlockCredential as StreamingUnlockCredential
 
 /**
  * Abstraction for resolving encrypted sidecar MMS blobs (`blobs/<sha256>.psmsblob`) during restore.
  */
 interface SidecarBlobSource {
     fun blobExists(sha256Hex: String): Boolean
+
     fun openBlobInputStream(sha256Hex: String): InputStream
 }
 
@@ -54,11 +54,9 @@ class SafSidecarBlobSource(
     private val safStorage: SafBackupStorage,
     private val treeUri: String,
 ) : SidecarBlobSource {
-    override fun blobExists(sha256Hex: String): Boolean =
-        safStorage.blobExists(treeUri, sha256Hex)
+    override fun blobExists(sha256Hex: String): Boolean = safStorage.blobExists(treeUri, sha256Hex)
 
-    override fun openBlobInputStream(sha256Hex: String): InputStream =
-        safStorage.openBlobStream(treeUri, sha256Hex)
+    override fun openBlobInputStream(sha256Hex: String): InputStream = safStorage.openBlobStream(treeUri, sha256Hex)
 }
 
 data class SmsBatchMergeStats(
@@ -74,7 +72,9 @@ data class SmsBatchMergeStats(
  */
 interface SmsRestoreSession : AutoCloseable {
     suspend fun isSmsStoreEmpty(): Boolean
+
     suspend fun hasSmsConflict(record: SmsMessageRecord): Boolean
+
     suspend fun mergeSmsBatch(
         batch: List<SmsMessageRecord>,
         conflictPolicy: ConflictResolutionPolicy,
@@ -85,15 +85,23 @@ interface SmsRestoreSession : AutoCloseable {
 
 interface SmsRestoreStore {
     suspend fun currentMessages(): List<SmsMessageRecord>
+
     suspend fun replaceAllMessages(messages: List<SmsMessageRecord>)
+
     suspend fun currentSenderRules(): List<SenderRuleRecord>
+
     suspend fun replaceSenderRules(rules: List<SenderRuleRecord>)
+
     suspend fun currentReminders(): List<ReminderRecord>
+
     suspend fun replaceReminders(reminders: List<ReminderRecord>)
+
     suspend fun currentFinanceTransactions(): List<FinanceTransactionRecord>
+
     suspend fun replaceFinanceTransactions(transactions: List<FinanceTransactionRecord>)
 
     suspend fun currentMmsMessages(): List<MmsMessageRecord> = emptyList()
+
     suspend fun replaceAllMmsMessages(messages: List<MmsMessageRecord>) {}
 
     suspend fun isSmsStoreEmpty(): Boolean = currentMessages().isEmpty()
@@ -109,8 +117,7 @@ interface SmsRestoreStore {
         return object : SmsRestoreSession {
             override suspend fun isSmsStoreEmpty(): Boolean = this@SmsRestoreStore.isSmsStoreEmpty()
 
-            override suspend fun hasSmsConflict(record: SmsMessageRecord): Boolean =
-                this@SmsRestoreStore.hasSmsConflict(record)
+            override suspend fun hasSmsConflict(record: SmsMessageRecord): Boolean = this@SmsRestoreStore.hasSmsConflict(record)
 
             override suspend fun mergeSmsBatch(
                 batch: List<SmsMessageRecord>,
@@ -138,10 +145,14 @@ interface SmsRestoreStore {
         conflictPolicy: ConflictResolutionPolicy,
     ): SmsBatchMergeStats {
         val existingMessages = currentMessages()
-        val existingByFingerprint = existingMessages.associateBy { MessageDeduplicator.messageFingerprint(it) }
-            .toMutableMap()
-        val existingBySlot = existingMessages.associateBy { MessageDeduplicator.slotIdentityKey(it) }
-            .toMutableMap()
+        val existingByFingerprint =
+            existingMessages
+                .associateBy { MessageDeduplicator.messageFingerprint(it) }
+                .toMutableMap()
+        val existingBySlot =
+            existingMessages
+                .associateBy { MessageDeduplicator.slotIdentityKey(it) }
+                .toMutableMap()
         val mergedMessages = existingMessages.toMutableList()
 
         var insertedCount = 0
@@ -161,16 +172,17 @@ interface SmsRestoreStore {
             val slotKey = MessageDeduplicator.slotIdentityKey(incoming)
             val conflictingExisting = existingBySlot[slotKey]
             if (conflictingExisting != null) {
-                val overwritten = resolveSlotConflict(
-                    conflictingExisting = conflictingExisting,
-                    incoming = incoming,
-                    fp = fp,
-                    slotKey = slotKey,
-                    conflictPolicy = conflictPolicy,
-                    mergedMessages = mergedMessages,
-                    existingByFingerprint = existingByFingerprint,
-                    existingBySlot = existingBySlot,
-                )
+                val overwritten =
+                    resolveSlotConflict(
+                        conflictingExisting = conflictingExisting,
+                        incoming = incoming,
+                        fp = fp,
+                        slotKey = slotKey,
+                        conflictPolicy = conflictPolicy,
+                        mergedMessages = mergedMessages,
+                        existingByFingerprint = existingByFingerprint,
+                        existingBySlot = existingBySlot,
+                    )
                 if (overwritten) conflictsOverwritten++ else conflictsPreserved++
                 continue
             }
@@ -199,15 +211,17 @@ interface SmsRestoreStore {
         mergedMessages: MutableList<SmsMessageRecord>,
         existingByFingerprint: MutableMap<String, SmsMessageRecord>,
     ) {
-        val enriched = exactExisting.copy(
-            isStarred = exactExisting.isStarred || incoming.isStarred,
-            category = if (exactExisting.category == "Personal" && incoming.category != "Personal") {
-                incoming.category
-            } else {
-                exactExisting.category
-            },
-            labels = (exactExisting.labels + incoming.labels).distinct(),
-        )
+        val enriched =
+            exactExisting.copy(
+                isStarred = exactExisting.isStarred || incoming.isStarred,
+                category =
+                    if (exactExisting.category == "Personal" && incoming.category != "Personal") {
+                        incoming.category
+                    } else {
+                        exactExisting.category
+                    },
+                labels = (exactExisting.labels + incoming.labels).distinct(),
+            )
         if (enriched != exactExisting) {
             val idx = mergedMessages.indexOfFirst { MessageDeduplicator.messageFingerprint(it) == fp }
             if (idx >= 0) mergedMessages[idx] = enriched
@@ -253,7 +267,12 @@ interface SmsRestoreStore {
 
 private object NullOutputStream : OutputStream() {
     override fun write(b: Int) = Unit
-    override fun write(b: ByteArray, off: Int, len: Int) = Unit
+
+    override fun write(
+        b: ByteArray,
+        off: Int,
+        len: Int,
+    ) = Unit
 }
 
 class InMemorySmsRestoreStore(
@@ -271,12 +290,14 @@ class InMemorySmsRestoreStore(
     private val attachments = LinkedHashMap<String, ByteArray>()
 
     override suspend fun currentMessages(): List<SmsMessageRecord> = messages.toList()
+
     override suspend fun replaceAllMessages(messages: List<SmsMessageRecord>) {
         this.messages.clear()
         this.messages.addAll(messages)
     }
 
     override suspend fun currentMmsMessages(): List<MmsMessageRecord> = mmsMessages.toList()
+
     override suspend fun replaceAllMmsMessages(messages: List<MmsMessageRecord>) {
         this.mmsMessages.clear()
         this.mmsMessages.addAll(messages)
@@ -295,21 +316,25 @@ class InMemorySmsRestoreStore(
     }
 
     fun restoredAttachmentBytes(sha256Hex: String): ByteArray? = attachments[sha256Hex.lowercase()]
+
     fun restoredAttachmentShas(): Set<String> = attachments.keys.toSet()
 
     override suspend fun currentSenderRules(): List<SenderRuleRecord> = rules.toList()
+
     override suspend fun replaceSenderRules(rules: List<SenderRuleRecord>) {
         this.rules.clear()
         this.rules.addAll(rules)
     }
 
     override suspend fun currentReminders(): List<ReminderRecord> = reminders.toList()
+
     override suspend fun replaceReminders(reminders: List<ReminderRecord>) {
         this.reminders.clear()
         this.reminders.addAll(reminders)
     }
 
     override suspend fun currentFinanceTransactions(): List<FinanceTransactionRecord> = finance.toList()
+
     override suspend fun replaceFinanceTransactions(transactions: List<FinanceTransactionRecord>) {
         this.finance.clear()
         this.finance.addAll(transactions)
@@ -317,12 +342,16 @@ class InMemorySmsRestoreStore(
 }
 
 sealed interface RestoreOutcome {
-    data class Completed(val summary: RestoreSummary) : RestoreOutcome
+    data class Completed(
+        val summary: RestoreSummary,
+    ) : RestoreOutcome
+
     data class ConfirmationRequired(
         val conflictingMessageCount: Int,
         val totalArchiveMessages: Int,
         val verifiedPayloadSha256: String,
     ) : RestoreOutcome
+
     data class RoleRequired(
         val reason: String = DEFAULT_ROLE_REQUIRED_MESSAGE,
     ) : RestoreOutcome
@@ -369,40 +398,43 @@ object MessageDeduplicator {
         timestampEpochMs: Long,
         body: String,
         messageType: Int = Telephony.Sms.MESSAGE_TYPE_INBOX,
-    ): String {
-        return fingerprinter.fingerprintSms(
-            address = address,
-            timestamp = EpochMillis(timestampEpochMs),
-            body = body,
-            messageType = messageType,
-        ).value
-    }
+    ): String =
+        fingerprinter
+            .fingerprintSms(
+                address = address,
+                timestamp = EpochMillis(timestampEpochMs),
+                body = body,
+                messageType = messageType,
+            ).value
 
     fun mmsFingerprint(record: MmsMessageRecord): String {
-        val partDigests = record.parts.map { part ->
-            val digestHex = part.blobSha256
-                ?.trim()
-                ?.lowercase()
-                ?.takeIf { it.length == 64 }
-                ?: PartPayloadHasher.sha256TextNfcHex(part.inlineText.orEmpty())
-            val byteSize = if (part.byteSize >= 0L) part.byteSize else 0L
-            MmsPartDigest(
-                contentType = part.contentType,
-                payloadSha256Hex = digestHex,
-                fileName = part.fileName,
-                byteSize = byteSize,
-            )
-        }
-        return fingerprinter.fingerprintMms(
-            MmsFingerprintInput(
-                messageId = record.messageId,
-                timestamp = EpochMillis(record.timestampEpochMs),
-                messageBox = record.messageBox,
-                subject = record.subject,
-                addresses = record.addresses.map { MmsAddressRole(it.type, it.address) },
-                parts = partDigests,
-            ),
-        ).value
+        val partDigests =
+            record.parts.map { part ->
+                val digestHex =
+                    part.blobSha256
+                        ?.trim()
+                        ?.lowercase()
+                        ?.takeIf { it.length == 64 }
+                        ?: PartPayloadHasher.sha256TextNfcHex(part.inlineText.orEmpty())
+                val byteSize = if (part.byteSize >= 0L) part.byteSize else 0L
+                MmsPartDigest(
+                    contentType = part.contentType,
+                    payloadSha256Hex = digestHex,
+                    fileName = part.fileName,
+                    byteSize = byteSize,
+                )
+            }
+        return fingerprinter
+            .fingerprintMms(
+                MmsFingerprintInput(
+                    messageId = record.messageId,
+                    timestamp = EpochMillis(record.timestampEpochMs),
+                    messageBox = record.messageBox,
+                    subject = record.subject,
+                    addresses = record.addresses.map { MmsAddressRole(it.type, it.address) },
+                    parts = partDigests,
+                ),
+            ).value
     }
 
     fun slotIdentityKey(record: SmsMessageRecord): String {
@@ -440,16 +472,17 @@ class BackupRestoreManager(
         blobSource: SidecarBlobSource? = null,
         stagingDirectory: File? = null,
         expectedPlaintextSha256Hex: String? = null,
-    ): RestoreOutcome = runBlocking {
-        restoreFromArchiveStream(
-            openArchiveStream = { ByteArrayInputStream(archiveBytes) },
-            credential = credential,
-            conflictPolicy = conflictPolicy,
-            blobSource = blobSource,
-            stagingDirectory = stagingDirectory,
-            expectedPlaintextSha256Hex = expectedPlaintextSha256Hex,
-        )
-    }
+    ): RestoreOutcome =
+        runBlocking {
+            restoreFromArchiveStream(
+                openArchiveStream = { ByteArrayInputStream(archiveBytes) },
+                credential = credential,
+                conflictPolicy = conflictPolicy,
+                blobSource = blobSource,
+                stagingDirectory = stagingDirectory,
+                expectedPlaintextSha256Hex = expectedPlaintextSha256Hex,
+            )
+        }
 
     /**
      * Blocking convenience wrapper for synchronous callers/tests; delegates to [restoreFromArchiveStream].
@@ -462,16 +495,17 @@ class BackupRestoreManager(
         blobSource: SidecarBlobSource? = null,
         stagingDirectory: File? = null,
         expectedPlaintextSha256Hex: String? = null,
-    ): RestoreOutcome = runBlocking {
-        restoreFromArchiveStream(
-            openArchiveStream = openArchiveStream,
-            credential = credential,
-            conflictPolicy = conflictPolicy,
-            blobSource = blobSource,
-            stagingDirectory = stagingDirectory,
-            expectedPlaintextSha256Hex = expectedPlaintextSha256Hex,
-        )
-    }
+    ): RestoreOutcome =
+        runBlocking {
+            restoreFromArchiveStream(
+                openArchiveStream = openArchiveStream,
+                credential = credential,
+                conflictPolicy = conflictPolicy,
+                blobSource = blobSource,
+                stagingDirectory = stagingDirectory,
+                expectedPlaintextSha256Hex = expectedPlaintextSha256Hex,
+            )
+        }
 
     /**
      * Main-safe suspending streaming restore entry point with magic-header dispatch (`PSMSBK01` vs legacy `PSMSBAK1`).
@@ -487,58 +521,62 @@ class BackupRestoreManager(
         blobSource: SidecarBlobSource? = null,
         stagingDirectory: File? = null,
         expectedPlaintextSha256Hex: String? = null,
-    ): RestoreOutcome = withContext(dispatcherProvider.io) {
-        if (!store.canWriteSmsToDevice()) {
-            logger.warn(event = "restore_blocked_not_default_role")
-            return@withContext RestoreOutcome.RoleRequired()
-        }
-
-        val magic = ByteArray(8)
-        var readCount = 0
-        openArchiveStream().use { input ->
-            while (readCount < magic.size) {
-                val r = input.read(magic, readCount, magic.size - readCount)
-                if (r < 0) break
-                readCount += r
+    ): RestoreOutcome =
+        withContext(dispatcherProvider.io) {
+            if (!store.canWriteSmsToDevice()) {
+                logger.warn(event = "restore_blocked_not_default_role")
+                return@withContext RestoreOutcome.RoleRequired()
             }
-        }
-        if (readCount < 8) {
-            throw GeneralSecurityException("Truncated or invalid .psmsbak archive")
-        }
 
-        when {
-            PsmsbakArchiveCodec.hasStreamingMagic(magic) -> restoreStreamingPsmsbk01(
-                StreamingRestoreRequest(
-                    openArchiveStream = openArchiveStream,
-                    credential = credential,
-                    conflictPolicy = conflictPolicy,
-                    blobSource = blobSource,
-                    stagingDirectory = stagingDirectory,
-                    expectedPlaintextSha256Hex = expectedPlaintextSha256Hex,
-                ),
-            )
-            PsmsbakArchiveCodec.hasLegacyMagic(magic) -> {
-                val bytes = openArchiveStream().use { it.readBytes() }
-                val verified = PsmsbakArchiveCodec.decryptAndVerify(bytes, credential)
-                if (expectedPlaintextSha256Hex != null &&
-                    !SecretMemory.constantTimeEquals(
-                        expectedPlaintextSha256Hex.lowercase().encodeToByteArray(),
-                        verified.header.payloadSha256Hex.lowercase().encodeToByteArray(),
+            val magic = ByteArray(8)
+            var readCount = 0
+            openArchiveStream().use { input ->
+                while (readCount < magic.size) {
+                    val r = input.read(magic, readCount, magic.size - readCount)
+                    if (r < 0) break
+                    readCount += r
+                }
+            }
+            if (readCount < 8) {
+                throw GeneralSecurityException("Truncated or invalid .psmsbak archive")
+            }
+
+            when {
+                PsmsbakArchiveCodec.hasStreamingMagic(magic) ->
+                    restoreStreamingPsmsbk01(
+                        StreamingRestoreRequest(
+                            openArchiveStream = openArchiveStream,
+                            credential = credential,
+                            conflictPolicy = conflictPolicy,
+                            blobSource = blobSource,
+                            stagingDirectory = stagingDirectory,
+                            expectedPlaintextSha256Hex = expectedPlaintextSha256Hex,
+                        ),
                     )
-                ) {
-                    throw GeneralSecurityException(
-                        "Restore verification failed: legacy archive SHA-256 does not match expected checksum",
+                PsmsbakArchiveCodec.hasLegacyMagic(magic) -> {
+                    val bytes = openArchiveStream().use { it.readBytes() }
+                    val verified = PsmsbakArchiveCodec.decryptAndVerify(bytes, credential)
+                    if (expectedPlaintextSha256Hex != null &&
+                        !SecretMemory.constantTimeEquals(
+                            expectedPlaintextSha256Hex.lowercase().encodeToByteArray(),
+                            verified.header.payloadSha256Hex
+                                .lowercase()
+                                .encodeToByteArray(),
+                        )
+                    ) {
+                        throw GeneralSecurityException(
+                            "Restore verification failed: legacy archive SHA-256 does not match expected checksum",
+                        )
+                    }
+                    applyLegacyPayload(
+                        payload = verified.payload,
+                        verifiedPayloadSha256 = verified.header.payloadSha256Hex,
+                        conflictPolicy = conflictPolicy,
                     )
                 }
-                applyLegacyPayload(
-                    payload = verified.payload,
-                    verifiedPayloadSha256 = verified.header.payloadSha256Hex,
-                    conflictPolicy = conflictPolicy,
-                )
+                else -> throw GeneralSecurityException("Unrecognized .psmsbak magic header")
             }
-            else -> throw GeneralSecurityException("Unrecognized .psmsbak magic header")
         }
-    }
 
     private data class StreamingRestoreRequest(
         val openArchiveStream: () -> InputStream,
@@ -558,15 +596,18 @@ class BackupRestoreManager(
     )
 
     private suspend fun restoreStreamingPsmsbk01(request: StreamingRestoreRequest): RestoreOutcome {
-        val effectiveStagingDir = request.stagingDirectory
-            ?: File(System.getProperty("java.io.tmpdir"), "privatesms-restore-staging-${UUID.randomUUID()}")
+        val effectiveStagingDir =
+            request.stagingDirectory
+                ?: File(System.getProperty("java.io.tmpdir"), "privatesms-restore-staging-${UUID.randomUUID()}")
         val createdTempDir = request.stagingDirectory == null
-        val sourceStore = object : BackupArtifactStore {
-            override val storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF
-            override fun openOutputStream(): OutputStream =
-                throw UnsupportedOperationException("Restore store is read-only")
-            override fun openInputStream(): InputStream = request.openArchiveStream()
-        }
+        val sourceStore =
+            object : BackupArtifactStore {
+                override val storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF
+
+                override fun openOutputStream(): OutputStream = throw UnsupportedOperationException("Restore store is read-only")
+
+                override fun openInputStream(): InputStream = request.openArchiveStream()
+            }
 
         try {
             return store.openSmsRestoreSession().use { session ->
@@ -607,30 +648,31 @@ class BackupRestoreManager(
             request.conflictPolicy == ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION &&
                 !session.isSmsStoreEmpty()
 
-        val verifiedPayloadSha256 = streamingEngine.restoreBackupSuspend(
-            sourceStore = sourceStore,
-            credential = createStreamingCredential(request.credential),
-            stagingDirectory = stagingDirectory,
-            expectedPlaintextSha256Hex = request.expectedPlaintextSha256Hex,
-        ) { verifiedScanStream, scanMetadata ->
-            BackupArchiveNdjsonCodec.forEachRecordSuspend(verifiedScanStream) { record ->
-                when (record) {
-                    is NdjsonArchiveRecord.Header -> schemaVersion = record.schemaVersion
-                    is NdjsonArchiveRecord.Sms -> {
-                        totalSmsInArchive++
-                        if (checkConflictsInPass1 && session.hasSmsConflict(record.record)) {
-                            conflictingCount++
+        val verifiedPayloadSha256 =
+            streamingEngine.restoreBackupSuspend(
+                sourceStore = sourceStore,
+                credential = createStreamingCredential(request.credential),
+                stagingDirectory = stagingDirectory,
+                expectedPlaintextSha256Hex = request.expectedPlaintextSha256Hex,
+            ) { verifiedScanStream, scanMetadata ->
+                BackupArchiveNdjsonCodec.forEachRecordSuspend(verifiedScanStream) { record ->
+                    when (record) {
+                        is NdjsonArchiveRecord.Header -> schemaVersion = record.schemaVersion
+                        is NdjsonArchiveRecord.Sms -> {
+                            totalSmsInArchive++
+                            if (checkConflictsInPass1 && session.hasSmsConflict(record.record)) {
+                                conflictingCount++
+                            }
                         }
+                        is NdjsonArchiveRecord.BlobRef -> {
+                            val sha = record.record.sha256Hex.lowercase()
+                            blobTable[sha] = record.record.copy(sha256Hex = sha)
+                        }
+                        else -> Unit
                     }
-                    is NdjsonArchiveRecord.BlobRef -> {
-                        val sha = record.record.sha256Hex.lowercase()
-                        blobTable[sha] = record.record.copy(sha256Hex = sha)
-                    }
-                    else -> Unit
                 }
+                scanMetadata.plaintextSha256Hex
             }
-            scanMetadata.plaintextSha256Hex
-        }
 
         return StreamingScanResult(
             schemaVersion = schemaVersion,
@@ -647,56 +689,58 @@ class BackupRestoreManager(
         stagingDirectory: File,
         session: SmsRestoreSession,
         scan: StreamingScanResult,
-    ): RestoreOutcome.Completed = streamingEngine.restoreBackupSuspend(
-        sourceStore = sourceStore,
-        credential = createStreamingCredential(request.credential),
-        stagingDirectory = stagingDirectory,
-        expectedPlaintextSha256Hex = scan.verifiedPayloadSha256,
-    ) { verifiedStream, metadata ->
-        val acc = StreamingApplyAccumulator(store.currentMmsMessages(), SMS_MERGE_BATCH_SIZE)
-        BackupArchiveNdjsonCodec.forEachRecordSuspend(verifiedStream) { record ->
-            processStreamingRecord(record, acc, request, session, scan.blobTable)
+    ): RestoreOutcome.Completed =
+        streamingEngine.restoreBackupSuspend(
+            sourceStore = sourceStore,
+            credential = createStreamingCredential(request.credential),
+            stagingDirectory = stagingDirectory,
+            expectedPlaintextSha256Hex = scan.verifiedPayloadSha256,
+        ) { verifiedStream, metadata ->
+            val acc = StreamingApplyAccumulator(store.currentMmsMessages(), SMS_MERGE_BATCH_SIZE)
+            BackupArchiveNdjsonCodec.forEachRecordSuspend(verifiedStream) { record ->
+                processStreamingRecord(record, acc, request, session, scan.blobTable)
+            }
+            flushStreamingSmsBatch(acc, session, request.conflictPolicy)
+
+            if (acc.mergedMms.isNotEmpty() || acc.existingMmsCount > 0) {
+                acc.mergedMms.sortBy { it.timestampEpochMs }
+                store.replaceAllMmsMessages(acc.mergedMms)
+            }
+
+            val auxCounts = mergeAuxiliaryRecords(store, acc.incomingRules, acc.incomingReminders, acc.incomingFinance)
+            logger.info(
+                event = "restore_completed",
+                attributes =
+                    mapOf(
+                        "insertedCount" to acc.insertedCount.toString(),
+                        "duplicatesSkipped" to acc.duplicatesSkipped.toString(),
+                        "mmsInserted" to acc.mmsInserted.toString(),
+                        "attachmentsRestored" to acc.attachmentsRestored.toString(),
+                        "missingAttachments" to acc.missingAttachments.toString(),
+                        "schemaVersion" to scan.schemaVersion.toString(),
+                    ),
+            )
+
+            RestoreOutcome.Completed(
+                RestoreSummary(
+                    totalInArchive = scan.totalSmsInArchive,
+                    messagesInserted = acc.insertedCount,
+                    duplicatesSkipped = acc.duplicatesSkipped,
+                    conflictsPreserved = acc.conflictsPreserved,
+                    conflictsOverwritten = acc.conflictsOverwritten,
+                    rulesMerged = auxCounts.rulesAdded,
+                    remindersMerged = auxCounts.remindersAdded,
+                    financeRecordsMerged = auxCounts.financeAdded,
+                    verifiedPayloadSha256 = metadata.plaintextSha256Hex,
+                    mmsMessagesInArchive = acc.mmsInArchive,
+                    mmsMessagesInserted = acc.mmsInserted,
+                    mmsDuplicatesSkipped = acc.mmsDuplicatesSkipped,
+                    attachmentsRestored = acc.attachmentsRestored,
+                    missingAttachments = acc.missingAttachments,
+                    warnings = acc.warnings.toList(),
+                ),
+            )
         }
-        flushStreamingSmsBatch(acc, session, request.conflictPolicy)
-
-        if (acc.mergedMms.isNotEmpty() || acc.existingMmsCount > 0) {
-            acc.mergedMms.sortBy { it.timestampEpochMs }
-            store.replaceAllMmsMessages(acc.mergedMms)
-        }
-
-        val auxCounts = mergeAuxiliaryRecords(store, acc.incomingRules, acc.incomingReminders, acc.incomingFinance)
-        logger.info(
-            event = "restore_completed",
-            attributes = mapOf(
-                "insertedCount" to acc.insertedCount.toString(),
-                "duplicatesSkipped" to acc.duplicatesSkipped.toString(),
-                "mmsInserted" to acc.mmsInserted.toString(),
-                "attachmentsRestored" to acc.attachmentsRestored.toString(),
-                "missingAttachments" to acc.missingAttachments.toString(),
-                "schemaVersion" to scan.schemaVersion.toString(),
-            ),
-        )
-
-        RestoreOutcome.Completed(
-            RestoreSummary(
-                totalInArchive = scan.totalSmsInArchive,
-                messagesInserted = acc.insertedCount,
-                duplicatesSkipped = acc.duplicatesSkipped,
-                conflictsPreserved = acc.conflictsPreserved,
-                conflictsOverwritten = acc.conflictsOverwritten,
-                rulesMerged = auxCounts.rulesAdded,
-                remindersMerged = auxCounts.remindersAdded,
-                financeRecordsMerged = auxCounts.financeAdded,
-                verifiedPayloadSha256 = metadata.plaintextSha256Hex,
-                mmsMessagesInArchive = acc.mmsInArchive,
-                mmsMessagesInserted = acc.mmsInserted,
-                mmsDuplicatesSkipped = acc.mmsDuplicatesSkipped,
-                attachmentsRestored = acc.attachmentsRestored,
-                missingAttachments = acc.missingAttachments,
-                warnings = acc.warnings.toList(),
-            ),
-        )
-    }
 
     private suspend fun processStreamingRecord(
         record: NdjsonArchiveRecord,
@@ -712,12 +756,13 @@ class BackupRestoreManager(
                     flushStreamingSmsBatch(acc, session, request.conflictPolicy)
                 }
             }
-            is NdjsonArchiveRecord.Mms -> applyIncomingMmsRecord(
-                incomingMms = record.record,
-                acc = acc,
-                blobTable = blobTable,
-                blobSource = request.blobSource,
-            )
+            is NdjsonArchiveRecord.Mms ->
+                applyIncomingMmsRecord(
+                    incomingMms = record.record,
+                    acc = acc,
+                    blobTable = blobTable,
+                    blobSource = request.blobSource,
+                )
             is NdjsonArchiveRecord.Rule -> acc.incomingRules.add(record.record)
             is NdjsonArchiveRecord.Reminder -> acc.incomingReminders.add(record.record)
             is NdjsonArchiveRecord.Finance -> acc.incomingFinance.add(record.record)
@@ -744,7 +789,11 @@ class BackupRestoreManager(
         }
 
         for (part in incomingMms.parts) {
-            val blobSha = part.blobSha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: continue
+            val blobSha =
+                part.blobSha256
+                    ?.trim()
+                    ?.lowercase()
+                    ?.takeIf { it.isNotEmpty() } ?: continue
             if (blobSha in acc.restoredAttachmentShas) continue
             restoreAttachmentPart(part, blobSha, acc, blobTable, blobSource)
         }
@@ -768,7 +817,9 @@ class BackupRestoreManager(
         if (blobSource == null || !blobSource.blobExists(blobSha)) {
             acc.missingAttachments++
             acc.warnings.add(
-                "Sidecar blobs/ folder or attachment '${part.fileName.ifEmpty { blobSha }}' was not found. Restored SMS and MMS text metadata only; copy the blobs/ folder alongside the .psmsbak file to restore media attachments.",
+                "Sidecar blobs/ folder or attachment '${part.fileName.ifEmpty {
+                    blobSha
+                }}' was not found. Restored SMS and MMS text metadata only; copy the blobs/ folder alongside the .psmsbak file to restore media attachments.",
             )
             return
         }
@@ -815,20 +866,22 @@ class BackupRestoreManager(
             }
 
             val smsStats = applyLegacySmsBatches(payload.messages, conflictPolicy, session, SMS_MERGE_BATCH_SIZE)
-            val auxCounts = mergeAuxiliaryRecords(
-                store = store,
-                incomingRules = payload.senderRules,
-                incomingReminders = payload.reminders,
-                incomingFinance = payload.financeTransactions,
-            )
+            val auxCounts =
+                mergeAuxiliaryRecords(
+                    store = store,
+                    incomingRules = payload.senderRules,
+                    incomingReminders = payload.reminders,
+                    incomingFinance = payload.financeTransactions,
+                )
 
             logger.info(
                 event = "restore_completed",
-                attributes = mapOf(
-                    "insertedCount" to smsStats.inserted.toString(),
-                    "duplicatesSkipped" to smsStats.duplicatesSkipped.toString(),
-                    "schemaVersion" to payload.schemaVersion.toString(),
-                ),
+                attributes =
+                    mapOf(
+                        "insertedCount" to smsStats.inserted.toString(),
+                        "duplicatesSkipped" to smsStats.duplicatesSkipped.toString(),
+                        "schemaVersion" to payload.schemaVersion.toString(),
+                    ),
             )
 
             RestoreOutcome.Completed(
@@ -870,8 +923,9 @@ private class StreamingApplyAccumulator(
 
     val existingMmsCount = existingMms.size
     val mergedMms = existingMms.toMutableList()
-    val existingMmsFingerprints = existingMms
-        .mapTo(HashSet(existingMms.size * 2)) { MessageDeduplicator.mmsFingerprint(it) }
+    val existingMmsFingerprints =
+        existingMms
+            .mapTo(HashSet(existingMms.size * 2)) { MessageDeduplicator.mmsFingerprint(it) }
     var mmsInArchive = 0
     var mmsInserted = 0
     var mmsDuplicatesSkipped = 0
@@ -915,9 +969,10 @@ private suspend fun mergeAuxiliaryRecords(
     incomingFinance: List<FinanceTransactionRecord>,
 ): AuxMergeCounts {
     val existingRules = store.currentSenderRules()
-    val mergedRules = (existingRules + incomingRules)
-        .groupBy { it.senderPattern }
-        .map { (_, candidates) -> candidates.maxBy { it.updatedAtEpochMs } }
+    val mergedRules =
+        (existingRules + incomingRules)
+            .groupBy { it.senderPattern }
+            .map { (_, candidates) -> candidates.maxBy { it.updatedAtEpochMs } }
     val rulesAdded = (mergedRules.size - existingRules.size).coerceAtLeast(0)
     store.replaceSenderRules(mergedRules)
 

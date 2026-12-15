@@ -124,27 +124,31 @@ class BackupEnvelopeHeader internal constructor(
                 "Assembled header length $totalLength outside [$MIN_HEADER_LENGTH..$MAX_HEADER_LENGTH]"
             }
 
-            val headerPrefix = ByteBuffer.allocate(PREAMBLE_LENGTH + bodyBytes.size)
-                .order(ByteOrder.BIG_ENDIAN)
-                .put(MAGIC_BYTES)
-                .putShort(CURRENT_FORMAT_VERSION.toShort())
-                .putInt(totalLength)
-                .put(bodyBytes)
-                .array()
+            val headerPrefix =
+                ByteBuffer
+                    .allocate(PREAMBLE_LENGTH + bodyBytes.size)
+                    .order(ByteOrder.BIG_ENDIAN)
+                    .put(MAGIC_BYTES)
+                    .putShort(CURRENT_FORMAT_VERSION.toShort())
+                    .putInt(totalLength)
+                    .put(bodyBytes)
+                    .array()
 
             val macTag = computeHeaderMac(headerPrefix)
             if (macTag.size != expectedMacTagLength) {
                 throw GeneralSecurityException(
-                    "Header MAC length mismatch: expected $expectedMacTagLength, got ${macTag.size}"
+                    "Header MAC length mismatch: expected $expectedMacTagLength, got ${macTag.size}",
                 )
             }
 
-            val rawHeaderBytes = ByteBuffer.allocate(totalLength)
-                .order(ByteOrder.BIG_ENDIAN)
-                .put(headerPrefix)
-                .putShort(macTag.size.toShort())
-                .put(macTag)
-                .array()
+            val rawHeaderBytes =
+                ByteBuffer
+                    .allocate(totalLength)
+                    .order(ByteOrder.BIG_ENDIAN)
+                    .put(headerPrefix)
+                    .putShort(macTag.size.toShort())
+                    .put(macTag)
+                    .array()
 
             return BackupEnvelopeHeader(
                 formatVersion = CURRENT_FORMAT_VERSION,
@@ -175,8 +179,10 @@ class BackupEnvelopeHeader internal constructor(
                 }
             }
 
-            val preambleBuffer = ByteBuffer.wrap(preamble, MAGIC_BYTES.size, PREAMBLE_LENGTH - MAGIC_BYTES.size)
-                .order(ByteOrder.BIG_ENDIAN)
+            val preambleBuffer =
+                ByteBuffer
+                    .wrap(preamble, MAGIC_BYTES.size, PREAMBLE_LENGTH - MAGIC_BYTES.size)
+                    .order(ByteOrder.BIG_ENDIAN)
             val version = preambleBuffer.short.toInt() and 0xFFFF
             if (version != CURRENT_FORMAT_VERSION) {
                 throw GeneralSecurityException("Unsupported backup envelope format version: $version")
@@ -185,7 +191,7 @@ class BackupEnvelopeHeader internal constructor(
             val totalLength = preambleBuffer.int
             if (totalLength !in MIN_HEADER_LENGTH..MAX_HEADER_LENGTH) {
                 throw GeneralSecurityException(
-                    "Invalid backup envelope header length: $totalLength (allowed $MIN_HEADER_LENGTH..$MAX_HEADER_LENGTH)"
+                    "Invalid backup envelope header length: $totalLength (allowed $MIN_HEADER_LENGTH..$MAX_HEADER_LENGTH)",
                 )
             }
 
@@ -220,7 +226,7 @@ class BackupEnvelopeHeader internal constructor(
             val declaredLength = buf.int
             if (declaredLength != rawHeaderBytes.size) {
                 throw GeneralSecurityException(
-                    "Declared header length ($declaredLength) does not match actual bytes (${rawHeaderBytes.size})"
+                    "Declared header length ($declaredLength) does not match actual bytes (${rawHeaderBytes.size})",
                 )
             }
 
@@ -231,12 +237,13 @@ class BackupEnvelopeHeader internal constructor(
             val slot1MemoryKiB = readIntRequired(buf)
             val slot1Iterations = readIntRequired(buf)
             val slot1Parallelism = readIntRequired(buf)
-            val slot1KdfSpec = Slot1KdfSpec(
-                algorithm = slot1Alg,
-                memoryKiB = slot1MemoryKiB,
-                iterations = slot1Iterations,
-                parallelism = slot1Parallelism,
-            ).also { it.validateOrThrow() }
+            val slot1KdfSpec =
+                Slot1KdfSpec(
+                    algorithm = slot1Alg,
+                    memoryKiB = slot1MemoryKiB,
+                    iterations = slot1Iterations,
+                    parallelism = slot1Parallelism,
+                ).also { it.validateOrThrow() }
 
             val slot1Salt = readBytesRequired(buf, BackupKeyDerivation.SALT_LENGTH_BYTES)
             val slot1WrappedLen = readUShortRequired(buf)
@@ -281,7 +288,11 @@ class BackupEnvelopeHeader internal constructor(
             )
         }
 
-        private fun readExact(inputStream: InputStream, length: Int, section: String): ByteArray {
+        private fun readExact(
+            inputStream: InputStream,
+            length: Int,
+            section: String,
+        ): ByteArray {
             val out = ByteArray(length)
             var offset = 0
             while (offset < length) {
@@ -314,7 +325,10 @@ class BackupEnvelopeHeader internal constructor(
             return buf.long
         }
 
-        private fun readBytesRequired(buf: ByteBuffer, count: Int): ByteArray {
+        private fun readBytesRequired(
+            buf: ByteBuffer,
+            count: Int,
+        ): ByteArray {
             if (count < 0 || buf.remaining() < count) {
                 throw GeneralSecurityException("Truncated backup header: needed $count bytes, remaining ${buf.remaining()}")
             }

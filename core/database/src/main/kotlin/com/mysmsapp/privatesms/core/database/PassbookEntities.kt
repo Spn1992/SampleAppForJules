@@ -23,15 +23,13 @@ class PassbookTypeConverters {
     fun fromTransactionState(value: FinancialTransactionState): String = value.name
 
     @TypeConverter
-    fun toTransactionState(value: String): FinancialTransactionState =
-        FinancialTransactionState.valueOf(value)
+    fun toTransactionState(value: String): FinancialTransactionState = FinancialTransactionState.valueOf(value)
 
     @TypeConverter
     fun fromMandateStatus(value: MandateLifecycleStatus): String = value.name
 
     @TypeConverter
-    fun toMandateStatus(value: String): MandateLifecycleStatus =
-        MandateLifecycleStatus.valueOf(value)
+    fun toMandateStatus(value: String): MandateLifecycleStatus = MandateLifecycleStatus.valueOf(value)
 
     @TypeConverter
     fun fromAccountKind(value: AccountKind): String = value.name
@@ -55,8 +53,7 @@ class PassbookTypeConverters {
     fun fromReminderState(value: ReminderLifecycleState): String = value.name
 
     @TypeConverter
-    fun toReminderState(value: String): ReminderLifecycleState =
-        ReminderLifecycleState.valueOf(value)
+    fun toReminderState(value: String): ReminderLifecycleState = ReminderLifecycleState.valueOf(value)
 }
 
 /**
@@ -65,7 +62,7 @@ class PassbookTypeConverters {
  */
 @Entity(
     tableName = "sms_message_meta",
-    indices = [Index(value = ["timestampEpochMillis"])]
+    indices = [Index(value = ["timestampEpochMillis"])],
 )
 data class SmsMessageMetaEntity(
     @PrimaryKey val smsId: String,
@@ -75,21 +72,22 @@ data class SmsMessageMetaEntity(
     val simSlot: Int,
     val category: String,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
 ) {
-    fun toDomain(): PassbookSmsRecord = PassbookSmsRecord(
-        smsId = smsId,
-        senderAddress = senderAddress,
-        body = previewBody,
-        timestampEpochMillis = timestampEpochMillis,
-        simSlot = simSlot,
-        category = category
-    )
+    fun toDomain(): PassbookSmsRecord =
+        PassbookSmsRecord(
+            smsId = smsId,
+            senderAddress = senderAddress,
+            body = previewBody,
+            timestampEpochMillis = timestampEpochMillis,
+            simSlot = simSlot,
+            category = category,
+        )
 }
 
 @Entity(
     tableName = "financial_accounts",
-    indices = [Index(value = ["institution", "last4", "accountKind"], unique = true)]
+    indices = [Index(value = ["institution", "last4", "accountKind"], unique = true)],
 )
 data class FinancialAccountEntity(
     @PrimaryKey val accountId: String,
@@ -103,24 +101,25 @@ data class FinancialAccountEntity(
     val lastSmsTimestampMillis: Long,
     val lastSmsId: String,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
 ) {
     init {
         AccountMaskValidator.requireMaskedLast4(last4)
     }
 
-    fun toDomain(): FinancialAccountRef = FinancialAccountRef(
-        accountId = accountId,
-        institution = institution,
-        displayName = displayName,
-        accountKind = accountKind,
-        last4 = last4,
-        reportedBalancePaise = reportedBalancePaise,
-        availableCreditLimitPaise = availableCreditLimitPaise,
-        cycleUpiSpendPaise = cycleUpiSpendPaise,
-        lastSmsTimestampMillis = lastSmsTimestampMillis,
-        lastSmsId = lastSmsId
-    )
+    fun toDomain(): FinancialAccountRef =
+        FinancialAccountRef(
+            accountId = accountId,
+            institution = institution,
+            displayName = displayName,
+            accountKind = accountKind,
+            last4 = last4,
+            reportedBalancePaise = reportedBalancePaise,
+            availableCreditLimitPaise = availableCreditLimitPaise,
+            cycleUpiSpendPaise = cycleUpiSpendPaise,
+            lastSmsTimestampMillis = lastSmsTimestampMillis,
+            lastSmsId = lastSmsId,
+        )
 }
 
 @Entity(
@@ -130,16 +129,16 @@ data class FinancialAccountEntity(
             entity = SmsMessageMetaEntity::class,
             parentColumns = ["smsId"],
             childColumns = ["sourceSmsId"],
-            onDelete = ForeignKey.RESTRICT
-        )
+            onDelete = ForeignKey.RESTRICT,
+        ),
     ],
     indices = [
         Index(value = ["sourceSmsId"]),
         Index(value = ["state", "mandateStatus"]),
         Index(value = ["last4", "merchantNormalized", "amountPaise"]),
         Index(value = ["rrn"]),
-        Index(value = ["occurredAtEpochMillis"])
-    ]
+        Index(value = ["occurredAtEpochMillis"]),
+    ],
 )
 data class FinancialTransactionEntity(
     @PrimaryKey val id: String,
@@ -171,43 +170,44 @@ data class FinancialTransactionEntity(
     val confidence: Float,
     val userOverridden: Boolean,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
 ) {
     init {
         AccountMaskValidator.requireMaskedLast4(last4)
         counterpartyLast4?.let { AccountMaskValidator.requireMaskedLast4(it) }
     }
 
-    fun toDomain(): FinancialTransaction = FinancialTransaction(
-        id = id,
-        sourceSmsId = sourceSmsId,
-        pairedSourceSmsId = pairedSourceSmsId,
-        accountId = accountId,
-        counterpartyAccountId = counterpartyAccountId,
-        institution = institution,
-        accountKind = accountKind,
-        last4 = last4,
-        counterpartyLast4 = counterpartyLast4,
-        state = state,
-        mandateStatus = mandateStatus,
-        supersededByTransactionId = supersededByTransactionId,
-        matchedMandateId = matchedMandateId,
-        umnOrMandateRef = umnOrMandateRef,
-        rrn = rrn,
-        merchantRaw = merchantRaw,
-        merchantNormalized = merchantNormalized,
-        merchantDisplayName = merchantDisplayName,
-        amountPaise = amountPaise,
-        maxMandateCapPaise = maxMandateCapPaise,
-        scheduledDebitEpochMillis = scheduledDebitEpochMillis,
-        occurredAtEpochMillis = occurredAtEpochMillis,
-        paymentRail = paymentRail,
-        direction = direction,
-        reportedBalanceAfterPaise = reportedBalanceAfterPaise,
-        availableLimitAfterPaise = availableLimitAfterPaise,
-        confidence = confidence,
-        userOverridden = userOverridden
-    )
+    fun toDomain(): FinancialTransaction =
+        FinancialTransaction(
+            id = id,
+            sourceSmsId = sourceSmsId,
+            pairedSourceSmsId = pairedSourceSmsId,
+            accountId = accountId,
+            counterpartyAccountId = counterpartyAccountId,
+            institution = institution,
+            accountKind = accountKind,
+            last4 = last4,
+            counterpartyLast4 = counterpartyLast4,
+            state = state,
+            mandateStatus = mandateStatus,
+            supersededByTransactionId = supersededByTransactionId,
+            matchedMandateId = matchedMandateId,
+            umnOrMandateRef = umnOrMandateRef,
+            rrn = rrn,
+            merchantRaw = merchantRaw,
+            merchantNormalized = merchantNormalized,
+            merchantDisplayName = merchantDisplayName,
+            amountPaise = amountPaise,
+            maxMandateCapPaise = maxMandateCapPaise,
+            scheduledDebitEpochMillis = scheduledDebitEpochMillis,
+            occurredAtEpochMillis = occurredAtEpochMillis,
+            paymentRail = paymentRail,
+            direction = direction,
+            reportedBalanceAfterPaise = reportedBalanceAfterPaise,
+            availableLimitAfterPaise = availableLimitAfterPaise,
+            confidence = confidence,
+            userOverridden = userOverridden,
+        )
 }
 
 @Entity(tableName = "user_transaction_overrides")
@@ -215,19 +215,20 @@ data class UserTransactionOverrideEntity(
     @PrimaryKey val transactionId: String,
     val overriddenState: FinancialTransactionState?,
     val overriddenMerchantName: String?,
-    val updatedAtEpochMillis: Long
+    val updatedAtEpochMillis: Long,
 ) {
-    fun toDomain(): UserTransactionOverride = UserTransactionOverride(
-        transactionId = transactionId,
-        overriddenState = overriddenState,
-        overriddenMerchantName = overriddenMerchantName,
-        updatedAtEpochMillis = updatedAtEpochMillis
-    )
+    fun toDomain(): UserTransactionOverride =
+        UserTransactionOverride(
+            transactionId = transactionId,
+            overriddenState = overriddenState,
+            overriddenMerchantName = overriddenMerchantName,
+            updatedAtEpochMillis = updatedAtEpochMillis,
+        )
 }
 
 @Entity(
     tableName = "smart_reminders",
-    indices = [Index(value = ["linkedTransactionId"], unique = true)]
+    indices = [Index(value = ["linkedTransactionId"], unique = true)],
 )
 data class SmartReminderEntity(
     @PrimaryKey val reminderId: String,
@@ -241,22 +242,23 @@ data class SmartReminderEntity(
     val accountLast4: String,
     val state: ReminderLifecycleState,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
 ) {
     init {
         AccountMaskValidator.requireMaskedLast4(accountLast4)
     }
 
-    fun toDomain(): SmartReminderItem = SmartReminderItem(
-        reminderId = reminderId,
-        sourceSmsId = sourceSmsId,
-        linkedTransactionId = linkedTransactionId,
-        title = title,
-        provider = provider,
-        amountPaise = amountPaise,
-        dueAtEpochMillis = dueAtEpochMillis,
-        umnOrMandateRef = umnOrMandateRef,
-        accountLast4 = accountLast4,
-        state = state
-    )
+    fun toDomain(): SmartReminderItem =
+        SmartReminderItem(
+            reminderId = reminderId,
+            sourceSmsId = sourceSmsId,
+            linkedTransactionId = linkedTransactionId,
+            title = title,
+            provider = provider,
+            amountPaise = amountPaise,
+            dueAtEpochMillis = dueAtEpochMillis,
+            umnOrMandateRef = umnOrMandateRef,
+            accountLast4 = accountLast4,
+            state = state,
+        )
 }

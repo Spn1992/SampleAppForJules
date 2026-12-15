@@ -5,7 +5,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class InboxSortingStatusFormatterTest {
-
     @Test
     fun `formatInboxSortingStatusText throttles rapid SortingInBackground counts into coarse batches`() {
         assertEquals(

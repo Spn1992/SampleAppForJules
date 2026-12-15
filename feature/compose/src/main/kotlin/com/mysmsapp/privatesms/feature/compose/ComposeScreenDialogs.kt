@@ -95,11 +95,12 @@ internal fun ComposeScreenDialogs(
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     uiState.multiNumberContactChoices.forEachIndexed { index, choice ->
                         Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .clickable { onSelectMultiNumberContact(choice) }
-                                .testTag("compose_multi_number_option_$index"),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clickable { onSelectMultiNumberContact(choice) }
+                                    .testTag("compose_multi_number_option_$index"),
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                         ) {
@@ -140,10 +141,11 @@ internal fun ComposeTopBar(
     onBackClick: () -> Unit,
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -153,9 +155,10 @@ internal fun ComposeTopBar(
         ) {
             IconButton(
                 onClick = onBackClick,
-                modifier = Modifier
-                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                    .testTag(ComposeTestTags.BACK_BUTTON),
+                modifier =
+                    Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .testTag(ComposeTestTags.BACK_BUTTON),
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,

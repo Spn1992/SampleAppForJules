@@ -31,7 +31,6 @@ data class PartPayloadDigest(
  *   seamlessly to `8 KiB` chunked hashing.
  */
 object PartPayloadHasher {
-
     const val BUFFER_SIZE_BYTES: Int = 8 * 1024
     const val MAX_NORMALIZED_TEXT_BYTES: Int = 1 * 1024 * 1024
 
@@ -65,10 +64,11 @@ object PartPayloadHasher {
     /**
      * Hashes an in-memory [bytes] array with `SHA-256` and returns its [PartPayloadDigest].
      */
-    fun hashBytes(bytes: ByteArray): PartPayloadDigest = PartPayloadDigest(
-        sha256Hex = sha256Hex(bytes),
-        byteSize = bytes.size.toLong(),
-    )
+    fun hashBytes(bytes: ByteArray): PartPayloadDigest =
+        PartPayloadDigest(
+            sha256Hex = sha256Hex(bytes),
+            byteSize = bytes.size.toLong(),
+        )
 
     /**
      * Hashes an in-memory [bytes] array with `SHA-256` and returns a 64-character lowercase hex digest.
@@ -113,11 +113,12 @@ object PartPayloadHasher {
         inlineText: String? = null,
         contentType: String? = null,
     ): PartPayloadDigest {
-        val stream = try {
-            contentResolver.openInputStream(partUri)
-        } catch (_: FileNotFoundException) {
-            null
-        }
+        val stream =
+            try {
+                contentResolver.openInputStream(partUri)
+            } catch (_: FileNotFoundException) {
+                null
+            }
         return if (stream != null) {
             stream.use { input ->
                 if (isTextualMmsContentType(contentType)) {
@@ -136,12 +137,13 @@ object PartPayloadHasher {
     }
 
     internal fun isTextualMmsContentType(contentType: String?): Boolean {
-        val baseMime = contentType
-            ?.substringBefore(';')
-            ?.trim()
-            ?.lowercase(Locale.ROOT)
-            ?.takeIf { it.isNotEmpty() }
-            ?: return false
+        val baseMime =
+            contentType
+                ?.substringBefore(';')
+                ?.trim()
+                ?.lowercase(Locale.ROOT)
+                ?.takeIf { it.isNotEmpty() }
+                ?: return false
         return baseMime.startsWith("text/") ||
             baseMime == "application/smil" ||
             baseMime == "application/smil+xml"
@@ -210,7 +212,22 @@ internal fun ByteArray.toLowercaseHex(): String {
     return String(chars)
 }
 
-private val HEX_DIGITS = charArrayOf(
-    '0', '1', '2', '3', '4', '5', '6', '7',
-    '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
-)
+private val HEX_DIGITS =
+    charArrayOf(
+        '0',
+        '1',
+        '2',
+        '3',
+        '4',
+        '5',
+        '6',
+        '7',
+        '8',
+        '9',
+        'a',
+        'b',
+        'c',
+        'd',
+        'e',
+        'f',
+    )

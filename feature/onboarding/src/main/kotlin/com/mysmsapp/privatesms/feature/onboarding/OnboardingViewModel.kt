@@ -10,7 +10,6 @@ import com.mysmsapp.privatesms.core.telephony.InstallSourceDetector
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import dagger.hilt.android.lifecycle.HiltViewModel
-import javax.inject.Inject
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,268 +17,276 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import javax.inject.Inject
 
 @HiltViewModel
-class OnboardingViewModel @Inject constructor(
-    private val installSourceDetector: InstallSourceDetector,
-    private val smsRoleController: SmsRoleController,
-    private val onboardingStateStore: OnboardingStateStore,
-    private val backgroundInboxSorter: BackgroundInboxSorter,
-) : ViewModel() {
+class OnboardingViewModel
+    @Inject
+    constructor(
+        private val installSourceDetector: InstallSourceDetector,
+        private val smsRoleController: SmsRoleController,
+        private val onboardingStateStore: OnboardingStateStore,
+        private val backgroundInboxSorter: BackgroundInboxSorter,
+    ) : ViewModel() {
+        private val initialInstallSource = installSourceDetector.classifyInstallSource()
+        private val initialOemSkin = installSourceDetector.detectOemSkin()
+        private val initialRoleHeld = smsRoleController.isSmsRoleHeld()
+        private val initialNotifGranted = smsRoleController.isNotificationsPermissionGranted()
 
-    private val initialInstallSource = installSourceDetector.classifyInstallSource()
-    private val initialOemSkin = installSourceDetector.detectOemSkin()
-    private val initialRoleHeld = smsRoleController.isSmsRoleHeld()
-    private val initialNotifGranted = smsRoleController.isNotificationsPermissionGranted()
-
-    private val _uiState = MutableStateFlow(
-        OnboardingUiState(
-            appName = AppBrandConfig.DEFAULT_APP_NAME,
-            step = when {
-                onboardingStateStore.isOnboardingCompletedSync() -> OnboardingStep.COMPLETED
-                initialRoleHeld -> OnboardingStep.NOTIFICATIONS
-                else -> OnboardingStep.EXPLANATION
-            },
-            installSource = initialInstallSource,
-            selectedOemSkin = initialOemSkin,
-            isOemGuideExpanded = initialOemSkin != OemSkin.PIXEL,
-            isSmsRoleHeld = initialRoleHeld,
-            isNotificationsGranted = initialNotifGranted,
-            requiresRuntimeNotificationPrompt =
-                smsRoleController.sdkInt >= Build.VERSION_CODES.TIRAMISU && !initialNotifGranted,
-            sortingState = backgroundInboxSorter.sortingState.value,
-        ),
-    )
-    val uiState: StateFlow<OnboardingUiState> = _uiState.asStateFlow()
-
-    private val _effects = Channel<OnboardingEffect>(Channel.BUFFERED)
-    val effects = _effects.receiveAsFlow()
-
-    init {
-        viewModelScope.launch {
-            backgroundInboxSorter.sortingState.collect { sortState ->
-                _uiState.update { it.copy(sortingState = sortState) }
-            }
-        }
-    }
-
-    /**
-     * Triggered from the Explanation screen (`Requirement 3`): always launches
-     * `RoleManager.createRequestRoleIntent(RoleManager.ROLE_SMS)` BEFORE ever deep-linking
-     * to App Info so Android records `ECM_STATE_GUARDED_AND_ACKNOWLEDGED`.
-     */
-    fun onRequestInitialSmsRoleClicked() {
-        if (smsRoleController.isSmsRoleHeld()) {
-            advanceAfterSmsRoleGranted()
-            return
-        }
-        _uiState.update { current ->
-            current.copy(
-                step = OnboardingStep.ROLE_TRIGGER,
-                hasTriggeredInitialRolePrompt = true,
-                statusAnnouncement = "Opening Android default SMS prompt.",
+        private val _uiState =
+            MutableStateFlow(
+                OnboardingUiState(
+                    appName = AppBrandConfig.DEFAULT_APP_NAME,
+                    step =
+                        when {
+                            onboardingStateStore.isOnboardingCompletedSync() -> OnboardingStep.COMPLETED
+                            initialRoleHeld -> OnboardingStep.NOTIFICATIONS
+                            else -> OnboardingStep.EXPLANATION
+                        },
+                    installSource = initialInstallSource,
+                    selectedOemSkin = initialOemSkin,
+                    isOemGuideExpanded = initialOemSkin != OemSkin.PIXEL,
+                    isSmsRoleHeld = initialRoleHeld,
+                    isNotificationsGranted = initialNotifGranted,
+                    requiresRuntimeNotificationPrompt =
+                        smsRoleController.sdkInt >= Build.VERSION_CODES.TIRAMISU && !initialNotifGranted,
+                    sortingState = backgroundInboxSorter.sortingState.value,
+                ),
             )
-        }
-        _effects.trySend(OnboardingEffect.LaunchSmsRoleRequest)
-    }
+        val uiState: StateFlow<OnboardingUiState> = _uiState.asStateFlow()
 
-    /**
-     * Handles return from `RoleManager.createRequestRoleIntent(RoleManager.ROLE_SMS)` (`Requirement 4`).
-     */
-    fun onSmsRoleRequestResult() {
-        val roleHeld = smsRoleController.isSmsRoleHeld()
-        if (roleHeld) {
-            advanceAfterSmsRoleGranted()
-            return
-        }
+        private val _effects = Channel<OnboardingEffect>(Channel.BUFFERED)
+        val effects = _effects.receiveAsFlow()
 
-        val refreshedSource = installSourceDetector.classifyInstallSource()
-        _uiState.update { current ->
-            if (refreshedSource.isRestrictedSettingsGuarded) {
-                val returnedFromFinalAttempt = current.step == OnboardingStep.FINAL_GRANT
-                current.copy(
-                    installSource = refreshedSource,
-                    isSmsRoleHeld = false,
-                    step = OnboardingStep.APP_INFO_UNLOCK,
-                    awaitingReturnFromAppInfo = false,
-                    statusAnnouncement = if (returnedFromFinalAttempt) {
-                        "Restricted settings are still blocked. Open App Info, enable Allow restricted settings from the menu, then return here."
-                    } else {
-                        "Android blocked the first prompt. Follow the 3 steps below to unlock restricted settings in App Info."
-                    },
-                )
-            } else {
-                current.copy(
-                    installSource = refreshedSource,
-                    isSmsRoleHeld = false,
-                    step = OnboardingStep.EXPLANATION,
-                    awaitingReturnFromAppInfo = false,
-                    statusAnnouncement = "${current.appName} must be set as your default SMS app to organize messages offline. Tap below to try again.",
-                )
-            }
-        }
-    }
-
-    /**
-     * Deep-links to `Settings.ACTION_APPLICATION_DETAILS_SETTINGS` ONLY after the initial
-     * `RoleManager.ROLE_SMS` prompt has been triggered (`Requirement 3` & `Requirement 5`).
-     */
-    fun onOpenAppInfoClicked() {
-        val current = _uiState.value
-        if (!current.hasTriggeredInitialRolePrompt) {
-            onRequestInitialSmsRoleClicked()
-            return
-        }
-        _uiState.update {
-            it.copy(
-                awaitingReturnFromAppInfo = true,
-                statusAnnouncement = "Opening App Info for ${it.appName}. Enable Allow restricted settings, then come back.",
-            )
-        }
-        _effects.trySend(OnboardingEffect.OpenAppInfoSettings)
-    }
-
-    /**
-     * Invoked by `LifecycleResumeEffect` whenever the onboarding screen returns to the foreground
-     * (`Requirement 6`).
-     */
-    fun onForegroundResume() {
-        val roleHeld = smsRoleController.isSmsRoleHeld()
-        val notifGranted = smsRoleController.isNotificationsPermissionGranted()
-
-        if (roleHeld) {
-            val currentStep = _uiState.value.step
-            if (currentStep != OnboardingStep.NOTIFICATIONS &&
-                currentStep != OnboardingStep.COMPLETED
-            ) {
-                advanceAfterSmsRoleGranted()
-            } else {
-                _uiState.update {
-                    it.copy(
-                        isSmsRoleHeld = true,
-                        isNotificationsGranted = notifGranted,
-                        requiresRuntimeNotificationPrompt =
-                            smsRoleController.sdkInt >= Build.VERSION_CODES.TIRAMISU && !notifGranted,
-                    )
+        init {
+            viewModelScope.launch {
+                backgroundInboxSorter.sortingState.collect { sortState ->
+                    _uiState.update { it.copy(sortingState = sortState) }
                 }
             }
-            return
         }
 
-        val snapshot = _uiState.value
-        if (snapshot.step == OnboardingStep.APP_INFO_UNLOCK && snapshot.awaitingReturnFromAppInfo) {
-            _uiState.update {
-                it.copy(
-                    step = OnboardingStep.FINAL_GRANT,
-                    awaitingReturnFromAppInfo = false,
-                    statusAnnouncement = "Welcome back. Confirm ${it.appName} as your default SMS app.",
+        /**
+         * Triggered from the Explanation screen (`Requirement 3`): always launches
+         * `RoleManager.createRequestRoleIntent(RoleManager.ROLE_SMS)` BEFORE ever deep-linking
+         * to App Info so Android records `ECM_STATE_GUARDED_AND_ACKNOWLEDGED`.
+         */
+        fun onRequestInitialSmsRoleClicked() {
+            if (smsRoleController.isSmsRoleHeld()) {
+                advanceAfterSmsRoleGranted()
+                return
+            }
+            _uiState.update { current ->
+                current.copy(
+                    step = OnboardingStep.ROLE_TRIGGER,
+                    hasTriggeredInitialRolePrompt = true,
+                    statusAnnouncement = "Opening Android default SMS prompt.",
                 )
             }
             _effects.trySend(OnboardingEffect.LaunchSmsRoleRequest)
         }
-    }
 
-    /**
-     * Manual one-tap retry button ("I enabled it, try again") if the user enabled restricted
-     * settings via Recents or returned early (`Requirement 6` & `Constraint 5`).
-     */
-    fun onManualRetryRoleClicked() {
-        if (smsRoleController.isSmsRoleHeld()) {
-            advanceAfterSmsRoleGranted()
-            return
+        /**
+         * Handles return from `RoleManager.createRequestRoleIntent(RoleManager.ROLE_SMS)` (`Requirement 4`).
+         */
+        fun onSmsRoleRequestResult() {
+            val roleHeld = smsRoleController.isSmsRoleHeld()
+            if (roleHeld) {
+                advanceAfterSmsRoleGranted()
+                return
+            }
+
+            val refreshedSource = installSourceDetector.classifyInstallSource()
+            _uiState.update { current ->
+                if (refreshedSource.isRestrictedSettingsGuarded) {
+                    val returnedFromFinalAttempt = current.step == OnboardingStep.FINAL_GRANT
+                    current.copy(
+                        installSource = refreshedSource,
+                        isSmsRoleHeld = false,
+                        step = OnboardingStep.APP_INFO_UNLOCK,
+                        awaitingReturnFromAppInfo = false,
+                        statusAnnouncement =
+                            if (returnedFromFinalAttempt) {
+                                "Restricted settings are still blocked. Open App Info, " +
+                                    "enable Allow restricted settings from the menu, then return here."
+                            } else {
+                                "Android blocked the first prompt. Follow the 3 steps below to unlock restricted settings in App Info."
+                            },
+                    )
+                } else {
+                    current.copy(
+                        installSource = refreshedSource,
+                        isSmsRoleHeld = false,
+                        step = OnboardingStep.EXPLANATION,
+                        awaitingReturnFromAppInfo = false,
+                        statusAnnouncement =
+                            "${current.appName} must be set as your default SMS app to organize messages offline. " +
+                                "Tap below to try again.",
+                    )
+                }
+            }
         }
-        _uiState.update {
-            it.copy(
-                step = OnboardingStep.FINAL_GRANT,
-                awaitingReturnFromAppInfo = false,
-                statusAnnouncement = "Checking default SMS permission.",
-            )
-        }
-        _effects.trySend(OnboardingEffect.LaunchSmsRoleRequest)
-    }
 
-    fun onToggleOemGuide() {
-        _uiState.update { it.copy(isOemGuideExpanded = !it.isOemGuideExpanded) }
-    }
-
-    fun onSelectOemSkin(skin: OemSkin) {
-        _uiState.update {
-            it.copy(
-                selectedOemSkin = skin,
-                isOemGuideExpanded = true,
-            )
-        }
-    }
-
-    fun onBackFromUnlockClicked() {
-        _uiState.update {
-            it.copy(
-                step = OnboardingStep.EXPLANATION,
-                awaitingReturnFromAppInfo = false,
-                statusAnnouncement = null,
-            )
-        }
-    }
-
-    fun onPrimaryNotificationsActionClicked() {
-        val notifGranted = smsRoleController.isNotificationsPermissionGranted()
-        if (smsRoleController.sdkInt >= Build.VERSION_CODES.TIRAMISU && !notifGranted) {
-            _effects.trySend(OnboardingEffect.RequestNotificationsPermission)
-        } else {
-            completeOnboardingAndStartInboxSorting()
-        }
-    }
-
-    fun onNotificationsPermissionResult(granted: Boolean) {
-        _uiState.update {
-            it.copy(
-                isNotificationsGranted = granted,
-                requiresRuntimeNotificationPrompt = false,
-            )
-        }
-        completeOnboardingAndStartInboxSorting()
-    }
-
-    fun onSkipNotificationsClicked() {
-        completeOnboardingAndStartInboxSorting()
-    }
-
-    private fun advanceAfterSmsRoleGranted() {
-        val notifGranted = smsRoleController.isNotificationsPermissionGranted()
-        _uiState.update {
-            it.copy(
-                isSmsRoleHeld = true,
-                isNotificationsGranted = notifGranted,
-                requiresRuntimeNotificationPrompt =
-                    smsRoleController.sdkInt >= Build.VERSION_CODES.TIRAMISU && !notifGranted,
-                step = OnboardingStep.NOTIFICATIONS,
-                awaitingReturnFromAppInfo = false,
-                statusAnnouncement = "Default SMS access granted.",
-            )
-        }
-    }
-
-    private fun completeOnboardingAndStartInboxSorting() {
-        if (!smsRoleController.isSmsRoleHeld()) {
-            onSmsRoleRequestResult()
-            return
-        }
-        viewModelScope.launch {
-            onboardingStateStore.markOnboardingCompleted()
-            backgroundInboxSorter.startInitialSortIfAuthorized()
+        /**
+         * Deep-links to `Settings.ACTION_APPLICATION_DETAILS_SETTINGS` ONLY after the initial
+         * `RoleManager.ROLE_SMS` prompt has been triggered (`Requirement 3` & `Requirement 5`).
+         */
+        fun onOpenAppInfoClicked() {
+            val current = _uiState.value
+            if (!current.hasTriggeredInitialRolePrompt) {
+                onRequestInitialSmsRoleClicked()
+                return
+            }
             _uiState.update {
                 it.copy(
-                    step = OnboardingStep.COMPLETED,
-                    isSmsRoleHeld = true,
-                    sortingState = backgroundInboxSorter.sortingState.value,
-                    statusAnnouncement = "Setup complete. Organizing your inbox offline.",
+                    awaitingReturnFromAppInfo = true,
+                    statusAnnouncement = "Opening App Info for ${it.appName}. Enable Allow restricted settings, then come back.",
                 )
             }
-            _effects.trySend(OnboardingEffect.NavigateToInbox)
+            _effects.trySend(OnboardingEffect.OpenAppInfoSettings)
         }
+
+        /**
+         * Invoked by `LifecycleResumeEffect` whenever the onboarding screen returns to the foreground
+         * (`Requirement 6`).
+         */
+        fun onForegroundResume() {
+            val roleHeld = smsRoleController.isSmsRoleHeld()
+            val notifGranted = smsRoleController.isNotificationsPermissionGranted()
+
+            if (roleHeld) {
+                val currentStep = _uiState.value.step
+                if (currentStep != OnboardingStep.NOTIFICATIONS &&
+                    currentStep != OnboardingStep.COMPLETED
+                ) {
+                    advanceAfterSmsRoleGranted()
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isSmsRoleHeld = true,
+                            isNotificationsGranted = notifGranted,
+                            requiresRuntimeNotificationPrompt =
+                                smsRoleController.sdkInt >= Build.VERSION_CODES.TIRAMISU && !notifGranted,
+                        )
+                    }
+                }
+                return
+            }
+
+            val snapshot = _uiState.value
+            if (snapshot.step == OnboardingStep.APP_INFO_UNLOCK && snapshot.awaitingReturnFromAppInfo) {
+                _uiState.update {
+                    it.copy(
+                        step = OnboardingStep.FINAL_GRANT,
+                        awaitingReturnFromAppInfo = false,
+                        statusAnnouncement = "Welcome back. Confirm ${it.appName} as your default SMS app.",
+                    )
+                }
+                _effects.trySend(OnboardingEffect.LaunchSmsRoleRequest)
+            }
+        }
+
+        /**
+         * Manual one-tap retry button ("I enabled it, try again") if the user enabled restricted
+         * settings via Recents or returned early (`Requirement 6` & `Constraint 5`).
+         */
+        fun onManualRetryRoleClicked() {
+            if (smsRoleController.isSmsRoleHeld()) {
+                advanceAfterSmsRoleGranted()
+                return
+            }
+            _uiState.update {
+                it.copy(
+                    step = OnboardingStep.FINAL_GRANT,
+                    awaitingReturnFromAppInfo = false,
+                    statusAnnouncement = "Checking default SMS permission.",
+                )
+            }
+            _effects.trySend(OnboardingEffect.LaunchSmsRoleRequest)
+        }
+
+        fun onToggleOemGuide() {
+            _uiState.update { it.copy(isOemGuideExpanded = !it.isOemGuideExpanded) }
+        }
+
+        fun onSelectOemSkin(skin: OemSkin) {
+            _uiState.update {
+                it.copy(
+                    selectedOemSkin = skin,
+                    isOemGuideExpanded = true,
+                )
+            }
+        }
+
+        fun onBackFromUnlockClicked() {
+            _uiState.update {
+                it.copy(
+                    step = OnboardingStep.EXPLANATION,
+                    awaitingReturnFromAppInfo = false,
+                    statusAnnouncement = null,
+                )
+            }
+        }
+
+        fun onPrimaryNotificationsActionClicked() {
+            val notifGranted = smsRoleController.isNotificationsPermissionGranted()
+            if (smsRoleController.sdkInt >= Build.VERSION_CODES.TIRAMISU && !notifGranted) {
+                _effects.trySend(OnboardingEffect.RequestNotificationsPermission)
+            } else {
+                completeOnboardingAndStartInboxSorting()
+            }
+        }
+
+        fun onNotificationsPermissionResult(granted: Boolean) {
+            _uiState.update {
+                it.copy(
+                    isNotificationsGranted = granted,
+                    requiresRuntimeNotificationPrompt = false,
+                )
+            }
+            completeOnboardingAndStartInboxSorting()
+        }
+
+        fun onSkipNotificationsClicked() {
+            completeOnboardingAndStartInboxSorting()
+        }
+
+        private fun advanceAfterSmsRoleGranted() {
+            val notifGranted = smsRoleController.isNotificationsPermissionGranted()
+            _uiState.update {
+                it.copy(
+                    isSmsRoleHeld = true,
+                    isNotificationsGranted = notifGranted,
+                    requiresRuntimeNotificationPrompt =
+                        smsRoleController.sdkInt >= Build.VERSION_CODES.TIRAMISU && !notifGranted,
+                    step = OnboardingStep.NOTIFICATIONS,
+                    awaitingReturnFromAppInfo = false,
+                    statusAnnouncement = "Default SMS access granted.",
+                )
+            }
+        }
+
+        private fun completeOnboardingAndStartInboxSorting() {
+            if (!smsRoleController.isSmsRoleHeld()) {
+                onSmsRoleRequestResult()
+                return
+            }
+            viewModelScope.launch {
+                onboardingStateStore.markOnboardingCompleted()
+                backgroundInboxSorter.startInitialSortIfAuthorized()
+                _uiState.update {
+                    it.copy(
+                        step = OnboardingStep.COMPLETED,
+                        isSmsRoleHeld = true,
+                        sortingState = backgroundInboxSorter.sortingState.value,
+                        statusAnnouncement = "Setup complete. Organizing your inbox offline.",
+                    )
+                }
+                _effects.trySend(OnboardingEffect.NavigateToInbox)
+            }
+        }
+
+        fun buildRequestSmsRoleIntent() = smsRoleController.createRequestSmsRoleIntent()
+
+        fun buildAppInfoSettingsIntent() = smsRoleController.createAppInfoSettingsIntent()
     }
-
-    fun buildRequestSmsRoleIntent() = smsRoleController.createRequestSmsRoleIntent()
-
-    fun buildAppInfoSettingsIntent() = smsRoleController.createAppInfoSettingsIntent()
-}

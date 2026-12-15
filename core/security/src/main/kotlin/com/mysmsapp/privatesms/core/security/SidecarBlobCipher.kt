@@ -36,7 +36,6 @@ data class EncryptedBlobResult(
  * - Streams in fixed 64 KiB chunks so multi-hundred-MB MMS attachments stay strictly under `-Xmx256m`.
  */
 object SidecarBlobCipher {
-
     const val BLOB_EXTENSION = ".psmsblob"
     const val BLOBS_SUBFOLDER_NAME = "blobs"
     private const val STREAM_BUFFER_SIZE_BYTES = 64 * 1024
@@ -47,10 +46,12 @@ object SidecarBlobCipher {
         TinkInitializer.ensureRegistered()
     }
 
-    fun blobFileName(sha256Hex: String): String =
-        "${validateSha256Hex(sha256Hex)}$BLOB_EXTENSION"
+    fun blobFileName(sha256Hex: String): String = "${validateSha256Hex(sha256Hex)}$BLOB_EXTENSION"
 
-    fun buildAssociatedData(sha256Hex: String, backupId: UUID): ByteArray {
+    fun buildAssociatedData(
+        sha256Hex: String,
+        backupId: UUID,
+    ): ByteArray {
         val canonicalHash = validateSha256Hex(sha256Hex)
         return "$AAD_PREFIX:$canonicalHash:$backupId".toByteArray(StandardCharsets.UTF_8)
     }
@@ -69,28 +70,34 @@ object SidecarBlobCipher {
     ): EncryptedBlobResult {
         TinkInitializer.ensureRegistered()
         val canonicalHash = validateSha256Hex(expectedSha256Hex)
-        val keysetHandle = KeysetHandle.newBuilder()
-            .addEntry(
-                KeysetHandle.generateEntryFromParameters(
-                    PredefinedStreamingAeadParameters.AES256_GCM_HKDF_1MB,
-                ).withRandomId().makePrimary(),
+        val keysetHandle =
+            KeysetHandle
+                .newBuilder()
+                .addEntry(
+                    KeysetHandle
+                        .generateEntryFromParameters(
+                            PredefinedStreamingAeadParameters.AES256_GCM_HKDF_1MB,
+                        ).withRandomId()
+                        .makePrimary(),
+                ).build()
+
+        val serializedKeyset =
+            TinkProtoKeysetFormat.serializeKeyset(
+                keysetHandle,
+                InsecureSecretKeyAccess.get(),
             )
-            .build()
+        val keyBase64 =
+            try {
+                Base64.getEncoder().encodeToString(serializedKeyset)
+            } finally {
+                SecretMemory.zeroize(serializedKeyset)
+            }
 
-        val serializedKeyset = TinkProtoKeysetFormat.serializeKeyset(
-            keysetHandle,
-            InsecureSecretKeyAccess.get(),
-        )
-        val keyBase64 = try {
-            Base64.getEncoder().encodeToString(serializedKeyset)
-        } finally {
-            SecretMemory.zeroize(serializedKeyset)
-        }
-
-        val streamingAead = keysetHandle.getPrimitive(
-            RegistryConfiguration.get(),
-            StreamingAead::class.java,
-        )
+        val streamingAead =
+            keysetHandle.getPrimitive(
+                RegistryConfiguration.get(),
+                StreamingAead::class.java,
+            )
         val aad = buildAssociatedData(canonicalHash, backupId)
         val digest = MessageDigest.getInstance("SHA-256")
         val countingOut = CountingNonClosingOutputStream(ciphertextOutput)
@@ -148,17 +155,19 @@ object SidecarBlobCipher {
     ): Long {
         TinkInitializer.ensureRegistered()
         val canonicalHash = validateSha256Hex(expectedSha256Hex)
-        val rawKeyset = try {
-            Base64.getDecoder().decode(keyBase64)
-        } catch (e: IllegalArgumentException) {
-            throw GeneralSecurityException("Malformed base64 sidecar blob key", e)
-        }
+        val rawKeyset =
+            try {
+                Base64.getDecoder().decode(keyBase64)
+            } catch (e: IllegalArgumentException) {
+                throw GeneralSecurityException("Malformed base64 sidecar blob key", e)
+            }
 
-        val keysetHandle = try {
-            TinkProtoKeysetFormat.parseKeyset(rawKeyset, InsecureSecretKeyAccess.get())
-        } finally {
-            SecretMemory.zeroize(rawKeyset)
-        }
+        val keysetHandle =
+            try {
+                TinkProtoKeysetFormat.parseKeyset(rawKeyset, InsecureSecretKeyAccess.get())
+            } finally {
+                SecretMemory.zeroize(rawKeyset)
+            }
 
         val primaryKey = keysetHandle.primary.key
         if (primaryKey !is AesGcmHkdfStreamingKey ||
@@ -169,10 +178,11 @@ object SidecarBlobCipher {
             )
         }
 
-        val streamingAead = keysetHandle.getPrimitive(
-            RegistryConfiguration.get(),
-            StreamingAead::class.java,
-        )
+        val streamingAead =
+            keysetHandle.getPrimitive(
+                RegistryConfiguration.get(),
+                StreamingAead::class.java,
+            )
         val aad = buildAssociatedData(canonicalHash, originBackupId)
         val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(STREAM_BUFFER_SIZE_BYTES)
@@ -216,7 +226,9 @@ object SidecarBlobCipher {
         return normalized
     }
 
-    private class CountingNonClosingOutputStream(out: OutputStream) : FilterOutputStream(out) {
+    private class CountingNonClosingOutputStream(
+        out: OutputStream,
+    ) : FilterOutputStream(out) {
         var bytesWritten: Long = 0L
             private set
 
@@ -225,7 +237,11 @@ object SidecarBlobCipher {
             bytesWritten++
         }
 
-        override fun write(b: ByteArray, off: Int, len: Int) {
+        override fun write(
+            b: ByteArray,
+            off: Int,
+            len: Int,
+        ) {
             out.write(b, off, len)
             bytesWritten += len.toLong()
         }

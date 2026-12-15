@@ -18,7 +18,6 @@ import org.junit.Test
 import java.io.File
 
 class PassbookMultiStateLedgerTest {
-
     private val extractor = IndianFinancialSmsExtractor()
     private val engine = PassbookLedgerEngine(extractor)
 
@@ -31,11 +30,12 @@ class PassbookMultiStateLedgerTest {
         val baselinePaise = BaselineSpec46Simulator.simulateNaiveMonthlySpendPaise(corpus)
         assertEquals(4_164_700L, baselinePaise)
 
-        val summary = engine.processCorpus(
-            messages = corpus,
-            referenceTimeEpochMillis = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS,
-            monthLabelOverride = "Nov 2026"
-        )
+        val summary =
+            engine.processCorpus(
+                messages = corpus,
+                referenceTimeEpochMillis = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS,
+                monthLabelOverride = "Nov 2026",
+            )
 
         // Criterion 1: 12,499 INR net monthly spend across 6 settled expense entries
         assertEquals(1_249_900L, summary.netSpendPaise)
@@ -102,26 +102,30 @@ class PassbookMultiStateLedgerTest {
         val corpus = SamplePassbookCorpus.fifteenSmsBenchmarkCorpus()
 
         // Replay up to Nov 4 (after SMS-02 arrives, before SMS-03 settles)
-        val preNetflixMessages = corpus.filter {
-            it.timestampEpochMillis <= SamplePassbookCorpus.istEpochMillis(2026, 11, 4, 12, 0)
-        }
-        val preNetflixSummary = engine.processCorpus(
-            messages = preNetflixMessages,
-            referenceTimeEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 4, 12, 0)
-        )
+        val preNetflixMessages =
+            corpus.filter {
+                it.timestampEpochMillis <= SamplePassbookCorpus.istEpochMillis(2026, 11, 4, 12, 0)
+            }
+        val preNetflixSummary =
+            engine.processCorpus(
+                messages = preNetflixMessages,
+                referenceTimeEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 4, 12, 0),
+            )
         assertEquals(1, preNetflixSummary.openUpcomingMandates.size)
         assertEquals("SMS-02", preNetflixSummary.openUpcomingMandates.single().sourceSmsId)
         assertEquals(ReminderLifecycleState.ACTIVE, preNetflixSummary.syncedReminders.single().state)
         assertEquals(0L, preNetflixSummary.netSpendPaise)
 
         // Replay up to Nov 15 12:00 (SMS-06 is within 48h window -> OPEN in Upcoming AutoPay)
-        val midMonthMessages = corpus.filter {
-            it.timestampEpochMillis <= SamplePassbookCorpus.NOV_15_PRE_DEBIT_WINDOW_MILLIS
-        }
-        val midMonthSummary = engine.processCorpus(
-            messages = midMonthMessages,
-            referenceTimeEpochMillis = SamplePassbookCorpus.NOV_15_PRE_DEBIT_WINDOW_MILLIS
-        )
+        val midMonthMessages =
+            corpus.filter {
+                it.timestampEpochMillis <= SamplePassbookCorpus.NOV_15_PRE_DEBIT_WINDOW_MILLIS
+            }
+        val midMonthSummary =
+            engine.processCorpus(
+                messages = midMonthMessages,
+                referenceTimeEpochMillis = SamplePassbookCorpus.NOV_15_PRE_DEBIT_WINDOW_MILLIS,
+            )
         assertEquals(1, midMonthSummary.openUpcomingMandates.size)
         assertEquals("SMS-06", midMonthSummary.openUpcomingMandates.single().sourceSmsId)
         assertEquals(2, midMonthSummary.supersededNoticeCount)
@@ -129,35 +133,42 @@ class PassbookMultiStateLedgerTest {
 
     @Test
     fun `48-hour mandate matching rejects non-12-digit RRN and rejects debits arriving past 48 hours`() {
-        val notice = PassbookSmsRecord(
-            smsId = "N-1",
-            senderAddress = "AD-HDFCBK-T",
-            body = "Pre-debit notice: INR 999.00 will be debited on 10 Nov 2026 from HDFC Bank A/c XX1234 towards Hotstar. Mandate UMN7777.",
-            timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 9, 9, 0)
-        )
-        val shortRefDebit = PassbookSmsRecord(
-            smsId = "D-SHORT",
-            senderAddress = "AD-HDFCBK-T",
-            body = "INR 999.00 debited from HDFC Bank A/c XX1234 to Hotstar. Ref 12345.",
-            timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 10, 10, 0)
-        )
-        val summaryShortRef = engine.processCorpus(
-            messages = listOf(notice, shortRefDebit),
-            referenceTimeEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 10, 12, 0)
-        )
+        val notice =
+            PassbookSmsRecord(
+                smsId = "N-1",
+                senderAddress = "AD-HDFCBK-T",
+                body =
+                    "Pre-debit notice: INR 999.00 will be debited on 10 Nov 2026 " +
+                        "from HDFC Bank A/c XX1234 towards Hotstar. Mandate UMN7777.",
+                timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 9, 9, 0),
+            )
+        val shortRefDebit =
+            PassbookSmsRecord(
+                smsId = "D-SHORT",
+                senderAddress = "AD-HDFCBK-T",
+                body = "INR 999.00 debited from HDFC Bank A/c XX1234 to Hotstar. Ref 12345.",
+                timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 10, 10, 0),
+            )
+        val summaryShortRef =
+            engine.processCorpus(
+                messages = listOf(notice, shortRefDebit),
+                referenceTimeEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 10, 12, 0),
+            )
         assertEquals(1, summaryShortRef.openUpcomingMandates.size)
         assertEquals(0, summaryShortRef.supersededNoticeCount)
 
-        val lateDebit = PassbookSmsRecord(
-            smsId = "D-LATE",
-            senderAddress = "AD-HDFCBK-T",
-            body = "INR 999.00 debited from HDFC Bank A/c XX1234 to Hotstar via UPI. RRN 639911223344.",
-            timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 14, 10, 0)
-        )
-        val summaryLate = engine.processCorpus(
-            messages = listOf(notice, lateDebit),
-            referenceTimeEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 14, 12, 0)
-        )
+        val lateDebit =
+            PassbookSmsRecord(
+                smsId = "D-LATE",
+                senderAddress = "AD-HDFCBK-T",
+                body = "INR 999.00 debited from HDFC Bank A/c XX1234 to Hotstar via UPI. RRN 639911223344.",
+                timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 14, 10, 0),
+            )
+        val summaryLate =
+            engine.processCorpus(
+                messages = listOf(notice, lateDebit),
+                referenceTimeEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 14, 12, 0),
+            )
         assertEquals(0, summaryLate.supersededNoticeCount)
         assertEquals(1, summaryLate.expiredNoticeCount)
     }
@@ -170,19 +181,22 @@ class PassbookMultiStateLedgerTest {
 
         // Reclassify Paytm Wallet Load (SMS-11, 1,000 INR) from INTERNAL_TRANSFER to POSTED_EXPENSE
         val walletLoadTxn = initial.allTransactions.first { it.sourceSmsId == "SMS-11" }
-        val overrides = mapOf(
-            walletLoadTxn.id to UserTransactionOverride(
-                transactionId = walletLoadTxn.id,
-                overriddenState = FinancialTransactionState.POSTED_EXPENSE,
-                overriddenMerchantName = "Paytm Merchant Gift",
-                updatedAtEpochMillis = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS
+        val overrides =
+            mapOf(
+                walletLoadTxn.id to
+                    UserTransactionOverride(
+                        transactionId = walletLoadTxn.id,
+                        overriddenState = FinancialTransactionState.POSTED_EXPENSE,
+                        overriddenMerchantName = "Paytm Merchant Gift",
+                        updatedAtEpochMillis = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS,
+                    ),
             )
-        )
-        val updated = engine.processCorpus(
-            messages = corpus,
-            userOverrides = overrides,
-            referenceTimeEpochMillis = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS
-        )
+        val updated =
+            engine.processCorpus(
+                messages = corpus,
+                userOverrides = overrides,
+                referenceTimeEpochMillis = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS,
+            )
         assertEquals(1_349_900L, updated.netSpendPaise)
         assertEquals(7, updated.settledExpenseCount)
         assertEquals(600_000L, updated.excludedInternalTransferPaise)
@@ -193,9 +207,10 @@ class PassbookMultiStateLedgerTest {
 
     @Test
     fun `golden Indian SMS suite exceeds 95 percent debit precision and state accuracy`() {
-        val stream = checkNotNull(
-            javaClass.classLoader?.getResourceAsStream("sms_samples/indian_sms_golden_suite.json")
-        ) { "Missing indian_sms_golden_suite.json" }
+        val stream =
+            checkNotNull(
+                javaClass.classLoader?.getResourceAsStream("sms_samples/indian_sms_golden_suite.json"),
+            ) { "Missing indian_sms_golden_suite.json" }
         val jsonArray = JSONArray(stream.bufferedReader().readText())
         assertEquals(40, jsonArray.length())
 
@@ -206,12 +221,13 @@ class PassbookMultiStateLedgerTest {
 
         for (i in 0 until jsonArray.length()) {
             val item: JSONObject = jsonArray.getJSONObject(i)
-            val sms = PassbookSmsRecord(
-                smsId = item.getString("id"),
-                senderAddress = item.getString("sender"),
-                body = item.getString("body"),
-                timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 12, 1, 10, i)
-            )
+            val sms =
+                PassbookSmsRecord(
+                    smsId = item.getString("id"),
+                    senderAddress = item.getString("sender"),
+                    body = item.getString("body"),
+                    timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 12, 1, 10, i),
+                )
             val expectedCountedDebit = item.getBoolean("expectedCountedDebit")
             val expectedState = item.getString("expectedState")
 
@@ -253,7 +269,7 @@ class PassbookMultiStateLedgerTest {
 
         assertTrue(
             "Expected < 20.0 ms per SMS, got ${"%.4f".format(millisPerSms)} ms",
-            millisPerSms < 20.0
+            millisPerSms < 20.0,
         )
     }
 
@@ -287,8 +303,8 @@ class PassbookMultiStateLedgerTest {
                 "smsBody" to "OTP 998811 for A/c 50100099881234",
                 "amount" to "15000",
                 "token" to "4321876509879012",
-                "state" to "POSTED_EXPENSE"
-            )
+                "state" to "POSTED_EXPENSE",
+            ),
         )
         val joinedLog = logger.recordedEntries().joinToString("\n")
         assertFalse(joinedLog.contains("998811"))
@@ -297,26 +313,28 @@ class PassbookMultiStateLedgerTest {
         assertTrue(joinedLog.contains("POSTED_EXPENSE"))
 
         // Verify zero network/HTTP client imports across all Kotlin modules (SPEC.md Section 5.2)
-        val repoRoot = File(System.getProperty("user.dir") ?: ".").let { dir ->
-            generateSequence(dir) { it.parentFile }.firstOrNull { File(it, "settings.gradle.kts").exists() } ?: dir
-        }
-        val forbiddenNetworkImports = listOf(
-            "java.net.HttpURLConnection",
-            "okhttp3.",
-            "retrofit2.",
-            "io.ktor.client",
-            "android.webkit.WebView"
-        )
+        val repoRoot =
+            File(System.getProperty("user.dir") ?: ".").let { dir ->
+                generateSequence(dir) { it.parentFile }.firstOrNull { File(it, "settings.gradle.kts").exists() } ?: dir
+            }
+        val forbiddenNetworkImports =
+            listOf(
+                "java.net.HttpURLConnection",
+                "okhttp3.",
+                "retrofit2.",
+                "io.ktor.client",
+                "android.webkit.WebView",
+            )
         val testSourceDirRegex = Regex("/src/(test|androidTest)[^/]*/")
-        repoRoot.walkTopDown()
+        repoRoot
+            .walkTopDown()
             .onEnter {
                 it.name != "build" &&
                     it.name != ".gradle" &&
                     it.name != ".git" &&
                     it.name != "build-logic" &&
                     it.name != "lint-checks"
-            }
-            .filter {
+            }.filter {
                 it.isFile &&
                     it.extension == "kt" &&
                     !it.invariantSeparatorsPath.contains("/test/") &&
@@ -324,8 +342,7 @@ class PassbookMultiStateLedgerTest {
                     !it.invariantSeparatorsPath.contains("/build/") &&
                     !it.invariantSeparatorsPath.contains("feature/backup/src/standard/") &&
                     !it.invariantSeparatorsPath.contains("feature/backup/src/main/")
-            }
-            .forEach { ktFile ->
+            }.forEach { ktFile ->
                 val src = ktFile.readText()
                 forbiddenNetworkImports.forEach { netPkg ->
                     assertFalse("Forbidden network dependency $netPkg in ${ktFile.path}", src.contains(netPkg))

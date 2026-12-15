@@ -36,11 +36,13 @@ enum class MmsCharset(
 
         fun fromMibEnum(mibEnum: Int): MmsCharset? = byMib[mibEnum]
 
-        fun resolveJvmCharset(mibEnum: Int): Charset =
-            byMib[mibEnum]?.jvmCharset ?: StandardCharsets.UTF_8
+        fun resolveJvmCharset(mibEnum: Int): Charset = byMib[mibEnum]?.jvmCharset ?: StandardCharsets.UTF_8
 
-        fun encodeText(text: String, mibEnum: Int): ByteArray {
-            return when (mibEnum) {
+        fun encodeText(
+            text: String,
+            mibEnum: Int,
+        ): ByteArray =
+            when (mibEnum) {
                 MIB_UTF_16 -> {
                     // Explicit big-endian BOM (0xFE 0xFF) + UTF-16BE code units per RFC 2781 / WAP-230
                     if (text.isEmpty()) {
@@ -58,9 +60,11 @@ enum class MmsCharset(
                 MIB_UTF_16LE -> text.toByteArray(StandardCharsets.UTF_16LE)
                 else -> text.toByteArray(resolveJvmCharset(mibEnum))
             }
-        }
 
-        fun decodeText(rawBytes: ByteArray, mibEnum: Int): String {
+        fun decodeText(
+            rawBytes: ByteArray,
+            mibEnum: Int,
+        ): String {
             if (rawBytes.isEmpty()) return ""
             return when (mibEnum) {
                 MIB_UTF_16 -> {
@@ -117,12 +121,15 @@ data class MmsEncodedText(
     val charsetMibEnum: Int = MmsCharset.MIB_UTF_8,
 ) {
     val isAsciiOnly: Boolean
-        get() = charsetMibEnum == MmsCharset.MIB_US_ASCII &&
-            text.all { ch -> ch.code in 0x20..0x7E }
+        get() =
+            charsetMibEnum == MmsCharset.MIB_US_ASCII &&
+                text.all { ch -> ch.code in 0x20..0x7E }
 
     companion object {
         fun utf8(text: String): MmsEncodedText = MmsEncodedText(text, MmsCharset.MIB_UTF_8)
+
         fun utf16(text: String): MmsEncodedText = MmsEncodedText(text, MmsCharset.MIB_UTF_16)
+
         fun ascii(text: String): MmsEncodedText = MmsEncodedText(text, MmsCharset.MIB_US_ASCII)
     }
 }

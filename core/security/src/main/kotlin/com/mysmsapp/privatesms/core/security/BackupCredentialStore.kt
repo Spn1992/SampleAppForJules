@@ -2,6 +2,10 @@ package com.mysmsapp.privatesms.core.security
 
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.IOException
 import java.nio.charset.StandardCharsets
@@ -10,10 +14,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.SecretKey
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.SerializationException
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 
 /**
  * Policy invariants for wrapping the Tink AEAD keyset that encrypts backup credentials at rest.
@@ -57,15 +57,24 @@ data class DriveOAuthTokenSnapshot(
 
 interface BackupCredentialStore {
     val policy: BackupCredentialKeyPolicy
+
     fun getPassphraseChars(): CharArray?
+
     fun setPassphraseChars(passphrase: CharArray)
+
     fun getPrintableRecoveryKey(): String?
+
     fun setPrintableRecoveryKey(recoveryKey: String)
+
     fun getDriveAccessToken(): String?
+
     fun setDriveAccessToken(token: String?)
-    fun getDriveOAuthTokens(): DriveOAuthTokenSnapshot = DriveOAuthTokenSnapshot(
-        accessToken = getDriveAccessToken(),
-    )
+
+    fun getDriveOAuthTokens(): DriveOAuthTokenSnapshot =
+        DriveOAuthTokenSnapshot(
+            accessToken = getDriveAccessToken(),
+        )
+
     fun setDriveOAuthTokens(
         accessToken: String?,
         refreshToken: String?,
@@ -73,7 +82,9 @@ interface BackupCredentialStore {
     ) {
         setDriveAccessToken(accessToken)
     }
+
     fun migrateIfAbsent(snapshot: BackupCredentialsSnapshot)
+
     fun consumeCredentialRecoverySignal(): Boolean = false
 }
 
@@ -98,7 +109,6 @@ class KeystoreBackupCredentialStore(
     private val wrappingKeyProvider: () -> SecretKey,
     override val policy: BackupCredentialKeyPolicy = BackupCredentialKeyPolicy(),
 ) : BackupCredentialStore {
-
     @Inject
     constructor(
         @ApplicationContext context: Context,
@@ -117,56 +127,64 @@ class KeystoreBackupCredentialStore(
     )
 
     private val lock = Any()
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
+    private val json =
+        Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
 
-    private val keysetStore = WrappedTinkAeadKeysetStore(
-        keysetFile = File(noBackupDir, WRAPPED_KEYSET_FILE_NAME),
-        wrappingKeyProvider = wrappingKeyProvider,
-        onCorruptedKeyset = { quarantineCorruptedFiles(includeKeyset = true) },
-    )
+    private val keysetStore =
+        WrappedTinkAeadKeysetStore(
+            keysetFile = File(noBackupDir, WRAPPED_KEYSET_FILE_NAME),
+            wrappingKeyProvider = wrappingKeyProvider,
+            onCorruptedKeyset = { quarantineCorruptedFiles(includeKeyset = true) },
+        )
     private val recoveredFromCorruption = AtomicBoolean(false)
 
-    override fun consumeCredentialRecoverySignal(): Boolean =
-        recoveredFromCorruption.getAndSet(false)
+    override fun consumeCredentialRecoverySignal(): Boolean = recoveredFromCorruption.getAndSet(false)
 
-    override fun getPassphraseChars(): CharArray? = synchronized(lock) {
-        readPayload().passphrase?.toCharArray()
-    }
+    override fun getPassphraseChars(): CharArray? =
+        synchronized(lock) {
+            readPayload().passphrase?.toCharArray()
+        }
 
-    override fun setPassphraseChars(passphrase: CharArray) = synchronized(lock) {
-        val current = readPayload()
-        writePayload(current.copy(passphrase = String(passphrase)))
-    }
+    override fun setPassphraseChars(passphrase: CharArray) =
+        synchronized(lock) {
+            val current = readPayload()
+            writePayload(current.copy(passphrase = String(passphrase)))
+        }
 
-    override fun getPrintableRecoveryKey(): String? = synchronized(lock) {
-        readPayload().printableRecoveryKey
-    }
+    override fun getPrintableRecoveryKey(): String? =
+        synchronized(lock) {
+            readPayload().printableRecoveryKey
+        }
 
-    override fun setPrintableRecoveryKey(recoveryKey: String) = synchronized(lock) {
-        val current = readPayload()
-        writePayload(current.copy(printableRecoveryKey = recoveryKey))
-    }
+    override fun setPrintableRecoveryKey(recoveryKey: String) =
+        synchronized(lock) {
+            val current = readPayload()
+            writePayload(current.copy(printableRecoveryKey = recoveryKey))
+        }
 
-    override fun getDriveAccessToken(): String? = synchronized(lock) {
-        readPayload().driveAccessToken
-    }
+    override fun getDriveAccessToken(): String? =
+        synchronized(lock) {
+            readPayload().driveAccessToken
+        }
 
-    override fun setDriveAccessToken(token: String?) = synchronized(lock) {
-        val current = readPayload()
-        writePayload(current.copy(driveAccessToken = token))
-    }
+    override fun setDriveAccessToken(token: String?) =
+        synchronized(lock) {
+            val current = readPayload()
+            writePayload(current.copy(driveAccessToken = token))
+        }
 
-    override fun getDriveOAuthTokens(): DriveOAuthTokenSnapshot = synchronized(lock) {
-        val payload = readPayload()
-        DriveOAuthTokenSnapshot(
-            accessToken = payload.driveAccessToken,
-            refreshToken = payload.driveRefreshToken,
-            expiresAtEpochMs = payload.driveAccessTokenExpiresAtEpochMs,
-        )
-    }
+    override fun getDriveOAuthTokens(): DriveOAuthTokenSnapshot =
+        synchronized(lock) {
+            val payload = readPayload()
+            DriveOAuthTokenSnapshot(
+                accessToken = payload.driveAccessToken,
+                refreshToken = payload.driveRefreshToken,
+                expiresAtEpochMs = payload.driveAccessTokenExpiresAtEpochMs,
+            )
+        }
 
     override fun setDriveOAuthTokens(
         accessToken: String?,
@@ -183,23 +201,25 @@ class KeystoreBackupCredentialStore(
         )
     }
 
-    override fun migrateIfAbsent(snapshot: BackupCredentialsSnapshot) = synchronized(lock) {
-        if (snapshot.passphrase == null &&
-            snapshot.printableRecoveryKey == null &&
-            snapshot.driveAccessToken == null
-        ) {
-            return
+    override fun migrateIfAbsent(snapshot: BackupCredentialsSnapshot) =
+        synchronized(lock) {
+            if (snapshot.passphrase == null &&
+                snapshot.printableRecoveryKey == null &&
+                snapshot.driveAccessToken == null
+            ) {
+                return
+            }
+            val current = readPayload()
+            val merged =
+                current.copy(
+                    passphrase = current.passphrase ?: snapshot.passphrase,
+                    printableRecoveryKey = current.printableRecoveryKey ?: snapshot.printableRecoveryKey,
+                    driveAccessToken = current.driveAccessToken ?: snapshot.driveAccessToken,
+                )
+            if (merged != current || !secretsFile().exists()) {
+                writePayload(merged)
+            }
         }
-        val current = readPayload()
-        val merged = current.copy(
-            passphrase = current.passphrase ?: snapshot.passphrase,
-            printableRecoveryKey = current.printableRecoveryKey ?: snapshot.printableRecoveryKey,
-            driveAccessToken = current.driveAccessToken ?: snapshot.driveAccessToken,
-        )
-        if (merged != current || !secretsFile().exists()) {
-            writePayload(merged)
-        }
-    }
 
     private fun readPayload(): EncryptedBackupCredentialsPayload {
         val aead = keysetStore.getOrCreateAead()
@@ -241,7 +261,10 @@ class KeystoreBackupCredentialStore(
         recoveredFromCorruption.set(true)
     }
 
-    private fun quarantineFile(file: File, timestamp: Long) {
+    private fun quarantineFile(
+        file: File,
+        timestamp: Long,
+    ) {
         if (!file.exists()) return
         val quarantined = File(file.parentFile, "${file.name}.corrupt.$timestamp")
         if (!file.renameTo(quarantined)) {
@@ -252,11 +275,12 @@ class KeystoreBackupCredentialStore(
     private fun writePayload(payload: EncryptedBackupCredentialsPayload) {
         val aead = keysetStore.getOrCreateAead()
         val plaintext = json.encodeToString(payload).toByteArray(StandardCharsets.UTF_8)
-        val ciphertext = try {
-            aead.encrypt(plaintext, CREDENTIALS_AAD)
-        } finally {
-            SecretMemory.zeroize(plaintext)
-        }
+        val ciphertext =
+            try {
+                aead.encrypt(plaintext, CREDENTIALS_AAD)
+            } finally {
+                SecretMemory.zeroize(plaintext)
+            }
         writeBytesAtomically(secretsFile(), ciphertext)
     }
 

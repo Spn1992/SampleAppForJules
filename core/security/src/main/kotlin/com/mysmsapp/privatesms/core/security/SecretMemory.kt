@@ -11,7 +11,6 @@ import java.security.MessageDigest
  * and passphrases without allocating immutable JVM [String] instances.
  */
 object SecretMemory {
-
     fun zeroize(bytes: ByteArray?) {
         bytes?.fill(0)
     }
@@ -34,12 +33,15 @@ object SecretMemory {
      * zeroizing the temporary [ByteBuffer] before returning an exact-length array.
      */
     fun charArrayToUtf8Bytes(chars: CharArray): ByteArray {
-        val encoder = StandardCharsets.UTF_8.newEncoder()
-            .onMalformedInput(CodingErrorAction.REPLACE)
-            .onUnmappableCharacter(CodingErrorAction.REPLACE)
-        val maxBytes = (chars.size.toLong() * encoder.maxBytesPerChar().toLong())
-            .coerceAtMost(Int.MAX_VALUE.toLong())
-            .toInt()
+        val encoder =
+            StandardCharsets.UTF_8
+                .newEncoder()
+                .onMalformedInput(CodingErrorAction.REPLACE)
+                .onUnmappableCharacter(CodingErrorAction.REPLACE)
+        val maxBytes =
+            (chars.size.toLong() * encoder.maxBytesPerChar().toLong())
+                .coerceAtMost(Int.MAX_VALUE.toLong())
+                .toInt()
         val byteBuffer = ByteBuffer.allocate(maxBytes)
         try {
             val charBuffer = CharBuffer.wrap(chars)
@@ -60,6 +62,8 @@ object SecretMemory {
         }
     }
 
-    fun constantTimeEquals(first: ByteArray, second: ByteArray): Boolean =
-        MessageDigest.isEqual(first, second)
+    fun constantTimeEquals(
+        first: ByteArray,
+        second: ByteArray,
+    ): Boolean = MessageDigest.isEqual(first, second)
 }

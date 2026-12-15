@@ -36,7 +36,9 @@ data class SmilSlideElement(
     val regionId: String? = null,
 )
 
-enum class SmilMediaTag(val xmlTag: String) {
+enum class SmilMediaTag(
+    val xmlTag: String,
+) {
     IMG("img"),
     VIDEO("video"),
     AUDIO("audio"),
@@ -58,7 +60,6 @@ data class SmilSlide(
  * Escapes all attribute values against XML entity / tag injection.
  */
 object SmilDocumentBuilder {
-
     const val SMIL_CONTENT_ID: String = "<smil>"
     const val SMIL_CONTENT_LOCATION: String = "smil.xml"
     const val REGION_IMAGE: String = "Image"
@@ -73,10 +74,19 @@ object SmilDocumentBuilder {
         val safeHeight = rootHeight.coerceAtLeast(1)
         val sb = StringBuilder(256)
         sb.append("<smil><head><layout>")
-        sb.append("<root-layout width=\"").append(safeWidth).append("px\" height=\"").append(safeHeight).append("px\"/>")
-        sb.append("<region id=\"").append(REGION_IMAGE)
+        sb
+            .append("<root-layout width=\"")
+            .append(safeWidth)
+            .append("px\" height=\"")
+            .append(safeHeight)
+            .append("px\"/>")
+        sb
+            .append("<region id=\"")
+            .append(REGION_IMAGE)
             .append("\" left=\"0\" top=\"0\" width=\"100%\" height=\"80%\" fit=\"meet\"/>")
-        sb.append("<region id=\"").append(REGION_TEXT)
+        sb
+            .append("<region id=\"")
+            .append(REGION_TEXT)
             .append("\" left=\"0\" top=\"80%\" width=\"100%\" height=\"20%\" fit=\"scroll\"/>")
         sb.append("</layout></head><body>")
         for (slide in slides) {
@@ -110,76 +120,85 @@ object SmilDocumentBuilder {
 
         attachments.forEachIndexed { index, attachment ->
             val sanitizedFilename = sanitizePartFilename(attachment.filename, fallback = "part_${index + 1}")
-            val rawCid = (attachment.contentId ?: "att_${index + 1}")
-                .removePrefix("<")
-                .removeSuffix(">")
-                .ifBlank { "att_${index + 1}" }
+            val rawCid =
+                (attachment.contentId ?: "att_${index + 1}")
+                    .removePrefix("<")
+                    .removeSuffix(">")
+                    .ifBlank { "att_${index + 1}" }
             val bracketedCid = "<$rawCid>"
             val normalizedMime = attachment.contentType.lowercase(Locale.ROOT)
             val tag = classifyMediaTag(normalizedMime)
-            val region = when (tag) {
-                SmilMediaTag.IMG, SmilMediaTag.VIDEO -> REGION_IMAGE
-                SmilMediaTag.TEXT -> REGION_TEXT
-                SmilMediaTag.AUDIO, SmilMediaTag.REF -> null
-            }
-            slideElements += SmilSlideElement(
-                mediaTag = tag,
-                src = "cid:$rawCid",
-                regionId = region,
-            )
+            val region =
+                when (tag) {
+                    SmilMediaTag.IMG, SmilMediaTag.VIDEO -> REGION_IMAGE
+                    SmilMediaTag.TEXT -> REGION_TEXT
+                    SmilMediaTag.AUDIO, SmilMediaTag.REF -> null
+                }
+            slideElements +=
+                SmilSlideElement(
+                    mediaTag = tag,
+                    src = "cid:$rawCid",
+                    regionId = region,
+                )
 
-            val charsetForPart = if (normalizedMime.startsWith("text/")) {
-                MmsCharset.MIB_UTF_8
-            } else {
-                null
-            }
+            val charsetForPart =
+                if (normalizedMime.startsWith("text/")) {
+                    MmsCharset.MIB_UTF_8
+                } else {
+                    null
+                }
 
-            parts += MmsPart(
-                contentId = bracketedCid,
-                contentLocation = sanitizedFilename,
-                contentType = normalizedMime,
-                charsetMibEnum = charsetForPart,
-                name = sanitizedFilename,
-                filename = sanitizedFilename,
-                payload = attachment.bytes.copyOf(),
-            )
+            parts +=
+                MmsPart(
+                    contentId = bracketedCid,
+                    contentLocation = sanitizedFilename,
+                    contentType = normalizedMime,
+                    charsetMibEnum = charsetForPart,
+                    name = sanitizedFilename,
+                    filename = sanitizedFilename,
+                    payload = attachment.bytes.copyOf(),
+                )
         }
 
         if (!textBody.isNullOrEmpty()) {
             val textFilename = "text_0.txt"
             val textCid = "text_0"
-            slideElements += SmilSlideElement(
-                mediaTag = SmilMediaTag.TEXT,
-                src = "cid:$textCid",
-                regionId = REGION_TEXT,
-            )
+            slideElements +=
+                SmilSlideElement(
+                    mediaTag = SmilMediaTag.TEXT,
+                    src = "cid:$textCid",
+                    regionId = REGION_TEXT,
+                )
             val encodedTextBytes = MmsCharset.encodeText(textBody, textCharsetMibEnum)
-            parts += MmsPart(
-                contentId = "<$textCid>",
-                contentLocation = textFilename,
-                contentType = "text/plain",
-                charsetMibEnum = textCharsetMibEnum,
-                name = textFilename,
-                filename = textFilename,
-                payload = encodedTextBytes,
-            )
+            parts +=
+                MmsPart(
+                    contentId = "<$textCid>",
+                    contentLocation = textFilename,
+                    contentType = "text/plain",
+                    charsetMibEnum = textCharsetMibEnum,
+                    name = textFilename,
+                    filename = textFilename,
+                    payload = encodedTextBytes,
+                )
         }
 
-        val slides = if (slideElements.isEmpty()) {
-            emptyList()
-        } else {
-            listOf(SmilSlide(elements = slideElements))
-        }
+        val slides =
+            if (slideElements.isEmpty()) {
+                emptyList()
+            } else {
+                listOf(SmilSlide(elements = slideElements))
+            }
         val smilXml = buildSmilXml(slides)
-        val smilPart = MmsPart(
-            contentId = SMIL_CONTENT_ID,
-            contentLocation = SMIL_CONTENT_LOCATION,
-            contentType = WspContentTypeCodec.MIME_SMIL,
-            charsetMibEnum = MmsCharset.MIB_UTF_8,
-            name = SMIL_CONTENT_LOCATION,
-            filename = SMIL_CONTENT_LOCATION,
-            payload = smilXml.toByteArray(StandardCharsets.UTF_8),
-        )
+        val smilPart =
+            MmsPart(
+                contentId = SMIL_CONTENT_ID,
+                contentLocation = SMIL_CONTENT_LOCATION,
+                contentType = WspContentTypeCodec.MIME_SMIL,
+                charsetMibEnum = MmsCharset.MIB_UTF_8,
+                name = SMIL_CONTENT_LOCATION,
+                filename = SMIL_CONTENT_LOCATION,
+                payload = smilXml.toByteArray(StandardCharsets.UTF_8),
+            )
 
         return buildList(parts.size + 1) {
             add(smilPart)
@@ -215,12 +234,16 @@ object SmilDocumentBuilder {
         return sb.toString()
     }
 
-    private fun sanitizePartFilename(raw: String, fallback: String): String {
-        val cleaned = raw
-            .substringAfterLast('/')
-            .substringAfterLast('\\')
-            .replace(Regex("[^A-Za-z0-9._-]"), "_")
-            .trim('_')
+    private fun sanitizePartFilename(
+        raw: String,
+        fallback: String,
+    ): String {
+        val cleaned =
+            raw
+                .substringAfterLast('/')
+                .substringAfterLast('\\')
+                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                .trim('_')
         return cleaned.ifBlank { fallback }
     }
 }

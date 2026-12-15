@@ -1,9 +1,5 @@
 package com.mysmsapp.privatesms.core.security
 
-import java.io.File
-import java.nio.charset.StandardCharsets
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -12,14 +8,16 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import java.nio.charset.StandardCharsets
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
 
 class KeystoreBackupCredentialStoreTest {
-
     @TempDir
     lateinit var tempDir: File
 
-    private fun testWrappingKey(): SecretKey =
-        KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+    private fun testWrappingKey(): SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
 
     @Test
     fun `credential wrapping key policy enforces unattended non-biometric AES-256-GCM`() {
@@ -37,10 +35,11 @@ class KeystoreBackupCredentialStoreTest {
     @Test
     fun `encrypts secrets with Tink Aead in noBackupDir without storing plaintext and rejects tampering`() {
         val wrappingKey = testWrappingKey()
-        val store = KeystoreBackupCredentialStore(
-            noBackupDir = tempDir,
-            wrappingKeyProvider = { wrappingKey },
-        )
+        val store =
+            KeystoreBackupCredentialStore(
+                noBackupDir = tempDir,
+                wrappingKeyProvider = { wrappingKey },
+            )
 
         val passphrase = "super-secret-backup-passphrase".toCharArray()
         val recoveryKey = "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ-2345-6789"
@@ -61,18 +60,20 @@ class KeystoreBackupCredentialStoreTest {
         assertFalse(rawSecretsText.contains(oauthToken))
 
         // Re-open with a brand new store instance to verify persistence across restarts.
-        val reopened = KeystoreBackupCredentialStore(
-            noBackupDir = tempDir,
-            wrappingKeyProvider = { wrappingKey },
-        )
+        val reopened =
+            KeystoreBackupCredentialStore(
+                noBackupDir = tempDir,
+                wrappingKeyProvider = { wrappingKey },
+            )
         assertArrayEquals(passphrase, reopened.getPassphraseChars())
         assertEquals(recoveryKey, reopened.getPrintableRecoveryKey())
         assertEquals(oauthToken, reopened.getDriveAccessToken())
 
         // Tampering with ciphertext must fail AEAD authentication, quarantine the file, and recover cleanly.
-        val tampered = secretsFile.readBytes().also { bytes ->
-            bytes[bytes.lastIndex] = (bytes.last().toInt() xor 0xFF).toByte()
-        }
+        val tampered =
+            secretsFile.readBytes().also { bytes ->
+                bytes[bytes.lastIndex] = (bytes.last().toInt() xor 0xFF).toByte()
+            }
         secretsFile.writeBytes(tampered)
         assertNull(reopened.getPassphraseChars())
         assertTrue(reopened.consumeCredentialRecoverySignal())
@@ -87,10 +88,11 @@ class KeystoreBackupCredentialStoreTest {
     @Test
     fun `corrupted keyset and secrets files quarantine and recover with fresh keyset without throwing`() {
         val wrappingKey = testWrappingKey()
-        val store = KeystoreBackupCredentialStore(
-            noBackupDir = tempDir,
-            wrappingKeyProvider = { wrappingKey },
-        )
+        val store =
+            KeystoreBackupCredentialStore(
+                noBackupDir = tempDir,
+                wrappingKeyProvider = { wrappingKey },
+            )
         store.setPassphraseChars("initial-pass".toCharArray())
         store.setPrintableRecoveryKey("INIT-1111-2222-3333")
 
@@ -99,10 +101,11 @@ class KeystoreBackupCredentialStoreTest {
         keysetFile.writeBytes("corrupted-keyset-bytes".toByteArray(StandardCharsets.UTF_8))
         secretsFile.writeBytes("corrupted-secrets-bytes".toByteArray(StandardCharsets.UTF_8))
 
-        val reopened = KeystoreBackupCredentialStore(
-            noBackupDir = tempDir,
-            wrappingKeyProvider = { wrappingKey },
-        )
+        val reopened =
+            KeystoreBackupCredentialStore(
+                noBackupDir = tempDir,
+                wrappingKeyProvider = { wrappingKey },
+            )
         assertNull(reopened.getPrintableRecoveryKey())
         assertTrue(reopened.consumeCredentialRecoverySignal())
         assertTrue(
@@ -124,17 +127,19 @@ class KeystoreBackupCredentialStoreTest {
     @Test
     fun `keystore wrapping key reset recovers cleanly without uncaught security exception`() {
         val originalKey = testWrappingKey()
-        val store = KeystoreBackupCredentialStore(
-            noBackupDir = tempDir,
-            wrappingKeyProvider = { originalKey },
-        )
+        val store =
+            KeystoreBackupCredentialStore(
+                noBackupDir = tempDir,
+                wrappingKeyProvider = { originalKey },
+            )
         store.setDriveAccessToken("ya29.old_token")
 
         val resetKey = testWrappingKey()
-        val afterReset = KeystoreBackupCredentialStore(
-            noBackupDir = tempDir,
-            wrappingKeyProvider = { resetKey },
-        )
+        val afterReset =
+            KeystoreBackupCredentialStore(
+                noBackupDir = tempDir,
+                wrappingKeyProvider = { resetKey },
+            )
         assertNull(afterReset.getDriveAccessToken())
         assertTrue(afterReset.consumeCredentialRecoverySignal())
 
@@ -145,10 +150,11 @@ class KeystoreBackupCredentialStoreTest {
     @Test
     fun `migrateIfAbsent seals missing fields without overwriting existing encrypted secrets`() {
         val wrappingKey = testWrappingKey()
-        val store = KeystoreBackupCredentialStore(
-            noBackupDir = tempDir,
-            wrappingKeyProvider = { wrappingKey },
-        )
+        val store =
+            KeystoreBackupCredentialStore(
+                noBackupDir = tempDir,
+                wrappingKeyProvider = { wrappingKey },
+            )
 
         store.setPassphraseChars("already-encrypted-pass".toCharArray())
         store.migrateIfAbsent(

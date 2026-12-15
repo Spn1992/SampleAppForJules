@@ -47,13 +47,6 @@ import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import dagger.hilt.android.lifecycle.HiltViewModel
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
-import java.util.UUID
-import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -64,6 +57,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.UUID
+import javax.inject.Inject
 
 /**
  * Live conversation ViewModel wired to [TelephonyThreadRepository], [OutboundSmsCustodyHandler],
@@ -97,7 +97,6 @@ class LiveConversationViewModel(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val draftSaveDebounceMs: Long = DEFAULT_DRAFT_DEBOUNCE_MS,
 ) : ViewModel() {
-
     @Inject
     @Suppress("LongParameterList")
     constructor(
@@ -163,8 +162,8 @@ class LiveConversationViewModel(
         }
     }
 
-    private fun buildInitialUiState(): ConversationMoveUiState {
-        return ConversationMoveUiState(
+    private fun buildInitialUiState(): ConversationMoveUiState =
+        ConversationMoveUiState(
             threadHeader = TraiHeaderParser.parse(""),
             messages = emptyList(),
             selectedMessageId = null,
@@ -176,7 +175,6 @@ class LiveConversationViewModel(
             hasReadPhoneStatePermission = false,
             isSmsRoleHeld = true,
         )
-    }
 
     fun bindConversation(
         senderAddress: String,
@@ -215,49 +213,56 @@ class LiveConversationViewModel(
         refreshSimAndRoleState()
         observeStarredMessages()
 
-        observeJob = viewModelScope.launch {
-            if (normalized.isNotEmpty()) {
-                launch { resolveAndApplyContactHeader(normalized) }
-            }
-            val resolvedThreadId = if (threadId > 0L) {
-                threadId
-            } else {
-                telephonyThreadRepository.resolveThreadId(normalized) ?: -1L
-            }
-            boundThreadId = resolvedThreadId
+        observeJob =
+            viewModelScope.launch {
+                if (normalized.isNotEmpty()) {
+                    launch { resolveAndApplyContactHeader(normalized) }
+                }
+                val resolvedThreadId =
+                    if (threadId > 0L) {
+                        threadId
+                    } else {
+                        telephonyThreadRepository.resolveThreadId(normalized) ?: -1L
+                    }
+                boundThreadId = resolvedThreadId
 
-            val loadedFromTelephony = refreshThreadFromTelephony(
-                senderAddress = normalized,
-                threadId = resolvedThreadId,
-            )
+                val loadedFromTelephony =
+                    refreshThreadFromTelephony(
+                        senderAddress = normalized,
+                        threadId = resolvedThreadId,
+                    )
 
-            launch { restorePersistedDraft(resolvedThreadId, normalized) }
-            launch(ioDispatcher) {
-                telephonyThreadRepository.markThreadAsRead(
-                    threadId = resolvedThreadId,
-                    fallbackAddress = normalized,
-                )
+                launch { restorePersistedDraft(resolvedThreadId, normalized) }
+                launch(ioDispatcher) {
+                    telephonyThreadRepository.markThreadAsRead(
+                        threadId = resolvedThreadId,
+                        fallbackAddress = normalized,
+                    )
+                }
+
+                startObservingLiveThreadUpdates(normalized)
+
+                if (!loadedFromTelephony && normalized.isNotEmpty()) {
+                    observePassbookFallback(normalized)
+                }
             }
-
-            startObservingLiveThreadUpdates(normalized)
-
-            if (!loadedFromTelephony && normalized.isNotEmpty()) {
-                observePassbookFallback(normalized)
-            }
-        }
     }
 
     private fun observeStarredMessages() {
         starredMessageDao?.let { dao ->
-            starredObserveJob = viewModelScope.launch {
-                dao.observeStarredMessageIds().collect { starredIds ->
-                    _uiState.update { it.copy(starredMessageIds = starredIds.toSet()) }
+            starredObserveJob =
+                viewModelScope.launch {
+                    dao.observeStarredMessageIds().collect { starredIds ->
+                        _uiState.update { it.copy(starredMessageIds = starredIds.toSet()) }
+                    }
                 }
-            }
         }
     }
 
-    private suspend fun restorePersistedDraft(threadId: Long, address: String) {
+    private suspend fun restorePersistedDraft(
+        threadId: Long,
+        address: String,
+    ) {
         val restoredDraft = loadPersistedDraft(threadId = threadId, address = address)
         if (!restoredDraft.isNullOrBlank()) {
             _uiState.update { current ->
@@ -272,46 +277,52 @@ class LiveConversationViewModel(
 
     private fun startObservingLiveThreadUpdates(normalized: String) {
         // Observe TelephonyProvider SMS + MMS updates so Sending -> Sent / Failed / Downloaded updates live
-        smsChangesJob = viewModelScope.launch {
-            telephonyThreadRepository.observeSmsChanges().collect {
-                refreshThreadFromTelephony(
-                    senderAddress = boundSenderAddress.orEmpty(),
-                    threadId = boundThreadId,
-                )
-            }
-        }
-
-        mmsTransportCoordinator?.let { coordinator ->
-            mmsTransferJob = viewModelScope.launch {
-                coordinator.transferStates.collect { states ->
-                    applyLiveMmsTransferStates(states, normalized)
+        smsChangesJob =
+            viewModelScope.launch {
+                telephonyThreadRepository.observeSmsChanges().collect {
+                    refreshThreadFromTelephony(
+                        senderAddress = boundSenderAddress.orEmpty(),
+                        threadId = boundThreadId,
+                    )
                 }
             }
+
+        mmsTransportCoordinator?.let { coordinator ->
+            mmsTransferJob =
+                viewModelScope.launch {
+                    coordinator.transferStates.collect { states ->
+                        applyLiveMmsTransferStates(states, normalized)
+                    }
+                }
         }
     }
 
     private suspend fun observePassbookFallback(normalized: String) {
         offlinePassbookRepository.observeMessagesBySender(normalized).collect { records ->
             if (records.isEmpty()) return@collect
-            val evaluated = withContext(ioDispatcher) {
-                val incoming = records.map { rec ->
-                    IncomingSms(
-                        messageId = rec.smsId,
-                        sender = rec.senderAddress,
-                        body = rec.body,
-                        timestampEpochMs = rec.timestampEpochMillis,
-                        formattedTime = SmsDateFormatter.formatDayMonth(rec.timestampEpochMillis),
-                    )
+            val evaluated =
+                withContext(ioDispatcher) {
+                    val incoming =
+                        records.map { rec ->
+                            IncomingSms(
+                                messageId = rec.smsId,
+                                sender = rec.senderAddress,
+                                body = rec.body,
+                                timestampEpochMs = rec.timestampEpochMillis,
+                                formattedTime = SmsDateFormatter.formatDayMonth(rec.timestampEpochMillis),
+                            )
+                        }
+                    currentIncomingMessages = incoming
+                    scopedInboxRepository.evaluateAndPersistBatch(incoming)
                 }
-                currentIncomingMessages = incoming
-                scopedInboxRepository.evaluateAndPersistBatch(incoming)
-            }
-            val latestDateLabel = records.lastOrNull()?.let {
-                formatDaySeparatorLabel(it.timestampEpochMillis)
-            } ?: "Today"
+            val latestDateLabel =
+                records.lastOrNull()?.let {
+                    formatDaySeparatorLabel(it.timestampEpochMillis)
+                } ?: "Today"
             _uiState.update { current ->
-                val selected = evaluated.firstOrNull { it.sms.messageId == current.selectedMessageId }
-                    ?: evaluated.lastOrNull()
+                val selected =
+                    evaluated.firstOrNull { it.sms.messageId == current.selectedMessageId }
+                        ?: evaluated.lastOrNull()
                 current.copy(
                     threadHeader = TraiHeaderParser.parse(normalized),
                     dateLabel = latestDateLabel,
@@ -333,8 +344,11 @@ class LiveConversationViewModel(
         val shouldRefresh: Boolean,
     ) {
         val hasMetaUpdates: Boolean
-            get() = sendingIds.isNotEmpty() || sentIds.isNotEmpty() ||
-                downloadingIds.isNotEmpty() || failedErrorsByMmsId.isNotEmpty()
+            get() =
+                sendingIds.isNotEmpty() ||
+                    sentIds.isNotEmpty() ||
+                    downloadingIds.isNotEmpty() ||
+                    failedErrorsByMmsId.isNotEmpty()
     }
 
     private fun collectMmsTransferUpdates(states: Map<String, MmsTransferState>): MmsTransferBatchUpdate {
@@ -368,41 +382,46 @@ class LiveConversationViewModel(
         current: ConversationMoveUiState,
         update: MmsTransferBatchUpdate,
     ): ConversationMoveUiState {
-        val updatedMmsMeta = current.mmsMetaByMessageId.mapValues { (_, meta) ->
-            val failedError = update.failedErrorsByMmsId[meta.mmsId]
-            when {
-                meta.mmsId in update.downloadingIds -> meta.copy(
-                    downloadState = MmsDownloadState.DOWNLOADING,
-                    errorState = null,
-                )
-                failedError != null -> {
-                    val nextState = if (meta.downloadState == MmsDownloadState.DOWNLOADING ||
-                        meta.downloadState == MmsDownloadState.RETRYABLE_FAILURE
-                    ) {
-                        MmsDownloadState.RETRYABLE_FAILURE
-                    } else {
-                        meta.downloadState
+        val updatedMmsMeta =
+            current.mmsMetaByMessageId.mapValues { (_, meta) ->
+                val failedError = update.failedErrorsByMmsId[meta.mmsId]
+                when {
+                    meta.mmsId in update.downloadingIds ->
+                        meta.copy(
+                            downloadState = MmsDownloadState.DOWNLOADING,
+                            errorState = null,
+                        )
+                    failedError != null -> {
+                        val nextState =
+                            if (meta.downloadState == MmsDownloadState.DOWNLOADING ||
+                                meta.downloadState == MmsDownloadState.RETRYABLE_FAILURE
+                            ) {
+                                MmsDownloadState.RETRYABLE_FAILURE
+                            } else {
+                                meta.downloadState
+                            }
+                        meta.copy(downloadState = nextState, errorState = failedError)
                     }
-                    meta.copy(downloadState = nextState, errorState = failedError)
+                    else -> meta
                 }
-                else -> meta
             }
-        }
-        val updatedOutboundMeta = current.outboundMetaByMessageId.mapValues { (msgId, outMeta) ->
-            val mmsId = msgId.removePrefix("mms:").toLongOrNull()
-            when {
-                mmsId == null -> outMeta
-                mmsId in update.sendingIds -> outMeta.copy(status = OutboundMessageStatus.SENDING)
-                mmsId in update.sentIds -> outMeta.copy(status = OutboundMessageStatus.SENT)
-                mmsId in update.failedErrorsByMmsId -> outMeta.copy(status = OutboundMessageStatus.FAILED)
-                else -> outMeta
+        val updatedOutboundMeta =
+            current.outboundMetaByMessageId.mapValues { (msgId, outMeta) ->
+                val mmsId = msgId.removePrefix("mms:").toLongOrNull()
+                when {
+                    mmsId == null -> outMeta
+                    mmsId in update.sendingIds -> outMeta.copy(status = OutboundMessageStatus.SENDING)
+                    mmsId in update.sentIds -> outMeta.copy(status = OutboundMessageStatus.SENT)
+                    mmsId in update.failedErrorsByMmsId -> outMeta.copy(status = OutboundMessageStatus.FAILED)
+                    else -> outMeta
+                }
             }
-        }
         return current.copy(
             mmsMetaByMessageId = updatedMmsMeta,
             outboundMetaByMessageId = updatedOutboundMeta,
         )
     }
+
     private suspend fun applyLiveMmsTransferStates(
         states: Map<String, MmsTransferState>,
         senderAddress: String,
@@ -421,45 +440,52 @@ class LiveConversationViewModel(
         senderAddress: String,
         threadId: Long,
     ): Boolean {
-        val threadRecords = telephonyThreadRepository.loadMessagesForThread(
-            threadId = threadId,
-            fallbackAddress = senderAddress,
-        )
+        val threadRecords =
+            telephonyThreadRepository.loadMessagesForThread(
+                threadId = threadId,
+                fallbackAddress = senderAddress,
+            )
         if (threadRecords.isEmpty()) return false
 
-        val resolvedSender = senderAddress
-            .takeIf { it.isNotBlank() && !it.equals("Unknown sender", ignoreCase = true) }
-            ?: threadRecords.firstOrNull { it.address.isNotBlank() }?.address
-            ?: senderAddress.ifBlank { "Unknown sender" }
+        val resolvedSender =
+            senderAddress
+                .takeIf { it.isNotBlank() && !it.equals("Unknown sender", ignoreCase = true) }
+                ?: threadRecords.firstOrNull { it.address.isNotBlank() }?.address
+                ?: senderAddress.ifBlank { "Unknown sender" }
         if (boundSenderAddress.isNullOrBlank() && resolvedSender.isNotBlank()) {
             boundSenderAddress = resolvedSender
         }
-        val resolvedContact = withContext(ioDispatcher) {
-            contactsResolver.lookupByPhoneNumber(resolvedSender)
-        }
-
-        val evaluated = withContext(ioDispatcher) {
-            val incomingModels = threadRecords.map { rec ->
-                IncomingSms(
-                    messageId = rec.stableMessageId,
-                    sender = rec.address.ifBlank { resolvedSender },
-                    body = rec.body,
-                    timestampEpochMs = rec.timestampEpochMs,
-                    formattedTime = formatBubbleTime(rec.timestampEpochMs),
-                )
+        val resolvedContact =
+            withContext(ioDispatcher) {
+                contactsResolver.lookupByPhoneNumber(resolvedSender)
             }
-            currentIncomingMessages = incomingModels
-            scopedInboxRepository.evaluateAndPersistBatch(incomingModels)
-        }
+
+        val evaluated =
+            withContext(ioDispatcher) {
+                val incomingModels =
+                    threadRecords.map { rec ->
+                        IncomingSms(
+                            messageId = rec.stableMessageId,
+                            sender = rec.address.ifBlank { resolvedSender },
+                            body = rec.body,
+                            timestampEpochMs = rec.timestampEpochMs,
+                            formattedTime = formatBubbleTime(rec.timestampEpochMs),
+                        )
+                    }
+                currentIncomingMessages = incomingModels
+                scopedInboxRepository.evaluateAndPersistBatch(incomingModels)
+            }
         val outboundMeta = buildOutboundMetaMap(threadRecords)
         val mmsMeta = buildMmsMetaMap(threadRecords)
-        val latestDateLabel = threadRecords.lastOrNull()?.let {
-            formatDaySeparatorLabel(it.timestampEpochMs)
-        } ?: "Today"
+        val latestDateLabel =
+            threadRecords.lastOrNull()?.let {
+                formatDaySeparatorLabel(it.timestampEpochMs)
+            } ?: "Today"
 
         _uiState.update { current ->
-            val selected = evaluated.firstOrNull { it.sms.messageId == current.selectedMessageId }
-                ?: evaluated.lastOrNull()
+            val selected =
+                evaluated.firstOrNull { it.sms.messageId == current.selectedMessageId }
+                    ?: evaluated.lastOrNull()
             current.copy(
                 threadHeader = TraiHeaderParser.parse(resolvedSender),
                 contactDisplayName = resolvedContact?.displayName,
@@ -476,9 +502,10 @@ class LiveConversationViewModel(
     }
 
     private suspend fun resolveAndApplyContactHeader(senderAddress: String) {
-        val contact = withContext(ioDispatcher) {
-            contactsResolver.lookupByPhoneNumber(senderAddress)
-        } ?: return
+        val contact =
+            withContext(ioDispatcher) {
+                contactsResolver.lookupByPhoneNumber(senderAddress)
+            } ?: return
         _uiState.update { current ->
             if (boundSenderAddress != senderAddress) {
                 current
@@ -496,72 +523,87 @@ class LiveConversationViewModel(
         val activeSims = _uiState.value.availableSims
         for (rec in records) {
             val state = rec.outboundState ?: continue
-            val uiStatus = when (state) {
-                OutboundDeliveryState.SENDING -> OutboundMessageStatus.SENDING
-                OutboundDeliveryState.SENT -> OutboundMessageStatus.SENT
-                OutboundDeliveryState.FAILED -> OutboundMessageStatus.FAILED
-            }
-            val simLabel = activeSims.firstOrNull { it.subscriptionId == rec.subId }
-                ?.let { "SIM ${it.slotNumber}" }
-                ?: SubscriptionIdExtractor.formatSimBadgeLabel(rec.subId)
-            result[rec.stableMessageId] = OutboundMessageMeta(
-                providerUri = rec.providerUri.toString(),
-                status = uiStatus,
-                simLabel = simLabel,
-                subscriptionId = rec.subId,
-            )
+            val uiStatus =
+                when (state) {
+                    OutboundDeliveryState.SENDING -> OutboundMessageStatus.SENDING
+                    OutboundDeliveryState.SENT -> OutboundMessageStatus.SENT
+                    OutboundDeliveryState.FAILED -> OutboundMessageStatus.FAILED
+                }
+            val simLabel =
+                activeSims
+                    .firstOrNull { it.subscriptionId == rec.subId }
+                    ?.let { "SIM ${it.slotNumber}" }
+                    ?: SubscriptionIdExtractor.formatSimBadgeLabel(rec.subId)
+            result[rec.stableMessageId] =
+                OutboundMessageMeta(
+                    providerUri = rec.providerUri.toString(),
+                    status = uiStatus,
+                    simLabel = simLabel,
+                    subscriptionId = rec.subId,
+                )
         }
         return result
     }
 
     private fun buildMmsMetaMap(records: List<ThreadSmsRecord>): Map<String, MmsMessageMeta> {
-        val transferStates = mmsTransportCoordinator?.transferStates?.value?.values.orEmpty()
-        val activeDownloadingIds = transferStates
-            .filterIsInstance<MmsTransferState.Downloading>()
-            .map { it.mmsId }
-            .toSet()
-        val failedErrorsByMmsId = transferStates
-            .filterIsInstance<MmsTransferState.Failed>()
-            .mapNotNull { state -> state.mmsId?.let { it to state.error } }
-            .toMap()
+        val transferStates =
+            mmsTransportCoordinator
+                ?.transferStates
+                ?.value
+                ?.values
+                .orEmpty()
+        val activeDownloadingIds =
+            transferStates
+                .filterIsInstance<MmsTransferState.Downloading>()
+                .map { it.mmsId }
+                .toSet()
+        val failedErrorsByMmsId =
+            transferStates
+                .filterIsInstance<MmsTransferState.Failed>()
+                .mapNotNull { state -> state.mmsId?.let { it to state.error } }
+                .toMap()
         val result = LinkedHashMap<String, MmsMessageMeta>()
         for (rec in records) {
             if (!rec.isMms) continue
-            val effectiveDownloadState = if (rec.providerId in activeDownloadingIds) {
-                MmsDownloadState.DOWNLOADING
-            } else {
-                rec.mmsDownloadState
-            }
-            result[rec.stableMessageId] = MmsMessageMeta(
-                mmsId = rec.providerId,
-                parts = rec.mmsParts,
-                downloadState = effectiveDownloadState,
-                contentLocation = rec.mmsContentLocation,
-                transactionId = rec.mmsTransactionId,
-                messageSizeBytes = rec.mmsMessageSizeBytes,
-                subscriptionId = rec.subId,
-                errorState = failedErrorsByMmsId[rec.providerId],
-            )
+            val effectiveDownloadState =
+                if (rec.providerId in activeDownloadingIds) {
+                    MmsDownloadState.DOWNLOADING
+                } else {
+                    rec.mmsDownloadState
+                }
+            result[rec.stableMessageId] =
+                MmsMessageMeta(
+                    mmsId = rec.providerId,
+                    parts = rec.mmsParts,
+                    downloadState = effectiveDownloadState,
+                    contentLocation = rec.mmsContentLocation,
+                    transactionId = rec.mmsTransactionId,
+                    messageSizeBytes = rec.mmsMessageSizeBytes,
+                    subscriptionId = rec.subId,
+                    errorState = failedErrorsByMmsId[rec.providerId],
+                )
         }
         return result
     }
 
     fun refreshSimAndRoleState() {
         viewModelScope.launch {
-            val (hasPerm, sims, roleHeld) = withContext(ioDispatcher) {
-                val perm = activeSimProvider.hasReadPhoneStatePermission()
-                val activeSims = if (perm) activeSimProvider.getActiveSims() else emptyList()
-                val held = smsRoleController?.isSmsRoleHeld() ?: true
-                Triple(perm, activeSims, held)
-            }
-            _uiState.update { current ->
-                val retainedSubId = if (sims.any { it.subscriptionId == current.selectedSubscriptionId }) {
-                    current.selectedSubscriptionId
-                } else {
-                    sims.firstOrNull { it.isDefaultSms }?.subscriptionId
-                        ?: sims.firstOrNull()?.subscriptionId
-                        ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
+            val (hasPerm, sims, roleHeld) =
+                withContext(ioDispatcher) {
+                    val perm = activeSimProvider.hasReadPhoneStatePermission()
+                    val activeSims = if (perm) activeSimProvider.getActiveSims() else emptyList()
+                    val held = smsRoleController?.isSmsRoleHeld() ?: true
+                    Triple(perm, activeSims, held)
                 }
+            _uiState.update { current ->
+                val retainedSubId =
+                    if (sims.any { it.subscriptionId == current.selectedSubscriptionId }) {
+                        current.selectedSubscriptionId
+                    } else {
+                        sims.firstOrNull { it.isDefaultSms }?.subscriptionId
+                            ?: sims.firstOrNull()?.subscriptionId
+                            ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
+                    }
                 current.copy(
                     hasReadPhoneStatePermission = hasPerm,
                     availableSims = sims,
@@ -585,20 +627,25 @@ class LiveConversationViewModel(
         draftSaveJob?.cancel()
         val address = boundSenderAddress?.trim().orEmpty()
         val threadId = boundThreadId
-        draftSaveJob = viewModelScope.launch {
-            if (draftSaveDebounceMs > 0L) {
-                delay(draftSaveDebounceMs)
+        draftSaveJob =
+            viewModelScope.launch {
+                if (draftSaveDebounceMs > 0L) {
+                    delay(draftSaveDebounceMs)
+                }
+                persistReplyDraft(threadId = threadId, address = address, draft = next)
             }
-            persistReplyDraft(threadId = threadId, address = address, draft = next)
-        }
     }
 
-    private suspend fun loadPersistedDraft(threadId: Long, address: String): String? =
+    private suspend fun loadPersistedDraft(
+        threadId: Long,
+        address: String,
+    ): String? =
         withContext(ioDispatcher) {
-            val providerDraft = telephonyThreadRepository.loadDraftForThread(
-                threadId = threadId,
-                fallbackAddress = address,
-            )
+            val providerDraft =
+                telephonyThreadRepository.loadDraftForThread(
+                    threadId = threadId,
+                    fallbackAddress = address,
+                )
             if (!providerDraft.isNullOrBlank()) {
                 return@withContext providerDraft
             }
@@ -606,7 +653,11 @@ class LiveConversationViewModel(
             key?.let { appMetadataDao?.getByKey(it)?.metadataValue }?.takeIf { it.isNotBlank() }
         }
 
-    private suspend fun persistReplyDraft(threadId: Long, address: String, draft: String) {
+    private suspend fun persistReplyDraft(
+        threadId: Long,
+        address: String,
+        draft: String,
+    ) {
         val key = replyDraftMetadataKey(threadId = threadId, address = address)
         if (draft.isBlank()) {
             withContext(ioDispatcher) {
@@ -622,34 +673,36 @@ class LiveConversationViewModel(
         }
 
         val roleHeld = _uiState.value.isSmsRoleHeld && (smsRoleController?.isSmsRoleHeld() ?: true)
-        val persisted = withContext(ioDispatcher) {
-            val savedToProvider = if (roleHeld) {
-                telephonyThreadRepository.saveDraft(
-                    threadId = threadId,
-                    address = address,
-                    body = draft,
-                )
-            } else {
-                false
-            }
-            if (!savedToProvider && key != null && appMetadataDao != null) {
-                val now = System.currentTimeMillis()
-                appMetadataDao.upsert(
-                    AppMetadataEntity(
-                        metadataKey = key,
-                        metadataValue = draft,
-                        createdAtEpochMillis = now,
-                        updatedAtEpochMillis = now,
-                    ),
-                )
-                true
-            } else {
-                if (savedToProvider && key != null) {
-                    appMetadataDao?.deleteByKey(key)
+        val persisted =
+            withContext(ioDispatcher) {
+                val savedToProvider =
+                    if (roleHeld) {
+                        telephonyThreadRepository.saveDraft(
+                            threadId = threadId,
+                            address = address,
+                            body = draft,
+                        )
+                    } else {
+                        false
+                    }
+                if (!savedToProvider && key != null && appMetadataDao != null) {
+                    val now = System.currentTimeMillis()
+                    appMetadataDao.upsert(
+                        AppMetadataEntity(
+                            metadataKey = key,
+                            metadataValue = draft,
+                            createdAtEpochMillis = now,
+                            updatedAtEpochMillis = now,
+                        ),
+                    )
+                    true
+                } else {
+                    if (savedToProvider && key != null) {
+                        appMetadataDao?.deleteByKey(key)
+                    }
+                    savedToProvider
                 }
-                savedToProvider
             }
-        }
         if (persisted) {
             _uiState.update { current ->
                 if (current.replyDraft == draft) current.copy(isDraftSaved = true) else current
@@ -657,7 +710,10 @@ class LiveConversationViewModel(
         }
     }
 
-    private suspend fun clearPersistedDraft(threadId: Long, address: String) {
+    private suspend fun clearPersistedDraft(
+        threadId: Long,
+        address: String,
+    ) {
         draftSaveJob?.cancel()
         val key = replyDraftMetadataKey(threadId = threadId, address = address)
         withContext(ioDispatcher) {
@@ -672,11 +728,12 @@ class LiveConversationViewModel(
         val snapshot = _uiState.value
         if (!snapshot.canScheduleReply) return
         val canExact = exactAlarmCapability?.canScheduleExactAlarms() ?: true
-        val defaultCustom = snapshot.customScheduledEpochMillis
-            ?: ScheduleSendTimeCalculator.computePresetEpochMillis(
-                preset = ScheduleSendPreset.CUSTOM,
-                nowEpochMillis = nowEpochMillis,
-            )
+        val defaultCustom =
+            snapshot.customScheduledEpochMillis
+                ?: ScheduleSendTimeCalculator.computePresetEpochMillis(
+                    preset = ScheduleSendPreset.CUSTOM,
+                    nowEpochMillis = nowEpochMillis,
+                )
         _uiState.update {
             it.copy(
                 showScheduleSheet = true,
@@ -702,26 +759,29 @@ class LiveConversationViewModel(
         nowEpochMillis: Long = System.currentTimeMillis(),
     ) {
         _uiState.update { current ->
-            val customMillis = if (
-                preset == ScheduleSendPreset.CUSTOM && current.customScheduledEpochMillis == null
-            ) {
+            val customMillis =
+                if (
+                    preset == ScheduleSendPreset.CUSTOM && current.customScheduledEpochMillis == null
+                ) {
+                    ScheduleSendTimeCalculator.computePresetEpochMillis(
+                        preset = ScheduleSendPreset.CUSTOM,
+                        nowEpochMillis = nowEpochMillis,
+                    )
+                } else {
+                    current.customScheduledEpochMillis
+                }
+            val targetMillis =
                 ScheduleSendTimeCalculator.computePresetEpochMillis(
-                    preset = ScheduleSendPreset.CUSTOM,
+                    preset = preset,
                     nowEpochMillis = nowEpochMillis,
+                    customEpochMillis = customMillis,
                 )
-            } else {
-                current.customScheduledEpochMillis
-            }
-            val targetMillis = ScheduleSendTimeCalculator.computePresetEpochMillis(
-                preset = preset,
-                nowEpochMillis = nowEpochMillis,
-                customEpochMillis = customMillis,
-            )
-            val error = if (ScheduleSendTimeCalculator.isFutureTimestamp(targetMillis, nowEpochMillis)) {
-                null
-            } else {
-                "Choose a future date and time"
-            }
+            val error =
+                if (ScheduleSendTimeCalculator.isFutureTimestamp(targetMillis, nowEpochMillis)) {
+                    null
+                } else {
+                    "Choose a future date and time"
+                }
             current.copy(
                 selectedSchedulePreset = preset,
                 customScheduledEpochMillis = customMillis,
@@ -736,21 +796,24 @@ class LiveConversationViewModel(
         nowEpochMillis: Long = System.currentTimeMillis(),
     ) {
         _uiState.update { current ->
-            val baseMillis = current.customScheduledEpochMillis
-                ?: ScheduleSendTimeCalculator.computePresetEpochMillis(
-                    preset = ScheduleSendPreset.CUSTOM,
-                    nowEpochMillis = nowEpochMillis,
+            val baseMillis =
+                current.customScheduledEpochMillis
+                    ?: ScheduleSendTimeCalculator.computePresetEpochMillis(
+                        preset = ScheduleSendPreset.CUSTOM,
+                        nowEpochMillis = nowEpochMillis,
+                    )
+            val adjusted =
+                ScheduleSendTimeCalculator.adjustCustomEpochMillis(
+                    baseEpochMillis = baseMillis,
+                    deltaDays = deltaDays,
+                    deltaMinutes = deltaMinutes,
                 )
-            val adjusted = ScheduleSendTimeCalculator.adjustCustomEpochMillis(
-                baseEpochMillis = baseMillis,
-                deltaDays = deltaDays,
-                deltaMinutes = deltaMinutes,
-            )
-            val error = if (ScheduleSendTimeCalculator.isFutureTimestamp(adjusted, nowEpochMillis)) {
-                null
-            } else {
-                "Choose a future date and time"
-            }
+            val error =
+                if (ScheduleSendTimeCalculator.isFutureTimestamp(adjusted, nowEpochMillis)) {
+                    null
+                } else {
+                    "Choose a future date and time"
+                }
             current.copy(
                 selectedSchedulePreset = ScheduleSendPreset.CUSTOM,
                 customScheduledEpochMillis = adjusted,
@@ -777,19 +840,21 @@ class LiveConversationViewModel(
             }
             return
         }
-        val targetEpochMillis = ScheduleSendTimeCalculator.computePresetEpochMillis(
-            preset = snapshot.selectedSchedulePreset,
-            nowEpochMillis = nowEpochMillis,
-            customEpochMillis = snapshot.customScheduledEpochMillis,
-        )
+        val targetEpochMillis =
+            ScheduleSendTimeCalculator.computePresetEpochMillis(
+                preset = snapshot.selectedSchedulePreset,
+                nowEpochMillis = nowEpochMillis,
+                customEpochMillis = snapshot.customScheduledEpochMillis,
+            )
         if (!ScheduleSendTimeCalculator.isFutureTimestamp(targetEpochMillis, nowEpochMillis)) {
             _uiState.update {
                 it.copy(scheduleValidationError = "Choose a future date and time")
             }
             return
         }
-        val effectiveSubId = snapshot.selectedSubscriptionId
-            .takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID && it >= 0 }
+        val effectiveSubId =
+            snapshot.selectedSubscriptionId
+                .takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID && it >= 0 }
         val simLabel = snapshot.selectedSim?.chipLabel
         val conversationId = boundThreadId.coerceAtLeast(0L)
 
@@ -801,20 +866,21 @@ class LiveConversationViewModel(
             )
         }
         viewModelScope.launch {
-            val outcome = runCatching {
-                withContext(ioDispatcher) {
-                    dispatcher.scheduleMessage(
-                        conversationId = conversationId,
-                        recipientAddress = recipient,
-                        recipientDisplayName = recipient,
-                        bodyText = draft,
-                        subId = effectiveSubId,
-                        simLabel = simLabel,
-                        scheduledForEpochMillis = targetEpochMillis,
-                        nowEpochMillis = nowEpochMillis,
-                    )
+            val outcome =
+                runCatching {
+                    withContext(ioDispatcher) {
+                        dispatcher.scheduleMessage(
+                            conversationId = conversationId,
+                            recipientAddress = recipient,
+                            recipientDisplayName = recipient,
+                            bodyText = draft,
+                            subId = effectiveSubId,
+                            simLabel = simLabel,
+                            scheduledForEpochMillis = targetEpochMillis,
+                            nowEpochMillis = nowEpochMillis,
+                        )
+                    }
                 }
-            }
             if (outcome.isSuccess) {
                 val formatted = ScheduleSendTimeCalculator.formatDateTime(targetEpochMillis)
                 _uiState.update {
@@ -842,13 +908,18 @@ class LiveConversationViewModel(
     fun onAddAttachment(uri: Uri) {
         val loader = mmsAttachmentUriLoader
         viewModelScope.launch {
-            val attachment = withContext(ioDispatcher) {
-                loader?.inspectUri(uri) ?: DraftMmsAttachment(
-                    uri = uri.toString(),
-                    contentType = "image/jpeg",
-                    displayName = uri.lastPathSegment?.substringAfterLast('/').orEmpty().ifBlank { "attachment" },
-                )
-            }
+            val attachment =
+                withContext(ioDispatcher) {
+                    loader?.inspectUri(uri) ?: DraftMmsAttachment(
+                        uri = uri.toString(),
+                        contentType = "image/jpeg",
+                        displayName =
+                            uri.lastPathSegment
+                                ?.substringAfterLast('/')
+                                .orEmpty()
+                                .ifBlank { "attachment" },
+                    )
+                }
             var added = false
             _uiState.update { current ->
                 if (current.pendingAttachments.any { it.uri == attachment.uri }) {
@@ -900,31 +971,33 @@ class LiveConversationViewModel(
         val draft = snapshot.replyDraft
         val subId = snapshot.selectedSubscriptionId
         viewModelScope.launch {
-            val budget = withContext(ioDispatcher) {
-                val resolver = mmsCarrierConfigResolver
-                val loader = mmsAttachmentUriLoader
-                if (resolver != null && loader != null) {
-                    MmsDraftBudgetEstimator(
-                        attachmentPreparer = mmsAttachmentPreparer,
-                        carrierConfigResolver = resolver,
-                        attachmentUriLoader = loader,
-                    ).estimateBudget(
-                        attachments = attachments,
-                        textBody = draft,
-                        subscriptionId = subId,
-                    )
-                } else {
-                    val maxBytes = resolver?.let { r ->
-                        val effectiveSubId = if (subId >= 0) subId else SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
-                        runCatching { r.resolveForSubscription(effectiveSubId).maxMessageSizeBytes }.getOrNull()
-                    } ?: MmsCarrierConfig.DEFAULT_MAX_MESSAGE_SIZE_BYTES
-                    MmsDraftBudgetState.fromFallbackSizes(
-                        attachments = attachments,
-                        textBody = draft,
-                        maxMessageSizeBytes = maxBytes,
-                    )
+            val budget =
+                withContext(ioDispatcher) {
+                    val resolver = mmsCarrierConfigResolver
+                    val loader = mmsAttachmentUriLoader
+                    if (resolver != null && loader != null) {
+                        MmsDraftBudgetEstimator(
+                            attachmentPreparer = mmsAttachmentPreparer,
+                            carrierConfigResolver = resolver,
+                            attachmentUriLoader = loader,
+                        ).estimateBudget(
+                            attachments = attachments,
+                            textBody = draft,
+                            subscriptionId = subId,
+                        )
+                    } else {
+                        val maxBytes =
+                            resolver?.let { r ->
+                                val effectiveSubId = if (subId >= 0) subId else SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+                                runCatching { r.resolveForSubscription(effectiveSubId).maxMessageSizeBytes }.getOrNull()
+                            } ?: MmsCarrierConfig.DEFAULT_MAX_MESSAGE_SIZE_BYTES
+                        MmsDraftBudgetState.fromFallbackSizes(
+                            attachments = attachments,
+                            textBody = draft,
+                            maxMessageSizeBytes = maxBytes,
+                        )
+                    }
                 }
-            }
             _uiState.update { current ->
                 if (current.pendingAttachments == attachments) {
                     current.copy(mmsBudget = budget.withTextBody(current.replyDraft))
@@ -993,11 +1066,12 @@ class LiveConversationViewModel(
                     subId = snapshot.selectedSubscriptionId,
                 )
             }
-            val resolvedTid = if (boundThreadId > 0L) {
-                boundThreadId
-            } else {
-                telephonyThreadRepository.resolveThreadId(recipient) ?: -1L
-            }
+            val resolvedTid =
+                if (boundThreadId > 0L) {
+                    boundThreadId
+                } else {
+                    telephonyThreadRepository.resolveThreadId(recipient) ?: -1L
+                }
             boundThreadId = resolvedTid
             refreshThreadFromTelephony(recipient, resolvedTid)
             _uiState.update { it.copy(isSendingReply = false) }
@@ -1031,23 +1105,25 @@ class LiveConversationViewModel(
 
         _uiState.update { it.copy(isSendingReply = true, mmsStatusMessage = null) }
         viewModelScope.launch {
-            val result = withContext(ioDispatcher) {
-                val inputs = attachments.mapNotNull { att ->
-                    runCatching { Uri.parse(att.uri) }.getOrNull()?.let { loader.readAttachmentInput(it) }
+            val result =
+                withContext(ioDispatcher) {
+                    val inputs =
+                        attachments.mapNotNull { att ->
+                            runCatching { Uri.parse(att.uri) }.getOrNull()?.let { loader.readAttachmentInput(it) }
+                        }
+                    if (inputs.isEmpty()) {
+                        return@withContext null
+                    }
+                    val effectiveSubId = if (subId >= 0) subId else SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+                    coordinator.sendMultimediaMessage(
+                        OutboundMmsRequest(
+                            recipients = listOf(recipient),
+                            textBody = draft.takeIf { it.isNotBlank() },
+                            attachments = inputs,
+                            subscriptionId = effectiveSubId,
+                        ),
+                    )
                 }
-                if (inputs.isEmpty()) {
-                    return@withContext null
-                }
-                val effectiveSubId = if (subId >= 0) subId else SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
-                coordinator.sendMultimediaMessage(
-                    OutboundMmsRequest(
-                        recipients = listOf(recipient),
-                        textBody = draft.takeIf { it.isNotBlank() },
-                        attachments = inputs,
-                        subscriptionId = effectiveSubId,
-                    ),
-                )
-            }
 
             when (result) {
                 null -> {
@@ -1070,11 +1146,12 @@ class LiveConversationViewModel(
                             mmsStatusMessage = null,
                         )
                     }
-                    val resolvedTid = if (boundThreadId > 0L) {
-                        boundThreadId
-                    } else {
-                        telephonyThreadRepository.resolveThreadId(recipient) ?: -1L
-                    }
+                    val resolvedTid =
+                        if (boundThreadId > 0L) {
+                            boundThreadId
+                        } else {
+                            telephonyThreadRepository.resolveThreadId(recipient) ?: -1L
+                        }
                     boundThreadId = resolvedTid
                     refreshThreadFromTelephony(recipient, resolvedTid)
                     backgroundInboxSorter?.refreshInboxIfAuthorized()
@@ -1107,37 +1184,41 @@ class LiveConversationViewModel(
         val meta = _uiState.value.mmsMetaByMessageId[messageKey] ?: return
         val contentLocation = meta.contentLocation?.takeIf { it.isNotBlank() } ?: return
         val transactionId = meta.transactionId.orEmpty()
-        val effectiveSubId = when {
-            meta.subscriptionId >= 0 -> meta.subscriptionId
-            _uiState.value.selectedSubscriptionId >= 0 -> _uiState.value.selectedSubscriptionId
-            else -> SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
-        }
+        val effectiveSubId =
+            when {
+                meta.subscriptionId >= 0 -> meta.subscriptionId
+                _uiState.value.selectedSubscriptionId >= 0 -> _uiState.value.selectedSubscriptionId
+                else -> SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+            }
 
         _uiState.update { current ->
             val updated = current.mmsMetaByMessageId.toMutableMap()
-            updated[messageKey] = meta.copy(
-                downloadState = MmsDownloadState.DOWNLOADING,
-                errorState = null,
-            )
+            updated[messageKey] =
+                meta.copy(
+                    downloadState = MmsDownloadState.DOWNLOADING,
+                    errorState = null,
+                )
             current.copy(mmsMetaByMessageId = updated, mmsStatusMessage = null)
         }
 
         viewModelScope.launch {
-            val result = withContext(ioDispatcher) {
-                coordinator.retryDownloadNotification(
-                    notificationMmsId = mmsId,
-                    contentLocation = contentLocation,
-                    transactionId = transactionId,
-                    subscriptionId = effectiveSubId,
-                )
-            }
+            val result =
+                withContext(ioDispatcher) {
+                    coordinator.retryDownloadNotification(
+                        notificationMmsId = mmsId,
+                        contentLocation = contentLocation,
+                        transactionId = transactionId,
+                        subscriptionId = effectiveSubId,
+                    )
+                }
             if (result is MmsSubmissionResult.Rejected) {
                 _uiState.update { current ->
                     val updated = current.mmsMetaByMessageId.toMutableMap()
-                    updated[messageKey] = meta.copy(
-                        downloadState = MmsDownloadState.RETRYABLE_FAILURE,
-                        errorState = result.error,
-                    )
+                    updated[messageKey] =
+                        meta.copy(
+                            downloadState = MmsDownloadState.RETRYABLE_FAILURE,
+                            errorState = result.error,
+                        )
                     current.copy(
                         mmsMetaByMessageId = updated,
                         mmsStatusMessage = result.error.userMessage,
@@ -1171,14 +1252,20 @@ class LiveConversationViewModel(
     fun openMessageActionBar(messageId: String) {
         _uiState.update { current ->
             val targetItem = current.messages.firstOrNull { it.sms.messageId == messageId }
-            val existingScope = targetItem?.decision?.whyIsThisHere?.appliedScopedRule?.scope
-                ?: RuleScope.SIMILAR_MESSAGES
+            val existingScope =
+                targetItem
+                    ?.decision
+                    ?.whyIsThisHere
+                    ?.appliedScopedRule
+                    ?.scope
+                    ?: RuleScope.SIMILAR_MESSAGES
             current.copy(
                 selectedMessageId = messageId,
                 selectedDestination = targetItem?.decision?.category ?: SmsCategory.PROMOTIONS,
                 selectedScope = existingScope,
-                selectedCustomFolderName = targetItem?.decision?.customFolderName
-                    ?: current.selectedCustomFolderName,
+                selectedCustomFolderName =
+                    targetItem?.decision?.customFolderName
+                        ?: current.selectedCustomFolderName,
                 activeSheetMode = ActiveSheetMode.MESSAGE_ACTION_BAR,
             )
         }
@@ -1187,14 +1274,20 @@ class LiveConversationViewModel(
     fun openMessageActions(messageId: String) {
         _uiState.update { current ->
             val targetItem = current.messages.firstOrNull { it.sms.messageId == messageId }
-            val existingScope = targetItem?.decision?.whyIsThisHere?.appliedScopedRule?.scope
-                ?: RuleScope.SIMILAR_MESSAGES
+            val existingScope =
+                targetItem
+                    ?.decision
+                    ?.whyIsThisHere
+                    ?.appliedScopedRule
+                    ?.scope
+                    ?: RuleScope.SIMILAR_MESSAGES
             current.copy(
                 selectedMessageId = messageId,
                 selectedDestination = targetItem?.decision?.category ?: SmsCategory.PROMOTIONS,
                 selectedScope = existingScope,
-                selectedCustomFolderName = targetItem?.decision?.customFolderName
-                    ?: current.selectedCustomFolderName,
+                selectedCustomFolderName =
+                    targetItem?.decision?.customFolderName
+                        ?: current.selectedCustomFolderName,
                 activeSheetMode = ActiveSheetMode.MESSAGE_ACTIONS,
             )
         }
@@ -1212,11 +1305,12 @@ class LiveConversationViewModel(
     fun toggleStarMessage(messageId: String) {
         val currentlyStarred = messageId in _uiState.value.starredMessageIds
         _uiState.update { current ->
-            val nextSet = if (currentlyStarred) {
-                current.starredMessageIds - messageId
-            } else {
-                current.starredMessageIds + messageId
-            }
+            val nextSet =
+                if (currentlyStarred) {
+                    current.starredMessageIds - messageId
+                } else {
+                    current.starredMessageIds + messageId
+                }
             current.copy(starredMessageIds = nextSet)
         }
         val dao = starredMessageDao ?: return
@@ -1249,14 +1343,20 @@ class LiveConversationViewModel(
     fun selectMessageForMove(messageId: String) {
         _uiState.update { current ->
             val targetItem = current.messages.firstOrNull { it.sms.messageId == messageId }
-            val existingScope = targetItem?.decision?.whyIsThisHere?.appliedScopedRule?.scope
-                ?: RuleScope.SIMILAR_MESSAGES
+            val existingScope =
+                targetItem
+                    ?.decision
+                    ?.whyIsThisHere
+                    ?.appliedScopedRule
+                    ?.scope
+                    ?: RuleScope.SIMILAR_MESSAGES
             current.copy(
                 selectedMessageId = messageId,
                 selectedDestination = targetItem?.decision?.category ?: SmsCategory.PROMOTIONS,
                 selectedScope = existingScope,
-                selectedCustomFolderName = targetItem?.decision?.customFolderName
-                    ?: current.selectedCustomFolderName,
+                selectedCustomFolderName =
+                    targetItem?.decision?.customFolderName
+                        ?: current.selectedCustomFolderName,
                 activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
             )
         }
@@ -1324,14 +1424,20 @@ class LiveConversationViewModel(
 
     fun openEditRuleSheet() {
         _uiState.update { current ->
-            val existingRule = current.selectedItem?.decision?.whyIsThisHere?.appliedScopedRule
+            val existingRule =
+                current.selectedItem
+                    ?.decision
+                    ?.whyIsThisHere
+                    ?.appliedScopedRule
             current.copy(
-                selectedDestination = existingRule?.targetCategory
-                    ?: current.selectedItem?.decision?.category
-                    ?: SmsCategory.PROMOTIONS,
+                selectedDestination =
+                    existingRule?.targetCategory
+                        ?: current.selectedItem?.decision?.category
+                        ?: SmsCategory.PROMOTIONS,
                 selectedScope = existingRule?.scope ?: RuleScope.SIMILAR_MESSAGES,
-                selectedCustomFolderName = existingRule?.customFolderName
-                    ?: current.selectedCustomFolderName,
+                selectedCustomFolderName =
+                    existingRule?.customFolderName
+                        ?: current.selectedCustomFolderName,
                 activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
             )
         }
@@ -1349,28 +1455,32 @@ class LiveConversationViewModel(
     fun applyScopedMove(onRulesUpdated: () -> Unit = {}) {
         val current = _uiState.value
         val anchor = current.selectedItem ?: return
-        val resolvedCustomFolder = if (current.selectedDestination == SmsCategory.CUSTOM_FOLDER) {
-            val chosen = current.selectedCustomFolderName?.trim().orEmpty()
-            if (chosen.isEmpty()) {
-                _uiState.update { it.copy(showCustomFolderDialog = true) }
-                return
+        val resolvedCustomFolder =
+            if (current.selectedDestination == SmsCategory.CUSTOM_FOLDER) {
+                val chosen = current.selectedCustomFolderName?.trim().orEmpty()
+                if (chosen.isEmpty()) {
+                    _uiState.update { it.copy(showCustomFolderDialog = true) }
+                    return
+                }
+                chosen
+            } else {
+                null
             }
-            chosen
-        } else {
-            null
-        }
-        val existingRuleId = anchor.decision.whyIsThisHere.appliedScopedRule?.ruleId
+        val existingRuleId =
+            anchor.decision.whyIsThisHere.appliedScopedRule
+                ?.ruleId
         viewModelScope.launch {
-            val evaluated = withContext(ioDispatcher) {
-                scopedInboxRepository.applyMoveDecision(
-                    anchorSms = anchor.sms,
-                    targetCategory = current.selectedDestination,
-                    scope = current.selectedScope,
-                    customFolderName = resolvedCustomFolder,
-                    existingRuleIdToUpdate = existingRuleId,
-                )
-                scopedInboxRepository.evaluateAndPersistBatch(currentIncomingMessages)
-            }
+            val evaluated =
+                withContext(ioDispatcher) {
+                    scopedInboxRepository.applyMoveDecision(
+                        anchorSms = anchor.sms,
+                        targetCategory = current.selectedDestination,
+                        scope = current.selectedScope,
+                        customFolderName = resolvedCustomFolder,
+                        existingRuleIdToUpdate = existingRuleId,
+                    )
+                    scopedInboxRepository.evaluateAndPersistBatch(currentIncomingMessages)
+                }
             _uiState.update {
                 it.copy(
                     messages = evaluated,
@@ -1385,26 +1495,28 @@ class LiveConversationViewModel(
     fun applyJustThisMessageMove(onRulesUpdated: () -> Unit = {}) {
         val current = _uiState.value
         val anchor = current.selectedItem ?: return
-        val resolvedCustomFolder = if (current.selectedDestination == SmsCategory.CUSTOM_FOLDER) {
-            val chosen = current.selectedCustomFolderName?.trim().orEmpty()
-            if (chosen.isEmpty()) {
-                _uiState.update { it.copy(showCustomFolderDialog = true) }
-                return
+        val resolvedCustomFolder =
+            if (current.selectedDestination == SmsCategory.CUSTOM_FOLDER) {
+                val chosen = current.selectedCustomFolderName?.trim().orEmpty()
+                if (chosen.isEmpty()) {
+                    _uiState.update { it.copy(showCustomFolderDialog = true) }
+                    return
+                }
+                chosen
+            } else {
+                null
             }
-            chosen
-        } else {
-            null
-        }
         viewModelScope.launch {
-            val evaluated = withContext(ioDispatcher) {
-                scopedInboxRepository.applyMoveDecision(
-                    anchorSms = anchor.sms,
-                    targetCategory = current.selectedDestination,
-                    scope = RuleScope.JUST_THIS_MESSAGE,
-                    customFolderName = resolvedCustomFolder,
-                )
-                scopedInboxRepository.evaluateAndPersistBatch(currentIncomingMessages)
-            }
+            val evaluated =
+                withContext(ioDispatcher) {
+                    scopedInboxRepository.applyMoveDecision(
+                        anchorSms = anchor.sms,
+                        targetCategory = current.selectedDestination,
+                        scope = RuleScope.JUST_THIS_MESSAGE,
+                        customFolderName = resolvedCustomFolder,
+                    )
+                    scopedInboxRepository.evaluateAndPersistBatch(currentIncomingMessages)
+                }
             _uiState.update {
                 it.copy(
                     messages = evaluated,
@@ -1416,12 +1528,16 @@ class LiveConversationViewModel(
         }
     }
 
-    fun removeRule(ruleId: String, onRulesUpdated: () -> Unit = {}) {
+    fun removeRule(
+        ruleId: String,
+        onRulesUpdated: () -> Unit = {},
+    ) {
         viewModelScope.launch {
-            val evaluated = withContext(ioDispatcher) {
-                scopedInboxRepository.deleteScopedRule(ruleId)
-                scopedInboxRepository.evaluateAndPersistBatch(currentIncomingMessages)
-            }
+            val evaluated =
+                withContext(ioDispatcher) {
+                    scopedInboxRepository.deleteScopedRule(ruleId)
+                    scopedInboxRepository.evaluateAndPersistBatch(currentIncomingMessages)
+                }
             _uiState.update {
                 it.copy(
                     messages = evaluated,
@@ -1445,7 +1561,10 @@ class LiveConversationViewModel(
         private val DAY_OTHER_YEAR_FORMATTER: DateTimeFormatter =
             DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
 
-        internal fun replyDraftMetadataKey(threadId: Long, address: String): String? {
+        internal fun replyDraftMetadataKey(
+            threadId: Long,
+            address: String,
+        ): String? {
             val trimmed = address.trim()
             return when {
                 threadId > 0L -> "${REPLY_DRAFT_KEY_PREFIX}thread:$threadId"
@@ -1457,7 +1576,8 @@ class LiveConversationViewModel(
         private fun formatBubbleTime(timestampEpochMs: Long): String {
             if (timestampEpochMs <= 0L) return ""
             return runCatching {
-                Instant.ofEpochMilli(timestampEpochMs)
+                Instant
+                    .ofEpochMilli(timestampEpochMs)
                     .atZone(ZoneId.systemDefault())
                     .format(BUBBLE_TIME_FORMATTER)
             }.getOrDefault("")
@@ -1468,11 +1588,13 @@ class LiveConversationViewModel(
             today: LocalDate = LocalDate.now(ZoneId.systemDefault()),
         ): String {
             if (timestampEpochMs <= 0L) return "Today"
-            val date = runCatching {
-                Instant.ofEpochMilli(timestampEpochMs)
-                    .atZone(ZoneId.systemDefault())
-                    .toLocalDate()
-            }.getOrNull() ?: return "Today"
+            val date =
+                runCatching {
+                    Instant
+                        .ofEpochMilli(timestampEpochMs)
+                        .atZone(ZoneId.systemDefault())
+                        .toLocalDate()
+                }.getOrNull() ?: return "Today"
             return when {
                 date == today -> "Today"
                 date == today.minusDays(1) -> "Yesterday"

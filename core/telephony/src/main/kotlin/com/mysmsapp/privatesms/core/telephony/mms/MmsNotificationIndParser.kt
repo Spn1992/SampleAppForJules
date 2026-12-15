@@ -39,7 +39,6 @@ data class MmsNotificationInd(
  * `m-notification.ind` (`0x82`) PDUs. Uses zero reflection or `@SystemApi` calls.
  */
 object MmsNotificationIndParser {
-
     private const val HEADER_DATE = 0x85
     private const val HEADER_EXPIRY = 0x88
     private const val HEADER_FROM = 0x89
@@ -143,30 +142,32 @@ object MmsNotificationIndParser {
                     if (reader.position < endPos) {
                         val token = reader.readByte()
                         val rawExpiry = reader.readLongInteger() ?: 0L
-                        expirySeconds = when (token) {
-                            TOKEN_EXPIRY_ABSOLUTE -> rawExpiry
-                            TOKEN_EXPIRY_RELATIVE -> receivedAtEpochSeconds + rawExpiry
-                            else -> rawExpiry
-                        }
+                        expirySeconds =
+                            when (token) {
+                                TOKEN_EXPIRY_ABSOLUTE -> rawExpiry
+                                TOKEN_EXPIRY_RELATIVE -> receivedAtEpochSeconds + rawExpiry
+                                else -> rawExpiry
+                            }
                     }
                     reader.position = endPos
                 }
 
                 HEADER_MESSAGE_CLASS -> {
                     val next = reader.peekByte()
-                    messageClass = when {
-                        next < 0 -> "personal"
-                        (next and 0x80) != 0 -> {
-                            when (reader.readByte()) {
-                                0x80 -> "personal"
-                                0x81 -> "advertisement"
-                                0x82 -> "informational"
-                                0x83 -> "auto"
-                                else -> "personal"
+                    messageClass =
+                        when {
+                            next < 0 -> "personal"
+                            (next and 0x80) != 0 -> {
+                                when (reader.readByte()) {
+                                    0x80 -> "personal"
+                                    0x81 -> "advertisement"
+                                    0x82 -> "informational"
+                                    0x83 -> "auto"
+                                    else -> "personal"
+                                }
                             }
+                            else -> reader.readTextString()?.ifBlank { "personal" } ?: "personal"
                         }
-                        else -> reader.readTextString()?.ifBlank { "personal" } ?: "personal"
-                    }
                 }
 
                 HEADER_DATE -> {
@@ -263,12 +264,13 @@ object MmsNotificationIndParser {
 
         // X-Mms-Message-Class
         out.write(HEADER_MESSAGE_CLASS)
-        val classToken = when (notificationInd.messageClass) {
-            "advertisement" -> 0x81
-            "informational" -> 0x82
-            "auto" -> 0x83
-            else -> 0x80
-        }
+        val classToken =
+            when (notificationInd.messageClass) {
+                "advertisement" -> 0x81
+                "informational" -> 0x82
+                "auto" -> 0x83
+                else -> 0x80
+            }
         out.write(classToken)
 
         // X-Mms-Message-Size
@@ -298,12 +300,18 @@ object MmsNotificationIndParser {
         return raw.substringBefore("/TYPE=").trim().takeIf { it.isNotEmpty() }
     }
 
-    private fun writeNullTerminatedAscii(out: ByteArrayOutputStream, text: String) {
+    private fun writeNullTerminatedAscii(
+        out: ByteArrayOutputStream,
+        text: String,
+    ) {
         out.write(text.toByteArray(StandardCharsets.UTF_8))
         out.write(0)
     }
 
-    private fun writeValueLength(out: ByteArrayOutputStream, length: Int) {
+    private fun writeValueLength(
+        out: ByteArrayOutputStream,
+        length: Int,
+    ) {
         if (length <= 30) {
             out.write(length)
         } else {
@@ -312,7 +320,10 @@ object MmsNotificationIndParser {
         }
     }
 
-    private fun writeUintvar(out: ByteArrayOutputStream, value: Int) {
+    private fun writeUintvar(
+        out: ByteArrayOutputStream,
+        value: Int,
+    ) {
         val groups = ArrayList<Int>(5)
         var remaining = value
         groups.add(remaining and 0x7F)
@@ -326,7 +337,10 @@ object MmsNotificationIndParser {
         }
     }
 
-    private fun writeLongInteger(out: ByteArrayOutputStream, value: Long) {
+    private fun writeLongInteger(
+        out: ByteArrayOutputStream,
+        value: Long,
+    ) {
         out.write(encodeLongIntegerBytes(value))
     }
 
@@ -348,7 +362,9 @@ object MmsNotificationIndParser {
         return result
     }
 
-    private class PduByteReader(private val data: ByteArray) {
+    private class PduByteReader(
+        private val data: ByteArray,
+    ) {
         var position: Int = 0
 
         fun hasRemaining(): Boolean = position < data.size
@@ -423,11 +439,12 @@ object MmsNotificationIndParser {
             return if (first <= 31) {
                 val len = readValueLength() ?: return null
                 val boundedEnd = (position + len).coerceAtMost(maxEnd)
-                val charsetMib = if ((peekByte() and 0x80) != 0) {
-                    readShortInteger() ?: 106
-                } else {
-                    readLongInteger()?.toInt() ?: 106
-                }
+                val charsetMib =
+                    if ((peekByte() and 0x80) != 0) {
+                        readShortInteger() ?: 106
+                    } else {
+                        readLongInteger()?.toInt() ?: 106
+                    }
                 val charset = charsetForMibEnum(charsetMib)
                 val str = readTextString(charset = charset, maxEnd = boundedEnd)
                 position = boundedEnd
@@ -465,15 +482,16 @@ object MmsNotificationIndParser {
             }
         }
 
-        private fun charsetForMibEnum(mibEnum: Int): Charset = when (mibEnum) {
-            3 -> StandardCharsets.US_ASCII
-            4 -> StandardCharsets.ISO_8859_1
-            106 -> StandardCharsets.UTF_8
-            1013 -> StandardCharsets.UTF_16BE
-            1014 -> StandardCharsets.UTF_16LE
-            1015 -> StandardCharsets.UTF_16
-            else -> StandardCharsets.UTF_8
-        }
+        private fun charsetForMibEnum(mibEnum: Int): Charset =
+            when (mibEnum) {
+                3 -> StandardCharsets.US_ASCII
+                4 -> StandardCharsets.ISO_8859_1
+                106 -> StandardCharsets.UTF_8
+                1013 -> StandardCharsets.UTF_16BE
+                1014 -> StandardCharsets.UTF_16LE
+                1015 -> StandardCharsets.UTF_16
+                else -> StandardCharsets.UTF_8
+            }
     }
 }
 
@@ -483,10 +501,12 @@ object MmsNotificationIndParser {
  * exposing `file://` URIs or requiring external storage permissions.
  */
 class MmsStagingProvider : ContentProvider() {
-
     override fun onCreate(): Boolean = true
 
-    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+    override fun openFile(
+        uri: Uri,
+        mode: String,
+    ): ParcelFileDescriptor {
         val ctx = context ?: throw FileNotFoundException("Provider context unavailable")
         val target = resolveSafeStagingFile(ctx, uri)
         target.parentFile?.mkdirs()
@@ -507,9 +527,16 @@ class MmsStagingProvider : ContentProvider() {
 
     override fun getType(uri: Uri): String = "application/vnd.wap.mms-message"
 
-    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+    override fun insert(
+        uri: Uri,
+        values: ContentValues?,
+    ): Uri? = null
 
-    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int {
+    override fun delete(
+        uri: Uri,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int {
         val ctx = context ?: return 0
         val file = runCatching { resolveSafeStagingFile(ctx, uri) }.getOrNull() ?: return 0
         return if (file.exists() && file.delete()) 1 else 0
@@ -528,24 +555,32 @@ class MmsStagingProvider : ContentProvider() {
 
         fun authorityFor(context: Context): String = "${context.packageName}.mms.staging"
 
-        fun createStagingUri(context: Context, mmsId: Long): Uri {
+        fun createStagingUri(
+            context: Context,
+            mmsId: Long,
+        ): Uri {
             val fileName = "mms_download_$mmsId.pdu"
             val dir = File(context.cacheDir, STAGING_SUBDIR).apply { mkdirs() }
             val file = File(dir, fileName)
             if (!file.exists()) {
                 runCatching { file.createNewFile() }
             }
-            return Uri.Builder()
+            return Uri
+                .Builder()
                 .scheme("content")
                 .authority(authorityFor(context))
                 .appendPath(fileName)
                 .build()
         }
 
-        internal fun resolveSafeStagingFile(context: Context, uri: Uri): File {
-            val name = uri.lastPathSegment
-                ?.takeIf { SAFE_NAME_REGEX.matches(it) && !it.contains("..") }
-                ?: throw FileNotFoundException("Rejected unsafe MMS staging URI segment")
+        internal fun resolveSafeStagingFile(
+            context: Context,
+            uri: Uri,
+        ): File {
+            val name =
+                uri.lastPathSegment
+                    ?.takeIf { SAFE_NAME_REGEX.matches(it) && !it.contains("..") }
+                    ?: throw FileNotFoundException("Rejected unsafe MMS staging URI segment")
             val dir = File(context.cacheDir, STAGING_SUBDIR)
             return File(dir, name)
         }

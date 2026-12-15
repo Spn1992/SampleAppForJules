@@ -24,7 +24,6 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class BlockingScreenAndViewModelTest {
-
     @get:Rule
     val composeRule = createComposeRule()
 
@@ -35,8 +34,7 @@ class BlockingScreenAndViewModelTest {
 
         override suspend fun getAllRules(): List<BlockRuleEntity> = rules.value
 
-        override suspend fun getRulesByType(ruleType: String): List<BlockRuleEntity> =
-            rules.value.filter { it.ruleType == ruleType }
+        override suspend fun getRulesByType(ruleType: String): List<BlockRuleEntity> = rules.value.filter { it.ruleType == ruleType }
 
         override suspend fun upsertRule(entity: BlockRuleEntity) {
             rules.value = rules.value.filterNot { it.ruleId == entity.ruleId } + entity
@@ -46,10 +44,14 @@ class BlockingScreenAndViewModelTest {
             rules.value = rules.value.filterNot { it.ruleId == ruleId }
         }
 
-        override suspend fun deleteByTypeAndPattern(ruleType: String, normalizedPattern: String) {
-            rules.value = rules.value.filterNot {
-                it.ruleType == ruleType && it.normalizedPattern == normalizedPattern
-            }
+        override suspend fun deleteByTypeAndPattern(
+            ruleType: String,
+            normalizedPattern: String,
+        ) {
+            rules.value =
+                rules.value.filterNot {
+                    it.ruleType == ruleType && it.normalizedPattern == normalizedPattern
+                }
         }
     }
 
@@ -58,9 +60,10 @@ class BlockingScreenAndViewModelTest {
         composeRule.setContent {
             MySmsTheme {
                 BlockingScreen(
-                    state = BlockingUiState(
-                        contentState = BlockingContentState.Error("Failed to read rules"),
-                    ),
+                    state =
+                        BlockingUiState(
+                            contentState = BlockingContentState.Error("Failed to read rules"),
+                        ),
                 )
             }
         }
@@ -71,19 +74,21 @@ class BlockingScreenAndViewModelTest {
 
     @Test
     fun blockingScreen_rendersEmptyAndPopulatedRules() {
-        val sampleRule = BlockRuleItem(
-            ruleId = "r1",
-            type = BlockRuleType.HEADER,
-            pattern = "VM-SPAMCO-P",
-            createdAtEpochMillis = 1_700_000_000_000L,
-        )
+        val sampleRule =
+            BlockRuleItem(
+                ruleId = "r1",
+                type = BlockRuleType.HEADER,
+                pattern = "VM-SPAMCO-P",
+                createdAtEpochMillis = 1_700_000_000_000L,
+            )
         var removedId: String? = null
         composeRule.setContent {
             MySmsTheme {
                 BlockingScreen(
-                    state = BlockingUiState(
-                        contentState = BlockingContentState.Populated(listOf(sampleRule)),
-                    ),
+                    state =
+                        BlockingUiState(
+                            contentState = BlockingContentState.Populated(listOf(sampleRule)),
+                        ),
                     onRemoveRule = { removedId = it },
                 )
             }
@@ -100,13 +105,15 @@ class BlockingScreenAndViewModelTest {
         composeRule.setContent {
             MySmsTheme {
                 BlockingScreen(
-                    state = BlockingUiState(
-                        contentState = BlockingContentState.Empty,
-                        report1909Draft = Report1909Draft(
-                            senderAddress = "VM-LOANSP-P",
-                            messageExcerpt = "Pre-approved instant loan",
+                    state =
+                        BlockingUiState(
+                            contentState = BlockingContentState.Empty,
+                            report1909Draft =
+                                Report1909Draft(
+                                    senderAddress = "VM-LOANSP-P",
+                                    messageExcerpt = "Pre-approved instant loan",
+                                ),
                         ),
-                    ),
                     onConfirmSendReport1909 = { confirmed = true },
                 )
             }
@@ -124,12 +131,13 @@ class BlockingScreenAndViewModelTest {
         composeRule.setContent {
             MySmsTheme {
                 BlockingScreen(
-                    state = BlockingUiState(
-                        contentState = BlockingContentState.Empty,
-                        showAddRuleOverlay = true,
-                        draftRuleType = BlockRuleType.KEYWORD,
-                        draftPattern = "",
-                    ),
+                    state =
+                        BlockingUiState(
+                            contentState = BlockingContentState.Empty,
+                            showAddRuleOverlay = true,
+                            draftRuleType = BlockRuleType.KEYWORD,
+                            draftPattern = "",
+                        ),
                     onDraftPatternChanged = { typed = it },
                     onSaveDraftRule = { saved = true },
                 )
@@ -142,22 +150,23 @@ class BlockingScreenAndViewModelTest {
     }
 
     @Test
-    fun blockingRepository_addsAndRemovesAllRuleTypes() = runTest {
-        val dao = InMemoryBlockRuleDao()
-        val repo = BlockingRepository(dao)
-        val senderRule = repo.addRule(BlockRuleType.SENDER, "+91 98765-43210")
-        val headerRule = repo.addRule(BlockRuleType.HEADER, "VM-SPAMCO-P")
-        val prefixRule = repo.addRule(BlockRuleType.PREFIX, "140")
-        val keywordRule = repo.addRule(BlockRuleType.KEYWORD, "Instant Loan")
+    fun blockingRepository_addsAndRemovesAllRuleTypes() =
+        runTest {
+            val dao = InMemoryBlockRuleDao()
+            val repo = BlockingRepository(dao)
+            val senderRule = repo.addRule(BlockRuleType.SENDER, "+91 98765-43210")
+            val headerRule = repo.addRule(BlockRuleType.HEADER, "VM-SPAMCO-P")
+            val prefixRule = repo.addRule(BlockRuleType.PREFIX, "140")
+            val keywordRule = repo.addRule(BlockRuleType.KEYWORD, "Instant Loan")
 
-        val all = dao.getAllRules()
-        assertEquals(4, all.size)
-        assertTrue(all.any { it.ruleId == senderRule.ruleId })
-        assertTrue(all.any { it.ruleId == headerRule.ruleId })
-        assertTrue(all.any { it.ruleId == prefixRule.ruleId })
-        assertTrue(all.any { it.ruleId == keywordRule.ruleId })
+            val all = dao.getAllRules()
+            assertEquals(4, all.size)
+            assertTrue(all.any { it.ruleId == senderRule.ruleId })
+            assertTrue(all.any { it.ruleId == headerRule.ruleId })
+            assertTrue(all.any { it.ruleId == prefixRule.ruleId })
+            assertTrue(all.any { it.ruleId == keywordRule.ruleId })
 
-        repo.removeRule(keywordRule.ruleId)
-        assertEquals(3, dao.getAllRules().size)
-    }
+            repo.removeRule(keywordRule.ruleId)
+            assertEquals(3, dao.getAllRules().size)
+        }
 }

@@ -6,12 +6,10 @@ import androidx.documentfile.provider.DocumentFile
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.SidecarBlobReference
 import com.mysmsapp.privatesms.core.security.Argon2idConfig
-import com.mysmsapp.privatesms.core.security.BackupUnlockCredential as CoreBackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
 import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
 import com.mysmsapp.privatesms.feature.backup.BackupArchiveNdjsonCodec
-import com.mysmsapp.privatesms.feature.backup.BackupUnlockCredential as StreamingUnlockCredential
 import com.mysmsapp.privatesms.feature.backup.CompletedBackupSummary
 import com.mysmsapp.privatesms.feature.backup.SafDocumentBackupStore
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupEngine
@@ -29,6 +27,8 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
+import com.mysmsapp.privatesms.core.security.BackupUnlockCredential as CoreBackupUnlockCredential
+import com.mysmsapp.privatesms.feature.backup.BackupUnlockCredential as StreamingUnlockCredential
 
 data class SafArchiveEntry(
     val name: String,
@@ -53,9 +53,17 @@ interface SafTreeGateway {
         epochMs: Long,
     ): SafArchiveWriteSession
 
-    fun openArchiveInputStream(treeUri: String, fileUriOrName: String): InputStream
+    fun openArchiveInputStream(
+        treeUri: String,
+        fileUriOrName: String,
+    ): InputStream
 
-    fun writeArchive(treeUri: String, fileName: String, bytes: ByteArray, epochMs: Long): SafArchiveEntry {
+    fun writeArchive(
+        treeUri: String,
+        fileName: String,
+        bytes: ByteArray,
+        epochMs: Long,
+    ): SafArchiveEntry {
         val session = openArchiveOutputStream(treeUri, fileName, epochMs)
         session.outputStream.use { out ->
             out.write(bytes)
@@ -64,22 +72,41 @@ interface SafTreeGateway {
         return session.complete()
     }
 
-    fun readArchive(treeUri: String, fileUriOrName: String): ByteArray =
-        openArchiveInputStream(treeUri, fileUriOrName).use { it.readBytes() }
+    fun readArchive(
+        treeUri: String,
+        fileUriOrName: String,
+    ): ByteArray = openArchiveInputStream(treeUri, fileUriOrName).use { it.readBytes() }
 
     fun listArchives(treeUri: String): List<SafArchiveEntry>
-    fun deleteArchive(treeUri: String, fileUriOrName: String): Boolean
+
+    fun deleteArchive(
+        treeUri: String,
+        fileUriOrName: String,
+    ): Boolean
 
     // Sidecar blobs/ subfolder operations
-    fun blobExists(treeUri: String, sha256Hex: String): Boolean
+    fun blobExists(
+        treeUri: String,
+        sha256Hex: String,
+    ): Boolean
+
     fun writeBlobStream(
         treeUri: String,
         sha256Hex: String,
         writer: (OutputStream) -> Unit,
     ): Long
-    fun openBlobInputStream(treeUri: String, sha256Hex: String): InputStream
+
+    fun openBlobInputStream(
+        treeUri: String,
+        sha256Hex: String,
+    ): InputStream
+
     fun listBlobs(treeUri: String): Set<String>
-    fun deleteBlob(treeUri: String, sha256Hex: String): Boolean
+
+    fun deleteBlob(
+        treeUri: String,
+        sha256Hex: String,
+    ): Boolean
 }
 
 class AndroidDocumentFileTreeGateway(
@@ -103,15 +130,18 @@ class AndroidDocumentFileTreeGateway(
         if (!hasWritePermission(treeUri)) {
             throw SecurityException("Missing persisted read/write SAF permission for selected folder")
         }
-        val root = DocumentFile.fromTreeUri(context, uri)
-            ?: throw IOException("Unable to resolve SAF tree root")
+        val root =
+            DocumentFile.fromTreeUri(context, uri)
+                ?: throw IOException("Unable to resolve SAF tree root")
 
         root.findFile(fileName)?.delete()
-        val created = root.createFile(PSMSBAK_MIME_TYPE, fileName)
-            ?: throw IOException("DocumentsProvider refused to create $fileName")
+        val created =
+            root.createFile(PSMSBAK_MIME_TYPE, fileName)
+                ?: throw IOException("DocumentsProvider refused to create $fileName")
 
-        val rawOut = context.contentResolver.openOutputStream(created.uri, "wt")
-            ?: throw IOException("Failed to open SAF output stream")
+        val rawOut =
+            context.contentResolver.openOutputStream(created.uri, "wt")
+                ?: throw IOException("Failed to open SAF output stream")
         val countingOut = CountingOutputStream(rawOut)
 
         return SafArchiveWriteSession(
@@ -127,22 +157,28 @@ class AndroidDocumentFileTreeGateway(
         )
     }
 
-    override fun openArchiveInputStream(treeUri: String, fileUriOrName: String): InputStream {
-        val targetUri = if (fileUriOrName.contains("://")) {
-            Uri.parse(fileUriOrName)
-        } else {
-            val root = DocumentFile.fromTreeUri(context, Uri.parse(treeUri))
-                ?: throw IOException("Unable to resolve SAF tree root")
-            root.findFile(fileUriOrName)?.uri
-                ?: throw IOException("Archive not found in SAF folder: $fileUriOrName")
-        }
+    override fun openArchiveInputStream(
+        treeUri: String,
+        fileUriOrName: String,
+    ): InputStream {
+        val targetUri =
+            if (fileUriOrName.contains("://")) {
+                Uri.parse(fileUriOrName)
+            } else {
+                val root =
+                    DocumentFile.fromTreeUri(context, Uri.parse(treeUri))
+                        ?: throw IOException("Unable to resolve SAF tree root")
+                root.findFile(fileUriOrName)?.uri
+                    ?: throw IOException("Archive not found in SAF folder: $fileUriOrName")
+            }
         return context.contentResolver.openInputStream(targetUri)
             ?: throw IOException("Failed to open SAF input stream")
     }
 
     override fun listArchives(treeUri: String): List<SafArchiveEntry> {
         val root = DocumentFile.fromTreeUri(context, Uri.parse(treeUri)) ?: return emptyList()
-        return root.listFiles()
+        return root
+            .listFiles()
             .filter { it.isFile && (it.name?.endsWith(PSMSBAK_EXTENSION) == true) }
             .map { file ->
                 SafArchiveEntry(
@@ -151,22 +187,28 @@ class AndroidDocumentFileTreeGateway(
                     sizeBytes = file.length(),
                     lastModifiedEpochMs = file.lastModified(),
                 )
-            }
-            .sortedWith(
+            }.sortedWith(
                 compareByDescending<SafArchiveEntry> { it.lastModifiedEpochMs }
                     .thenByDescending { it.name },
             )
     }
 
-    override fun deleteArchive(treeUri: String, fileUriOrName: String): Boolean {
+    override fun deleteArchive(
+        treeUri: String,
+        fileUriOrName: String,
+    ): Boolean {
         val root = DocumentFile.fromTreeUri(context, Uri.parse(treeUri)) ?: return false
-        val target = root.listFiles().firstOrNull {
-            it.uri.toString() == fileUriOrName || it.name == fileUriOrName
-        } ?: return false
+        val target =
+            root.listFiles().firstOrNull {
+                it.uri.toString() == fileUriOrName || it.name == fileUriOrName
+            } ?: return false
         return target.delete()
     }
 
-    override fun blobExists(treeUri: String, sha256Hex: String): Boolean {
+    override fun blobExists(
+        treeUri: String,
+        sha256Hex: String,
+    ): Boolean {
         val blobsDir = findBlobsDir(treeUri, createIfMissing = false) ?: return false
         val fileName = SidecarBlobCipher.blobFileName(sha256Hex)
         val existing = blobsDir.findFile(fileName)
@@ -181,15 +223,18 @@ class AndroidDocumentFileTreeGateway(
         if (!hasWritePermission(treeUri)) {
             throw SecurityException("Missing persisted read/write SAF permission for selected folder")
         }
-        val blobsDir = findBlobsDir(treeUri, createIfMissing = true)
-            ?: throw IOException("Unable to resolve or create SAF blobs/ directory")
+        val blobsDir =
+            findBlobsDir(treeUri, createIfMissing = true)
+                ?: throw IOException("Unable to resolve or create SAF blobs/ directory")
         val fileName = SidecarBlobCipher.blobFileName(sha256Hex)
         blobsDir.findFile(fileName)?.delete()
-        val created = blobsDir.createFile(PSMSBAK_MIME_TYPE, fileName)
-            ?: throw IOException("DocumentsProvider refused to create blob $fileName")
+        val created =
+            blobsDir.createFile(PSMSBAK_MIME_TYPE, fileName)
+                ?: throw IOException("DocumentsProvider refused to create blob $fileName")
 
-        val rawOut = context.contentResolver.openOutputStream(created.uri, "wt")
-            ?: throw IOException("Failed to open SAF blob output stream")
+        val rawOut =
+            context.contentResolver.openOutputStream(created.uri, "wt")
+                ?: throw IOException("Failed to open SAF blob output stream")
         val countingOut = CountingOutputStream(rawOut)
         try {
             countingOut.use { out ->
@@ -203,32 +248,44 @@ class AndroidDocumentFileTreeGateway(
         }
     }
 
-    override fun openBlobInputStream(treeUri: String, sha256Hex: String): InputStream {
-        val blobsDir = findBlobsDir(treeUri, createIfMissing = false)
-            ?: throw IOException("SAF blobs/ directory does not exist")
+    override fun openBlobInputStream(
+        treeUri: String,
+        sha256Hex: String,
+    ): InputStream {
+        val blobsDir =
+            findBlobsDir(treeUri, createIfMissing = false)
+                ?: throw IOException("SAF blobs/ directory does not exist")
         val fileName = SidecarBlobCipher.blobFileName(sha256Hex)
-        val blobFile = blobsDir.findFile(fileName)
-            ?: throw IOException("Sidecar blob not found in SAF blobs/: $fileName")
+        val blobFile =
+            blobsDir.findFile(fileName)
+                ?: throw IOException("Sidecar blob not found in SAF blobs/: $fileName")
         return context.contentResolver.openInputStream(blobFile.uri)
             ?: throw IOException("Failed to open SAF blob input stream for $fileName")
     }
 
     override fun listBlobs(treeUri: String): Set<String> {
         val blobsDir = findBlobsDir(treeUri, createIfMissing = false) ?: return emptySet()
-        return blobsDir.listFiles()
+        return blobsDir
+            .listFiles()
             .asSequence()
             .filter { it.isFile }
             .mapNotNull { file -> parseBlobShaFromName(file.name) }
             .toSet()
     }
 
-    override fun deleteBlob(treeUri: String, sha256Hex: String): Boolean {
+    override fun deleteBlob(
+        treeUri: String,
+        sha256Hex: String,
+    ): Boolean {
         val blobsDir = findBlobsDir(treeUri, createIfMissing = false) ?: return false
         val fileName = SidecarBlobCipher.blobFileName(sha256Hex)
         return blobsDir.findFile(fileName)?.delete() == true
     }
 
-    private fun findBlobsDir(treeUri: String, createIfMissing: Boolean): DocumentFile? {
+    private fun findBlobsDir(
+        treeUri: String,
+        createIfMissing: Boolean,
+    ): DocumentFile? {
         val root = DocumentFile.fromTreeUri(context, Uri.parse(treeUri)) ?: return null
         val existing = root.findFile(SidecarBlobCipher.BLOBS_SUBFOLDER_NAME)
         if (existing != null && existing.isDirectory) return existing
@@ -287,7 +344,10 @@ class DirectoryBackedSafTreeGateway(
         )
     }
 
-    override fun openArchiveInputStream(treeUri: String, fileUriOrName: String): InputStream {
+    override fun openArchiveInputStream(
+        treeUri: String,
+        fileUriOrName: String,
+    ): InputStream {
         val file = resolveArchiveFile(treeUri, fileUriOrName)
         if (!file.exists()) {
             throw IOException("Archive does not exist: ${file.name}")
@@ -298,7 +358,8 @@ class DirectoryBackedSafTreeGateway(
     override fun listArchives(treeUri: String): List<SafArchiveEntry> {
         val folder = folderForUri(treeUri)
         if (!folder.exists()) return emptyList()
-        return folder.listFiles()
+        return folder
+            .listFiles()
             ?.filter { it.isFile && it.name.endsWith(AndroidDocumentFileTreeGateway.PSMSBAK_EXTENSION) }
             ?.map { file ->
                 SafArchiveEntry(
@@ -307,20 +368,24 @@ class DirectoryBackedSafTreeGateway(
                     sizeBytes = file.length(),
                     lastModifiedEpochMs = file.lastModified(),
                 )
-            }
-            ?.sortedWith(
+            }?.sortedWith(
                 compareByDescending<SafArchiveEntry> { it.lastModifiedEpochMs }
                     .thenByDescending { it.name },
-            )
-            .orEmpty()
+            ).orEmpty()
     }
 
-    override fun deleteArchive(treeUri: String, fileUriOrName: String): Boolean {
+    override fun deleteArchive(
+        treeUri: String,
+        fileUriOrName: String,
+    ): Boolean {
         val file = resolveArchiveFile(treeUri, fileUriOrName)
         return file.exists() && file.delete()
     }
 
-    override fun blobExists(treeUri: String, sha256Hex: String): Boolean {
+    override fun blobExists(
+        treeUri: String,
+        sha256Hex: String,
+    ): Boolean {
         val file = blobFile(treeUri, sha256Hex)
         return file.exists() && file.isFile
     }
@@ -356,7 +421,10 @@ class DirectoryBackedSafTreeGateway(
         }
     }
 
-    override fun openBlobInputStream(treeUri: String, sha256Hex: String): InputStream {
+    override fun openBlobInputStream(
+        treeUri: String,
+        sha256Hex: String,
+    ): InputStream {
         val file = blobFile(treeUri, sha256Hex)
         if (!file.exists()) {
             throw IOException("Sidecar blob does not exist: ${file.name}")
@@ -367,7 +435,8 @@ class DirectoryBackedSafTreeGateway(
     override fun listBlobs(treeUri: String): Set<String> {
         val dir = blobsDir(treeUri)
         if (!dir.exists()) return emptySet()
-        return dir.listFiles()
+        return dir
+            .listFiles()
             ?.asSequence()
             ?.filter { it.isFile }
             ?.mapNotNull { file -> parseBlobShaFromName(file.name) }
@@ -375,7 +444,10 @@ class DirectoryBackedSafTreeGateway(
             .orEmpty()
     }
 
-    override fun deleteBlob(treeUri: String, sha256Hex: String): Boolean {
+    override fun deleteBlob(
+        treeUri: String,
+        sha256Hex: String,
+    ): Boolean {
         val file = blobFile(treeUri, sha256Hex)
         return file.exists() && file.delete()
     }
@@ -385,13 +457,17 @@ class DirectoryBackedSafTreeGateway(
         return File(baseDir, "saf_tree_$bucket")
     }
 
-    private fun blobsDir(treeUri: String): File =
-        File(folderForUri(treeUri), SidecarBlobCipher.BLOBS_SUBFOLDER_NAME)
+    private fun blobsDir(treeUri: String): File = File(folderForUri(treeUri), SidecarBlobCipher.BLOBS_SUBFOLDER_NAME)
 
-    private fun blobFile(treeUri: String, sha256Hex: String): File =
-        File(blobsDir(treeUri), SidecarBlobCipher.blobFileName(sha256Hex))
+    private fun blobFile(
+        treeUri: String,
+        sha256Hex: String,
+    ): File = File(blobsDir(treeUri), SidecarBlobCipher.blobFileName(sha256Hex))
 
-    private fun resolveArchiveFile(treeUri: String, fileUriOrName: String): File =
+    private fun resolveArchiveFile(
+        treeUri: String,
+        fileUriOrName: String,
+    ): File =
         if (fileUriOrName.startsWith("file:")) {
             File(java.net.URI.create(fileUriOrName))
         } else {
@@ -414,21 +490,29 @@ class SafBackupStorage(
     private val logger: PrivacySafeLogger,
     private val streamingEngine: StreamingBackupEngine = StreamingBackupEngine(),
 ) {
-    private val timestampFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
-        .withZone(ZoneOffset.UTC)
+    private val timestampFormatter =
+        DateTimeFormatter
+            .ofPattern("yyyyMMdd-HHmmss")
+            .withZone(ZoneOffset.UTC)
 
     fun hasActivePermission(treeUri: String): Boolean = gateway.hasWritePermission(treeUri)
 
     fun listBackups(treeUri: String): List<SafArchiveEntry> = gateway.listArchives(treeUri)
 
-    fun readBackup(treeUri: String, fileUriOrName: String): ByteArray =
-        gateway.readArchive(treeUri, fileUriOrName)
+    fun readBackup(
+        treeUri: String,
+        fileUriOrName: String,
+    ): ByteArray = gateway.readArchive(treeUri, fileUriOrName)
 
-    fun openBackupStream(treeUri: String, fileUriOrName: String): InputStream =
-        gateway.openArchiveInputStream(treeUri, fileUriOrName)
+    fun openBackupStream(
+        treeUri: String,
+        fileUriOrName: String,
+    ): InputStream = gateway.openArchiveInputStream(treeUri, fileUriOrName)
 
-    fun blobExists(treeUri: String, sha256Hex: String): Boolean =
-        gateway.blobExists(treeUri, sha256Hex)
+    fun blobExists(
+        treeUri: String,
+        sha256Hex: String,
+    ): Boolean = gateway.blobExists(treeUri, sha256Hex)
 
     fun writeBlobStream(
         treeUri: String,
@@ -436,8 +520,10 @@ class SafBackupStorage(
         writer: (OutputStream) -> Unit,
     ): Long = gateway.writeBlobStream(treeUri, sha256Hex, writer)
 
-    fun openBlobStream(treeUri: String, sha256Hex: String): InputStream =
-        gateway.openBlobInputStream(treeUri, sha256Hex)
+    fun openBlobStream(
+        treeUri: String,
+        sha256Hex: String,
+    ): InputStream = gateway.openBlobInputStream(treeUri, sha256Hex)
 
     fun listBlobs(treeUri: String): Set<String> = gateway.listBlobs(treeUri)
 
@@ -463,12 +549,13 @@ class SafBackupStorage(
                     val read = pushback.read(prefix)
                     if (read > 0) pushback.unread(prefix, 0, read)
                     if (read == 8 && PsmsbakArchiveCodec.hasStreamingMagic(prefix)) {
-                        val extracted = streamingEngine.readAuthenticatedStream(
-                            encryptedInputStream = pushback,
-                            credential = credential,
-                        ) { decryptedStream, _ ->
-                            BackupArchiveNdjsonCodec.extractManifestBlobs(decryptedStream)
-                        }
+                        val extracted =
+                            streamingEngine.readAuthenticatedStream(
+                                encryptedInputStream = pushback,
+                                credential = credential,
+                            ) { decryptedStream, _ ->
+                                BackupArchiveNdjsonCodec.extractManifestBlobs(decryptedStream)
+                            }
                         for ((sha, ref) in extracted.blobReferencesBySha) {
                             if (sha in existingOnDisk && sha !in knownRefs) {
                                 knownRefs[sha] = ref
@@ -511,45 +598,52 @@ class SafBackupStorage(
         val fileName = "sms-backup-$formattedTime-$nowEpochMs.psmsbak"
         var writtenEntry: SafArchiveEntry? = null
 
-        val store = SafDocumentBackupStore(
-            outputOpener = {
-                val session = gateway.openArchiveOutputStream(treeUri, fileName, nowEpochMs)
-                object : FilterOutputStream(session.outputStream) {
-                    override fun write(b: ByteArray, off: Int, len: Int) {
-                        out.write(b, off, len)
-                    }
+        val store =
+            SafDocumentBackupStore(
+                outputOpener = {
+                    val session = gateway.openArchiveOutputStream(treeUri, fileName, nowEpochMs)
+                    object : FilterOutputStream(session.outputStream) {
+                        override fun write(
+                            b: ByteArray,
+                            off: Int,
+                            len: Int,
+                        ) {
+                            out.write(b, off, len)
+                        }
 
-                    override fun close() {
-                        super.close()
-                        writtenEntry = session.complete()
+                        override fun close() {
+                            super.close()
+                            writtenEntry = session.complete()
+                        }
                     }
-                }
-            },
-            inputOpener = {
-                val target = writtenEntry?.uriString ?: fileName
-                gateway.openArchiveInputStream(treeUri, target)
-            },
-        )
-
-        val summary = try {
-            streamingEngine.createAndVerifyBackup(
-                destinationStore = store,
-                passphrase = passphrase.copyOf(),
-                recoveryKey = recoveryKey,
-                argon2Config = argon2Config,
-                backupId = backupId,
-                createdAtEpochMillis = nowEpochMs,
-                writePlaintext = writePlaintextNdjson,
+                },
+                inputOpener = {
+                    val target = writtenEntry?.uriString ?: fileName
+                    gateway.openArchiveInputStream(treeUri, target)
+                },
             )
-        } catch (e: Exception) {
-            gateway.deleteArchive(treeUri, writtenEntry?.uriString ?: fileName)
-            logger.error("saf_backup_verification_failed")
-            throw e
-        }
 
-        val finalizedEntry = writtenEntry
-            ?: gateway.listArchives(treeUri).firstOrNull { it.name == fileName }
-            ?: throw IOException("Written SAF archive entry could not be resolved: $fileName")
+        val summary =
+            try {
+                streamingEngine.createAndVerifyBackup(
+                    destinationStore = store,
+                    passphrase = passphrase.copyOf(),
+                    recoveryKey = recoveryKey,
+                    argon2Config = argon2Config,
+                    backupId = backupId,
+                    createdAtEpochMillis = nowEpochMs,
+                    writePlaintext = writePlaintextNdjson,
+                )
+            } catch (e: Exception) {
+                gateway.deleteArchive(treeUri, writtenEntry?.uriString ?: fileName)
+                logger.error("saf_backup_verification_failed")
+                throw e
+            }
+
+        val finalizedEntry =
+            writtenEntry
+                ?: gateway.listArchives(treeUri).firstOrNull { it.name == fileName }
+                ?: throw IOException("Written SAF archive entry could not be resolved: $fileName")
 
         // Rotate older .psmsbak archives only after the new archive has been verified.
         val allArchives = gateway.listArchives(treeUri)
@@ -564,21 +658,23 @@ class SafBackupStorage(
         }
 
         val retainedArchives = gateway.listArchives(treeUri)
-        val (prunedBlobCount, confirmedReferencedShas) = markAndSweepSidecarBlobs(
-            treeUri = treeUri,
-            retainedArchives = retainedArchives,
-            passphrase = passphrase,
-            recoveryKey = recoveryKey,
-        )
+        val (prunedBlobCount, confirmedReferencedShas) =
+            markAndSweepSidecarBlobs(
+                treeUri = treeUri,
+                retainedArchives = retainedArchives,
+                passphrase = passphrase,
+                recoveryKey = recoveryKey,
+            )
 
         logger.info(
             event = "saf_backup_verified_and_rotated",
-            attributes = mapOf(
-                "sizeBytes" to finalizedEntry.sizeBytes.toString(),
-                "rotatedCount" to rotatedCount.toString(),
-                "archiveCount" to retainedArchives.size.toString(),
-                "prunedBlobCount" to prunedBlobCount.toString(),
-            ),
+            attributes =
+                mapOf(
+                    "sizeBytes" to finalizedEntry.sizeBytes.toString(),
+                    "rotatedCount" to rotatedCount.toString(),
+                    "archiveCount" to retainedArchives.size.toString(),
+                    "prunedBlobCount" to prunedBlobCount.toString(),
+                ),
         )
 
         return SafWriteAndVerifyResult(
@@ -617,24 +713,25 @@ class SafBackupStorage(
 
                     when {
                         read == 8 && PsmsbakArchiveCodec.hasStreamingMagic(prefix) -> {
-                            val extracted = try {
-                                streamingEngine.readAuthenticatedStream(
-                                    encryptedInputStream = pushback,
-                                    credential = StreamingUnlockCredential.Passphrase(passphrase),
-                                ) { decrypted, _ ->
-                                    BackupArchiveNdjsonCodec.extractManifestBlobs(decrypted)
-                                }
-                            } catch (_: GeneralSecurityException) {
-                                // Fallback to recovery key slot if passphrase was rotated.
-                                gateway.openArchiveInputStream(treeUri, archive.uriString).use { retryRaw ->
+                            val extracted =
+                                try {
                                     streamingEngine.readAuthenticatedStream(
-                                        encryptedInputStream = retryRaw,
-                                        credential = StreamingUnlockCredential.PrintableRecoveryKey(recoveryKey),
+                                        encryptedInputStream = pushback,
+                                        credential = StreamingUnlockCredential.Passphrase(passphrase),
                                     ) { decrypted, _ ->
                                         BackupArchiveNdjsonCodec.extractManifestBlobs(decrypted)
                                     }
+                                } catch (_: GeneralSecurityException) {
+                                    // Fallback to recovery key slot if passphrase was rotated.
+                                    gateway.openArchiveInputStream(treeUri, archive.uriString).use { retryRaw ->
+                                        streamingEngine.readAuthenticatedStream(
+                                            encryptedInputStream = retryRaw,
+                                            credential = StreamingUnlockCredential.PrintableRecoveryKey(recoveryKey),
+                                        ) { decrypted, _ ->
+                                            BackupArchiveNdjsonCodec.extractManifestBlobs(decrypted)
+                                        }
+                                    }
                                 }
-                            }
                             referencedBlobs.addAll(extracted.referencedBlobShas)
                         }
                         read == 8 && PsmsbakArchiveCodec.hasLegacyMagic(prefix) -> {
@@ -675,7 +772,9 @@ internal fun parseBlobShaFromName(fileName: String?): String? {
     return if (stem.length == 64 && stem.all { it in '0'..'9' || it in 'a'..'f' }) stem else null
 }
 
-private class CountingOutputStream(out: OutputStream) : FilterOutputStream(out) {
+private class CountingOutputStream(
+    out: OutputStream,
+) : FilterOutputStream(out) {
     var bytesWritten: Long = 0L
         private set
 
@@ -684,7 +783,11 @@ private class CountingOutputStream(out: OutputStream) : FilterOutputStream(out) 
         bytesWritten++
     }
 
-    override fun write(b: ByteArray, off: Int, len: Int) {
+    override fun write(
+        b: ByteArray,
+        off: Int,
+        len: Int,
+    ) {
         out.write(b, off, len)
         bytesWritten += len.toLong()
     }

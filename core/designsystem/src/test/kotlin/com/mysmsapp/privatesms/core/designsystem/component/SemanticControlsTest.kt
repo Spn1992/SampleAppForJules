@@ -37,7 +37,6 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
 class SemanticControlsTest {
-
     @get:Rule
     val composeRule = createComposeRule()
 
@@ -53,17 +52,21 @@ class SemanticControlsTest {
             }
         }
 
-        val groupNodes = composeRule.onAllNodes(
-            SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup),
-        ).fetchSemanticsNodes()
+        val groupNodes =
+            composeRule
+                .onAllNodes(
+                    SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup),
+                ).fetchSemanticsNodes()
         assertTrue("MySmsBottomNavBar must expose SelectableGroup", groupNodes.isNotEmpty())
 
         PrimaryBottomNavTab.entries.forEach { tab ->
             val node = composeRule.onNodeWithTag("nav_tab_${tab.name}")
             node.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
             val semanticsNode = node.fetchSemanticsNode()
-            val textValues = semanticsNode.config.getOrElse(SemanticsProperties.Text) { emptyList() }
-                .map { it.text }
+            val textValues =
+                semanticsNode.config
+                    .getOrElse(SemanticsProperties.Text) { emptyList() }
+                    .map { it.text }
             assertEquals("Tab must expose single non-duplicated label", listOf(tab.label), textValues)
             assertNull(
                 "Tab icon must be decorative with no duplicate contentDescription",
@@ -106,14 +109,18 @@ class SemanticControlsTest {
         }
 
         assertTrue(
-            composeRule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup))
-                .fetchSemanticsNodes().isNotEmpty(),
+            composeRule
+                .onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup))
+                .fetchSemanticsNodes()
+                .isNotEmpty(),
         )
 
-        composeRule.onNodeWithTag("radio_0")
+        composeRule
+            .onNodeWithTag("radio_0")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
             .assertIsSelected()
-        composeRule.onNodeWithTag("radio_1")
+        composeRule
+            .onNodeWithTag("radio_1")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
             .assertIsNotSelected()
 
@@ -147,13 +154,17 @@ class SemanticControlsTest {
         }
 
         assertTrue(
-            composeRule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup))
-                .fetchSemanticsNodes().isNotEmpty(),
+            composeRule
+                .onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup))
+                .fetchSemanticsNodes()
+                .isNotEmpty(),
         )
-        composeRule.onNodeWithTag("chip_expense")
+        composeRule
+            .onNodeWithTag("chip_expense")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
             .assertIsSelected()
-        composeRule.onNodeWithTag("chip_transfer")
+        composeRule
+            .onNodeWithTag("chip_transfer")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
             .assertIsNotSelected()
 
@@ -211,10 +222,12 @@ class SemanticControlsTest {
         row.assertIsOff()
 
         // Must have exactly one ToggleableState node in the entire tree (no duplicate interactive child Checkbox)
-        val toggleableNodes = composeRule.onAllNodes(
-            SemanticsMatcher.keyIsDefined(SemanticsProperties.ToggleableState),
-            useUnmergedTree = true,
-        ).fetchSemanticsNodes()
+        val toggleableNodes =
+            composeRule
+                .onAllNodes(
+                    SemanticsMatcher.keyIsDefined(SemanticsProperties.ToggleableState),
+                    useUnmergedTree = true,
+                ).fetchSemanticsNodes()
         assertEquals("Expected exactly one toggleable node for the row", 1, toggleableNodes.size)
         assertEquals(ToggleableState.Off, toggleableNodes.single().config[SemanticsProperties.ToggleableState])
 

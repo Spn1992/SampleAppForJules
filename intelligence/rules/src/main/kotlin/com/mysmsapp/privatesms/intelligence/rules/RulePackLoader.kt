@@ -20,7 +20,7 @@ data class RulePackConfig(
     val serviceUpdateRules: List<ServiceUpdateRule> = emptyList(),
     val bfsiSolicitationRules: List<WeightedPromoRule>,
     val generalPromotionalRules: List<WeightedPromoRule>,
-    val promotionalHeaderPhishingRules: List<PhishingMismatchRule>
+    val promotionalHeaderPhishingRules: List<PhishingMismatchRule>,
 )
 
 @Serializable
@@ -29,7 +29,7 @@ data class SuffixPriorRule(
     val promotionPrior: Double,
     val hardCapCategory: SmsCategory? = null,
     val autoLabels: List<MessageLabel> = emptyList(),
-    val signalDescription: String
+    val signalDescription: String,
 )
 
 @Serializable
@@ -39,7 +39,7 @@ data class PositiveAnchorRule(
     val pattern: String,
     val transactionWeight: Double,
     val labels: List<MessageLabel>,
-    val summary: String
+    val summary: String,
 )
 
 @Serializable
@@ -48,7 +48,7 @@ data class ServiceUpdateRule(
     val pattern: String,
     val transactionWeight: Double,
     val labels: List<MessageLabel>,
-    val summary: String
+    val summary: String,
 )
 
 @Serializable
@@ -58,7 +58,7 @@ data class WeightedPromoRule(
     val promotionWeight: Double,
     val transactionPenalty: Double,
     val labels: List<MessageLabel>,
-    val summary: String
+    val summary: String,
 )
 
 @Serializable
@@ -66,15 +66,16 @@ data class PhishingMismatchRule(
     val id: String,
     val pattern: String,
     val bannerTitle: String,
-    val bannerDescription: String
+    val bannerDescription: String,
 )
 
 object RulePackLoader {
     const val DEFAULT_RESOURCE_PATH = "rule_packs/in_sms_rules_v1.json"
 
-    private val json = Json {
-        ignoreUnknownKeys = true
-    }
+    private val json =
+        Json {
+            ignoreUnknownKeys = true
+        }
 
     @Volatile
     private var cachedDefault: CompiledRulePack? = null
@@ -90,14 +91,17 @@ object RulePackLoader {
         }
     }
 
-    fun fromJsonString(rawJson: String): CompiledRulePack =
-        CompiledRulePack.fromConfig(json.decodeFromString<RulePackConfig>(rawJson))
+    fun fromJsonString(rawJson: String): CompiledRulePack = CompiledRulePack.fromConfig(json.decodeFromString<RulePackConfig>(rawJson))
 
-    private fun readJsonText(path: String, context: Context?): String {
+    private fun readJsonText(
+        path: String,
+        context: Context?,
+    ): String {
         val classLoader = RulePackLoader::class.java.classLoader
-        val stream = classLoader?.getResourceAsStream(path)
-            ?: context?.assets?.open(path)
-            ?: throw IllegalStateException("Unable to load SMS rule pack at $path")
+        val stream =
+            classLoader?.getResourceAsStream(path)
+                ?: context?.assets?.open(path)
+                ?: throw IllegalStateException("Unable to load SMS rule pack at $path")
         return stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
     }
 }
@@ -110,50 +114,56 @@ class CompiledRulePack private constructor(
     val compiledServiceRules: List<CompiledServiceRule>,
     val compiledBfsiRules: List<CompiledPromoRule>,
     val compiledGeneralPromoRules: List<CompiledPromoRule>,
-    val compiledPhishingRules: List<CompiledPhishingRule>
+    val compiledPhishingRules: List<CompiledPhishingRule>,
 ) {
     data class CompiledPositiveAnchor(
         val rule: PositiveAnchorRule,
-        val regex: Regex
+        val regex: Regex,
     )
 
     data class CompiledServiceRule(
         val rule: ServiceUpdateRule,
-        val regex: Regex
+        val regex: Regex,
     )
 
     data class CompiledPromoRule(
         val rule: WeightedPromoRule,
-        val regex: Regex
+        val regex: Regex,
     )
 
     data class CompiledPhishingRule(
         val rule: PhishingMismatchRule,
-        val regex: Regex
+        val regex: Regex,
     )
 
     companion object {
         private val REGEX_OPTS = setOf(RegexOption.IGNORE_CASE)
 
-        fun fromConfig(config: RulePackConfig): CompiledRulePack = CompiledRulePack(
-            config = config,
-            failedTxnRegex = Regex(config.failedTransactionGuardPattern, REGEX_OPTS),
-            conditionalOfferExclusionRegex = Regex(config.conditionalOfferExclusionPattern, REGEX_OPTS),
-            compiledPositiveAnchors = config.positiveAnchors.map {
-                CompiledPositiveAnchor(it, Regex(it.pattern, REGEX_OPTS))
-            },
-            compiledServiceRules = config.serviceUpdateRules.map {
-                CompiledServiceRule(it, Regex(it.pattern, REGEX_OPTS))
-            },
-            compiledBfsiRules = config.bfsiSolicitationRules.map {
-                CompiledPromoRule(it, Regex(it.pattern, REGEX_OPTS))
-            },
-            compiledGeneralPromoRules = config.generalPromotionalRules.map {
-                CompiledPromoRule(it, Regex(it.pattern, REGEX_OPTS))
-            },
-            compiledPhishingRules = config.promotionalHeaderPhishingRules.map {
-                CompiledPhishingRule(it, Regex(it.pattern, REGEX_OPTS))
-            }
-        )
+        fun fromConfig(config: RulePackConfig): CompiledRulePack =
+            CompiledRulePack(
+                config = config,
+                failedTxnRegex = Regex(config.failedTransactionGuardPattern, REGEX_OPTS),
+                conditionalOfferExclusionRegex = Regex(config.conditionalOfferExclusionPattern, REGEX_OPTS),
+                compiledPositiveAnchors =
+                    config.positiveAnchors.map {
+                        CompiledPositiveAnchor(it, Regex(it.pattern, REGEX_OPTS))
+                    },
+                compiledServiceRules =
+                    config.serviceUpdateRules.map {
+                        CompiledServiceRule(it, Regex(it.pattern, REGEX_OPTS))
+                    },
+                compiledBfsiRules =
+                    config.bfsiSolicitationRules.map {
+                        CompiledPromoRule(it, Regex(it.pattern, REGEX_OPTS))
+                    },
+                compiledGeneralPromoRules =
+                    config.generalPromotionalRules.map {
+                        CompiledPromoRule(it, Regex(it.pattern, REGEX_OPTS))
+                    },
+                compiledPhishingRules =
+                    config.promotionalHeaderPhishingRules.map {
+                        CompiledPhishingRule(it, Regex(it.pattern, REGEX_OPTS))
+                    },
+            )
     }
 }

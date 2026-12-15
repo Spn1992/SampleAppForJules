@@ -23,73 +23,75 @@ data class NotificationPayloadCandidate(
  * are strictly excluded from inbox notifications and lock-screen previews.
  */
 @Singleton
-class MessageNotificationPrivacyFilter @Inject constructor(
-    private val dao: VaultTrashDao,
-) {
-    suspend fun shouldPostNotification(record: MessageMetaRecord): Boolean {
-        if (record.storageState != MessageStorageState.PROVIDER_BACKED) {
-            return false
+class MessageNotificationPrivacyFilter
+    @Inject
+    constructor(
+        private val dao: VaultTrashDao,
+    ) {
+        suspend fun shouldPostNotification(record: MessageMetaRecord): Boolean {
+            if (record.storageState != MessageStorageState.PROVIDER_BACKED) {
+                return false
+            }
+            val persisted = dao.getMessageMetaById(record.messageMetaId) ?: return false
+            if (persisted.storageState != MessageStorageState.PROVIDER_BACKED) {
+                return false
+            }
+            if (dao.getVaultedThread(record.threadId) != null) {
+                return false
+            }
+            return true
         }
-        val persisted = dao.getMessageMetaById(record.messageMetaId) ?: return false
-        if (persisted.storageState != MessageStorageState.PROVIDER_BACKED) {
-            return false
-        }
-        if (dao.getVaultedThread(record.threadId) != null) {
-            return false
-        }
-        return true
-    }
 
-    /**
-     * Evaluates whether an incoming SMS or MMS notification is permitted for [threadId],
-     * [senderAddress], and [providerMessageUri]. Suppresses notifications for any vaulted thread,
-     * active suppression tombstone, or non-`PROVIDER_BACKED` message metadata.
-     */
-    suspend fun shouldPostIncomingNotification(
-        threadId: Long? = null,
-        senderAddress: String? = null,
-        providerMessageUri: String? = null,
-    ): Boolean {
-        if (threadId != null && threadId > 0L && dao.getVaultedThread(threadId) != null) {
-            return false
-        }
-        val normalizedSender = senderAddress?.trim().orEmpty()
-        if (normalizedSender.isNotEmpty()) {
-            val vaultedThreads = dao.getAllVaultedThreads()
-            if (vaultedThreads.any { it.normalizedAddressKey.equals(normalizedSender, ignoreCase = true) }) {
+        /**
+         * Evaluates whether an incoming SMS or MMS notification is permitted for [threadId],
+         * [senderAddress], and [providerMessageUri]. Suppresses notifications for any vaulted thread,
+         * active suppression tombstone, or non-`PROVIDER_BACKED` message metadata.
+         */
+        suspend fun shouldPostIncomingNotification(
+            threadId: Long? = null,
+            senderAddress: String? = null,
+            providerMessageUri: String? = null,
+        ): Boolean {
+            if (threadId != null && threadId > 0L && dao.getVaultedThread(threadId) != null) {
                 return false
             }
-        }
-        if (!providerMessageUri.isNullOrBlank()) {
-            if (dao.findTombstoneByUri(providerMessageUri) != null) {
-                return false
-            }
-            val parsedId = runCatching { ContentUris.parseId(Uri.parse(providerMessageUri)) }
-                .getOrNull()
-                ?.takeIf { it > 0L }
-            if (parsedId != null) {
-                val protocol = if (providerMessageUri.contains("/mms", ignoreCase = true)) {
-                    MessageProtocol.MMS
-                } else {
-                    MessageProtocol.SMS
-                }
-                val existingMeta = dao.findByProviderMessage(protocol, parsedId)
-                if (existingMeta != null && existingMeta.storageState != MessageStorageState.PROVIDER_BACKED) {
+            val normalizedSender = senderAddress?.trim().orEmpty()
+            if (normalizedSender.isNotEmpty()) {
+                val vaultedThreads = dao.getAllVaultedThreads()
+                if (vaultedThreads.any { it.normalizedAddressKey.equals(normalizedSender, ignoreCase = true) }) {
                     return false
                 }
             }
+            if (!providerMessageUri.isNullOrBlank()) {
+                if (dao.findTombstoneByUri(providerMessageUri) != null) {
+                    return false
+                }
+                val parsedId =
+                    runCatching { ContentUris.parseId(Uri.parse(providerMessageUri)) }
+                        .getOrNull()
+                        ?.takeIf { it > 0L }
+                if (parsedId != null) {
+                    val protocol =
+                        if (providerMessageUri.contains("/mms", ignoreCase = true)) {
+                            MessageProtocol.MMS
+                        } else {
+                            MessageProtocol.SMS
+                        }
+                    val existingMeta = dao.findByProviderMessage(protocol, parsedId)
+                    if (existingMeta != null && existingMeta.storageState != MessageStorageState.PROVIDER_BACKED) {
+                        return false
+                    }
+                }
+            }
+            return true
         }
-        return true
-    }
 
-    suspend fun filterEligibleNotifications(
-        candidates: List<NotificationPayloadCandidate>,
-    ): List<NotificationPayloadCandidate> {
-        val vaultedThreadIds = dao.getAllVaultedThreads().map { it.threadId }.toSet()
-        return candidates.filter { candidate ->
-            candidate.storageState == MessageStorageState.PROVIDER_BACKED &&
-                candidate.threadId !in vaultedThreadIds &&
-                dao.getMessageMetaById(candidate.messageMetaId)?.storageState == MessageStorageState.PROVIDER_BACKED
+        suspend fun filterEligibleNotifications(candidates: List<NotificationPayloadCandidate>): List<NotificationPayloadCandidate> {
+            val vaultedThreadIds = dao.getAllVaultedThreads().map { it.threadId }.toSet()
+            return candidates.filter { candidate ->
+                candidate.storageState == MessageStorageState.PROVIDER_BACKED &&
+                    candidate.threadId !in vaultedThreadIds &&
+                    dao.getMessageMetaById(candidate.messageMetaId)?.storageState == MessageStorageState.PROVIDER_BACKED
+            }
         }
     }
-}

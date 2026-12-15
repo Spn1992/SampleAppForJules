@@ -2,13 +2,13 @@ package com.mysmsapp.privatesms.core.designsystem.theme
 
 import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
-import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.pow
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
 
 /**
  * Verifies WCAG 2.2 Level AA contrast ratios across all semantic [ColorPair],
@@ -17,7 +17,6 @@ import org.junit.jupiter.api.Test
  * [DarkExtendedColors], and [AmoledExtendedColors].
  */
 class ThemeContrastTest {
-
     @Test
     fun `LightColors semantic pairs meet WCAG AA contrast`() {
         assertColorSchemeContrast("LightColors", LightColors)
@@ -75,17 +74,18 @@ class ThemeContrastTest {
 
     @Test
     fun `light accentForeground meets WCAG 2_2 AA on all light surfaces`() {
-        val surfaces = linkedMapOf(
-            "LightColors.surface" to LightColors.surface,
-            "LightColors.background" to LightColors.background,
-            "LightColors.surfaceContainerLowest" to LightColors.surfaceContainerLowest,
-            "LightColors.surfaceContainerLow" to LightColors.surfaceContainerLow,
-            "LightColors.surfaceContainer" to LightColors.surfaceContainer,
-            "LightColors.surfaceContainerHigh" to LightColors.surfaceContainerHigh,
-            "LightColors.surfaceContainerHighest" to LightColors.surfaceContainerHighest,
-            "LightExtendedColors.surfaceLowest" to LightExtendedColors.surfaceLowest,
-            "LightExtendedColors.surfaceContainerLow" to LightExtendedColors.surfaceContainerLow,
-        )
+        val surfaces =
+            linkedMapOf(
+                "LightColors.surface" to LightColors.surface,
+                "LightColors.background" to LightColors.background,
+                "LightColors.surfaceContainerLowest" to LightColors.surfaceContainerLowest,
+                "LightColors.surfaceContainerLow" to LightColors.surfaceContainerLow,
+                "LightColors.surfaceContainer" to LightColors.surfaceContainer,
+                "LightColors.surfaceContainerHigh" to LightColors.surfaceContainerHigh,
+                "LightColors.surfaceContainerHighest" to LightColors.surfaceContainerHighest,
+                "LightExtendedColors.surfaceLowest" to LightExtendedColors.surfaceLowest,
+                "LightExtendedColors.surfaceContainerLow" to LightExtendedColors.surfaceContainerLow,
+            )
         surfaces.forEach { (name, surface) ->
             assertContrastAtLeast(
                 label = "LightExtendedColors.accentForeground on $name",
@@ -98,26 +98,27 @@ class ThemeContrastTest {
 
     @Test
     fun `dark accentForeground meets WCAG 2_2 AA on all dark and AMOLED surfaces`() {
-        val surfaces = linkedMapOf(
-            "DarkColors.surface" to DarkColors.surface,
-            "DarkColors.background" to DarkColors.background,
-            "DarkColors.surfaceContainerLowest" to DarkColors.surfaceContainerLowest,
-            "DarkColors.surfaceContainerLow" to DarkColors.surfaceContainerLow,
-            "DarkColors.surfaceContainer" to DarkColors.surfaceContainer,
-            "DarkColors.surfaceContainerHigh" to DarkColors.surfaceContainerHigh,
-            "DarkColors.surfaceContainerHighest" to DarkColors.surfaceContainerHighest,
-            "AmoledColors.surface" to AmoledColors.surface,
-            "AmoledColors.background" to AmoledColors.background,
-            "AmoledColors.surfaceContainerLowest" to AmoledColors.surfaceContainerLowest,
-            "AmoledColors.surfaceContainerLow" to AmoledColors.surfaceContainerLow,
-            "AmoledColors.surfaceContainer" to AmoledColors.surfaceContainer,
-            "AmoledColors.surfaceContainerHigh" to AmoledColors.surfaceContainerHigh,
-            "AmoledColors.surfaceContainerHighest" to AmoledColors.surfaceContainerHighest,
-            "DarkExtendedColors.surfaceLowest" to DarkExtendedColors.surfaceLowest,
-            "DarkExtendedColors.surfaceContainerLow" to DarkExtendedColors.surfaceContainerLow,
-            "AmoledExtendedColors.surfaceLowest" to AmoledExtendedColors.surfaceLowest,
-            "AmoledExtendedColors.surfaceContainerLow" to AmoledExtendedColors.surfaceContainerLow,
-        )
+        val surfaces =
+            linkedMapOf(
+                "DarkColors.surface" to DarkColors.surface,
+                "DarkColors.background" to DarkColors.background,
+                "DarkColors.surfaceContainerLowest" to DarkColors.surfaceContainerLowest,
+                "DarkColors.surfaceContainerLow" to DarkColors.surfaceContainerLow,
+                "DarkColors.surfaceContainer" to DarkColors.surfaceContainer,
+                "DarkColors.surfaceContainerHigh" to DarkColors.surfaceContainerHigh,
+                "DarkColors.surfaceContainerHighest" to DarkColors.surfaceContainerHighest,
+                "AmoledColors.surface" to AmoledColors.surface,
+                "AmoledColors.background" to AmoledColors.background,
+                "AmoledColors.surfaceContainerLowest" to AmoledColors.surfaceContainerLowest,
+                "AmoledColors.surfaceContainerLow" to AmoledColors.surfaceContainerLow,
+                "AmoledColors.surfaceContainer" to AmoledColors.surfaceContainer,
+                "AmoledColors.surfaceContainerHigh" to AmoledColors.surfaceContainerHigh,
+                "AmoledColors.surfaceContainerHighest" to AmoledColors.surfaceContainerHighest,
+                "DarkExtendedColors.surfaceLowest" to DarkExtendedColors.surfaceLowest,
+                "DarkExtendedColors.surfaceContainerLow" to DarkExtendedColors.surfaceContainerLow,
+                "AmoledExtendedColors.surfaceLowest" to AmoledExtendedColors.surfaceLowest,
+                "AmoledExtendedColors.surfaceContainerLow" to AmoledExtendedColors.surfaceContainerLow,
+            )
         surfaces.forEach { (name, surface) ->
             assertContrastAtLeast(
                 label = "DarkExtendedColors.accentForeground on $name",
@@ -137,30 +138,34 @@ class ThemeContrastTest {
         )
     }
 
-    private fun assertColorSchemeContrast(name: String, scheme: ColorScheme) {
-        val pairs = listOf(
-            "onPrimary on primary" to (scheme.onPrimary to scheme.primary),
-            "onPrimaryContainer on primaryContainer" to (scheme.onPrimaryContainer to scheme.primaryContainer),
-            "onSecondary on secondary" to (scheme.onSecondary to scheme.secondary),
-            "onSecondaryContainer on secondaryContainer" to (scheme.onSecondaryContainer to scheme.secondaryContainer),
-            "onTertiary on tertiary" to (scheme.onTertiary to scheme.tertiary),
-            "onTertiaryContainer on tertiaryContainer" to (scheme.onTertiaryContainer to scheme.tertiaryContainer),
-            "onBackground on background" to (scheme.onBackground to scheme.background),
-            "onSurface on surface" to (scheme.onSurface to scheme.surface),
-            "onSurface on surfaceContainerLowest" to (scheme.onSurface to scheme.surfaceContainerLowest),
-            "onSurface on surfaceContainerLow" to (scheme.onSurface to scheme.surfaceContainerLow),
-            "onSurface on surfaceContainer" to (scheme.onSurface to scheme.surfaceContainer),
-            "onSurface on surfaceContainerHigh" to (scheme.onSurface to scheme.surfaceContainerHigh),
-            "onSurface on surfaceContainerHighest" to (scheme.onSurface to scheme.surfaceContainerHighest),
-            "onSurfaceVariant on surface" to (scheme.onSurfaceVariant to scheme.surface),
-            "onSurfaceVariant on surfaceContainerLow" to (scheme.onSurfaceVariant to scheme.surfaceContainerLow),
-            "onSurfaceVariant on surfaceContainer" to (scheme.onSurfaceVariant to scheme.surfaceContainer),
-            "onSurfaceVariant on surfaceContainerHighest" to (scheme.onSurfaceVariant to scheme.surfaceContainerHighest),
-            "primary on surface" to (scheme.primary to scheme.surface),
-            "primary on surfaceContainerLow" to (scheme.primary to scheme.surfaceContainerLow),
-            "onError on error" to (scheme.onError to scheme.error),
-            "onErrorContainer on errorContainer" to (scheme.onErrorContainer to scheme.errorContainer),
-        )
+    private fun assertColorSchemeContrast(
+        name: String,
+        scheme: ColorScheme,
+    ) {
+        val pairs =
+            listOf(
+                "onPrimary on primary" to (scheme.onPrimary to scheme.primary),
+                "onPrimaryContainer on primaryContainer" to (scheme.onPrimaryContainer to scheme.primaryContainer),
+                "onSecondary on secondary" to (scheme.onSecondary to scheme.secondary),
+                "onSecondaryContainer on secondaryContainer" to (scheme.onSecondaryContainer to scheme.secondaryContainer),
+                "onTertiary on tertiary" to (scheme.onTertiary to scheme.tertiary),
+                "onTertiaryContainer on tertiaryContainer" to (scheme.onTertiaryContainer to scheme.tertiaryContainer),
+                "onBackground on background" to (scheme.onBackground to scheme.background),
+                "onSurface on surface" to (scheme.onSurface to scheme.surface),
+                "onSurface on surfaceContainerLowest" to (scheme.onSurface to scheme.surfaceContainerLowest),
+                "onSurface on surfaceContainerLow" to (scheme.onSurface to scheme.surfaceContainerLow),
+                "onSurface on surfaceContainer" to (scheme.onSurface to scheme.surfaceContainer),
+                "onSurface on surfaceContainerHigh" to (scheme.onSurface to scheme.surfaceContainerHigh),
+                "onSurface on surfaceContainerHighest" to (scheme.onSurface to scheme.surfaceContainerHighest),
+                "onSurfaceVariant on surface" to (scheme.onSurfaceVariant to scheme.surface),
+                "onSurfaceVariant on surfaceContainerLow" to (scheme.onSurfaceVariant to scheme.surfaceContainerLow),
+                "onSurfaceVariant on surfaceContainer" to (scheme.onSurfaceVariant to scheme.surfaceContainer),
+                "onSurfaceVariant on surfaceContainerHighest" to (scheme.onSurfaceVariant to scheme.surfaceContainerHighest),
+                "primary on surface" to (scheme.primary to scheme.surface),
+                "primary on surfaceContainerLow" to (scheme.primary to scheme.surfaceContainerLow),
+                "onError on error" to (scheme.onError to scheme.error),
+                "onErrorContainer on errorContainer" to (scheme.onErrorContainer to scheme.errorContainer),
+            )
 
         pairs.forEach { (label, pair) ->
             assertContrastAtLeast(
@@ -172,21 +177,25 @@ class ThemeContrastTest {
         }
     }
 
-    private fun assertExtendedColorsContrast(name: String, extended: PrivateSmsExtendedColors) {
-        val pairs = listOf(
-            "onPrimaryFixed on primaryFixed" to (extended.onPrimaryFixed to extended.primaryFixed),
-            "onPrimaryContainerSolid on primaryContainerSolid" to
-                (extended.onPrimaryContainerSolid to extended.primaryContainerSolid),
-            "onSecondaryFixed on secondaryFixed" to (extended.onSecondaryFixed to extended.secondaryFixed),
-            "onSecondaryFixedVariant on secondaryFixed" to
-                (extended.onSecondaryFixedVariant to extended.secondaryFixed),
-            "onAutoPayBadgeContainer on autoPayBadgeContainer" to
-                (extended.onAutoPayBadgeContainer to extended.autoPayBadgeContainer),
-            "onAvatarTealContainer on avatarTealContainer" to
-                (extended.onAvatarTealContainer to extended.avatarTealContainer),
-            "onAvatarCoralContainer on avatarCoralContainer" to
-                (extended.onAvatarCoralContainer to extended.avatarCoralContainer),
-        )
+    private fun assertExtendedColorsContrast(
+        name: String,
+        extended: PrivateSmsExtendedColors,
+    ) {
+        val pairs =
+            listOf(
+                "onPrimaryFixed on primaryFixed" to (extended.onPrimaryFixed to extended.primaryFixed),
+                "onPrimaryContainerSolid on primaryContainerSolid" to
+                    (extended.onPrimaryContainerSolid to extended.primaryContainerSolid),
+                "onSecondaryFixed on secondaryFixed" to (extended.onSecondaryFixed to extended.secondaryFixed),
+                "onSecondaryFixedVariant on secondaryFixed" to
+                    (extended.onSecondaryFixedVariant to extended.secondaryFixed),
+                "onAutoPayBadgeContainer on autoPayBadgeContainer" to
+                    (extended.onAutoPayBadgeContainer to extended.autoPayBadgeContainer),
+                "onAvatarTealContainer on avatarTealContainer" to
+                    (extended.onAvatarTealContainer to extended.avatarTealContainer),
+                "onAvatarCoralContainer on avatarCoralContainer" to
+                    (extended.onAvatarCoralContainer to extended.avatarCoralContainer),
+            )
 
         pairs.forEach { (label, pair) ->
             assertContrastAtLeast(
@@ -198,7 +207,10 @@ class ThemeContrastTest {
         }
     }
 
-    private fun assertColorPairMeetsAa(label: String, pair: ColorPair) {
+    private fun assertColorPairMeetsAa(
+        label: String,
+        pair: ColorPair,
+    ) {
         assertContrastAtLeast(
             label = "$label (text >= 4.5:1)",
             foreground = pair.content,
@@ -226,7 +238,10 @@ class ThemeContrastTest {
         )
     }
 
-    private fun contrastRatio(foreground: Color, background: Color): Double {
+    private fun contrastRatio(
+        foreground: Color,
+        background: Color,
+    ): Double {
         val l1 = relativeLuminance(foreground)
         val l2 = relativeLuminance(background)
         val lighter = max(l1, l2)

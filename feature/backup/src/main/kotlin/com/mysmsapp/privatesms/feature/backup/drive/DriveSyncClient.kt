@@ -24,10 +24,11 @@ interface DriveSyncClient {
     val isSupportedInFlavor: Boolean
 
     fun validateAllowedScope(scopeMode: DriveSyncScopeMode) {
-        val allowedScopes = setOf(
-            DriveSyncScopeMode.DRIVE_FILE_VISIBLE.oauthScope,
-            DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN.oauthScope,
-        )
+        val allowedScopes =
+            setOf(
+                DriveSyncScopeMode.DRIVE_FILE_VISIBLE.oauthScope,
+                DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN.oauthScope,
+            )
         require(scopeMode.oauthScope in allowedScopes) {
             "Disallowed Google Drive scope requested: ${scopeMode.oauthScope}"
         }
@@ -48,14 +49,15 @@ interface DriveSyncClient {
         fileName: String,
         encryptedPsmsbakBytes: ByteArray,
         keepLastN: Int,
-    ): DriveUploadOutcome = uploadEncryptedArchiveStream(
-        accessToken = accessToken,
-        scopeMode = scopeMode,
-        fileName = fileName,
-        archiveSizeBytes = encryptedPsmsbakBytes.size.toLong(),
-        openArchiveStream = { ByteArrayInputStream(encryptedPsmsbakBytes) },
-        keepLastN = keepLastN,
-    )
+    ): DriveUploadOutcome =
+        uploadEncryptedArchiveStream(
+            accessToken = accessToken,
+            scopeMode = scopeMode,
+            fileName = fileName,
+            archiveSizeBytes = encryptedPsmsbakBytes.size.toLong(),
+            openArchiveStream = { ByteArrayInputStream(encryptedPsmsbakBytes) },
+            keepLastN = keepLastN,
+        )
 
     suspend fun listRemoteBlobs(
         accessToken: String,
@@ -74,18 +76,17 @@ interface DriveSyncClient {
         sha256Hex: String,
         encryptedSizeBytes: Long,
         openBlobStream: () -> InputStream,
-    ): DriveUploadOutcome = DriveUploadOutcome.Failure(
-        errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
-        diagnosticCode = "blob_upload_not_supported",
-    )
+    ): DriveUploadOutcome =
+        DriveUploadOutcome.Failure(
+            errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+            diagnosticCode = "blob_upload_not_supported",
+        )
 
     suspend fun openRemoteBlobInputStream(
         accessToken: String,
         scopeMode: DriveSyncScopeMode,
         sha256Hex: String,
-    ): InputStream {
-        throw UnsupportedOperationException("Remote blob download is not supported in this client")
-    }
+    ): InputStream = throw UnsupportedOperationException("Remote blob download is not supported in this client")
 
     suspend fun pruneUnreferencedBlobs(
         accessToken: String,

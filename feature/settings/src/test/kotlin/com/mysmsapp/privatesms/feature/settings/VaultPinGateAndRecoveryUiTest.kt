@@ -34,8 +34,6 @@ import com.mysmsapp.privatesms.core.security.VaultPinStore
 import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
-import java.io.File
-import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -49,40 +47,46 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.io.IOException
 
 @OptIn(ExperimentalRoborazziApi::class)
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = RobolectricDeviceQualifiers.Pixel7)
 class VaultPinGateAndRecoveryUiTest {
-
     private val tempFolder = TemporaryFolder()
     private lateinit var db: PrivateSmsDatabase
 
-    private val databaseRule = object : ExternalResource() {
-        override fun before() {
-            val context = ApplicationProvider.getApplicationContext<Context>()
-            db = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
-                .allowMainThreadQueries()
-                .build()
-        }
+    private val databaseRule =
+        object : ExternalResource() {
+            override fun before() {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                db =
+                    Room
+                        .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                        .allowMainThreadQueries()
+                        .build()
+            }
 
-        override fun after() {
-            db.close()
+            override fun after() {
+                db.close()
+            }
         }
-    }
 
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @get:Rule
-    val ruleChain: RuleChain = RuleChain
-        .outerRule(tempFolder)
-        .around(databaseRule)
-        .around(composeRule)
+    val ruleChain: RuleChain =
+        RuleChain
+            .outerRule(tempFolder)
+            .around(databaseRule)
+            .around(composeRule)
 
-    private val recordScreenshotOptions = RoborazziOptions(
-        taskType = RoborazziTaskType.Record,
-    )
+    private val recordScreenshotOptions =
+        RoborazziOptions(
+            taskType = RoborazziTaskType.Record,
+        )
 
     @Test
     fun defaultSmsOffboardingSetupPinWhileLocked_gatesCreateSheetBehindBiometricVerification() {
@@ -96,7 +100,8 @@ class VaultPinGateAndRecoveryUiTest {
             fakeBiometric = fakeBiometric,
         )
 
-        composeRule.onNodeWithTag("restore_or_backup_before_switching_button")
+        composeRule
+            .onNodeWithTag("restore_or_backup_before_switching_button")
             .performScrollTo()
             .performClick()
         composeRule.waitForIdle()
@@ -130,20 +135,24 @@ class VaultPinGateAndRecoveryUiTest {
     fun pinStorageReadError_failsClosedDisplaysRecoveryPromptAndRecoversAfterBiometric() {
         var failRead = true
         val backingStore = InMemoryVaultPinStore()
-        val failingStore = object : VaultPinStore {
-            override val policy: VaultPinKeyPolicy = backingStore.policy
-            override fun read(): VaultPinRecord {
-                if (failRead) throw IOException("Keystore read error")
-                return backingStore.read()
-            }
+        val failingStore =
+            object : VaultPinStore {
+                override val policy: VaultPinKeyPolicy = backingStore.policy
 
-            override fun write(record: VaultPinRecord) = backingStore.write(record)
-            override fun clear() = backingStore.clear()
-        }
-        val authSession = VaultAuthSessionManager(
-            pinStore = failingStore,
-            pbkdf2Iterations = 10_000,
-        )
+                override fun read(): VaultPinRecord {
+                    if (failRead) throw IOException("Keystore read error")
+                    return backingStore.read()
+                }
+
+                override fun write(record: VaultPinRecord) = backingStore.write(record)
+
+                override fun clear() = backingStore.clear()
+            }
+        val authSession =
+            VaultAuthSessionManager(
+                pinStore = failingStore,
+                pbkdf2Iterations = 10_000,
+            )
         val fakeBiometric = FakeVaultBiometricAuthenticator(nextResult = VaultBiometricAuthResult.Cancelled)
         setUpLockedVaultRoute(
             folderName = "corrupt_pin_files",

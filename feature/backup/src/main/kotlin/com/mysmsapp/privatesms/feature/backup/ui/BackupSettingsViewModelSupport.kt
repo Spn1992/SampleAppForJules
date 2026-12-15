@@ -9,10 +9,10 @@ import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthResult
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthTokenTracker
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupExecutionReport
-import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 data class BackupSettingsViewModelOptions(
     val onScheduleUpdated: (BackupScheduleConfig) -> Unit = {},
@@ -50,11 +50,12 @@ internal fun refreshBackupSettingsUiState(
         safFolder = saf,
         lastVerifiedLabel = formatSafMetadata(saf),
         driveStatus = if (current.isDriveSupportedInFlavor) drive else drive.copy(enabled = false),
-        driveBannerAlert = if (current.isDriveSupportedInFlavor) {
-            DriveOAuthTokenTracker.evaluateAlert(drive, nowEpochMs)
-        } else {
-            null
-        },
+        driveBannerAlert =
+            if (current.isDriveSupportedInFlavor) {
+                DriveOAuthTokenTracker.evaluateAlert(drive, nowEpochMs)
+            } else {
+                null
+            },
         scheduleConfig = configRepository.getScheduleConfig(),
     )
 }
@@ -65,55 +66,57 @@ internal suspend fun exchangeDriveAuthCodeSafely(
     code: String,
     pending: DriveOAuthRequest,
     ioDispatcher: CoroutineDispatcher,
-): DriveOAuthResult = try {
-    withContext(ioDispatcher) {
-        driveOAuthClient.exchangeAuthorizationCode(
-            code = code,
-            codeVerifier = pending.codeVerifier,
-            redirectUri = pending.redirectUri,
+): DriveOAuthResult =
+    try {
+        withContext(ioDispatcher) {
+            driveOAuthClient.exchangeAuthorizationCode(
+                code = code,
+                codeVerifier = pending.codeVerifier,
+                redirectUri = pending.redirectUri,
+            )
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        DriveOAuthResult.Failed(
+            errorType = DriveOAuthErrorType.INVALID_GRANT,
+            message = e.message ?: "Google Drive sign-in failed",
         )
     }
-} catch (e: CancellationException) {
-    throw e
-} catch (e: Exception) {
-    DriveOAuthResult.Failed(
-        errorType = DriveOAuthErrorType.INVALID_GRANT,
-        message = e.message ?: "Google Drive sign-in failed",
-    )
-}
 
 internal suspend fun persistDriveOAuthOutcome(
     result: DriveOAuthResult,
     configRepository: BackupConfigRepository,
     clockEpochMs: () -> Long,
     ioDispatcher: CoroutineDispatcher,
-): String = when (result) {
-    is DriveOAuthResult.Authorized -> {
-        val now = clockEpochMs()
-        withContext(ioDispatcher) {
-            val existingRefreshToken = configRepository.getDriveRefreshToken()
-            configRepository.updateDriveOAuthTokens(
-                accessToken = result.token.accessToken,
-                refreshToken = result.token.refreshToken ?: existingRefreshToken,
-                expiresAtEpochMs = result.token.expiresAtEpochMs,
+): String =
+    when (result) {
+        is DriveOAuthResult.Authorized -> {
+            val now = clockEpochMs()
+            withContext(ioDispatcher) {
+                val existingRefreshToken = configRepository.getDriveRefreshToken()
+                configRepository.updateDriveOAuthTokens(
+                    accessToken = result.token.accessToken,
+                    refreshToken = result.token.refreshToken ?: existingRefreshToken,
+                    expiresAtEpochMs = result.token.expiresAtEpochMs,
+                )
+            }
+            val current = configRepository.getDriveSyncStatus()
+            configRepository.updateDriveSyncStatus(
+                current.copy(
+                    enabled = true,
+                    tokenIssuedAtEpochMs = now,
+                    lastErrorType = DriveOAuthErrorType.NONE,
+                ),
             )
+            "Google Drive connected"
         }
-        val current = configRepository.getDriveSyncStatus()
-        configRepository.updateDriveSyncStatus(
-            current.copy(
-                enabled = true,
-                tokenIssuedAtEpochMs = now,
-                lastErrorType = DriveOAuthErrorType.NONE,
-            ),
-        )
-        "Google Drive connected"
+        is DriveOAuthResult.Cancelled -> result.reason
+        is DriveOAuthResult.Failed -> {
+            recordDriveOAuthErrorIfEnabled(configRepository, result.errorType)
+            result.message
+        }
     }
-    is DriveOAuthResult.Cancelled -> result.reason
-    is DriveOAuthResult.Failed -> {
-        recordDriveOAuthErrorIfEnabled(configRepository, result.errorType)
-        result.message
-    }
-}
 
 internal fun recordDriveOAuthErrorIfEnabled(
     configRepository: BackupConfigRepository,
@@ -133,8 +136,9 @@ internal fun hasUsableDriveToken(
     val accessToken = configRepository.getDriveAccessToken()
     val refreshToken = configRepository.getDriveRefreshToken()
     val expiresAt = configRepository.getDriveAccessTokenExpiresAtEpochMs()
-    val accessValid = !accessToken.isNullOrBlank() &&
-        (expiresAt == null || expiresAt > nowEpochMs + expirySkewMs)
+    val accessValid =
+        !accessToken.isNullOrBlank() &&
+            (expiresAt == null || expiresAt > nowEpochMs + expirySkewMs)
     return accessValid || !refreshToken.isNullOrBlank()
 }
 
@@ -165,10 +169,11 @@ internal fun formatSafMetadata(saf: SafFolderConfig?): String {
         return "Ready · Encrypted .psmsbak archives rotate automatically"
     }
     val sizeMb = sizeBytes.toDouble() / (1024.0 * 1024.0)
-    val formattedSize = if (sizeMb >= 0.1) {
-        String.format(Locale.US, "%.1f MB", sizeMb)
-    } else {
-        String.format(Locale.US, "%.1f KB", sizeBytes.toDouble() / 1024.0)
-    }
+    val formattedSize =
+        if (sizeMb >= 0.1) {
+            String.format(Locale.US, "%.1f MB", sizeMb)
+        } else {
+            String.format(Locale.US, "%.1f KB", sizeBytes.toDouble() / 1024.0)
+        }
     return "Last verified · $formattedSize (.psmsbak)"
 }

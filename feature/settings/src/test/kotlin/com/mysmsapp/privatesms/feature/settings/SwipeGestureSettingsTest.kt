@@ -39,92 +39,108 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h844dp-xxhdpi")
 class SwipeGestureSettingsTest {
-
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     @Suppress("LongMethod")
-    fun `selecting left and right swipe gestures in Settings persists to AppMetadataDao`() = runTest {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val db = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
-            .allowMainThreadQueries()
-            .setQueryExecutor(Runnable::run)
-            .setTransactionExecutor(Runnable::run)
-            .build()
-        try {
-            val prefsStore = SwipeGesturePreferencesStore(db.appMetadataDao())
-            val onboarding = object : OnboardingStateStore {
-                override val completionState: StateFlow<OnboardingCompletionState> =
-                    MutableStateFlow(OnboardingCompletionState.Completed)
-                override fun completionStateSync(): OnboardingCompletionState =
-                    OnboardingCompletionState.Completed
-                override suspend fun markOnboardingCompleted() = Unit
-                override suspend fun resetOnboarding() = Unit
-            }
-            val roleController = object : SmsRoleController {
-                override val packageName: String = context.packageName
-                override val sdkInt: Int = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
-                override fun isSmsRoleAvailable(): Boolean = true
-                override fun isSmsRoleHeld(): Boolean = true
-                override fun isNotificationsPermissionGranted(): Boolean = true
-                override fun createRequestSmsRoleIntent(): Intent = Intent()
-                override fun createAppInfoSettingsIntent(): Intent = Intent()
-            }
-            val sorter = DefaultBackgroundInboxSorter(
-                onboardingStateStore = onboarding,
-                smsRoleController = roleController,
-                accessGuard = TelephonyAccessGuard(onboarding, roleController),
-                inboxCounter = object : com.mysmsapp.privatesms.core.telephony.TelephonyInboxCounter {
-                    override suspend fun countInboxMessagesReadOnly(): Int = 0
-                },
-                ioDispatcher = UnconfinedTestDispatcher(testScheduler),
-            )
-            val detector = object : InstallSourceDetector {
-                override fun classifyInstallSource(): InstallSourceClassification =
-                    InstallSourceClassification.fromApi33InstallSource(34, 1)
-                override fun detectOemSkin(): OemSkin = OemSkin.SAMSUNG
-            }
+    fun `selecting left and right swipe gestures in Settings persists to AppMetadataDao`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db =
+                Room
+                    .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                    .allowMainThreadQueries()
+                    .setQueryExecutor(Runnable::run)
+                    .setTransactionExecutor(Runnable::run)
+                    .build()
+            try {
+                val prefsStore = SwipeGesturePreferencesStore(db.appMetadataDao())
+                val onboarding =
+                    object : OnboardingStateStore {
+                        override val completionState: StateFlow<OnboardingCompletionState> =
+                            MutableStateFlow(OnboardingCompletionState.Completed)
 
-            val viewModel = SettingsViewModel(
-                installSourceDetector = detector,
-                smsRoleController = roleController,
-                backgroundInboxSorter = sorter,
-                swipeGesturePreferencesStore = prefsStore,
-            )
+                        override fun completionStateSync(): OnboardingCompletionState = OnboardingCompletionState.Completed
 
-            assertEquals(InboxSwipeAction.MARK_READ_UNREAD, viewModel.uiState.value.leftSwipeAction)
-            assertEquals(InboxSwipeAction.MOVE_TO, viewModel.uiState.value.rightSwipeAction)
+                        override suspend fun markOnboardingCompleted() = Unit
 
-            composeRule.setContent {
-                MySmsTheme {
-                    SettingsRoute(
-                        viewModel = viewModel,
-                        onBackClick = {},
+                        override suspend fun resetOnboarding() = Unit
+                    }
+                val roleController =
+                    object : SmsRoleController {
+                        override val packageName: String = context.packageName
+                        override val sdkInt: Int = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+
+                        override fun isSmsRoleAvailable(): Boolean = true
+
+                        override fun isSmsRoleHeld(): Boolean = true
+
+                        override fun isNotificationsPermissionGranted(): Boolean = true
+
+                        override fun createRequestSmsRoleIntent(): Intent = Intent()
+
+                        override fun createAppInfoSettingsIntent(): Intent = Intent()
+                    }
+                val sorter =
+                    DefaultBackgroundInboxSorter(
+                        onboardingStateStore = onboarding,
+                        smsRoleController = roleController,
+                        accessGuard = TelephonyAccessGuard(onboarding, roleController),
+                        inboxCounter =
+                            object : com.mysmsapp.privatesms.core.telephony.TelephonyInboxCounter {
+                                override suspend fun countInboxMessagesReadOnly(): Int = 0
+                            },
+                        ioDispatcher = UnconfinedTestDispatcher(testScheduler),
                     )
+                val detector =
+                    object : InstallSourceDetector {
+                        override fun classifyInstallSource(): InstallSourceClassification =
+                            InstallSourceClassification.fromApi33InstallSource(34, 1)
+
+                        override fun detectOemSkin(): OemSkin = OemSkin.SAMSUNG
+                    }
+
+                val viewModel =
+                    SettingsViewModel(
+                        installSourceDetector = detector,
+                        smsRoleController = roleController,
+                        backgroundInboxSorter = sorter,
+                        swipeGesturePreferencesStore = prefsStore,
+                    )
+
+                assertEquals(InboxSwipeAction.MARK_READ_UNREAD, viewModel.uiState.value.leftSwipeAction)
+                assertEquals(InboxSwipeAction.MOVE_TO, viewModel.uiState.value.rightSwipeAction)
+
+                composeRule.setContent {
+                    MySmsTheme {
+                        SettingsRoute(
+                            viewModel = viewModel,
+                            onBackClick = {},
+                        )
+                    }
                 }
+                composeRule.waitForIdle()
+
+                composeRule
+                    .onNodeWithTag(SettingsTestTags.leftSwipeOption(InboxSwipeAction.ARCHIVE))
+                    .performScrollTo()
+                    .performClick()
+                composeRule
+                    .onNodeWithTag(SettingsTestTags.rightSwipeOption(InboxSwipeAction.STAR))
+                    .performScrollTo()
+                    .performClick()
+                composeRule.waitForIdle()
+
+                assertEquals(InboxSwipeAction.ARCHIVE, viewModel.uiState.value.leftSwipeAction)
+                assertEquals(InboxSwipeAction.STAR, viewModel.uiState.value.rightSwipeAction)
+
+                val persisted = prefsStore.getPreferences()
+                assertEquals(InboxSwipeAction.ARCHIVE, persisted.leftSwipeAction)
+                assertEquals(InboxSwipeAction.STAR, persisted.rightSwipeAction)
+            } finally {
+                db.close()
             }
-            composeRule.waitForIdle()
-
-            composeRule
-                .onNodeWithTag(SettingsTestTags.leftSwipeOption(InboxSwipeAction.ARCHIVE))
-                .performScrollTo()
-                .performClick()
-            composeRule
-                .onNodeWithTag(SettingsTestTags.rightSwipeOption(InboxSwipeAction.STAR))
-                .performScrollTo()
-                .performClick()
-            composeRule.waitForIdle()
-
-            assertEquals(InboxSwipeAction.ARCHIVE, viewModel.uiState.value.leftSwipeAction)
-            assertEquals(InboxSwipeAction.STAR, viewModel.uiState.value.rightSwipeAction)
-
-            val persisted = prefsStore.getPreferences()
-            assertEquals(InboxSwipeAction.ARCHIVE, persisted.leftSwipeAction)
-            assertEquals(InboxSwipeAction.STAR, persisted.rightSwipeAction)
-        } finally {
-            db.close()
         }
-    }
 }

@@ -29,16 +29,20 @@ data class MmsCarrierConfig(
         const val DEFAULT_MAX_IMAGE_HEIGHT: Int = 1200
         const val DEFAULT_RECIPIENT_LIMIT: Int = 20
 
-        fun fromCarrierBundle(subscriptionId: Int, bundle: Bundle?): MmsCarrierConfig {
+        fun fromCarrierBundle(
+            subscriptionId: Int,
+            bundle: Bundle?,
+        ): MmsCarrierConfig {
             if (bundle == null) {
                 return MmsCarrierConfig(subscriptionId = subscriptionId)
             }
             val rawMaxBytes = bundle.getInt(SmsManager.MMS_CONFIG_MAX_MESSAGE_SIZE, DEFAULT_MAX_MESSAGE_SIZE_BYTES)
-            val maxBytes = if (rawMaxBytes <= 0) {
-                DEFAULT_MAX_MESSAGE_SIZE_BYTES
-            } else {
-                rawMaxBytes.coerceIn(MIN_SAFE_MESSAGE_SIZE_BYTES, MAX_SAFE_MESSAGE_SIZE_BYTES)
-            }
+            val maxBytes =
+                if (rawMaxBytes <= 0) {
+                    DEFAULT_MAX_MESSAGE_SIZE_BYTES
+                } else {
+                    rawMaxBytes.coerceIn(MIN_SAFE_MESSAGE_SIZE_BYTES, MAX_SAFE_MESSAGE_SIZE_BYTES)
+                }
 
             val rawWidth = bundle.getInt(SmsManager.MMS_CONFIG_MAX_IMAGE_WIDTH, DEFAULT_MAX_IMAGE_WIDTH)
             val rawHeight = bundle.getInt(SmsManager.MMS_CONFIG_MAX_IMAGE_HEIGHT, DEFAULT_MAX_IMAGE_HEIGHT)
@@ -49,24 +53,28 @@ data class MmsCarrierConfig(
                 maxMessageSizeBytes = maxBytes,
                 maxImageWidth = if (rawWidth > 0) rawWidth else DEFAULT_MAX_IMAGE_WIDTH,
                 maxImageHeight = if (rawHeight > 0) rawHeight else DEFAULT_MAX_IMAGE_HEIGHT,
-                recipientLimit = if (rawRecipients > 0 && rawRecipients < Int.MAX_VALUE) {
-                    rawRecipients
-                } else {
-                    DEFAULT_RECIPIENT_LIMIT
-                },
+                recipientLimit =
+                    if (rawRecipients > 0 && rawRecipients < Int.MAX_VALUE) {
+                        rawRecipients
+                    } else {
+                        DEFAULT_RECIPIENT_LIMIT
+                    },
                 groupMmsEnabled = bundle.getBoolean(SmsManager.MMS_CONFIG_GROUP_MMS_ENABLED, true),
-                supportContentDisposition = bundle.getBoolean(
-                    SmsManager.MMS_CONFIG_SUPPORT_MMS_CONTENT_DISPOSITION,
-                    true,
-                ),
-                deliveryReportsEnabled = bundle.getBoolean(
-                    SmsManager.MMS_CONFIG_MMS_DELIVERY_REPORT_ENABLED,
-                    false,
-                ),
-                readReportsEnabled = bundle.getBoolean(
-                    SmsManager.MMS_CONFIG_MMS_READ_REPORT_ENABLED,
-                    false,
-                ),
+                supportContentDisposition =
+                    bundle.getBoolean(
+                        SmsManager.MMS_CONFIG_SUPPORT_MMS_CONTENT_DISPOSITION,
+                        true,
+                    ),
+                deliveryReportsEnabled =
+                    bundle.getBoolean(
+                        SmsManager.MMS_CONFIG_MMS_DELIVERY_REPORT_ENABLED,
+                        false,
+                    ),
+                readReportsEnabled =
+                    bundle.getBoolean(
+                        SmsManager.MMS_CONFIG_MMS_READ_REPORT_ENABLED,
+                        false,
+                    ),
             )
         }
     }
@@ -77,12 +85,13 @@ interface MmsCarrierConfigResolver {
 }
 
 @Singleton
-class AndroidMmsCarrierConfigResolver @Inject constructor(
-    private val smsManagerGateway: MmsSmsManagerGateway,
-) : MmsCarrierConfigResolver {
-
-    override fun resolveForSubscription(subscriptionId: Int): MmsCarrierConfig {
-        val bundle = smsManagerGateway.getCarrierConfigValues(subscriptionId)
-        return MmsCarrierConfig.fromCarrierBundle(subscriptionId, bundle)
+class AndroidMmsCarrierConfigResolver
+    @Inject
+    constructor(
+        private val smsManagerGateway: MmsSmsManagerGateway,
+    ) : MmsCarrierConfigResolver {
+        override fun resolveForSubscription(subscriptionId: Int): MmsCarrierConfig {
+            val bundle = smsManagerGateway.getCarrierConfigValues(subscriptionId)
+            return MmsCarrierConfig.fromCarrierBundle(subscriptionId, bundle)
+        }
     }
-}

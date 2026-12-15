@@ -26,12 +26,14 @@ internal class ComposeDraftStorage(
     suspend fun restore(): RestoredComposeDraft? {
         val dao = appMetadataDao ?: return null
         return withContext(ioDispatcher) {
-            val savedRecipients = runCatching {
-                dao.getByKey(KEY_RECIPIENTS)?.metadataValue
-            }.getOrNull().orEmpty()
-            val savedBody = runCatching {
-                dao.getByKey(KEY_BODY)?.metadataValue
-            }.getOrNull().orEmpty()
+            val savedRecipients =
+                runCatching {
+                    dao.getByKey(KEY_RECIPIENTS)?.metadataValue
+                }.getOrNull().orEmpty()
+            val savedBody =
+                runCatching {
+                    dao.getByKey(KEY_BODY)?.metadataValue
+                }.getOrNull().orEmpty()
             if (savedRecipients.isNotBlank() || savedBody.isNotBlank()) {
                 RestoredComposeDraft(recipients = savedRecipients, body = savedBody)
             } else {
@@ -61,7 +63,10 @@ internal class ComposeDraftStorage(
         return trimmedRecipients.isNotEmpty() || trimmedBody.isNotEmpty()
     }
 
-    suspend fun clear(recipientSnapshot: List<String>, roleHeld: Boolean) {
+    suspend fun clear(
+        recipientSnapshot: List<String>,
+        roleHeld: Boolean,
+    ) {
         val singleRecipient = recipientSnapshot.singleOrNull() ?: lastPersistedSingleRecipient
         withContext(ioDispatcher) {
             clearInternal(singleRecipient, roleHeld)
@@ -72,7 +77,10 @@ internal class ComposeDraftStorage(
         }
     }
 
-    private suspend fun upsertMetadataDraft(recipients: String, body: String) {
+    private suspend fun upsertMetadataDraft(
+        recipients: String,
+        body: String,
+    ) {
         val dao = appMetadataDao ?: return
         val now = System.currentTimeMillis()
         runCatching {
@@ -120,7 +128,10 @@ internal class ComposeDraftStorage(
         }
     }
 
-    private suspend fun clearInternal(singleRecipient: String?, roleHeld: Boolean) {
+    private suspend fun clearInternal(
+        singleRecipient: String?,
+        roleHeld: Boolean,
+    ) {
         runCatching { appMetadataDao?.deleteByKey(KEY_RECIPIENTS) }
         runCatching { appMetadataDao?.deleteByKey(KEY_BODY) }
         if (roleHeld && !singleRecipient.isNullOrBlank()) {
@@ -139,11 +150,12 @@ internal class ComposeDraftStorage(
 internal object ComposeRecipientHelpers {
     fun activeRecipientToken(recipientsText: String): String {
         val lastDelimiter = recipientsText.lastIndexOfAny(charArrayOf(',', ';'))
-        val tail = if (lastDelimiter >= 0) {
-            recipientsText.substring(lastDelimiter + 1)
-        } else {
-            recipientsText
-        }
+        val tail =
+            if (lastDelimiter >= 0) {
+                recipientsText.substring(lastDelimiter + 1)
+            } else {
+                recipientsText
+            }
         return tail.trim()
     }
 
@@ -154,11 +166,12 @@ internal object ComposeRecipientHelpers {
     ): String {
         val cleanedNew = newNumber.trim()
         if (cleanedNew.isEmpty()) return currentRecipients
-        val existingTokens = currentRecipients
-            .split(',', ';')
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .toMutableList()
+        val existingTokens =
+            currentRecipients
+                .split(',', ';')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .toMutableList()
 
         if (replaceTrailingToken && existingTokens.isNotEmpty()) {
             existingTokens.removeAt(existingTokens.lastIndex)

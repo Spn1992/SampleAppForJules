@@ -15,12 +15,12 @@ import java.security.GeneralSecurityException
 import java.util.UUID
 
 class DualSlotEnvelopeAndKdfTest {
-
-    private val fastTestArgon2Config = Argon2idConfig(
-        memoryKiB = Argon2idConfig.MIN_MEMORY_KIB, // 16 MiB minimum anti-downgrade floor
-        iterations = 2,
-        parallelism = 1,
-    )
+    private val fastTestArgon2Config =
+        Argon2idConfig(
+            memoryKiB = Argon2idConfig.MIN_MEMORY_KIB, // 16 MiB minimum anti-downgrade floor
+            iterations = 2,
+            parallelism = 1,
+        )
 
     @Test
     fun `BouncyCastle Argon2id matches official RFC 9106 Section 5_3 test vector`() {
@@ -32,19 +32,22 @@ class DualSlotEnvelopeAndKdfTest {
         val secret = ByteArray(8) { 0x03 }
         val associatedData = ByteArray(12) { 0x04 }
 
-        val params = org.bouncycastle.crypto.params.Argon2Parameters.Builder(
-            org.bouncycastle.crypto.params.Argon2Parameters.ARGON2_id
-        )
-            .withVersion(org.bouncycastle.crypto.params.Argon2Parameters.ARGON2_VERSION_13)
-            .withIterations(3)
-            .withMemoryAsKB(32)
-            .withParallelism(4)
-            .withSalt(salt)
-            .withSecret(secret)
-            .withAdditional(associatedData)
-            .build()
+        val params =
+            org.bouncycastle.crypto.params.Argon2Parameters
+                .Builder(
+                    org.bouncycastle.crypto.params.Argon2Parameters.ARGON2_id,
+                ).withVersion(org.bouncycastle.crypto.params.Argon2Parameters.ARGON2_VERSION_13)
+                .withIterations(3)
+                .withMemoryAsKB(32)
+                .withParallelism(4)
+                .withSalt(salt)
+                .withSecret(secret)
+                .withAdditional(associatedData)
+                .build()
         val rfcTag = ByteArray(32)
-        org.bouncycastle.crypto.generators.Argon2BytesGenerator().apply { init(params) }
+        org.bouncycastle.crypto.generators
+            .Argon2BytesGenerator()
+            .apply { init(params) }
             .generateBytes(password, rfcTag, 0, 32)
         val expectedRfc9106Hex = "0d640df58d78766c08c037a34a8b53c9d01ef0452d75b65eb52520e96b01e659"
         assertEquals(expectedRfc9106Hex, rfcTag.joinToString("") { "%02x".format(it) })
@@ -59,13 +62,15 @@ class DualSlotEnvelopeAndKdfTest {
 
     @Test
     fun `Slot 1 KDF falls back cleanly to BouncyCastle Argon2id when native JNI fails`() {
-        val alwaysFailingNative = Argon2idEngine { _, _, _, _ ->
-            throw UnsatisfiedLinkError("Simulated missing libargon2jni.so")
-        }
-        val kdf = BackupKeyDerivation(
-            nativeArgon2Engine = alwaysFailingNative,
-            jvmArgon2Engine = BouncyCastleArgon2Engine,
-        )
+        val alwaysFailingNative =
+            Argon2idEngine { _, _, _, _ ->
+                throw UnsatisfiedLinkError("Simulated missing libargon2jni.so")
+            }
+        val kdf =
+            BackupKeyDerivation(
+                nativeArgon2Engine = alwaysFailingNative,
+                jvmArgon2Engine = BouncyCastleArgon2Engine,
+            )
         val salt = ByteArray(16) { (it + 7).toByte() }
         val passphrase = "correct-horse-battery-staple".toCharArray()
 
@@ -89,52 +94,58 @@ class DualSlotEnvelopeAndKdfTest {
 
     @Test
     fun `Slot 1 KDF throws LowMemoryKdfFallbackRequiredException under STRICT_ARGON2ID and allows 16 MiB retry or consented PBKDF2 once`() {
-        val oomOn64MiB = Argon2idEngine { passwordUtf8, salt, config, outputLength ->
-            if (config.memoryKiB >= Argon2idConfig.DEFAULT_MEMORY_KIB) {
-                throw OutOfMemoryError("Simulated 64 MiB Argon2id OOM on constrained device")
+        val oomOn64MiB =
+            Argon2idEngine { passwordUtf8, salt, config, outputLength ->
+                if (config.memoryKiB >= Argon2idConfig.DEFAULT_MEMORY_KIB) {
+                    throw OutOfMemoryError("Simulated 64 MiB Argon2id OOM on constrained device")
+                }
+                BouncyCastleArgon2Engine.derive(passwordUtf8, salt, config, outputLength)
             }
-            BouncyCastleArgon2Engine.derive(passwordUtf8, salt, config, outputLength)
-        }
-        val alwaysFailingArgon2 = Argon2idEngine { _, _, _, _ ->
-            throw OutOfMemoryError("Simulated Argon2id OOM across all memory tiers")
-        }
+        val alwaysFailingArgon2 =
+            Argon2idEngine { _, _, _, _ ->
+                throw OutOfMemoryError("Simulated Argon2id OOM across all memory tiers")
+            }
 
-        val partialOomKdf = BackupKeyDerivation(
-            nativeArgon2Engine = alwaysFailingArgon2,
-            jvmArgon2Engine = oomOn64MiB,
-            pbkdf2Iterations = 600_000,
-        )
+        val partialOomKdf =
+            BackupKeyDerivation(
+                nativeArgon2Engine = alwaysFailingArgon2,
+                jvmArgon2Engine = oomOn64MiB,
+                pbkdf2Iterations = 600_000,
+            )
         val partialOomManager = DualSlotEnvelopeManager(keyDerivation = partialOomKdf)
         val passphrase = "fallback-passphrase-नमस्ते".toCharArray()
         val recoveryKey = RecoveryKey.generate()
 
         // Default STRICT_ARGON2ID must pause with LowMemoryKdfFallbackRequiredException instead of silently downgrading
-        val exception = assertThrows(LowMemoryKdfFallbackRequiredException::class.java) {
-            partialOomManager.createEnvelope(
-                passphrase = passphrase,
-                recoveryKey = recoveryKey,
-                argon2Config = Argon2idConfig(), // 64 MiB default
-            )
-        }
+        val exception =
+            assertThrows(LowMemoryKdfFallbackRequiredException::class.java) {
+                partialOomManager.createEnvelope(
+                    passphrase = passphrase,
+                    recoveryKey = recoveryKey,
+                    argon2Config = Argon2idConfig(), // 64 MiB default
+                )
+            }
         assertEquals(Argon2idConfig.DEFAULT_MEMORY_KIB, exception.requestedMemoryKiB)
         assertEquals(Argon2idConfig.MIN_MEMORY_KIB, exception.recommendedRetryMemoryKiB)
 
         // Retrying with 16 MiB Argon2id succeeds under STRICT_ARGON2ID
-        val retried16MiB = partialOomManager.createEnvelope(
-            passphrase = passphrase,
-            recoveryKey = recoveryKey,
-            argon2Config = fastTestArgon2Config,
-            kdfFallbackPolicy = KdfFallbackPolicy.STRICT_ARGON2ID,
-        )
+        val retried16MiB =
+            partialOomManager.createEnvelope(
+                passphrase = passphrase,
+                recoveryKey = recoveryKey,
+                argon2Config = fastTestArgon2Config,
+                kdfFallbackPolicy = KdfFallbackPolicy.STRICT_ARGON2ID,
+            )
         assertEquals(Slot1KdfAlgorithm.ARGON2ID_V13, retried16MiB.header.slot1KdfSpec.algorithm)
         assertEquals(Argon2idConfig.MIN_MEMORY_KIB, retried16MiB.header.slot1KdfSpec.memoryKiB)
 
         // When Argon2id fails completely, STRICT_ARGON2ID still throws; USER_CONSENTED_PBKDF2_ONCE uses PBKDF2
-        val totalOomKdf = BackupKeyDerivation(
-            nativeArgon2Engine = alwaysFailingArgon2,
-            jvmArgon2Engine = alwaysFailingArgon2,
-            pbkdf2Iterations = 600_000,
-        )
+        val totalOomKdf =
+            BackupKeyDerivation(
+                nativeArgon2Engine = alwaysFailingArgon2,
+                jvmArgon2Engine = alwaysFailingArgon2,
+                pbkdf2Iterations = 600_000,
+            )
         val totalOomManager = DualSlotEnvelopeManager(keyDerivation = totalOomKdf)
         assertThrows(LowMemoryKdfFallbackRequiredException::class.java) {
             totalOomManager.createEnvelope(
@@ -144,12 +155,13 @@ class DualSlotEnvelopeAndKdfTest {
             )
         }
 
-        val consentedPbkdf2 = totalOomManager.createEnvelope(
-            passphrase = passphrase,
-            recoveryKey = recoveryKey,
-            argon2Config = fastTestArgon2Config,
-            kdfFallbackPolicy = KdfFallbackPolicy.USER_CONSENTED_PBKDF2_ONCE,
-        )
+        val consentedPbkdf2 =
+            totalOomManager.createEnvelope(
+                passphrase = passphrase,
+                recoveryKey = recoveryKey,
+                argon2Config = fastTestArgon2Config,
+                kdfFallbackPolicy = KdfFallbackPolicy.USER_CONSENTED_PBKDF2_ONCE,
+            )
         assertEquals(Slot1KdfAlgorithm.PBKDF2_HMAC_SHA256, consentedPbkdf2.header.slot1KdfSpec.algorithm)
         assertEquals(600_000, consentedPbkdf2.header.slot1KdfSpec.iterations)
         assertEquals(DerivedSlot1Kek.Backend.PBKDF2_HMAC_SHA256, consentedPbkdf2.slot1BackendUsed)
@@ -187,11 +199,12 @@ class DualSlotEnvelopeAndKdfTest {
 
         // Simulate user typing lowercase without hyphens and Crockford 0/O and 1/I/L substitutions
         val canonical = key.printableCode
-        val userTyped = canonical
-            .replace("-", " ")
-            .lowercase()
-            .replace('0', 'o')
-            .replace('1', 'l')
+        val userTyped =
+            canonical
+                .replace("-", " ")
+                .lowercase()
+                .replace('0', 'o')
+                .replace('1', 'l')
 
         val parsed = RecoveryKey.parse(userTyped)
         assertEquals(canonical, parsed.printableCode)
@@ -221,12 +234,13 @@ class DualSlotEnvelopeAndKdfTest {
         val wrongRecoveryKey = RecoveryKey.generate()
         val payload = "Sensitive OTP 482910 and bank alert".toByteArray(StandardCharsets.UTF_8)
 
-        val created = manager.createEnvelope(
-            passphrase = passphrase,
-            recoveryKey = recoveryKey,
-            argon2Config = fastTestArgon2Config,
-            backupId = UUID.randomUUID(),
-        )
+        val created =
+            manager.createEnvelope(
+                passphrase = passphrase,
+                recoveryKey = recoveryKey,
+                argon2Config = fastTestArgon2Config,
+                backupId = UUID.randomUUID(),
+            )
 
         val cipherOut = ByteArrayOutputStream()
         cipherOut.write(created.header.rawHeaderBytes)
@@ -240,9 +254,10 @@ class DualSlotEnvelopeAndKdfTest {
             val parsedHeader = BackupEnvelopeHeader.readFrom(input)
             val openedSlot1 = manager.unwrapWithPassphrase(parsedHeader, passphrase)
             assertEquals(UnlockSlot.PASSPHRASE_SLOT_1, openedSlot1.unlockedSlot)
-            val decrypted = openedSlot1.streamingAead.newDecryptingStream(input, openedSlot1.associatedData).use {
-                it.readBytes()
-            }
+            val decrypted =
+                openedSlot1.streamingAead.newDecryptingStream(input, openedSlot1.associatedData).use {
+                    it.readBytes()
+                }
             assertArrayEquals(payload, decrypted)
         }
 
@@ -251,9 +266,10 @@ class DualSlotEnvelopeAndKdfTest {
             val parsedHeader = BackupEnvelopeHeader.readFrom(input)
             val openedSlot2 = manager.unwrapWithRecoveryKey(parsedHeader, recoveryKey)
             assertEquals(UnlockSlot.RECOVERY_KEY_SLOT_2, openedSlot2.unlockedSlot)
-            val decrypted = openedSlot2.streamingAead.newDecryptingStream(input, openedSlot2.associatedData).use {
-                it.readBytes()
-            }
+            val decrypted =
+                openedSlot2.streamingAead.newDecryptingStream(input, openedSlot2.associatedData).use {
+                    it.readBytes()
+                }
             assertArrayEquals(payload, decrypted)
         }
 
@@ -275,11 +291,12 @@ class DualSlotEnvelopeAndKdfTest {
         val passphrase = "commitment-test-passphrase".toCharArray()
         val recoveryKey = RecoveryKey.generate()
 
-        val created = manager.createEnvelope(
-            passphrase = passphrase,
-            recoveryKey = recoveryKey,
-            argon2Config = fastTestArgon2Config,
-        )
+        val created =
+            manager.createEnvelope(
+                passphrase = passphrase,
+                recoveryKey = recoveryKey,
+                argon2Config = fastTestArgon2Config,
+            )
 
         val originalHeaderBytes = created.header.rawHeaderBytes
         val slot2Bytes = created.header.slot2WrappedKeyset
@@ -333,7 +350,10 @@ class DualSlotEnvelopeAndKdfTest {
         assertFalse(check.any { it.toInt() != 0 })
     }
 
-    private fun findSubArrayOffset(haystack: ByteArray, needle: ByteArray): Int {
+    private fun findSubArrayOffset(
+        haystack: ByteArray,
+        needle: ByteArray,
+    ): Int {
         outer@ for (i in 0..haystack.size - needle.size) {
             for (j in needle.indices) {
                 if (haystack[i + j] != needle[j]) continue@outer

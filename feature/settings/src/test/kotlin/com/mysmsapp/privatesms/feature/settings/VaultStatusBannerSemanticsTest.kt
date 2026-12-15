@@ -25,7 +25,6 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
 class VaultStatusBannerSemanticsTest {
-
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
@@ -35,16 +34,17 @@ class VaultStatusBannerSemanticsTest {
             MySmsTheme(darkTheme = false) {
                 Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                     VaultAndRecycleBinScreen(
-                        inventory = VaultTrashInventory(
-                            vaultConversationCount = 0,
-                            vaultMessageCount = 0,
-                            vaultMmsPhotoCount = 0,
-                            isVaultBiometricLocked = true,
-                            recycleBinMessageCount = 0,
-                            recycleBinMmsCount = 0,
-                            recycleBinLeadItemTitle = null,
-                            hiddenThreads = emptyList(),
-                        ),
+                        inventory =
+                            VaultTrashInventory(
+                                vaultConversationCount = 0,
+                                vaultMessageCount = 0,
+                                vaultMmsPhotoCount = 0,
+                                isVaultBiometricLocked = true,
+                                recycleBinMessageCount = 0,
+                                recycleBinMmsCount = 0,
+                                recycleBinLeadItemTitle = null,
+                                hiddenThreads = emptyList(),
+                            ),
                         statusMessage = "Recycle Bin permanently emptied.",
                         onNavigateBack = {},
                         onManageVaultClick = {},
@@ -58,7 +58,8 @@ class VaultStatusBannerSemanticsTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("vault_status_banner")
+        composeRule
+            .onNodeWithTag("vault_status_banner")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }

@@ -34,9 +34,6 @@ import com.mysmsapp.privatesms.core.telephony.TelephonyInboxCounter
 import com.mysmsapp.privatesms.core.telephony.TelephonyInboxThreadLoader
 import com.mysmsapp.privatesms.feature.inbox.InboxMessagesRepository
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
-import java.io.File
-import java.util.Locale
-import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -55,11 +52,13 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h844dp-xxhdpi")
 class ScopedTabObserversAndSyncBenchmarkTest {
-
     @get:Rule
     val composeRule = createEmptyComposeRule()
 
@@ -70,10 +69,11 @@ class ScopedTabObserversAndSyncBenchmarkTest {
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         database = PrivateSmsDatabase.buildInMemoryForTest(context)
-        val componentActivityInfo = android.content.pm.ActivityInfo().apply {
-            name = ComponentActivity::class.java.name
-            packageName = context.packageName
-        }
+        val componentActivityInfo =
+            android.content.pm.ActivityInfo().apply {
+                name = ComponentActivity::class.java.name
+                packageName = context.packageName
+            }
         shadowOf(context.packageManager).addOrUpdateActivity(componentActivityInfo)
     }
 
@@ -90,14 +90,15 @@ class ScopedTabObserversAndSyncBenchmarkTest {
         val viewModelProcessCorpusCalls = AtomicInteger(0)
 
         val inboxRepo = InboxMessagesRepository(database.vaultTrashDao())
-        val trackedVisibleMessagesFlow = inboxRepo.observeVisibleInboxMessages()
-            .onStart {
-                val active = activeSearchCollectors.incrementAndGet()
-                maxSearchCollectors.accumulateAndGet(active, ::maxOf)
-            }
-            .onCompletion {
-                activeSearchCollectors.decrementAndGet()
-            }
+        val trackedVisibleMessagesFlow =
+            inboxRepo
+                .observeVisibleInboxMessages()
+                .onStart {
+                    val active = activeSearchCollectors.incrementAndGet()
+                    maxSearchCollectors.accumulateAndGet(active, ::maxOf)
+                }.onCompletion {
+                    activeSearchCollectors.decrementAndGet()
+                }
 
         var activeSection by mutableStateOf(PrimarySectionTab.MESSAGES)
 
@@ -116,9 +117,21 @@ class ScopedTabObserversAndSyncBenchmarkTest {
             composeRule.waitForIdle()
 
             assertEquals("Finance tab must not compose while user remains on MESSAGES", 0, financeSectionComposedCount.get())
-            assertEquals("PassbookViewModel must execute zero processCorpus calls during sync on MESSAGES", 0, viewModelProcessCorpusCalls.get())
-            assertEquals("InboxMessagesRepository.observeVisibleInboxMessages must have zero active collectors on MESSAGES", 0, activeSearchCollectors.get())
-            assertEquals("InboxMessagesRepository.observeVisibleInboxMessages must never have been collected on MESSAGES", 0, maxSearchCollectors.get())
+            assertEquals(
+                "PassbookViewModel must execute zero processCorpus calls during sync on MESSAGES",
+                0,
+                viewModelProcessCorpusCalls.get(),
+            )
+            assertEquals(
+                "InboxMessagesRepository.observeVisibleInboxMessages must have zero active collectors on MESSAGES",
+                0,
+                activeSearchCollectors.get(),
+            )
+            assertEquals(
+                "InboxMessagesRepository.observeVisibleInboxMessages must never have been collected on MESSAGES",
+                0,
+                maxSearchCollectors.get(),
+            )
             assertEquals("Each of the 10 batches must upsert sms_message_meta exactly once", 10, countingDao.smsMetaBatchWriteCount.get())
 
             // Verify switching to SEARCH activates the collector, and leaving SEARCH cancels it
@@ -147,10 +160,11 @@ class ScopedTabObserversAndSyncBenchmarkTest {
                             MainWorkspaceShell(
                                 appName = "MySMSApp",
                                 isSmsRoleHeld = true,
-                                sortingState = InboxSortingState.SortingInBackground(
-                                    processedMessages = 250,
-                                    totalMessages = 2_500,
-                                ),
+                                sortingState =
+                                    InboxSortingState.SortingInBackground(
+                                        processedMessages = 250,
+                                        totalMessages = 2_500,
+                                    ),
                                 activeSection = activeSectionProvider(),
                                 onSelectSection = onSelectSection,
                                 highlightedSmsId = null,
@@ -169,31 +183,36 @@ class ScopedTabObserversAndSyncBenchmarkTest {
         val fixture = build2500SmsFixture()
         val countingDao = BenchmarkCountingPassbookDao(database.passbookDao())
         val repo = OfflinePassbookRepository(countingDao)
-        val ingestor = SqlCipherTelephonySmsBatchIngestor(
-            scopedInboxRepository = ScopedInboxRepository(
-                database = database,
-                passbookRepository = repo,
-            ),
-            offlinePassbookRepository = repo,
-        )
+        val ingestor =
+            SqlCipherTelephonySmsBatchIngestor(
+                scopedInboxRepository =
+                    ScopedInboxRepository(
+                        database = database,
+                        passbookRepository = repo,
+                    ),
+                offlinePassbookRepository = repo,
+            )
         val onboardingStore = CompletedOnboardingStore()
         val roleController = HeldSmsRoleController()
         val guard = TelephonyAccessGuard(onboardingStore, roleController)
-        val threadLoader = FixtureTelephonyThreadLoader(
-            messages = fixture,
-            batchIngestor = ingestor,
-            batchSize = 250,
-        )
-        val sorter = DefaultBackgroundInboxSorter(
-            onboardingStateStore = onboardingStore,
-            smsRoleController = roleController,
-            accessGuard = guard,
-            inboxCounter = object : TelephonyInboxCounter {
-                override suspend fun countInboxMessagesReadOnly(): Int = fixture.size
-            },
-            ioDispatcher = Dispatchers.Unconfined,
-            threadLoader = threadLoader,
-        )
+        val threadLoader =
+            FixtureTelephonyThreadLoader(
+                messages = fixture,
+                batchIngestor = ingestor,
+                batchSize = 250,
+            )
+        val sorter =
+            DefaultBackgroundInboxSorter(
+                onboardingStateStore = onboardingStore,
+                smsRoleController = roleController,
+                accessGuard = guard,
+                inboxCounter =
+                    object : TelephonyInboxCounter {
+                        override suspend fun countInboxMessagesReadOnly(): Int = fixture.size
+                    },
+                ioDispatcher = Dispatchers.Unconfined,
+                threadLoader = threadLoader,
+            )
 
         runBlocking {
             sorter.startInitialSortIfAuthorized()
@@ -205,6 +224,7 @@ class ScopedTabObserversAndSyncBenchmarkTest {
     }
 
     @Test
+    @Suppress("ktlint:standard:max-line-length")
     fun `before-and-after 2500-SMS benchmark confirms zero main-thread ledger recomputation and 50 percent fewer sms_message_meta batch writes`() =
         runBlocking {
             val fixture = build2500SmsFixture()
@@ -216,14 +236,16 @@ class ScopedTabObserversAndSyncBenchmarkTest {
             val countingDao = BenchmarkCountingPassbookDao(database.passbookDao())
             val repo = OfflinePassbookRepository(countingDao)
             val spyEngine = BenchmarkSpyLedgerEngine()
-            val ingestor = SqlCipherTelephonySmsBatchIngestor(
-                scopedInboxRepository = ScopedInboxRepository(
-                    database = database,
-                    passbookRepository = repo,
-                ),
-                offlinePassbookRepository = repo,
-                ledgerEngine = spyEngine,
-            )
+            val ingestor =
+                SqlCipherTelephonySmsBatchIngestor(
+                    scopedInboxRepository =
+                        ScopedInboxRepository(
+                            database = database,
+                            passbookRepository = repo,
+                        ),
+                    offlinePassbookRepository = repo,
+                    ledgerEngine = spyEngine,
+                )
 
             val afterStartNs = System.nanoTime()
             for (batch in batches) {
@@ -245,12 +267,22 @@ class ScopedTabObserversAndSyncBenchmarkTest {
             assertEquals(250, spyEngine.lastInputSize.get())
             assertTrue(spyEngine.lastAlreadyGated.get())
 
-            val report = buildString {
-                appendLine("2500-SMS (10 batches x 250, 10% financial / 90% non-financial) Benchmark")
-                appendLine("Before: sms_message_meta_batch_writes=$beforeSmsMetaBatchWrites, main_thread_ledger_recomputes=$beforeMainThreadRecomputes")
-                appendLine("After:  sms_message_meta_batch_writes=$afterSmsMetaBatchWrites, main_thread_ledger_recomputes=$afterMainThreadRecomputes, sync_ms=$afterElapsedMs")
-                appendLine("FinalizePassbookSnapshot: financial_eligible_rows=${spyEngine.lastInputSize.get()}, alreadyGated=${spyEngine.lastAlreadyGated.get()}")
-            }
+            val report =
+                buildString {
+                    appendLine("2500-SMS (10 batches x 250, 10% financial / 90% non-financial) Benchmark")
+                    appendLine(
+                        "Before: sms_message_meta_batch_writes=$beforeSmsMetaBatchWrites, " +
+                            "main_thread_ledger_recomputes=$beforeMainThreadRecomputes",
+                    )
+                    appendLine(
+                        "After:  sms_message_meta_batch_writes=$afterSmsMetaBatchWrites, " +
+                            "main_thread_ledger_recomputes=$afterMainThreadRecomputes, sync_ms=$afterElapsedMs",
+                    )
+                    appendLine(
+                        "FinalizePassbookSnapshot: financial_eligible_rows=${spyEngine.lastInputSize.get()}, " +
+                            "alreadyGated=${spyEngine.lastAlreadyGated.get()}",
+                    )
+                }
             File("/tmp/benchmark_2500_sms.txt").writeText(report)
         }
 
@@ -289,9 +321,11 @@ class ScopedTabObserversAndSyncBenchmarkTest {
     private class CompletedOnboardingStore : OnboardingStateStore {
         private val state = MutableStateFlow<OnboardingCompletionState>(OnboardingCompletionState.Completed)
         override val completionState: StateFlow<OnboardingCompletionState> = state
+
         override suspend fun markOnboardingCompleted() {
             state.value = OnboardingCompletionState.Completed
         }
+
         override suspend fun resetOnboarding() {
             state.value = OnboardingCompletionState.Incomplete
         }
@@ -300,10 +334,15 @@ class ScopedTabObserversAndSyncBenchmarkTest {
     private class HeldSmsRoleController : SmsRoleController {
         override val packageName: String = "com.mysmsapp.privatesms"
         override val sdkInt: Int = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+
         override fun isSmsRoleAvailable(): Boolean = true
+
         override fun isSmsRoleHeld(): Boolean = true
+
         override fun isNotificationsPermissionGranted(): Boolean = true
+
         override fun createRequestSmsRoleIntent(): android.content.Intent = android.content.Intent()
+
         override fun createAppInfoSettingsIntent(): android.content.Intent = android.content.Intent()
     }
 
@@ -312,9 +351,7 @@ class ScopedTabObserversAndSyncBenchmarkTest {
         private val batchIngestor: SqlCipherTelephonySmsBatchIngestor,
         private val batchSize: Int = 250,
     ) : TelephonyInboxThreadLoader {
-        override suspend fun loadThreadsReadOnly(
-            onBatchProgress: (processed: Int, total: Int) -> Unit,
-        ): List<InboxThreadSummary> {
+        override suspend fun loadThreadsReadOnly(onBatchProgress: (processed: Int, total: Int) -> Unit): List<InboxThreadSummary> {
             var processed = 0
             val total = messages.size
             for (batch in messages.chunked(batchSize)) {
@@ -362,7 +399,9 @@ class ScopedTabObserversAndSyncBenchmarkTest {
     private class BenchmarkSpyLedgerEngine : PassbookLedgerEngine() {
         val finalizeCalls = AtomicInteger(0)
         val lastInputSize = AtomicInteger(0)
-        val lastAlreadyGated = java.util.concurrent.atomic.AtomicBoolean(false)
+        val lastAlreadyGated =
+            java.util.concurrent.atomic
+                .AtomicBoolean(false)
 
         override fun processCorpus(
             messages: List<PassbookSmsRecord>,

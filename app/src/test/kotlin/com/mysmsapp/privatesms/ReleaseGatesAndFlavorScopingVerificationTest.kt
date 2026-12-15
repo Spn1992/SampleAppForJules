@@ -1,5 +1,9 @@
 package com.mysmsapp.privatesms
 
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
@@ -7,13 +11,8 @@ import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
-import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.Test
 
 class ReleaseGatesAndFlavorScopingVerificationTest {
-
     private val repoRoot: File by lazy {
         generateSequence(File(System.getProperty("user.dir") ?: ".")) { it.parentFile }
             .firstOrNull { File(it, "settings.gradle.kts").exists() && File(it, "SPEC.md").exists() }
@@ -22,10 +21,11 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
 
     @Test
     fun `distribution flavors are scoped strictly to app, feature-backup, and feature-settings leaving 22 Android libraries unflavored`() {
-        val kotlinAndroid = File(
-            repoRoot,
-            "build-logic/convention/src/main/kotlin/com/mysmsapp/privatesms/convention/KotlinAndroid.kt",
-        ).readText()
+        val kotlinAndroid =
+            File(
+                repoRoot,
+                "build-logic/convention/src/main/kotlin/com/mysmsapp/privatesms/convention/KotlinAndroid.kt",
+            ).readText()
         assertTrue(
             kotlinAndroid.contains("fun CommonExtension<*, *, *, *, *, *>.configureDistributionFlavors()"),
             "KotlinAndroid.kt must expose configureDistributionFlavors() helper",
@@ -53,16 +53,18 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
             "configureKotlinAndroid must not apply global distribution flavors to every Android library",
         )
 
-        val appPlugin = File(
-            repoRoot,
-            "build-logic/convention/src/main/kotlin/AndroidApplicationConventionPlugin.kt",
-        ).readText()
+        val appPlugin =
+            File(
+                repoRoot,
+                "build-logic/convention/src/main/kotlin/AndroidApplicationConventionPlugin.kt",
+            ).readText()
         assertTrue(appPlugin.contains("configureDistributionFlavors()"))
 
-        val composePlugin = File(
-            repoRoot,
-            "build-logic/convention/src/main/kotlin/AndroidComposeConventionPlugin.kt",
-        ).readText()
+        val composePlugin =
+            File(
+                repoRoot,
+                "build-logic/convention/src/main/kotlin/AndroidComposeConventionPlugin.kt",
+            ).readText()
         assertTrue(
             composePlugin.contains("add(\"testImplementation\", libs.findLibrary(\"androidx-compose-ui-test-manifest\").get())"),
             "AndroidComposeConventionPlugin must provide ui-test-manifest in testImplementation for release unit tests",
@@ -70,11 +72,12 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
 
         val pureJvmModules = setOf(":domain", ":core:model")
         val flavoredModules = setOf(":app", ":feature:backup", ":feature:settings")
-        val allModules = Regex(""""(:[a-z0-9:_-]+)"""")
-            .findAll(File(repoRoot, "settings.gradle.kts").readText())
-            .map { it.groupValues[1] }
-            .distinct()
-            .toList()
+        val allModules =
+            Regex(""""(:[a-z0-9:_-]+)"""")
+                .findAll(File(repoRoot, "settings.gradle.kts").readText())
+                .map { it.groupValues[1] }
+                .distinct()
+                .toList()
 
         assertEquals(27, allModules.size)
         val unflavoredAndroidLibraries = allModules.filter { it !in pureJvmModules && it !in flavoredModules }
@@ -105,10 +108,11 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
 
     @Test
     fun `release signing and Play or VCS metadata suppression are configured in AndroidApplicationConventionPlugin`() {
-        val appPlugin = File(
-            repoRoot,
-            "build-logic/convention/src/main/kotlin/AndroidApplicationConventionPlugin.kt",
-        ).readText()
+        val appPlugin =
+            File(
+                repoRoot,
+                "build-logic/convention/src/main/kotlin/AndroidApplicationConventionPlugin.kt",
+            ).readText()
 
         assertTrue(appPlugin.contains("signingConfigs.create(\"release\")"))
         assertTrue(appPlugin.contains("ORG_GRADLE_PROJECT_"))
@@ -138,13 +142,14 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
                 lines.any { it.startsWith("com.google.crypto.tink.streamingaead.AesGcmHkdfStreamingKeyManager") },
                 "${seedsFile.name} must retain AesGcmHkdfStreamingKeyManager",
             )
-            val bloatedPackages = listOf(
-                "com.google.crypto.tink.jwt.",
-                "com.google.crypto.tink.signature.",
-                "com.google.crypto.tink.hybrid.",
-                "com.google.crypto.tink.daead.",
-                "com.google.crypto.tink.prf.",
-            )
+            val bloatedPackages =
+                listOf(
+                    "com.google.crypto.tink.jwt.",
+                    "com.google.crypto.tink.signature.",
+                    "com.google.crypto.tink.hybrid.",
+                    "com.google.crypto.tink.daead.",
+                    "com.google.crypto.tink.prf.",
+                )
             bloatedPackages.forEach { forbiddenPrefix ->
                 assertFalse(
                     lines.any { it.startsWith(forbiddenPrefix) },
@@ -155,15 +160,22 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
     }
 
     @Test
+    @Suppress("ktlint:standard:max-line-length")
     fun `assembled release APKs omit Play and VCS metadata and enforce 16 KB ELF and uncompressed ZIP offsets on all 20 native libraries`() {
-        val apks = listOf(
-            File(repoRoot, "app/build/outputs/apk/standard/release/app-standard-release.apk"),
-            File(repoRoot, "app/build/outputs/apk/offline/release/app-offline-release.apk"),
-        ).filter { it.isFile }
+        val apks =
+            listOf(
+                File(repoRoot, "app/build/outputs/apk/standard/release/app-standard-release.apk"),
+                File(repoRoot, "app/build/outputs/apk/offline/release/app-offline-release.apk"),
+            ).filter { it.isFile }
 
         apks.forEach { apk ->
             ZipFile(apk).use { zip ->
-                val names = zip.entries().asSequence().map { it.name }.toSet()
+                val names =
+                    zip
+                        .entries()
+                        .asSequence()
+                        .map { it.name }
+                        .toSet()
                 assertFalse("sdkDependencyData.pb" in names, "${apk.name} must omit sdkDependencyData.pb")
                 assertFalse(
                     "META-INF/version-control-info.textproto" in names,

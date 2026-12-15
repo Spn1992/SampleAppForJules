@@ -27,8 +27,6 @@ import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
 import com.mysmsapp.privatesms.core.telephony.TelephonyInboxCounter
-import java.io.File
-import java.io.FileOutputStream
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -43,81 +41,88 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.io.FileOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h844dp-xxhdpi")
 class SettingsRecoveryTest {
-
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun `lost ROLE_SMS pauses sorting, triggers role prompt before App Info, and reuses unlock guide in Settings`() = runTest {
-        val dispatcher = UnconfinedTestDispatcher(testScheduler)
-        val roleController = FakeRoleController(roleHeld = false)
-        val store = FakeCompletedStore()
-        val guard = TelephonyAccessGuard(store, roleController)
-        val sorter = DefaultBackgroundInboxSorter(
-            onboardingStateStore = store,
-            smsRoleController = roleController,
-            accessGuard = guard,
-            inboxCounter = object : TelephonyInboxCounter {
-                override suspend fun countInboxMessagesReadOnly(): Int = 64
-            },
-            ioDispatcher = dispatcher,
-        )
-        val detector = object : InstallSourceDetector {
-            override fun classifyInstallSource(): InstallSourceClassification =
-                InstallSourceClassification.fromApi33InstallSource(34, 4)
+    fun `lost ROLE_SMS pauses sorting, triggers role prompt before App Info, and reuses unlock guide in Settings`() =
+        runTest {
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            val roleController = FakeRoleController(roleHeld = false)
+            val store = FakeCompletedStore()
+            val guard = TelephonyAccessGuard(store, roleController)
+            val sorter =
+                DefaultBackgroundInboxSorter(
+                    onboardingStateStore = store,
+                    smsRoleController = roleController,
+                    accessGuard = guard,
+                    inboxCounter =
+                        object : TelephonyInboxCounter {
+                            override suspend fun countInboxMessagesReadOnly(): Int = 64
+                        },
+                    ioDispatcher = dispatcher,
+                )
+            val detector =
+                object : InstallSourceDetector {
+                    override fun classifyInstallSource(): InstallSourceClassification =
+                        InstallSourceClassification.fromApi33InstallSource(34, 4)
 
-            override fun detectOemSkin(): OemSkin = OemSkin.SAMSUNG
+                    override fun detectOemSkin(): OemSkin = OemSkin.SAMSUNG
+                }
+
+            val vm =
+                SettingsViewModel(
+                    installSourceDetector = detector,
+                    smsRoleController = roleController,
+                    backgroundInboxSorter = sorter,
+                )
+
+            assertEquals(InboxSortingState.PausedDefaultSmsRoleLost, sorter.sortingState.value)
+
+            vm.effects.test {
+                // Restore triggers ROLE_SMS request first
+                vm.onRestoreDefaultSmsClicked()
+                assertEquals(SettingsEffect.LaunchSmsRoleRequest, awaitItem())
+
+                // Blocked return reveals the reused RestrictedSettingsUnlockChecklistContent
+                vm.onSmsRoleRequestResult()
+                assertTrue(vm.uiState.value.showRestrictedUnlockGuide)
+
+                // Open App Info -> return to foreground -> launches final ROLE_SMS request
+                vm.onOpenAppInfoClicked()
+                assertEquals(SettingsEffect.OpenAppInfoSettings, awaitItem())
+
+                vm.onForegroundResume()
+                assertEquals(SettingsEffect.LaunchSmsRoleRequest, awaitItem())
+
+                // Grant succeeds -> guide closes & background inbox sorting resumes
+                roleController.roleHeld = true
+                vm.onSmsRoleRequestResult()
+                assertFalse(vm.uiState.value.showRestrictedUnlockGuide)
+                assertTrue(vm.uiState.value.isSmsRoleHeld)
+                assertEquals(InboxSortingState.UpToDate(categorizedMessages = 64), sorter.sortingState.value)
+            }
         }
-
-        val vm = SettingsViewModel(
-            installSourceDetector = detector,
-            smsRoleController = roleController,
-            backgroundInboxSorter = sorter,
-        )
-
-        assertEquals(InboxSortingState.PausedDefaultSmsRoleLost, sorter.sortingState.value)
-
-        vm.effects.test {
-            // Restore triggers ROLE_SMS request first
-            vm.onRestoreDefaultSmsClicked()
-            assertEquals(SettingsEffect.LaunchSmsRoleRequest, awaitItem())
-
-            // Blocked return reveals the reused RestrictedSettingsUnlockChecklistContent
-            vm.onSmsRoleRequestResult()
-            assertTrue(vm.uiState.value.showRestrictedUnlockGuide)
-
-            // Open App Info -> return to foreground -> launches final ROLE_SMS request
-            vm.onOpenAppInfoClicked()
-            assertEquals(SettingsEffect.OpenAppInfoSettings, awaitItem())
-
-            vm.onForegroundResume()
-            assertEquals(SettingsEffect.LaunchSmsRoleRequest, awaitItem())
-
-            // Grant succeeds -> guide closes & background inbox sorting resumes
-            roleController.roleHeld = true
-            vm.onSmsRoleRequestResult()
-            assertFalse(vm.uiState.value.showRestrictedUnlockGuide)
-            assertTrue(vm.uiState.value.isSmsRoleHeld)
-            assertEquals(InboxSortingState.UpToDate(categorizedMessages = 64), sorter.sortingState.value)
-        }
-    }
 
     @Test
     fun `LostDefaultSmsBanner and SettingsScreen render reused unlock guide cleanly`() {
-        val sampleState = SettingsUiState(
-            isSmsRoleHeld = false,
-            installSource = InstallSourceClassification.fromApi33InstallSource(34, 4),
-            selectedOemSkin = OemSkin.PIXEL,
-            showRestrictedUnlockGuide = true,
-            hasTriggeredRecoveryRolePrompt = true,
-            sortingState = InboxSortingState.PausedDefaultSmsRoleLost,
-        )
+        val sampleState =
+            SettingsUiState(
+                isSmsRoleHeld = false,
+                installSource = InstallSourceClassification.fromApi33InstallSource(34, 4),
+                selectedOemSkin = OemSkin.PIXEL,
+                showRestrictedUnlockGuide = true,
+                hasTriggeredRecoveryRolePrompt = true,
+                sortingState = InboxSortingState.PausedDefaultSmsRoleLost,
+            )
         var bannerClicked = false
 
         composeRule.activityRule.scenario.onActivity { it.actionBar?.hide() }
@@ -166,19 +171,28 @@ class SettingsRecoveryTest {
     private class FakeCompletedStore : OnboardingStateStore {
         private val flow = MutableStateFlow(OnboardingCompletionState.Completed)
         override val completionState: StateFlow<OnboardingCompletionState> = flow
+
         override fun completionStateSync(): OnboardingCompletionState = OnboardingCompletionState.Completed
+
         override suspend fun markOnboardingCompleted() = Unit
+
         override suspend fun resetOnboarding() = Unit
     }
 
-    private class FakeRoleController(var roleHeld: Boolean) : SmsRoleController {
+    private class FakeRoleController(
+        var roleHeld: Boolean,
+    ) : SmsRoleController {
         override val packageName: String = "com.MySMSApp.privatesms"
         override val sdkInt: Int = 34
+
         override fun isSmsRoleAvailable(): Boolean = true
+
         override fun isSmsRoleHeld(): Boolean = roleHeld
+
         override fun isNotificationsPermissionGranted(): Boolean = true
+
         override fun createRequestSmsRoleIntent(): Intent = Intent("TEST_ROLE")
-        override fun createAppInfoSettingsIntent(): Intent =
-            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+
+        override fun createAppInfoSettingsIntent(): Intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
     }
 }

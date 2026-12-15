@@ -31,7 +31,7 @@ Stages:
   build   Run architecture, dependency, bytecode, manifest, and network isolation
           gates, assemble debug/AndroidTest/release APKs, and verify 16 KB alignment.
   test    Run root `test` across all 27 Gradle modules.
-  static  Run release Android Lint, Detekt, Licensee, and CycloneDX SBOM generation.
+  static  Run release Android Lint, Detekt, Spotless, Licensee, and CycloneDX SBOM generation.
   all     Run build, test, and static stages in order (default).
 
 Any additional arguments (such as --max-workers=2 or --dry-run) are forwarded
@@ -113,6 +113,7 @@ run_static_stage() {
     lintStandardRelease \
     lintOfflineRelease \
     detekt \
+    spotlessCheck \
     :app:licensee \
     generateReleaseCycloneDxSbom
 }

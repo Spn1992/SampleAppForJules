@@ -100,19 +100,23 @@ object ScheduleSendTimeCalculator {
         val nowZdt = Instant.ofEpochMilli(nowEpochMillis).atZone(zoneId)
         return when (preset) {
             ScheduleSendPreset.LATER_TODAY -> {
-                val todayTarget = nowZdt.toLocalDate()
-                    .atTime(LocalTime.of(laterTodayHour, laterTodayMinute))
-                    .atZone(zoneId)
-                val target = if (todayTarget.isAfter(nowZdt.plusMinutes(1))) {
-                    todayTarget
-                } else {
-                    todayTarget.plusDays(1)
-                }
+                val todayTarget =
+                    nowZdt
+                        .toLocalDate()
+                        .atTime(LocalTime.of(laterTodayHour, laterTodayMinute))
+                        .atZone(zoneId)
+                val target =
+                    if (todayTarget.isAfter(nowZdt.plusMinutes(1))) {
+                        todayTarget
+                    } else {
+                        todayTarget.plusDays(1)
+                    }
                 target.toInstant().toEpochMilli()
             }
 
             ScheduleSendPreset.TOMORROW_MORNING -> {
-                nowZdt.toLocalDate()
+                nowZdt
+                    .toLocalDate()
                     .plusDays(1)
                     .atTime(LocalTime.of(tomorrowHour, tomorrowMinute))
                     .atZone(zoneId)
@@ -121,7 +125,8 @@ object ScheduleSendTimeCalculator {
             }
 
             ScheduleSendPreset.CUSTOM -> {
-                customEpochMillis ?: nowZdt.toLocalDate()
+                customEpochMillis ?: nowZdt
+                    .toLocalDate()
                     .plusDays(1)
                     .atTime(LocalTime.of(9, 0))
                     .atZone(zoneId)
@@ -136,12 +141,14 @@ object ScheduleSendTimeCalculator {
         deltaDays: Long = 0L,
         deltaMinutes: Long = 0L,
         zoneId: ZoneId = ZoneId.systemDefault(),
-    ): Long = Instant.ofEpochMilli(baseEpochMillis)
-        .atZone(zoneId)
-        .plusDays(deltaDays)
-        .plusMinutes(deltaMinutes)
-        .toInstant()
-        .toEpochMilli()
+    ): Long =
+        Instant
+            .ofEpochMilli(baseEpochMillis)
+            .atZone(zoneId)
+            .plusDays(deltaDays)
+            .plusMinutes(deltaMinutes)
+            .toInstant()
+            .toEpochMilli()
 
     fun isFutureTimestamp(
         targetEpochMillis: Long,
@@ -192,9 +199,10 @@ fun ScheduleSendBottomSheet(
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag(testTags.sheet),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(testTags.sheet),
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         color = colors.surfaceContainerLowest,
         tonalElevation = 4.dp,
@@ -202,21 +210,23 @@ fun ScheduleSendBottomSheet(
         border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.5f)),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 12.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Box(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .width(32.dp)
-                    .height(4.dp)
-                    .background(
-                        color = colors.outlineVariant,
-                        shape = CircleShape,
-                    ),
+                modifier =
+                    Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .width(32.dp)
+                        .height(4.dp)
+                        .background(
+                            color = colors.outlineVariant,
+                            shape = CircleShape,
+                        ),
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -239,10 +249,11 @@ fun ScheduleSendBottomSheet(
                 OutlinedTextField(
                     value = editableBodyText,
                     onValueChange = onEditableBodyChanged,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 56.dp)
-                        .testTag(testTags.bodyInput),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .testTag(testTags.bodyInput),
                     label = { Text("Message text") },
                     maxLines = 3,
                     shape = RoundedCornerShape(12.dp),
@@ -283,13 +294,14 @@ fun ScheduleSendBottomSheet(
                     testTag = testTags.presetTomorrowMorning,
                 )
 
-                val customSummary = if (
-                    selectedPreset == ScheduleSendPreset.CUSTOM && customScheduledEpochMillis != null
-                ) {
-                    ScheduleSendTimeCalculator.formatDateTime(customScheduledEpochMillis)
-                } else {
-                    ""
-                }
+                val customSummary =
+                    if (
+                        selectedPreset == ScheduleSendPreset.CUSTOM && customScheduledEpochMillis != null
+                    ) {
+                        ScheduleSendTimeCalculator.formatDateTime(customScheduledEpochMillis)
+                    } else {
+                        ""
+                    }
                 ScheduleSendPresetRow(
                     icon = Icons.Outlined.CalendarToday,
                     label = "Pick date & time",
@@ -308,44 +320,48 @@ fun ScheduleSendBottomSheet(
                 ) {
                     OutlinedButton(
                         onClick = { onAdjustCustomSchedule(-1L, 0L) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag(testTags.customMinusDay)
-                            .semantics { contentDescription = "Subtract one day" },
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag(testTags.customMinusDay)
+                                .semantics { contentDescription = "Subtract one day" },
                         shape = RoundedCornerShape(12.dp),
                     ) {
                         Text("-1 Day", style = MaterialTheme.typography.labelMedium)
                     }
                     OutlinedButton(
                         onClick = { onAdjustCustomSchedule(1L, 0L) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag(testTags.customPlusDay)
-                            .semantics { contentDescription = "Add one day" },
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag(testTags.customPlusDay)
+                                .semantics { contentDescription = "Add one day" },
                         shape = RoundedCornerShape(12.dp),
                     ) {
                         Text("+1 Day", style = MaterialTheme.typography.labelMedium)
                     }
                     OutlinedButton(
                         onClick = { onAdjustCustomSchedule(0L, -15L) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag(testTags.customMinus15Min)
-                            .semantics { contentDescription = "Subtract fifteen minutes" },
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag(testTags.customMinus15Min)
+                                .semantics { contentDescription = "Subtract fifteen minutes" },
                         shape = RoundedCornerShape(12.dp),
                     ) {
                         Text("-15m", style = MaterialTheme.typography.labelMedium)
                     }
                     OutlinedButton(
                         onClick = { onAdjustCustomSchedule(0L, 60L) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag(testTags.customPlusHour)
-                            .semantics { contentDescription = "Add one hour" },
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag(testTags.customPlusHour)
+                                .semantics { contentDescription = "Add one hour" },
                         shape = RoundedCornerShape(12.dp),
                     ) {
                         Text("+1 Hr", style = MaterialTheme.typography.labelMedium)
@@ -357,10 +373,11 @@ fun ScheduleSendBottomSheet(
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = colors.errorContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag(testTags.validationError)
-                        .semantics { liveRegion = LiveRegionMode.Polite },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag(testTags.validationError)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -383,10 +400,11 @@ fun ScheduleSendBottomSheet(
             }
 
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
-                    .testTag(testTags.exactAlarmNotice),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                        .testTag(testTags.exactAlarmNotice),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -399,17 +417,19 @@ fun ScheduleSendBottomSheet(
                     )
                 }
                 Text(
-                    text = if (canScheduleExactAlarms) {
-                        "Exact timing enabled · Works after reboot"
-                    } else {
-                        "Approximate timing (±10 min) · Exact alarm permission is off"
-                    },
+                    text =
+                        if (canScheduleExactAlarms) {
+                            "Exact timing enabled · Works after reboot"
+                        } else {
+                            "Approximate timing (±10 min) · Exact alarm permission is off"
+                        },
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (canScheduleExactAlarms) {
-                        colors.onSurfaceVariant
-                    } else {
-                        colors.error
-                    },
+                    color =
+                        if (canScheduleExactAlarms) {
+                            colors.onSurfaceVariant
+                        } else {
+                            colors.error
+                        },
                 )
             }
 
@@ -419,16 +439,18 @@ fun ScheduleSendBottomSheet(
                 Button(
                     onClick = onConfirmClick,
                     enabled = confirmEnabled && validationError.isNullOrBlank(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag(testTags.confirmButton)
-                        .semantics { contentDescription = confirmButtonText },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag(testTags.confirmButton)
+                            .semantics { contentDescription = confirmButtonText },
                     shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.primaryContainer,
-                        contentColor = colors.onPrimary,
-                    ),
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = colors.primaryContainer,
+                            contentColor = colors.onPrimary,
+                        ),
                 ) {
                     Text(
                         text = confirmButtonText,
@@ -438,11 +460,12 @@ fun ScheduleSendBottomSheet(
 
                 TextButton(
                     onClick = onCancelClick,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag(testTags.cancelButton)
-                        .semantics { contentDescription = "Cancel scheduling" },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag(testTags.cancelButton)
+                            .semantics { contentDescription = "Cancel scheduling" },
                     shape = CircleShape,
                 ) {
                     Text(
@@ -467,41 +490,44 @@ private fun ScheduleSendPresetRow(
     testTag: String,
 ) {
     val colors = MaterialTheme.colorScheme
-    val backgroundColor = if (selected) {
-        colors.secondaryContainer
-    } else {
-        colors.surfaceContainerLowest
-    }
-    val iconTint = if (selected) colors.primary else colors.onSurfaceVariant
-    val description = buildString {
-        append(label)
-        if (trailingTime.isNotBlank()) {
-            append(", ")
-            append(trailingTime)
-        }
+    val backgroundColor =
         if (selected) {
-            append(", selected")
+            colors.secondaryContainer
+        } else {
+            colors.surfaceContainerLowest
         }
-    }
+    val iconTint = if (selected) colors.primary else colors.onSurfaceVariant
+    val description =
+        buildString {
+            append(label)
+            if (trailingTime.isNotBlank()) {
+                append(", ")
+                append(trailingTime)
+            }
+            if (selected) {
+                append(", selected")
+            }
+        }
 
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 52.dp)
-            .testTag(testTag)
-            .semantics(mergeDescendants = true) {
-                role = Role.RadioButton
-                this.selected = selected
-                contentDescription = description
-            }
-            .clickable(onClick = onClick),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .testTag(testTag)
+                .semantics(mergeDescendants = true) {
+                    role = Role.RadioButton
+                    this.selected = selected
+                    contentDescription = description
+                }.clickable(onClick = onClick),
         shape = RoundedCornerShape(12.dp),
         color = backgroundColor,
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -518,9 +544,10 @@ private fun ScheduleSendPresetRow(
                 )
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.bodyLarge.copy(
-                        fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-                    ),
+                    style =
+                        MaterialTheme.typography.bodyLarge.copy(
+                            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                        ),
                     color = colors.onSurface,
                 )
             }
@@ -536,18 +563,20 @@ private fun ScheduleSendPresetRow(
                     )
                 }
                 when {
-                    selected -> Icon(
-                        imageVector = Icons.Filled.Check,
-                        contentDescription = null,
-                        tint = colors.primary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    showChevron -> Icon(
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = colors.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
-                    )
+                    selected ->
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = null,
+                            tint = colors.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    showChevron ->
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = colors.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
                 }
             }
         }
