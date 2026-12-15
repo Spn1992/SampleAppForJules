@@ -251,6 +251,69 @@ class TelephonyThreadRepositoryMmsUnionTest {
             emission.await()
         }
 
+    @Test
+    fun `loadMessagesForThread falls back to per-message addr and part URIs when collection URIs throw`() =
+        runBlocking {
+            mmsProvider.throwOnCollectionAddr = true
+            mmsProvider.throwOnCollectionPart = true
+            mmsProvider.addMms(
+                id = 31L,
+                threadId = 42L,
+                dateSeconds = 1_730_000_500L,
+                msgBox = Telephony.Mms.MESSAGE_BOX_INBOX,
+                msgType = 132,
+                read = 1,
+                status = 0,
+                subId = 1,
+                fromAddress = "+919876543210",
+                parts =
+                    listOf(
+                        FakeMmsPart(partId = 301L, seq = 0, contentType = "text/plain", text = "Fallback caption"),
+                        FakeMmsPart(partId = 302L, seq = 1, contentType = "image/jpeg", filename = "fallback.jpg"),
+                    ),
+            )
+
+            val records = repository.loadMessagesForThread(threadId = 42L, fallbackAddress = "+919876543210")
+
+            assertEquals(1, records.size)
+            assertEquals("mms:31", records[0].stableMessageId)
+            assertEquals("+919876543210", records[0].address)
+            assertEquals("Fallback caption", records[0].body)
+            assertEquals(1, records[0].mmsParts.size)
+            assertEquals("fallback.jpg", records[0].mmsParts[0].filename)
+        }
+
+    @Test
+    fun `findPendingMmsNotificationForThread skips part queries completely`() =
+        runBlocking {
+            mmsProvider.addMms(
+                id = 40L,
+                threadId = 42L,
+                dateSeconds = 1_730_000_600L,
+                msgBox = Telephony.Mms.MESSAGE_BOX_INBOX,
+                msgType = 130,
+                read = 0,
+                status = 130,
+                subId = 1,
+                fromAddress = "+919876543210",
+                contentLocation = "http://mms.carrier.local/dl/40",
+                transactionId = "TXN-40",
+                messageSize = 120_000L,
+                parts = emptyList(),
+            )
+            mmsProvider.partQueryCount = 0
+
+            val pending =
+                repository.findPendingMmsNotificationForThread(
+                    threadId = 42L,
+                    fallbackAddress = "+919876543210",
+                )
+
+            assertNotNull(pending)
+            assertEquals(40L, pending!!.mmsId)
+            assertEquals(0, mmsProvider.partQueryCount)
+        }
+
     data class FakeMmsPart(
         val partId: Long,
         val seq: Int,
@@ -368,9 +431,15 @@ class TelephonyThreadRepositoryMmsUnionTest {
         )
 
         private val rows = ArrayList<MmsRow>()
+        var throwOnCollectionAddr: Boolean = false
+        var throwOnCollectionPart: Boolean = false
+        var partQueryCount: Int = 0
 
         fun reset() {
             rows.clear()
+            throwOnCollectionAddr = false
+            throwOnCollectionPart = false
+            partQueryCount = 0
         }
 
         fun addMms(
@@ -418,6 +487,15 @@ class TelephonyThreadRepositoryMmsUnionTest {
             sortOrder: String?,
         ): Cursor {
             val segments = uri.pathSegments
+            if (segments.size == 1 && segments[0] == "addr" && throwOnCollectionAddr) {
+                throw UnsupportedOperationException("Collection addr URI not supported")
+            }
+            if (segments.size == 1 && segments[0] == "part") {
+                partQueryCount += 1
+                if (throwOnCollectionPart) {
+                    throw UnsupportedOperationException("Collection part URI not supported")
+                }
+            }
             if (segments.size == 2 && segments[1] == "addr") {
                 val mmsId = segments[0].toLongOrNull()
                 val cursor = MatrixCursor(arrayOf(Telephony.Mms.Addr.TYPE, Telephony.Mms.Addr.ADDRESS))
@@ -427,6 +505,7 @@ class TelephonyThreadRepositoryMmsUnionTest {
                 return cursor
             }
             if (segments.size == 2 && segments[1] == "part") {
+                partQueryCount += 1
                 val mmsId = segments[0].toLongOrNull()
                 val cursor =
                     MatrixCursor(

@@ -1120,6 +1120,7 @@ class MainActivity : FragmentActivity() {
                                             }
                                         },
                                         onDismissSheet = conversationViewModel::dismissSheet,
+                                        onLoadOlderMessages = conversationViewModel::loadOlderMessages,
                                         onReplyDraftChanged = conversationViewModel::onReplyDraftChanged,
                                         onSendReply = conversationViewModel::onSendReply,
                                         onAttachVisualMediaClick = {

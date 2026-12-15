@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -94,11 +95,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -226,6 +229,8 @@ data class ConversationMoveUiState(
     val customScheduledEpochMillis: Long? = null,
     val scheduleValidationError: String? = null,
     val scheduleConfirmationMessage: String? = null,
+    val hasMoreOlderMessages: Boolean = false,
+    val isLoadingOlderMessages: Boolean = false,
 ) {
     val headerDisplayTitle: String
         get() = contactDisplayName?.takeIf { it.isNotBlank() } ?: threadHeader.rawSender
@@ -313,6 +318,7 @@ fun ConversationMoveRuleScreen(
     onSelectCustomFolder: (String) -> Unit = {},
     onDismissCustomFolderDialog: () -> Unit = {},
     onDismissActionFeedback: () -> Unit = {},
+    onLoadOlderMessages: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -373,8 +379,37 @@ fun ConversationMoveRuleScreen(
                         outboundMetaByMessageId = state.outboundMetaByMessageId,
                     )
                 }
+            val listState = rememberLazyListState()
+            var previousOldestItemKey by remember { mutableStateOf<String?>(null) }
+
+            LaunchedEffect(messageListState.timelineItems) {
+                val items = messageListState.timelineItems
+                val currentOldestKey = items.firstOrNull()?.key
+                val prevOldestKey = previousOldestItemKey
+                if (prevOldestKey != null && currentOldestKey != null && prevOldestKey != currentOldestKey) {
+                    val shiftedIndex = items.indexOfFirst { it.key == prevOldestKey }
+                    if (shiftedIndex > 0) {
+                        listState.scrollToItem(
+                            index = listState.firstVisibleItemIndex + shiftedIndex,
+                            scrollOffset = listState.firstVisibleItemScrollOffset,
+                        )
+                    }
+                }
+                previousOldestItemKey = currentOldestKey
+            }
+
+            LaunchedEffect(listState, state.hasMoreOlderMessages, state.isLoadingOlderMessages) {
+                if (!state.hasMoreOlderMessages || state.isLoadingOlderMessages) return@LaunchedEffect
+                snapshotFlow { listState.firstVisibleItemIndex }.collect { firstVisibleIndex ->
+                    val isNearTop = firstVisibleIndex <= 3 && messageListState.timelineItems.isNotEmpty()
+                    if (isNearTop) {
+                        onLoadOlderMessages()
+                    }
+                }
+            }
 
             LazyColumn(
+                state = listState,
                 modifier =
                     Modifier
                         .weight(1f)
