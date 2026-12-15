@@ -155,6 +155,8 @@ import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
+import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.notifications.isWholeAppLocked
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.security.SecretMemory
@@ -372,6 +374,9 @@ class MainActivity : FragmentActivity() {
 
     @Inject
     lateinit var swipeGesturePreferencesStore: Lazy<SwipeGesturePreferencesStore>
+
+    @Inject
+    lateinit var smsNotificationDispatcher: Lazy<SmsNotificationDispatcher>
 
     private data class ConversationDeepLinkPayload(
         val senderAddress: String,
@@ -1534,7 +1539,11 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onStop() {
-        vaultAuthSessionManager.get().lockSession()
+        val authManager = vaultAuthSessionManager.get()
+        authManager.lockSession()
+        if (authManager.isWholeAppLocked()) {
+            smsNotificationDispatcher.get().cancelAllActiveNotifications()
+        }
         financeAuthSessionManager.get().lockSession()
         super.onStop()
     }

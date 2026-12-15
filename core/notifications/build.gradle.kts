@@ -10,6 +10,7 @@ android {
 dependencies {
     api(project(":core:model"))
     implementation(project(":core:database"))
+    implementation(project(":core:security"))
     implementation(libs.androidx.core.ktx)
 
     testImplementation(libs.androidx.test.core)

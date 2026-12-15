@@ -23,6 +23,8 @@ import androidx.core.app.RemoteInput
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.notifications.AndroidSmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
+import com.mysmsapp.privatesms.core.security.KeystoreVaultPinStore
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
 import com.mysmsapp.privatesms.core.telephony.notifications.NotificationActionReceiver
@@ -43,6 +45,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
+import java.io.File
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -427,6 +430,167 @@ class NotificationActionReceiverRobolectricTest {
             assertEquals(0, smsProvider.unreadCountForThread(44L))
             assertEquals(0, notifManager.activeNotifications.size)
         }
+
+    @Test
+    fun `whole-app lock blocks Reply, Copy OTP, and Mark as read without sending SMS, copying clipboard, or mutating read state`() =
+        runTest {
+            ShadowLog.clear()
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            val auth =
+                VaultAuthSessionManager().apply {
+                    setAppLockEnabled(true)
+                    lockSession()
+                }
+            val notifications = AndroidSmsNotificationDispatcher(context, auth)
+            val recordedSends = mutableListOf<Triple<Int, String, String>>()
+            val (outboundHandler, threadRepo) = buildTestCustodyDependencies(dispatcher, notifications, recordedSends)
+            smsProvider.insertUnreadInboxRow(threadId = 77L, address = "+15550100001", body = "Your code is 123456")
+
+            val receiver =
+                NotificationActionReceiver(outboundHandler, threadRepo, notifications, auth, dispatcher)
+            val replyIntent = buildLockedReplyIntent("+15550100001", 77L, "Blocked reply")
+            val copyOtpIntent =
+                Intent(NotificationActionContract.ACTION_COPY_OTP)
+                    .putExtra(NotificationActionContract.EXTRA_OTP_CODE, "123456")
+                    .putExtra(NotificationActionContract.EXTRA_THREAD_ID, 77L)
+                    .putExtra(NotificationActionContract.EXTRA_SENDER, "+15550100001")
+                    .putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, 5001)
+            val markReadIntent =
+                Intent(NotificationActionContract.ACTION_MARK_AS_READ)
+                    .putExtra(NotificationActionContract.EXTRA_THREAD_ID, 77L)
+                    .putExtra(NotificationActionContract.EXTRA_SENDER, "+15550100001")
+                    .putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, 5001)
+
+            receiver.onReceive(context, replyIntent)
+            receiver.onReceive(context, copyOtpIntent)
+            receiver.onReceive(context, markReadIntent)
+            receiver.lastAsyncJob?.join()
+
+            assertTrue("Locked Reply must not send SMS", recordedSends.isEmpty())
+            val clipboard = context.getSystemService(ClipboardManager::class.java)!!
+            assertFalse("Locked Copy OTP must not write clipboard", clipboard.hasPrimaryClip())
+            assertEquals("Locked actions must not mark thread read", 1, smsProvider.unreadCountForThread(77L))
+            assertFalse(
+                "Locked action rejection must not log sender or OTP",
+                ShadowLog.getLogs().any { log ->
+                    log.msg.orEmpty().contains("123456") || log.msg.orEmpty().contains("+15550100001")
+                },
+            )
+        }
+
+    private fun buildLockedReplyIntent(
+        sender: String,
+        threadId: Long,
+        replyText: String,
+    ): Intent {
+        val intent =
+            Intent(NotificationActionContract.ACTION_REPLY)
+                .putExtra(NotificationActionContract.EXTRA_SENDER, sender)
+                .putExtra(NotificationActionContract.EXTRA_THREAD_ID, threadId)
+                .putExtra(NotificationActionContract.EXTRA_SUB_ID, 1)
+                .putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, 5001)
+        RemoteInput.addResultsToIntent(
+            arrayOf(RemoteInput.Builder(NotificationActionContract.KEY_TEXT_REPLY).build()),
+            intent,
+            Bundle().apply { putCharSequence(NotificationActionContract.KEY_TEXT_REPLY, replyText) },
+        )
+        return intent
+    }
+
+    @Test
+    fun `fails closed when Hilt is unavailable and persisted VaultPinStore state cannot be read`() =
+        runTest {
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            val notifications = AndroidSmsNotificationDispatcher(context)
+            val recordedSends = mutableListOf<Triple<Int, String, String>>()
+            val (outboundHandler, threadRepo) = buildTestCustodyDependencies(dispatcher, notifications, recordedSends)
+
+            smsProvider.insertUnreadInboxRow(threadId = 88L, address = "+15550100088", body = "OTP 654321")
+            val stateFile = File(context.noBackupFilesDir, KeystoreVaultPinStore.ENCRYPTED_STATE_FILE_NAME)
+            stateFile.parentFile?.mkdirs()
+            stateFile.writeBytes(byteArrayOf(1, 2, 3, 4))
+            try {
+                val receiver =
+                    NotificationActionReceiver(
+                        outboundSmsHandlerOverride = outboundHandler,
+                        threadRepositoryOverride = threadRepo,
+                        notificationDispatcherOverride = notifications,
+                        asyncDispatcher = dispatcher,
+                    )
+                val copyOtpIntent =
+                    Intent(NotificationActionContract.ACTION_COPY_OTP).apply {
+                        putExtra(NotificationActionContract.EXTRA_OTP_CODE, "654321")
+                        putExtra(NotificationActionContract.EXTRA_THREAD_ID, 88L)
+                        putExtra(NotificationActionContract.EXTRA_SENDER, "+15550100088")
+                        putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, 5002)
+                    }
+                receiver.onReceive(context, copyOtpIntent)
+                receiver.lastAsyncJob?.join()
+
+                val clipboard = context.getSystemService(ClipboardManager::class.java)!!
+                assertFalse("Fail-closed fallback must not copy OTP to clipboard", clipboard.hasPrimaryClip())
+                assertEquals("Fail-closed fallback must not mark thread read", 1, smsProvider.unreadCountForThread(88L))
+            } finally {
+                stateFile.delete()
+            }
+        }
+
+    private fun buildTestCustodyDependencies(
+        dispatcher: kotlinx.coroutines.CoroutineDispatcher,
+        notifications: AndroidSmsNotificationDispatcher,
+        recordedSends: MutableList<Triple<Int, String, String>>,
+    ): Pair<OutboundSmsCustodyHandler, AndroidTelephonyThreadRepository> {
+        val fakeGateway =
+            object : SmsTransportGateway {
+                override fun sendTextSms(
+                    subId: Int,
+                    destinationAddress: String,
+                    body: String,
+                    sentIntent: PendingIntent?,
+                ) {
+                    recordedSends += Triple(subId, destinationAddress, body)
+                }
+
+                override fun sendTextSms(
+                    subId: Int,
+                    destinationAddress: String,
+                    body: String,
+                    sentIntentFactory: (partIndex: Int, totalParts: Int) -> PendingIntent?,
+                ) {
+                    recordedSends += Triple(subId, destinationAddress, body)
+                }
+
+                override fun downloadMultimediaMessage(
+                    subId: Int,
+                    contentLocation: String,
+                    destinationContentUri: Uri,
+                    downloadedIntent: PendingIntent?,
+                ) = Unit
+            }
+        val store = CompletedOnboardingStoreStub()
+        val roleController = RoleHeldControllerStub()
+        val guard = TelephonyAccessGuard(store, roleController)
+        val sorter =
+            DefaultBackgroundInboxSorter(
+                onboardingStateStore = store,
+                smsRoleController = roleController,
+                accessGuard = guard,
+                inboxCounter = ContentResolverTelephonyInboxCounter(context, guard),
+                ioDispatcher = dispatcher,
+            )
+        return OutboundSmsCustodyHandler(
+            context = context,
+            smsTransportGateway = fakeGateway,
+            notificationDispatcher = notifications,
+            backgroundInboxSorter = sorter,
+        ) to
+            AndroidTelephonyThreadRepository(
+                context = context,
+                accessGuard = guard,
+                backgroundInboxSorter = sorter,
+                ioDispatcher = dispatcher,
+            )
+    }
 
     private class CompletedOnboardingStoreStub : OnboardingStateStore {
         private val state = MutableStateFlow<OnboardingCompletionState>(OnboardingCompletionState.Completed)
