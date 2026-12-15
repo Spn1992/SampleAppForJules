@@ -1001,19 +1001,13 @@ class BackupProductionWiringTest {
         }
     }
 
-    private data class DispatcherBackupFixture(
-        val safUri: String,
-        val stagingDir: File,
-        val configRepo: SharedPrefsBackupConfigRepository,
-        val safStorage: SafBackupStorage,
-        val restoreDb: PrivateSmsDatabase,
-        val viewModel: BackupSettingsViewModel,
-        val observedPayloadThreads: MutableList<String>,
-        val observedSafWriteThreads: MutableList<String>,
-        val observedRestoreStreamThreads: MutableList<String>,
-        val streamOpenCount: AtomicInteger,
-        val setArchiveFile: (File) -> Unit,
-    )
+    @Suppress("LongMethod")
+    @Test
+    fun populatedInboxRestore_2000LocalAnd2000Archived_usesSingleScanBatchedWritesAndBatchedAuditLookups() {
+        Shadows.shadowOf(application).grantPermissions(Manifest.permission.READ_SMS)
+        val logger = PrivacySafeLogger()
+        val passphrase = "single-scan-2000-passphrase".toCharArray()
+        val recoveryKey = RecoveryKey.generate()
 
     private fun createDispatcherConfigRepo(
         namePrefix: String,

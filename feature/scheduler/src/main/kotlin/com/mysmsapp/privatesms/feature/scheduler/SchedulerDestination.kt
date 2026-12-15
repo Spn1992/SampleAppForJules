@@ -3,6 +3,8 @@ package com.mysmsapp.privatesms.feature.scheduler
 import android.content.Context
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,11 +12,14 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -22,14 +27,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,8 +52,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -56,6 +69,9 @@ import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessage
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PerSegmentNeedsAttentionCard
 import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.designsystem.component.SegmentStatusRowUiModel
 import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 
@@ -80,6 +96,17 @@ data class ScheduledQueueItemUiModel(
     val recipientTitle: String,
     val timingSubtitle: String,
     val simBadgeLabel: String? = null,
+    val isEditable: Boolean = true,
+)
+
+data class EditableScheduledMessageMeta(
+    val scheduleUuid: String,
+    val recipientTitle: String,
+    val bodyText: String,
+    val scheduledForEpochMillis: Long,
+    val simLabel: String? = null,
+    val partCount: Int = 1,
+    val hasSentParts: Boolean = false,
 )
 
 data class SchedulerUiState(
@@ -90,6 +117,7 @@ data class SchedulerUiState(
     val needsAttentionItems: List<NeedsAttentionMessageCardUiModel> = emptyList(),
     val scheduledItems: List<ScheduledQueueItemUiModel> = emptyList(),
     val sentItems: List<ScheduledQueueItemUiModel> = emptyList(),
+    val editableMetaByUuid: Map<String, EditableScheduledMessageMeta> = emptyMap(),
     val editableDetailsByUuid: Map<String, ScheduledMessageActionSheetTarget> = emptyMap(),
     val statusMessage: String? = null,
 ) {
@@ -162,6 +190,7 @@ data class SchedulerUiState(
 }
 
 @Composable
+@Suppress("CyclomaticComplexMethod")
 fun SchedulerRoute(
     viewModel: SchedulerViewModel,
     onBackClick: () -> Unit,
@@ -179,19 +208,297 @@ fun SchedulerRoute(
         onPauseOrDispose { }
     }
 
-    SchedulerScreen(
-        state = state,
-        onBackClick = onBackClick,
-        onScheduleSmsClick = onScheduleSmsClick,
-        onEditScheduledSmsClick = onEditScheduledSmsClick,
-        onSaveScheduledSmsEdit = viewModel::onUpdateScheduledMessage,
-        onCancelScheduledSmsClick = viewModel::onCancelScheduledMessage,
-        onAllowExactTimingClick = { launchExactAlarmSettings(context, viewModel) },
-        onRetryFailedPartsClick = viewModel::onRetryFailedParts,
-        onSelectBottomTab = onNavigateBottomTab,
-        initialSelectedScheduleUuid = initialSelectedScheduleUuid,
-        modifier = modifier,
-    )
+    var pendingCancelUuid by remember { mutableStateOf<String?>(null) }
+    var needsAttentionSheetUuid by remember { mutableStateOf<String?>(null) }
+    var editingUuid by remember { mutableStateOf<String?>(null) }
+    var editPreset by remember { mutableStateOf(ScheduleSendPreset.CUSTOM) }
+    var editCustomEpochMillis by remember { mutableStateOf<Long?>(null) }
+    var editBodyText by remember { mutableStateOf("") }
+    var editValidationError by remember { mutableStateOf<String?>(null) }
+
+    fun openInlineEdit(uuid: String) {
+        val meta = state.editableMetaByUuid[uuid]
+        if (meta == null) {
+            onEditScheduledSmsClick(uuid)
+            return
+        }
+        val now = System.currentTimeMillis()
+        val initialTime = if (ScheduleSendTimeCalculator.isFutureTimestamp(meta.scheduledForEpochMillis, now)) {
+            meta.scheduledForEpochMillis
+        } else {
+            ScheduleSendTimeCalculator.computePresetEpochMillis(ScheduleSendPreset.TOMORROW_MORNING, now)
+        }
+        editingUuid = uuid
+        editPreset = ScheduleSendPreset.CUSTOM
+        editCustomEpochMillis = initialTime
+        editBodyText = meta.bodyText
+        editValidationError = null
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        SchedulerScreen(
+            state = state,
+            onBackClick = onBackClick,
+            onScheduleSmsClick = onScheduleSmsClick,
+            onEditScheduledSmsClick = ::openInlineEdit,
+            onSaveScheduledSmsEdit = viewModel::onUpdateScheduledMessage,
+            onCancelScheduledSmsClick = { uuid -> pendingCancelUuid = uuid },
+            onAllowExactTimingClick = { launchExactAlarmSettings(context, viewModel) },
+            onRetryFailedPartsClick = viewModel::onRetryFailedParts,
+            onEditOrCancelClick = { uuid -> needsAttentionSheetUuid = uuid },
+            onDismissStatusMessage = viewModel::onDismissStatusMessage,
+            onSelectBottomTab = onNavigateBottomTab,
+            initialSelectedScheduleUuid = initialSelectedScheduleUuid,
+            useInternalActionSheetOnCardTap = false,
+        )
+
+        val attentionUuid = needsAttentionSheetUuid
+        if (attentionUuid != null) {
+            val attentionItem = state.needsAttentionItems.firstOrNull { it.scheduleUuid == attentionUuid }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f))
+                    .clickable { needsAttentionSheetUuid = null },
+            )
+            NeedsAttentionActionSheet(
+                recipientTitle = attentionItem?.recipientTitle ?: "Scheduled SMS",
+                onEditScheduleClick = {
+                    needsAttentionSheetUuid = null
+                    openInlineEdit(attentionUuid)
+                },
+                onCancelMessageClick = {
+                    needsAttentionSheetUuid = null
+                    pendingCancelUuid = attentionUuid
+                },
+                onDismiss = { needsAttentionSheetUuid = null },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+
+        val activeEditUuid = editingUuid
+        val activeEditMeta = activeEditUuid?.let { state.editableMetaByUuid[it] }
+        if (activeEditUuid != null && activeEditMeta != null) {
+            val simPrefix = activeEditMeta.simLabel?.takeIf { it.isNotBlank() } ?: "Default SIM"
+            val partLabel = if (activeEditMeta.partCount == 1) "1 SMS part" else "${activeEditMeta.partCount} SMS parts"
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f))
+                    .clickable { editingUuid = null },
+            )
+            ScheduleSendBottomSheet(
+                title = "Edit schedule",
+                selectedPreset = editPreset,
+                customScheduledEpochMillis = editCustomEpochMillis,
+                simAndPartSummary = "$simPrefix · $partLabel",
+                canScheduleExactAlarms = state.canScheduleExactAlarms,
+                confirmButtonText = "Save changes",
+                validationError = editValidationError,
+                confirmEnabled = activeEditMeta.hasSentParts || editBodyText.isNotBlank(),
+                editableBodyText = if (activeEditMeta.hasSentParts) null else editBodyText,
+                onEditableBodyChanged = if (activeEditMeta.hasSentParts) {
+                    null
+                } else {
+                    { next -> editBodyText = next }
+                },
+                bodyLockedNote = if (activeEditMeta.hasSentParts) {
+                    "Some SMS parts were already sent. Rescheduling retries only the remaining failed parts."
+                } else {
+                    null
+                },
+                onSelectPreset = { preset ->
+                    val now = System.currentTimeMillis()
+                    editPreset = preset
+                    val target = ScheduleSendTimeCalculator.computePresetEpochMillis(
+                        preset = preset,
+                        nowEpochMillis = now,
+                        customEpochMillis = editCustomEpochMillis,
+                    )
+                    editValidationError = if (ScheduleSendTimeCalculator.isFutureTimestamp(target, now)) {
+                        null
+                    } else {
+                        "Choose a future date and time"
+                    }
+                },
+                onAdjustCustomSchedule = { deltaDays, deltaMinutes ->
+                    val now = System.currentTimeMillis()
+                    val base = editCustomEpochMillis
+                        ?: ScheduleSendTimeCalculator.computePresetEpochMillis(ScheduleSendPreset.CUSTOM, now)
+                    val adjusted = ScheduleSendTimeCalculator.adjustCustomEpochMillis(
+                        baseEpochMillis = base,
+                        deltaDays = deltaDays,
+                        deltaMinutes = deltaMinutes,
+                    )
+                    editPreset = ScheduleSendPreset.CUSTOM
+                    editCustomEpochMillis = adjusted
+                    editValidationError = if (ScheduleSendTimeCalculator.isFutureTimestamp(adjusted, now)) {
+                        null
+                    } else {
+                        "Choose a future date and time"
+                    }
+                },
+                onConfirmClick = {
+                    val now = System.currentTimeMillis()
+                    val target = ScheduleSendTimeCalculator.computePresetEpochMillis(
+                        preset = editPreset,
+                        nowEpochMillis = now,
+                        customEpochMillis = editCustomEpochMillis,
+                    )
+                    if (!ScheduleSendTimeCalculator.isFutureTimestamp(target, now)) {
+                        editValidationError = "Choose a future date and time"
+                        return@ScheduleSendBottomSheet
+                    }
+                    viewModel.onEditScheduledMessage(
+                        scheduleUuid = activeEditUuid,
+                        scheduledForEpochMillis = target,
+                        bodyText = if (activeEditMeta.hasSentParts) null else editBodyText,
+                        nowEpochMillis = now,
+                    )
+                    editingUuid = null
+                },
+                onCancelClick = { editingUuid = null },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+
+        val cancelTargetUuid = pendingCancelUuid
+        if (cancelTargetUuid != null) {
+            AlertDialog(
+                onDismissRequest = { pendingCancelUuid = null },
+                modifier = Modifier.testTag("scheduler_cancel_confirm_dialog"),
+                title = { Text("Cancel scheduled SMS?") },
+                text = {
+                    Text(
+                        "This removes the scheduled SMS from the queue and clears its alarm trigger.",
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            pendingCancelUuid = null
+                            viewModel.onCancelScheduledMessage(cancelTargetUuid)
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("scheduler_cancel_confirm_button"),
+                    ) {
+                        Text(
+                            text = "Cancel message",
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { pendingCancelUuid = null },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("scheduler_cancel_keep_button"),
+                    ) {
+                        Text("Keep")
+                    }
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun NeedsAttentionActionSheet(
+    recipientTitle: String,
+    onEditScheduleClick: () -> Unit,
+    onCancelMessageClick: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("scheduler_needs_attention_action_sheet"),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        color = colors.surfaceContainerLowest,
+        tonalElevation = 4.dp,
+        shadowElevation = 10.dp,
+        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.5f)),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .width(32.dp)
+                    .height(4.dp)
+                    .background(color = colors.outlineVariant, shape = CircleShape),
+            )
+            Text(
+                text = recipientTitle,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.onSurface,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                text = "Choose how to handle this message. Already-sent SMS parts will never be re-sent.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+            )
+            Button(
+                onClick = onEditScheduleClick,
+                shape = CircleShape,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("scheduler_attention_edit_button")
+                    .semantics { contentDescription = "Edit schedule for $recipientTitle" },
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Edit,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = "Edit schedule",
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+            OutlinedButton(
+                onClick = onCancelMessageClick,
+                shape = CircleShape,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("scheduler_attention_cancel_button")
+                    .semantics { contentDescription = "Cancel message for $recipientTitle" },
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Delete,
+                    contentDescription = null,
+                    tint = colors.error,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = "Cancel message",
+                    color = colors.error,
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("scheduler_attention_dismiss_button"),
+            ) {
+                Text("Dismiss")
+            }
+        }
+    }
 }
 
 private fun launchExactAlarmSettings(
@@ -204,6 +511,7 @@ private fun launchExactAlarmSettings(
 }
 
 @Composable
+@Suppress("CyclomaticComplexMethod")
 fun SchedulerScreen(
     state: SchedulerUiState,
     onBackClick: () -> Unit = {},
@@ -214,9 +522,11 @@ fun SchedulerScreen(
     onAllowExactTimingClick: () -> Unit = {},
     onRetryFailedPartsClick: (String) -> Unit = {},
     onEditOrCancelClick: ((String) -> Unit)? = null,
+    onDismissStatusMessage: () -> Unit = {},
     onSelectBottomTab: (PrimaryBottomNavTab) -> Unit = {},
     initialSelectedScheduleUuid: String? = null,
     showBottomNavBar: Boolean = true,
+    useInternalActionSheetOnCardTap: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     var activeSheetUuid by remember { mutableStateOf(initialSelectedScheduleUuid?.takeIf { it.isNotBlank() }) }
@@ -236,6 +546,30 @@ fun SchedulerScreen(
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = MaterialTheme.colorScheme.surface,
+            floatingActionButton = {
+                ExtendedFloatingActionButton(
+                    onClick = onScheduleSmsClick,
+                    shape = CircleShape,
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("scheduler_new_sms_button")
+                        .semantics { contentDescription = "Schedule SMS" },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Schedule,
+                            contentDescription = null,
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = "Schedule SMS",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        )
+                    },
+                )
+            },
         topBar = {
             Row(
                 modifier = Modifier
@@ -289,27 +623,40 @@ fun SchedulerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item(key = "schedule_new_sms_cta") {
-                Button(
-                    onClick = onScheduleSmsClick,
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("scheduler_new_sms_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Schedule,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = "Schedule SMS",
-                        modifier = Modifier.padding(start = 8.dp),
-                    )
+            if (!state.statusMessage.isNullOrBlank()) {
+                item(key = "scheduler_status_banner") {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("scheduler_status_banner")
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = state.statusMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                onClick = onDismissStatusMessage,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text("Dismiss", color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
                 }
             }
             if (!state.canScheduleExactAlarms) {
@@ -346,7 +693,9 @@ fun SchedulerScreen(
                         onRetryFailedPartsClick = onRetryFailedPartsClick,
                         onEditOrCancelClick = { uuid ->
                             onEditOrCancelClick?.invoke(uuid)
-                            activeSheetUuid = uuid
+                            if (useInternalActionSheetOnCardTap) {
+                                activeSheetUuid = uuid
+                            }
                         },
                     )
                 }
@@ -369,7 +718,25 @@ fun SchedulerScreen(
                 ) { scheduled ->
                     ScheduledQueueCard(
                         item = scheduled,
-                        onClick = { activeSheetUuid = scheduled.scheduleUuid },
+                        onClick = if (useInternalActionSheetOnCardTap) {
+                            { activeSheetUuid = scheduled.scheduleUuid }
+                        } else {
+                            null
+                        },
+                        onEditClick = if (scheduled.isEditable) {
+                            { onEditScheduledSmsClick(scheduled.scheduleUuid) }
+                        } else {
+                            null
+                        },
+                        onCancelClick = if (scheduled.isEditable) {
+                            {
+                                (onCancelScheduledSmsClick ?: onEditOrCancelClick)?.invoke(
+                                    scheduled.scheduleUuid,
+                                )
+                            }
+                        } else {
+                            null
+                        },
                     )
                 }
             }
@@ -472,6 +839,8 @@ private fun resolveActionSheetTarget(
 private fun ScheduledQueueCard(
     item: ScheduledQueueItemUiModel,
     onClick: (() -> Unit)? = null,
+    onEditClick: (() -> Unit)? = null,
+    onCancelClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val manageDescription = stringResource(
@@ -482,7 +851,7 @@ private fun ScheduledQueueCard(
         .fillMaxWidth()
         .heightIn(min = 64.dp)
         .testTag("scheduled_queue_card_${item.scheduleUuid}")
-        .semantics(mergeDescendants = true) {
+        .semantics {
             if (onClick != null) {
                 contentDescription = "$manageDescription. ${item.timingSubtitle}"
             }
@@ -501,7 +870,12 @@ private fun ScheduledQueueCard(
             color = MaterialTheme.colorScheme.surfaceContainerLowest,
             border = border,
         ) {
-            ScheduledQueueCardContent(item = item, isInteractive = true)
+            ScheduledQueueCardContent(
+                item = item,
+                isInteractive = true,
+                onEditClick = onEditClick,
+                onCancelClick = onCancelClick,
+            )
         }
     } else {
         Surface(
@@ -510,7 +884,12 @@ private fun ScheduledQueueCard(
             color = MaterialTheme.colorScheme.surfaceContainerLowest,
             border = border,
         ) {
-            ScheduledQueueCardContent(item = item, isInteractive = false)
+            ScheduledQueueCardContent(
+                item = item,
+                isInteractive = false,
+                onEditClick = onEditClick,
+                onCancelClick = onCancelClick,
+            )
         }
     }
 }
@@ -519,38 +898,85 @@ private fun ScheduledQueueCard(
 private fun ScheduledQueueCardContent(
     item: ScheduledQueueItemUiModel,
     isInteractive: Boolean,
+    onEditClick: (() -> Unit)? = null,
+    onCancelClick: (() -> Unit)? = null,
 ) {
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(16.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = item.recipientTitle,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = item.timingSubtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = item.recipientTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = item.timingSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Icon(
+                imageVector = if (isInteractive) {
+                    Icons.AutoMirrored.Outlined.KeyboardArrowRight
+                } else {
+                    Icons.Outlined.Schedule
+                },
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp),
             )
         }
-        Icon(
-            imageVector = if (isInteractive) {
-                Icons.AutoMirrored.Outlined.KeyboardArrowRight
-            } else {
-                Icons.Outlined.Schedule
-            },
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(22.dp),
-        )
+        if (onEditClick != null || onCancelClick != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (onEditClick != null) {
+                    OutlinedButton(
+                        onClick = onEditClick,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("scheduled_edit_${item.scheduleUuid}")
+                            .semantics {
+                                contentDescription = "Edit scheduled message for ${item.recipientTitle}"
+                            },
+                    ) {
+                        Text("Edit")
+                    }
+                }
+                if (onCancelClick != null) {
+                    TextButton(
+                        onClick = onCancelClick,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("scheduled_cancel_${item.scheduleUuid}")
+                            .semantics {
+                                contentDescription = "Cancel scheduled message for ${item.recipientTitle}"
+                            },
+                    ) {
+                        Text(
+                            text = "Cancel",
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            }
+        }
     }
 }

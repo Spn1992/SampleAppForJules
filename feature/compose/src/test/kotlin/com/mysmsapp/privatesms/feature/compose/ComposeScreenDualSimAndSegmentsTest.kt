@@ -18,6 +18,8 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -289,7 +291,7 @@ class ComposeScreenDualSimAndSegmentsTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag(ComposeTestTags.SCHEDULE_SHEET).assertIsDisplayed()
-        composeRule.onNodeWithText("Schedule send").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Schedule send").onFirst().assertIsDisplayed()
         composeRule.onNodeWithText("Tonight, 8:00 PM").assertIsDisplayed()
         composeRule.onNodeWithText("Tomorrow, 8:30 AM").assertIsDisplayed()
         composeRule.onNodeWithText("Pick date & time").assertIsDisplayed()

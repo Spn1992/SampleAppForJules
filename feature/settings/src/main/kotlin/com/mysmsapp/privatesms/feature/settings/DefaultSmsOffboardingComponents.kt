@@ -394,7 +394,6 @@ private fun OffboardingHiddenThreadRow(
         )
         return
     }
-
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = extended.surfaceLowest,
