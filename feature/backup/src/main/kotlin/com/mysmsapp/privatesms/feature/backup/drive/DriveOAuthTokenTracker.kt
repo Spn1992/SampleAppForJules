@@ -41,6 +41,12 @@ object DriveOAuthTokenTracker {
                     message = "Drive OAuth signing-key or client mismatch (client_user_mismatch). Primary SAF backups continue.",
                 )
             }
+            DriveOAuthErrorType.INSUFFICIENT_SCOPE -> {
+                return DriveBannerAlert(
+                    healthState = DriveTokenHealthState.AUTH_ERROR,
+                    message = "Drive OAuth permissions do not match the selected backup scope. Primary SAF backups continue.",
+                )
+            }
             DriveOAuthErrorType.NETWORK_UNAVAILABLE -> {
                 // Transient offline state does not mean OAuth is broken; check token age below.
             }
@@ -87,12 +93,47 @@ object DriveOAuthTokenTracker {
         val lower = responseBody.lowercase()
         return when {
             lower.contains("invalid_grant") -> DriveOAuthErrorType.INVALID_GRANT
-            lower.contains("client_user_mismatch") ||
-                lower.contains("package name and certificate fingerprint do not match") ||
-                lower.contains("unauthorized_client") -> DriveOAuthErrorType.CLIENT_USER_MISMATCH
+            isClientMismatchPayload(httpStatus, lower) -> DriveOAuthErrorType.CLIENT_USER_MISMATCH
+            isInsufficientScopePayload(httpStatus, lower) -> DriveOAuthErrorType.INSUFFICIENT_SCOPE
             httpStatus == 401 -> DriveOAuthErrorType.INVALID_GRANT
-            httpStatus == 403 && lower.contains("android_client") -> DriveOAuthErrorType.CLIENT_USER_MISMATCH
             else -> DriveOAuthErrorType.NETWORK_UNAVAILABLE
         }
     }
+
+    private fun isClientMismatchPayload(
+        httpStatus: Int,
+        lowerBody: String,
+    ): Boolean =
+        CLIENT_MISMATCH_MARKERS.any { lowerBody.contains(it) } ||
+            (httpStatus == 403 && lowerBody.contains("android_client"))
+
+    private fun isInsufficientScopePayload(
+        httpStatus: Int,
+        lowerBody: String,
+    ): Boolean =
+        INSUFFICIENT_SCOPE_MARKERS.any { lowerBody.contains(it) } ||
+            (httpStatus == 403 && HTTP_403_SCOPE_MARKERS.any { lowerBody.contains(it) })
+
+    private val CLIENT_MISMATCH_MARKERS =
+        listOf(
+            "client_user_mismatch",
+            "package name and certificate fingerprint do not match",
+            "unauthorized_client",
+        )
+
+    private val INSUFFICIENT_SCOPE_MARKERS =
+        listOf(
+            "insufficientpermissions",
+            "access_token_scope_insufficient",
+            "insufficient_scope",
+            "insufficient authentication scopes",
+        )
+
+    private val HTTP_403_SCOPE_MARKERS =
+        listOf(
+            "permission_denied",
+            "insufficient",
+            "forbidden",
+            "scope",
+        )
 }

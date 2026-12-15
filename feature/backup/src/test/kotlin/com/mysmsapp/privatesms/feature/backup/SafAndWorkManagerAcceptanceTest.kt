@@ -31,6 +31,7 @@ import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthTokenTracker
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
+import com.mysmsapp.privatesms.feature.backup.drive.PendingDriveOAuthRequest
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
@@ -470,6 +471,8 @@ internal open class FakeBackupConfigRepository(
 ) : BackupConfigRepository {
     private var driveRefreshToken: String? = null
     private var driveAccessTokenExpiresAtEpochMs: Long? = null
+    private var pendingOAuthRequest: PendingDriveOAuthRequest? = null
+    var pendingDriveOAuthRedirectUri: String? = null
     var credentialRecoveryNotice: Boolean = false
     var networkAvailable: Boolean = false
     var wifiConnected: Boolean = false
@@ -527,6 +530,20 @@ internal open class FakeBackupConfigRepository(
         driveRefreshToken = refreshToken
         driveAccessTokenExpiresAtEpochMs = expiresAtEpochMs
     }
+
+    override fun getPendingDriveOAuthRequest(): PendingDriveOAuthRequest? = pendingOAuthRequest
+
+    override fun setPendingDriveOAuthRequest(request: PendingDriveOAuthRequest?) {
+        pendingOAuthRequest = request
+    }
+
+    override fun consumePendingDriveOAuthRedirectUri(): String? {
+        val current = pendingDriveOAuthRedirectUri
+        pendingDriveOAuthRedirectUri = null
+        return current
+    }
+
+    override fun hasPendingDriveOAuthRedirectUri(): Boolean = !pendingDriveOAuthRedirectUri.isNullOrBlank()
 
     override fun consumeCredentialRecoveryNotice(): Boolean {
         val current = credentialRecoveryNotice

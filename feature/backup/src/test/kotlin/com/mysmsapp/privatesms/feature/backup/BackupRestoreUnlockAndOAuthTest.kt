@@ -74,11 +74,14 @@ class BackupRestoreUnlockAndOAuthTest {
     private class FakeTestDriveOAuthClient(
         var nextExchangeResult: DriveOAuthResult,
         var nextRefreshResult: DriveOAuthResult,
+        var failCreateRequestMessage: String? = null,
     ) : DriveOAuthClient {
         val requestedScopes = mutableListOf<DriveSyncScopeMode>()
+        val exchangedCodes = mutableListOf<String>()
         override val isSupportedInFlavor: Boolean = true
 
         override fun createAuthorizationRequest(scopeMode: DriveSyncScopeMode): DriveOAuthRequest {
+            failCreateRequestMessage?.let { throw IllegalArgumentException(it) }
             requestedScopes += scopeMode
             return DriveOAuthRequest(
                 authorizationUrl = "https://accounts.google.com/o/oauth2/v2/auth?state=state-${requestedScopes.size}",
@@ -104,7 +107,10 @@ class BackupRestoreUnlockAndOAuthTest {
             codeVerifier: String,
             redirectUri: String,
             nowEpochMs: Long,
-        ): DriveOAuthResult = nextExchangeResult
+        ): DriveOAuthResult {
+            exchangedCodes += "$code:$codeVerifier"
+            return nextExchangeResult
+        }
 
         override suspend fun refreshAccessToken(
             refreshToken: String,
