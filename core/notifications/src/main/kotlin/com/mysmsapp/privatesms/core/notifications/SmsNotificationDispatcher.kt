@@ -77,10 +77,11 @@ interface SmsNotificationDispatcher {
 
 /**
  * Shared fail-closed Whole-App Lock state check for notifications and quick actions.
- * Returns `true` whenever Whole-App Lock is enabled (or persisted lock state failed to read)
- * and the current session is not unlocked.
+ * Returns `true` whenever auth state has not yet hydrated, Whole-App Lock is enabled, or
+ * persisted lock state failed to read, and the current session is not unlocked.
  */
-fun VaultAuthSessionManager.isWholeAppLocked(): Boolean = (isAppLockEnabled.value || hasPinStorageReadError.value) && !isAppUnlocked.value
+fun VaultAuthSessionManager.isWholeAppLocked(): Boolean =
+    (!isAuthStateHydrated.value || isAppLockEnabled.value || hasPinStorageReadError.value) && !isAppUnlocked.value
 
 object NotificationChannelRouter {
     const val CHANNEL_PERSONAL = "messages_personal"
