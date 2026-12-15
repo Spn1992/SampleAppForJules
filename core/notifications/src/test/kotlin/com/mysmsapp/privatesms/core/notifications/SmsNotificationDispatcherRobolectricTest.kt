@@ -495,6 +495,11 @@ class SmsNotificationDispatcherRobolectricTest {
             1,
             77L,
         )
+        assertRedactedLockedNotification(
+            manager.activeNotifications.first { it.id == smsId }.notification,
+            "New message",
+            listOf("+15550100001", "123456", "CANARY_APPLOCK_NOTIF"),
+        )
         dispatcher.notifyIncomingMms(Uri.parse("content://mms/inbox/102"), "+15550100002", "Private MMS Subject 654321", false, 1, 78L)
         dispatcher.appendInlineReply(smsId, "+15550100001", "Secret inline reply text", 77L, 1)
         dispatcher.notifyFailedMessage(Uri.parse("content://sms/failed/103"), "+15550100003")

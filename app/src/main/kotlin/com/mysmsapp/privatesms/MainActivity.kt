@@ -156,6 +156,7 @@ import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.notifications.isWholeAppLocked
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.security.SecretMemory
@@ -1526,9 +1527,8 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         val authManager = vaultAuthSessionManager.get()
-        val shouldClearNotifications = authManager.isAppLockEnabled.value
         authManager.lockSession()
-        if (shouldClearNotifications) {
+        if (authManager.isWholeAppLocked()) {
             smsNotificationDispatcher.get().cancelAllActiveNotifications()
         }
         financeAuthSessionManager.get().lockSession()
