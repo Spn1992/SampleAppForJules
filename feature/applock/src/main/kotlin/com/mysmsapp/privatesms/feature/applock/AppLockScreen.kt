@@ -295,7 +295,7 @@ private class AppLockRouteController(
         val rejectionMessage =
             when (result) {
                 VaultBiometricAuthResult.Succeeded -> {
-                    authSessionManager.unlockVaultWithBiometricSuccess()
+                    authSessionManager.recordBiometricVerificationForAction(allowPinConfiguration = true)
                     pinError = null
                     feedbackMessage = null
                     activePinPurpose = AppLockPinSheetPurpose.CONFIGURE_PIN
@@ -366,6 +366,7 @@ fun AppLockRoute(
                 pinError = controller.pinError,
                 isBusy = controller.isBusy,
                 onClose = {
+                    authSessionManager.revokePinConfigurationAuthorization()
                     controller.activePinPurpose = null
                     controller.pinError = null
                 },

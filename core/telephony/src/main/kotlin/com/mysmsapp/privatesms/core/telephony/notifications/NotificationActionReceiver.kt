@@ -13,6 +13,12 @@ import androidx.core.app.RemoteInput
 import com.mysmsapp.privatesms.core.notifications.AndroidSmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.notifications.isWholeAppLocked
+import com.mysmsapp.privatesms.core.security.KeystoreVaultPinStore
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.core.security.VaultPinKeyPolicy
+import com.mysmsapp.privatesms.core.security.VaultPinRecord
+import com.mysmsapp.privatesms.core.security.VaultPinStore
 import com.mysmsapp.privatesms.core.telephony.AndroidSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.AndroidTelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
@@ -45,15 +51,45 @@ interface NotificationActionEntryPoint {
     fun telephonyThreadRepository(): TelephonyThreadRepository
 
     fun smsNotificationDispatcher(): SmsNotificationDispatcher
+
+    fun vaultAuthSessionManager(): VaultAuthSessionManager
 }
 
 private data class ResolvedNotificationActionDependencies(
     val outboundSmsHandler: OutboundSmsCustodyHandler,
     val threadRepository: TelephonyThreadRepository,
     val notificationDispatcher: SmsNotificationDispatcher,
+    val vaultAuthSessionManager: VaultAuthSessionManager,
 )
 
+private object FailClosedVaultPinStore : VaultPinStore {
+    override val policy: VaultPinKeyPolicy = VaultPinKeyPolicy()
+
+    override fun read(): VaultPinRecord = VaultPinRecord(appLockEnabled = true)
+
+    override fun write(record: VaultPinRecord) = Unit
+
+    override fun clear() = Unit
+}
+
 private object NotificationActionDependencyResolver {
+    fun resolveAuthSessionManager(context: Context): VaultAuthSessionManager {
+        val appContext = context.applicationContext ?: context
+        if (appContext is GeneratedComponentManagerHolder) {
+            val ep =
+                EntryPointAccessors.fromApplication(
+                    appContext,
+                    NotificationActionEntryPoint::class.java,
+                )
+            return ep.vaultAuthSessionManager()
+        }
+        return runCatching {
+            VaultAuthSessionManager(KeystoreVaultPinStore(appContext))
+        }.getOrElse {
+            VaultAuthSessionManager(FailClosedVaultPinStore)
+        }
+    }
+
     fun resolve(context: Context): ResolvedNotificationActionDependencies {
         val appContext = context.applicationContext ?: context
         if (appContext is GeneratedComponentManagerHolder) {
@@ -66,8 +102,10 @@ private object NotificationActionDependencyResolver {
                 outboundSmsHandler = ep.outboundSmsCustodyHandler(),
                 threadRepository = ep.telephonyThreadRepository(),
                 notificationDispatcher = ep.smsNotificationDispatcher(),
+                vaultAuthSessionManager = ep.vaultAuthSessionManager(),
             )
         }
+        val authSessionManager = resolveAuthSessionManager(appContext)
         val onboardingStore = DataStoreOnboardingStateStore(appContext)
         val roleController = AndroidSmsRoleController(appContext)
         val guard = TelephonyAccessGuard(onboardingStore, roleController)
@@ -81,7 +119,11 @@ private object NotificationActionDependencyResolver {
                 inboxCounter = counter,
                 threadLoader = threadLoader,
             )
-        val notifications = AndroidSmsNotificationDispatcher(appContext)
+        val notifications =
+            AndroidSmsNotificationDispatcher(
+                context = appContext,
+                vaultAuthSessionManager = authSessionManager,
+            )
         val transport = AndroidSmsTransportGateway(appContext)
         return ResolvedNotificationActionDependencies(
             outboundSmsHandler =
@@ -98,6 +140,7 @@ private object NotificationActionDependencyResolver {
                     backgroundInboxSorter = sorter,
                 ),
             notificationDispatcher = notifications,
+            vaultAuthSessionManager = authSessionManager,
         )
     }
 }
@@ -110,12 +153,14 @@ class NotificationActionReceiver(
     private val outboundSmsHandlerOverride: OutboundSmsCustodyHandler? = null,
     private val threadRepositoryOverride: TelephonyThreadRepository? = null,
     private val notificationDispatcherOverride: SmsNotificationDispatcher? = null,
+    private val vaultAuthSessionManagerOverride: VaultAuthSessionManager? = null,
     private val asyncDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : BroadcastReceiver() {
     constructor() : this(
         outboundSmsHandlerOverride = null,
         threadRepositoryOverride = null,
         notificationDispatcherOverride = null,
+        vaultAuthSessionManagerOverride = null,
         asyncDispatcher = Dispatchers.IO,
     )
 
@@ -137,10 +182,18 @@ class NotificationActionReceiver(
         }
     }
 
+    private fun isAppLocked(context: Context): Boolean {
+        val authSessionManager =
+            vaultAuthSessionManagerOverride
+                ?: NotificationActionDependencyResolver.resolveAuthSessionManager(context)
+        return authSessionManager.isWholeAppLocked()
+    }
+
     private fun handleReply(
         context: Context,
         intent: Intent,
     ) {
+        if (isAppLocked(context)) return
         val replyText =
             RemoteInput
                 .getResultsFromIntent(intent)
@@ -209,6 +262,7 @@ class NotificationActionReceiver(
         context: Context,
         intent: Intent,
     ) {
+        if (isAppLocked(context)) return
         val threadId = intent.getLongExtra(NotificationActionContract.EXTRA_THREAD_ID, -1L)
         val sender = intent.getStringExtra(NotificationActionContract.EXTRA_SENDER)?.trim().orEmpty()
         val notificationId = intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1)
@@ -243,6 +297,7 @@ class NotificationActionReceiver(
         context: Context,
         intent: Intent,
     ) {
+        if (isAppLocked(context)) return
         val verificationCode =
             intent
                 .getStringExtra(NotificationActionContract.EXTRA_OTP_CODE)

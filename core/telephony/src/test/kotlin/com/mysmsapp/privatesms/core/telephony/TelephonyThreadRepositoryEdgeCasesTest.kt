@@ -209,6 +209,64 @@ class TelephonyThreadRepositoryEdgeCasesTest {
             assertEquals(false, saved)
             assertEquals(null, repo.loadDraftForThread(threadId = 92L, fallbackAddress = "+919820144120"))
         }
+
+    @Test
+    fun `loadMessagesPageForThread paginates mixed SMS and MMS chronologically with hasMoreOlder`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val repo = createRepository(dispatcher)
+
+            // Seed 5 mixed messages at distinct timestamps in threadId=101
+            smsProvider.addRow(id = 1L, threadId = 101L, address = "+919876543210", body = "msg-1", dateMs = 1_765_000_010_000L)
+            mmsProvider.addMmsRow(
+                id = 2L,
+                threadId = 101L,
+                dateSeconds = 1_765_000_020L,
+                subject = "mms-2",
+                partContentType = "image/jpeg",
+                partText = null,
+            )
+            smsProvider.addRow(id = 3L, threadId = 101L, address = "+919876543210", body = "msg-3", dateMs = 1_765_000_030_000L)
+            mmsProvider.addMmsRow(
+                id = 4L,
+                threadId = 101L,
+                dateSeconds = 1_765_000_040L,
+                subject = "mms-4",
+                partContentType = "image/png",
+                partText = "cap-4",
+            )
+            smsProvider.addRow(id = 5L, threadId = 101L, address = "+919876543210", body = "msg-5", dateMs = 1_765_000_050_000L)
+
+            val page1 =
+                repo.loadMessagesPageForThread(
+                    threadId = 101L,
+                    fallbackAddress = "+919876543210",
+                    beforeTimestampEpochMs = null,
+                    pageSize = 2,
+                )
+            assertTrue(page1.hasMoreOlder)
+            assertEquals(listOf("mms:4", "sms:5"), page1.records.map { it.stableMessageId })
+
+            val page2 =
+                repo.loadMessagesPageForThread(
+                    threadId = 101L,
+                    fallbackAddress = "+919876543210",
+                    beforeTimestampEpochMs = page1.records.first().timestampEpochMs,
+                    pageSize = 2,
+                )
+            assertTrue(page2.hasMoreOlder)
+            assertEquals(listOf("mms:2", "sms:3"), page2.records.map { it.stableMessageId })
+
+            val page3 =
+                repo.loadMessagesPageForThread(
+                    threadId = 101L,
+                    fallbackAddress = "+919876543210",
+                    beforeTimestampEpochMs = page2.records.first().timestampEpochMs,
+                    pageSize = 2,
+                )
+            assertEquals(false, page3.hasMoreOlder)
+            assertEquals(listOf("sms:1"), page3.records.map { it.stableMessageId })
+        }
 }
 
 class ThreadEdgeCaseFakeSmsProvider : ContentProvider() {

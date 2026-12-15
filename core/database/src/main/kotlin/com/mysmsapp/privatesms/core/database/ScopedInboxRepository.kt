@@ -42,6 +42,9 @@ class ScopedInboxRepository(
         nowEpochMs: Long = System.currentTimeMillis(),
     ): List<EvaluatedSmsMessage> =
         withContext(ioDispatcher) {
+            if (messages.isEmpty()) {
+                return@withContext emptyList()
+            }
             val rules = database.scopedMoveRuleDao().getAllRules().map { it.toModel() }
             val overrides =
                 database
@@ -65,35 +68,7 @@ class ScopedInboxRepository(
                 }
             database.classificationAuditDao().upsertAll(auditRecords)
 
-            val smsRecords =
-                decisions.map { (sms, decision) ->
-                    PassbookSmsRecord(
-                        smsId = sms.messageId,
-                        senderAddress = sms.sender,
-                        body = sms.body,
-                        timestampEpochMillis = sms.timestampEpochMs,
-                        simSlot = sms.simSlot,
-                        category = decision.category.name,
-                    )
-                }
-            val ledgerSummary =
-                passbookLedgerEngine.processClassifiedBatch(
-                    items = decisions,
-                    referenceTimeEpochMillis = nowEpochMs,
-                )
-            val validTxnByMsgId = ledgerSummary.allTransactions.associateBy { it.sourceSmsId }
-
-            passbookRepository.persistComputedLedger(
-                messages = smsRecords,
-                summary = ledgerSummary,
-                nowMillis = nowEpochMs,
-            )
-            for ((sms, _) in decisions) {
-                if (validTxnByMsgId[sms.messageId] == null) {
-                    // Ensure messages moved out of Transactions or rejected by anchors do not linger in Passbook
-                    passbookRepository.deleteTransactionsBySourceSmsId(sms.messageId)
-                }
-            }
+            val validTxnByMsgId = persistLedgerAndPruneNonTransactions(decisions, nowEpochMs)
 
             decisions.map { (sms, decision) ->
                 EvaluatedSmsMessage(
@@ -103,6 +78,44 @@ class ScopedInboxRepository(
                 )
             }
         }
+
+    private suspend fun persistLedgerAndPruneNonTransactions(
+        decisions: List<Pair<IncomingSms, ClassificationDecision>>,
+        nowEpochMs: Long,
+    ): Map<String, FinancialTransaction> {
+        val smsRecords =
+            decisions.map { (sms, decision) ->
+                PassbookSmsRecord(
+                    smsId = sms.messageId,
+                    senderAddress = sms.sender,
+                    body = sms.body,
+                    timestampEpochMillis = sms.timestampEpochMs,
+                    simSlot = sms.simSlot,
+                    category = decision.category.name,
+                )
+            }
+        val ledgerSummary =
+            passbookLedgerEngine.processClassifiedBatch(
+                items = decisions,
+                referenceTimeEpochMillis = nowEpochMs,
+            )
+        val validTxnByMsgId = ledgerSummary.allTransactions.associateBy { it.sourceSmsId }
+
+        passbookRepository.persistComputedLedger(
+            messages = smsRecords,
+            summary = ledgerSummary,
+            nowMillis = nowEpochMs,
+        )
+        val nonTransactionIds =
+            decisions.mapNotNull { (sms, _) ->
+                sms.messageId.takeIf { validTxnByMsgId[it] == null }
+            }
+        if (nonTransactionIds.isNotEmpty()) {
+            // Ensure messages moved out of Transactions or rejected by anchors do not linger in Passbook
+            passbookRepository.deleteTransactionsBySourceSmsIds(nonTransactionIds)
+        }
+        return validTxnByMsgId
+    }
 
     /**
      * Applies a user Move decision:

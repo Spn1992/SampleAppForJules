@@ -158,6 +158,13 @@ class OfflinePassbookRepository
             dao.deleteTransactionsBySourceSmsId(sourceSmsId)
         }
 
+        suspend fun deleteTransactionsBySourceSmsIds(sourceSmsIds: List<String>) {
+            if (sourceSmsIds.isEmpty()) return
+            for (chunk in sourceSmsIds.distinct().chunked(DEFAULT_DELETE_CHUNK_SIZE)) {
+                dao.deleteTransactionsBySourceSmsIds(chunk)
+            }
+        }
+
         suspend fun persistDerivedLedgerOnly(
             summary: MonthlyPassbookSummary,
             nowMillis: Long = System.currentTimeMillis(),
@@ -302,6 +309,7 @@ class OfflinePassbookRepository
 
         companion object {
             const val DEFAULT_RECONCILE_PAGE_SIZE = 250
+            const val DEFAULT_DELETE_CHUNK_SIZE = 200
             const val FINANCIAL_CATEGORY_NAME = "TRANSACTIONS"
             private const val SMS_ID_PREFIX = "sms:"
             private const val MMS_ID_PREFIX = "mms:"
