@@ -10,6 +10,11 @@ import android.os.IBinder
 import android.provider.Telephony
 import android.telephony.TelephonyManager
 import com.mysmsapp.privatesms.core.notifications.AndroidSmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.security.KeystoreVaultPinStore
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.core.security.VaultPinKeyPolicy
+import com.mysmsapp.privatesms.core.security.VaultPinRecord
+import com.mysmsapp.privatesms.core.security.VaultPinStore
 import com.mysmsapp.privatesms.core.telephony.AndroidSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ComposeSmsUriParser
@@ -89,7 +94,27 @@ internal object TelephonyCustodyDependencyResolver {
                 inboxCounter = counter,
                 threadLoader = threadLoader,
             )
-        val notifications = AndroidSmsNotificationDispatcher(appContext)
+        val authSessionManager =
+            runCatching {
+                VaultAuthSessionManager(KeystoreVaultPinStore(appContext))
+            }.getOrElse {
+                VaultAuthSessionManager(
+                    object : VaultPinStore {
+                        override val policy: VaultPinKeyPolicy = VaultPinKeyPolicy()
+
+                        override fun read(): VaultPinRecord = VaultPinRecord(appLockEnabled = true)
+
+                        override fun write(record: VaultPinRecord) = Unit
+
+                        override fun clear() = Unit
+                    },
+                )
+            }
+        val notifications =
+            AndroidSmsNotificationDispatcher(
+                context = appContext,
+                vaultAuthSessionManager = authSessionManager,
+            )
         val transport = AndroidSmsTransportGateway(appContext)
         val mobileDataChecker = SystemMobileDataAvailabilityChecker(appContext)
         return ResolvedTelephonyCustodyDependencies(

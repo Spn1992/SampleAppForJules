@@ -189,4 +189,81 @@ class FinancePinStoreAndAuthSessionTest {
         financeSession.lockSession()
         assertTrue(financeSession.unlockWithPin("9999".toCharArray()))
     }
+
+    @Test
+    fun `finance pinStore read exception fails closed and requires biometric recovery`() {
+        var shouldThrowOnRead = true
+        val delegate = InMemoryFinancePinStore()
+        val failingStore =
+            object : FinancePinStore {
+                override val policy: FinancePinKeyPolicy = delegate.policy
+
+                override fun read(): FinancePinRecord {
+                    if (shouldThrowOnRead) {
+                        throw GeneralSecurityException("Simulated Keystore AEAD failure")
+                    }
+                    return delegate.read()
+                }
+
+                override fun write(record: FinancePinRecord) = delegate.write(record)
+
+                override fun clear() = delegate.clear()
+            }
+
+        val session =
+            FinanceAuthSessionManager(
+                pinStore = failingStore,
+                pbkdf2Iterations = 10_000,
+            )
+        assertTrue(session.hasPinStorageReadError.value)
+        assertTrue(session.isFinanceLockEnabled.value)
+        assertTrue(session.isPinConfigured.value)
+        assertFalse(session.isFinanceUnlocked.value)
+
+        // PIN unlock and unauthenticated PIN reconfiguration must both fail closed
+        assertFalse(session.unlockWithPin("1234".toCharArray()))
+        assertFalse(session.isFinanceUnlocked.value)
+        val blockedPin = "1234".toCharArray()
+        assertThrows(IllegalStateException::class.java) {
+            session.configureFinancePin(blockedPin)
+        }
+        assertTrue(blockedPin.all { it == '\u0000' })
+        assertTrue(session.hasPinStorageReadError.value)
+
+        // Biometric / device-credential recovery unlocks session and allows configuring a fresh Finance PIN
+        shouldThrowOnRead = false
+        session.unlockWithBiometricSuccess()
+        assertTrue(session.isFinanceUnlocked.value)
+        session.configureFinancePin("5678".toCharArray())
+        assertFalse(session.hasPinStorageReadError.value)
+        assertTrue(session.isPinConfigured.value)
+        assertTrue(session.isFinanceLockEnabled.value)
+        session.lockSession()
+        assertTrue(session.unlockWithPin("5678".toCharArray()))
+    }
+
+    @Test
+    fun `corrupted base64 in FinancePinRecord fails closed with storage read error`() {
+        val corruptedStore =
+            InMemoryFinancePinStore().apply {
+                write(
+                    FinancePinRecord(
+                        financeLockEnabled = false,
+                        saltBase64 = "!!!not-valid-base64!!!",
+                        pinHashBase64 = "also-invalid@@@",
+                    ),
+                )
+            }
+
+        val session =
+            FinanceAuthSessionManager(
+                pinStore = corruptedStore,
+                pbkdf2Iterations = 10_000,
+            )
+        assertTrue(session.hasPinStorageReadError.value)
+        assertTrue(session.isFinanceLockEnabled.value)
+        assertTrue(session.isPinConfigured.value)
+        assertFalse(session.isFinanceUnlocked.value)
+        assertFalse(session.unlockWithPin("1234".toCharArray()))
+    }
 }

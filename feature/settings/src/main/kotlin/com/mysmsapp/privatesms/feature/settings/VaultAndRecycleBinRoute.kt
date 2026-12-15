@@ -123,8 +123,8 @@ fun VaultAndRecycleBinStatefulRoute(
         val observer =
             LifecycleEventObserver { _, event ->
                 when (event) {
-                    Lifecycle.Event.ON_STOP -> authSessionManager.lockSession()
-                    Lifecycle.Event.ON_RESUME -> authSessionManager.checkAutoLockOnTimeout()
+                    Lifecycle.Event.ON_STOP -> authSessionManager.lockVaultSession()
+                    Lifecycle.Event.ON_RESUME -> authSessionManager.checkVaultAutoLockOnTimeout()
                     else -> Unit
                 }
             }
@@ -137,7 +137,7 @@ fun VaultAndRecycleBinStatefulRoute(
     // Periodic inactivity timeout check while unlocked.
     LaunchedEffect(isVaultUnlocked, authSessionManager) {
         while (isVaultUnlocked) {
-            authSessionManager.checkAutoLockOnTimeout()
+            authSessionManager.checkVaultAutoLockOnTimeout()
             if (!authSessionManager.isUnlocked.value) break
             delay(1_000L)
         }
@@ -332,27 +332,27 @@ fun VaultAndRecycleBinStatefulRoute(
                 statusMessage = statusBanner,
                 onNavigateBack = onNavigateUpFromHub,
                 onManageVaultClick = {
-                    authSessionManager.onUserInteraction()
+                    authSessionManager.onVaultUserInteraction()
                     authFeedbackMessage = null
                     showPinSheet = false
                     destination = VaultSettingsDestination.PRIVATE_VAULT
                 },
                 onReviewRecycleBinClick = {
-                    authSessionManager.onUserInteraction()
+                    authSessionManager.onVaultUserInteraction()
                     destination = VaultSettingsDestination.RECYCLE_BIN
                 },
                 onEmptyRecycleBinClick = {
-                    authSessionManager.onUserInteraction()
+                    authSessionManager.onVaultUserInteraction()
                     pendingEmptyBinSource = VaultSettingsDestination.HUB
                 },
                 onRestoreOrBackupBeforeSwitchingClick = {
-                    authSessionManager.onUserInteraction()
+                    authSessionManager.onVaultUserInteraction()
                     authFeedbackMessage = null
                     showPinSheet = false
                     destination = VaultSettingsDestination.DEFAULT_SMS_OFFBOARDING
                 },
                 onCheckDefaultSmsStatusClick = {
-                    authSessionManager.onUserInteraction()
+                    authSessionManager.onVaultUserInteraction()
                     val state = roleController.refreshRoleState()
                     statusBanner =
                         if (state.isDefaultSmsApp) {
@@ -370,7 +370,7 @@ fun VaultAndRecycleBinStatefulRoute(
                 isUnlocked = isVaultUnlocked,
                 vaultMessages = if (isVaultUnlocked) vaultEntities.map { it.toDomainModel() } else emptyList(),
                 onNavigateBack = {
-                    authSessionManager.onUserInteraction()
+                    authSessionManager.onVaultUserInteraction()
                     showPinSheet = false
                     authFeedbackMessage = null
                     destination = VaultSettingsDestination.HUB
@@ -379,7 +379,7 @@ fun VaultAndRecycleBinStatefulRoute(
                     launchBiometricPrompt(allowDeviceCredentialFallback = true)
                 },
                 onUnvaultMessageToInbox = { id ->
-                    authSessionManager.onUserInteraction()
+                    authSessionManager.onVaultUserInteraction()
                     if (authSessionManager.isUnlocked.value) {
                         scope.launch {
                             stateMachine.unvaultToInbox(listOf(id))
@@ -388,7 +388,7 @@ fun VaultAndRecycleBinStatefulRoute(
                     }
                 },
                 onMoveVaultMessageToTrash = { id ->
-                    authSessionManager.onUserInteraction()
+                    authSessionManager.onVaultUserInteraction()
                     if (authSessionManager.isUnlocked.value) {
                         scope.launch {
                             stateMachine.moveToTrash(listOf(id))
@@ -431,13 +431,13 @@ fun VaultAndRecycleBinStatefulRoute(
                 trashedMessages = visibleTrashMessages,
                 nowMillis = clockMillis(),
                 onNavigateBack = {
-                    authSessionManager.onUserInteraction()
+                    authSessionManager.onVaultUserInteraction()
                     showPinSheet = false
                     authFeedbackMessage = null
                     destination = VaultSettingsDestination.HUB
                 },
                 onRestoreToInbox = { id ->
-                    authSessionManager.onUserInteraction()
+                    authSessionManager.onVaultUserInteraction()
                     val target = trashEntities.firstOrNull { it.messageMetaId == id }
                     val isVaultOrigin = target?.originBeforeTrash == MessageStorageState.VAULT_OWNED
                     if (isVaultOrigin && !authSessionManager.isUnlocked.value) {
@@ -455,14 +455,14 @@ fun VaultAndRecycleBinStatefulRoute(
                     }
                 },
                 onRestoreToVault = { id ->
-                    authSessionManager.onUserInteraction()
+                    authSessionManager.onVaultUserInteraction()
                     scope.launch {
                         stateMachine.restoreFromTrash(listOf(id), MessageStorageState.VAULT_OWNED)
                         statusBanner = "Message restored to Private Vault."
                     }
                 },
                 onEmptyBinClick = {
-                    authSessionManager.onUserInteraction()
+                    authSessionManager.onVaultUserInteraction()
                     val nonVaultCount =
                         trashEntities.count {
                             it.originBeforeTrash != MessageStorageState.VAULT_OWNED
@@ -501,17 +501,17 @@ fun VaultAndRecycleBinStatefulRoute(
             DefaultSmsOffboardingScreen(
                 inventory = inventory,
                 onNavigateBack = {
-                    authSessionManager.onUserInteraction()
+                    authSessionManager.onVaultUserInteraction()
                     showPinSheet = false
                     authFeedbackMessage = null
                     destination = VaultSettingsDestination.HUB
                 },
                 onSaveEncryptedBackupClick = {
-                    authSessionManager.onUserInteraction()
+                    authSessionManager.onVaultUserInteraction()
                     onRequestEncryptedSafBackup()
                 },
                 onRestoreSelectedAndLaunchSystemPicker = { selectedKeys ->
-                    authSessionManager.onUserInteraction()
+                    authSessionManager.onVaultUserInteraction()
                     val selectedSummaries =
                         inventory.hiddenThreads.filter { summary ->
                             HiddenThreadSelectionKey(summary.threadId, summary.storageState) in selectedKeys
@@ -598,7 +598,7 @@ fun VaultAndRecycleBinStatefulRoute(
             },
             onConfirm = {
                 pendingEmptyBinSource = null
-                authSessionManager.onUserInteraction()
+                authSessionManager.onVaultUserInteraction()
                 scope.launch {
                     if (authSessionManager.isUnlocked.value) {
                         val purged = stateMachine.emptyRecycleBin()

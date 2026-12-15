@@ -46,6 +46,7 @@ class FinanceAuthSessionManager(
     private var throttledUntilMs: Long = 0L
     private var lastActivityMillis: Long = 0L
     private var persistedFinanceLockEnabled: Boolean = false
+    private var persistedReadError: Boolean = false
 
     private val _isFinanceLockEnabled = MutableStateFlow(false)
     val isFinanceLockEnabled: StateFlow<Boolean> = _isFinanceLockEnabled.asStateFlow()
@@ -56,6 +57,9 @@ class FinanceAuthSessionManager(
     private val _isPinConfigured = MutableStateFlow(false)
     val isPinConfigured: StateFlow<Boolean> = _isPinConfigured.asStateFlow()
 
+    private val _hasPinStorageReadError = MutableStateFlow(false)
+    val hasPinStorageReadError: StateFlow<Boolean> = _hasPinStorageReadError.asStateFlow()
+
     private val _failedAttempts = MutableStateFlow(0)
     val failedAttempts: StateFlow<Int> = _failedAttempts.asStateFlow()
 
@@ -63,13 +67,15 @@ class FinanceAuthSessionManager(
     val throttledUntilMillis: StateFlow<Long> = _throttledUntilMillis.asStateFlow()
 
     init {
-        val record = runCatching { pinStore.read() }.getOrElse { FinancePinRecord() }
-        storedSalt = record.saltBase64?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
-        storedPinHash = record.pinHashBase64?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
-        storedIterations = if (record.pbkdf2Iterations > 0) record.pbkdf2Iterations else pbkdf2Iterations
-        failedAttemptsCount = record.failedAttempts.coerceAtLeast(0)
-        throttledUntilMs = record.throttledUntilMillis.coerceAtLeast(0L)
-        persistedFinanceLockEnabled = record.financeLockEnabled
+        val decoded = loadInitialFinancePinState(pinStore)
+        persistedReadError = decoded.hasReadError
+        storedSalt = decoded.salt
+        storedPinHash = decoded.hash
+        val record = decoded.record
+        storedIterations = if (record != null && record.pbkdf2Iterations > 0) record.pbkdf2Iterations else pbkdf2Iterations
+        failedAttemptsCount = record?.failedAttempts?.coerceAtLeast(0) ?: 0
+        throttledUntilMs = record?.throttledUntilMillis?.coerceAtLeast(0L) ?: 0L
+        persistedFinanceLockEnabled = decoded.hasReadError || (record?.financeLockEnabled == true)
         _isFinanceUnlocked.value = false
         publishStateLocked()
     }
@@ -100,26 +106,51 @@ class FinanceAuthSessionManager(
                 "Finance PIN must be $MIN_PIN_LENGTH to $MAX_PIN_LENGTH digits."
             }
             synchronized(lock) {
-                val pinAlreadyConfigured = storedSalt != null && storedPinHash != null
-                check(_isFinanceUnlocked.value || !persistedFinanceLockEnabled || !pinAlreadyConfigured) {
-                    "Authenticate to unlock Finance Passbook before setting or changing the Finance PIN."
-                }
+                requireFinancePinConfigAuthorized(
+                    isUnlocked = _isFinanceUnlocked.value,
+                    persistedReadError = persistedReadError,
+                    persistedFinanceLockEnabled = persistedFinanceLockEnabled,
+                    hasStoredPin = storedSalt != null && storedPinHash != null,
+                )
             }
             val salt = ByteArray(16).also { secureRandom.nextBytes(it) }
             val hash = deriveFinancePinHash(pin, salt, pbkdf2Iterations)
-            synchronized(lock) {
-                val pinAlreadyConfigured = storedSalt != null && storedPinHash != null
-                check(_isFinanceUnlocked.value || !persistedFinanceLockEnabled || !pinAlreadyConfigured) {
-                    "Authenticate to unlock Finance Passbook before setting or changing the Finance PIN."
+            var committed = false
+            try {
+                synchronized(lock) {
+                    requireFinancePinConfigAuthorized(
+                        isUnlocked = _isFinanceUnlocked.value,
+                        persistedReadError = persistedReadError,
+                        persistedFinanceLockEnabled = persistedFinanceLockEnabled,
+                        hasStoredPin = storedSalt != null && storedPinHash != null,
+                    )
+                    val encoder = Base64.getEncoder()
+                    pinStore.write(
+                        FinancePinRecord(
+                            financeLockEnabled = persistedFinanceLockEnabled,
+                            saltBase64 = encoder.encodeToString(salt),
+                            pinHashBase64 = encoder.encodeToString(hash),
+                            pbkdf2Iterations = pbkdf2Iterations,
+                            failedAttempts = 0,
+                            throttledUntilMillis = 0L,
+                        ),
+                    )
+                    storedSalt?.let { SecretMemory.zeroize(it) }
+                    storedPinHash?.let { SecretMemory.zeroize(it) }
+                    storedSalt = salt
+                    storedPinHash = hash
+                    storedIterations = pbkdf2Iterations
+                    failedAttemptsCount = 0
+                    throttledUntilMs = 0L
+                    persistedReadError = false
+                    committed = true
+                    publishStateLocked(persist = false)
                 }
-                storedSalt?.let { SecretMemory.zeroize(it) }
-                storedPinHash?.let { SecretMemory.zeroize(it) }
-                storedSalt = salt
-                storedPinHash = hash
-                storedIterations = pbkdf2Iterations
-                failedAttemptsCount = 0
-                throttledUntilMs = 0L
-                publishStateLocked(persist = true)
+            } finally {
+                if (!committed) {
+                    SecretMemory.zeroize(salt)
+                    SecretMemory.zeroize(hash)
+                }
             }
         } finally {
             SecretMemory.zeroize(pin)
@@ -129,7 +160,8 @@ class FinanceAuthSessionManager(
     fun unlockWithBiometricSuccess() {
         synchronized(lock) {
             val hadThrottleState = failedAttemptsCount != 0 || throttledUntilMs != 0L
-            val hasPersistedCredential = persistedFinanceLockEnabled || (storedSalt != null && storedPinHash != null)
+            val hasPersistedCredential =
+                !persistedReadError && (persistedFinanceLockEnabled || (storedSalt != null && storedPinHash != null))
             failedAttemptsCount = 0
             throttledUntilMs = 0L
             lastActivityMillis = clockMillis()
@@ -145,6 +177,7 @@ class FinanceAuthSessionManager(
             val expectedCopy: ByteArray
             val iterations: Int
             synchronized(lock) {
+                if (persistedReadError) return false
                 if (now < throttledUntilMs) return false
                 val salt = storedSalt ?: return false
                 val expected = storedPinHash ?: return false
@@ -191,8 +224,9 @@ class FinanceAuthSessionManager(
     fun onUserInteraction() {
         synchronized(lock) {
             val now = clockMillis()
+            val lockActive = persistedFinanceLockEnabled || persistedReadError
             if (_isFinanceUnlocked.value &&
-                persistedFinanceLockEnabled &&
+                lockActive &&
                 now - lastActivityMillis > inactivityTimeoutMillis
             ) {
                 _isFinanceUnlocked.value = false
@@ -205,8 +239,9 @@ class FinanceAuthSessionManager(
     fun checkAutoLockOnTimeout() {
         synchronized(lock) {
             val now = clockMillis()
+            val lockActive = persistedFinanceLockEnabled || persistedReadError
             if (_isFinanceUnlocked.value &&
-                persistedFinanceLockEnabled &&
+                lockActive &&
                 now - lastActivityMillis >= inactivityTimeoutMillis
             ) {
                 _isFinanceUnlocked.value = false
@@ -234,10 +269,12 @@ class FinanceAuthSessionManager(
                 ),
             )
         }
-        _isPinConfigured.value = storedSalt != null && storedPinHash != null
+        _hasPinStorageReadError.value = persistedReadError
+        // Fail closed: storage/decryption read errors must never reset isPinConfigured or isFinanceLockEnabled to false.
+        _isPinConfigured.value = persistedReadError || (storedSalt != null && storedPinHash != null)
         _failedAttempts.value = failedAttemptsCount
         _throttledUntilMillis.value = throttledUntilMs
-        _isFinanceLockEnabled.value = persistedFinanceLockEnabled
+        _isFinanceLockEnabled.value = persistedReadError || persistedFinanceLockEnabled
     }
 
     companion object {
@@ -245,6 +282,49 @@ class FinanceAuthSessionManager(
         const val MAX_PIN_LENGTH = 8
         const val DEFAULT_INACTIVITY_TIMEOUT_MILLIS = 5L * 60L * 1000L
         const val DEFAULT_PBKDF2_ITERATIONS = 600_000
+    }
+}
+
+private class InitialFinancePinState(
+    val hasReadError: Boolean,
+    val record: FinancePinRecord?,
+    val salt: ByteArray?,
+    val hash: ByteArray?,
+)
+
+private fun loadInitialFinancePinState(pinStore: FinancePinStore): InitialFinancePinState {
+    val readResult = runCatching { pinStore.read() }
+    if (readResult.isFailure) {
+        return InitialFinancePinState(
+            hasReadError = true,
+            record = null,
+            salt = null,
+            hash = null,
+        )
+    }
+    val record = readResult.getOrThrow()
+    val decodedSalt = record.saltBase64?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
+    val decodedHash = record.pinHashBase64?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
+    val hasCorruptedBase64 =
+        (record.saltBase64 != null && decodedSalt == null) ||
+            (record.pinHashBase64 != null && decodedHash == null)
+    return InitialFinancePinState(
+        hasReadError = hasCorruptedBase64,
+        record = record,
+        salt = if (hasCorruptedBase64) null else decodedSalt,
+        hash = if (hasCorruptedBase64) null else decodedHash,
+    )
+}
+
+private fun requireFinancePinConfigAuthorized(
+    isUnlocked: Boolean,
+    persistedReadError: Boolean,
+    persistedFinanceLockEnabled: Boolean,
+    hasStoredPin: Boolean,
+) {
+    val pinAlreadyConfigured = persistedReadError || hasStoredPin
+    check(isUnlocked || (!persistedReadError && (!persistedFinanceLockEnabled || !pinAlreadyConfigured))) {
+        "Authenticate to unlock Finance Passbook before setting or changing the Finance PIN."
     }
 }
 

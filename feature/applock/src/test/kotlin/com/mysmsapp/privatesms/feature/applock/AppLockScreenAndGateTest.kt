@@ -354,6 +354,7 @@ class AppLockScreenAndGateTest {
             authSession.isPinConfigured.value
         }
         assertTrue(authSession.isPinConfigured.value)
+        assertFalse(authSession.isUnlocked.value)
     }
 
     @Test

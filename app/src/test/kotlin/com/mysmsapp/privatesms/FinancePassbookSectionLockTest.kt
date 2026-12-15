@@ -1,0 +1,227 @@
+package com.mysmsapp.privatesms
+
+import android.app.Activity
+import android.content.Context
+import android.content.pm.ActivityInfo
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
+import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
+import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
+import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
+import com.mysmsapp.privatesms.core.security.VaultBiometricAvailability
+import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
+import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
+class FinancePassbookSectionLockTest {
+    @get:Rule(order = 0)
+    val registerActivityRule =
+        object : ExternalResource() {
+            override fun before() {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val activityInfo =
+                    ActivityInfo().apply {
+                        name = FragmentActivity::class.java.name
+                        packageName = context.packageName
+                    }
+                Shadows.shadowOf(context.packageManager).addOrUpdateActivity(activityInfo)
+            }
+        }
+
+    @get:Rule(order = 1)
+    val composeRule = createAndroidComposeRule<FragmentActivity>()
+
+    private fun fakeBiometricAuthenticator(): VaultBiometricAuthenticator =
+        object : VaultBiometricAuthenticator {
+            override fun checkAvailability(
+                context: Context,
+                allowDeviceCredentialFallback: Boolean,
+            ): VaultBiometricAvailability = VaultBiometricAvailability.AVAILABLE
+
+            override fun authenticate(
+                activity: Activity,
+                request: VaultBiometricPromptRequest,
+                onResult: (VaultBiometricAuthResult) -> Unit,
+            ) {
+                onResult(VaultBiometricAuthResult.Succeeded)
+            }
+        }
+
+    @Test
+    fun financePassbookSection_autoLocksAfterInactivityTimeout_andLocksOnDispose() {
+        var now = 500_000_000L
+        val timeout = FinanceAuthSessionManager.DEFAULT_INACTIVITY_TIMEOUT_MILLIS
+        val financeAuth =
+            FinanceAuthSessionManager(
+                clockMillis = { now },
+                inactivityTimeoutMillis = timeout,
+                pbkdf2Iterations = 10_000,
+            ).apply {
+                configureFinancePin("2468".toCharArray())
+                setFinanceLockEnabled(enabled = true, unlockCurrentSession = true)
+            }
+        val viewModel = PassbookViewModel(financeAuthSessionManager = financeAuth)
+        var showFinanceSection by mutableStateOf(true)
+
+        composeRule.setContent {
+            MySmsTheme {
+                if (showFinanceSection) {
+                    FinancePassbookSection(
+                        activity = composeRule.activity,
+                        financeAuthSessionManager = financeAuth,
+                        vaultBiometricAuthenticator = fakeBiometricAuthenticator(),
+                        onOpenSourceSms = {},
+                        passbookViewModel = viewModel,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        assertTrue(financeAuth.isFinanceUnlocked.value)
+        assertFalse(viewModel.uiState.value.isFinanceLocked)
+
+        // Advance clock past 5-minute timeout -> periodic LaunchedEffect polling auto-locks session
+        now += timeout + 1L
+        composeRule.mainClock.advanceTimeBy(1_500L)
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            !financeAuth.isFinanceUnlocked.value && viewModel.uiState.value.isFinanceLocked
+        }
+        assertFalse(financeAuth.isFinanceUnlocked.value)
+        assertTrue(viewModel.uiState.value.isFinanceLocked)
+
+        // Re-unlock and dispose FinancePassbookSection -> onDispose locks immediately
+        financeAuth.unlockWithBiometricSuccess()
+        composeRule.waitForIdle()
+        assertTrue(financeAuth.isFinanceUnlocked.value)
+        assertFalse(viewModel.uiState.value.isFinanceLocked)
+
+        showFinanceSection = false
+        composeRule.waitForIdle()
+        assertFalse(financeAuth.isFinanceUnlocked.value)
+        assertTrue(viewModel.uiState.value.isFinanceLocked)
+    }
+
+    @Test
+    fun financePassbookSection_checksTimeoutOnResume() {
+        var now = 600_000_000L
+        val timeout = FinanceAuthSessionManager.DEFAULT_INACTIVITY_TIMEOUT_MILLIS
+        val financeAuth =
+            FinanceAuthSessionManager(
+                clockMillis = { now },
+                inactivityTimeoutMillis = timeout,
+                pbkdf2Iterations = 10_000,
+            ).apply {
+                configureFinancePin("2468".toCharArray())
+                setFinanceLockEnabled(enabled = true, unlockCurrentSession = true)
+            }
+        val viewModel = PassbookViewModel(financeAuthSessionManager = financeAuth)
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            MySmsTheme {
+                FinancePassbookSection(
+                    activity = composeRule.activity,
+                    financeAuthSessionManager = financeAuth,
+                    vaultBiometricAuthenticator = fakeBiometricAuthenticator(),
+                    onOpenSourceSms = {},
+                    passbookViewModel = viewModel,
+                )
+            }
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+        assertTrue(financeAuth.isFinanceUnlocked.value)
+
+        // Pause -> advance clock past timeout (without advancing periodic polling) -> Resume triggers ON_RESUME timeout check
+        composeRule.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        composeRule.waitForIdle()
+        now += timeout + 1L
+        composeRule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        composeRule.waitForIdle()
+
+        assertFalse(financeAuth.isFinanceUnlocked.value)
+        assertTrue(viewModel.uiState.value.isFinanceLocked)
+    }
+
+    private fun sampleDebitSmsRecord(now: Long): PassbookSmsRecord =
+        PassbookSmsRecord(
+            smsId = "sms-hdfc-99",
+            senderAddress = "AX-HDFCBK-S",
+            body =
+                "Rs 450.00 debited from A/c XX4821 on 15-01-25 to VPA swiggy@okaxis " +
+                    "(UPI Ref No 501512345678). Avl Bal Rs 18,550.00.",
+            timestampEpochMillis = now - 60_000L,
+        )
+
+    @Test
+    fun financePassbookSection_locksImmediatelyWhenNavigatingToSourceSms() {
+        val now = 1_736_935_200_000L
+        val financeAuth =
+            FinanceAuthSessionManager(
+                clockMillis = { now },
+                pbkdf2Iterations = 10_000,
+            ).apply {
+                configureFinancePin("2468".toCharArray())
+                setFinanceLockEnabled(enabled = true, unlockCurrentSession = true)
+            }
+        val viewModel = PassbookViewModel(initialReferenceTimeMillis = now, financeAuthSessionManager = financeAuth)
+        runBlocking { viewModel.ingestMessages(messages = listOf(sampleDebitSmsRecord(now)), referenceTimeMillis = now) }
+        val firstTxnId =
+            viewModel.uiState.value.summary.settledActivity
+                .first()
+                .id
+        viewModel.selectTransaction(firstTxnId)
+
+        var activeSection by mutableStateOf(PrimarySectionTab.FINANCE)
+        var openedSmsId by mutableStateOf<String?>(null)
+
+        composeRule.setContent {
+            MySmsTheme {
+                if (activeSection == PrimarySectionTab.FINANCE) {
+                    FinancePassbookSection(
+                        activity = composeRule.activity,
+                        financeAuthSessionManager = financeAuth,
+                        vaultBiometricAuthenticator = fakeBiometricAuthenticator(),
+                        onOpenSourceSms = { smsId ->
+                            financeAuth.lockSession()
+                            openedSmsId = smsId
+                            activeSection = PrimarySectionTab.MESSAGES
+                        },
+                        passbookViewModel = viewModel,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        assertTrue(financeAuth.isFinanceUnlocked.value)
+
+        composeRule.onNodeWithTag("open_source_sms_button").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("sms-hdfc-99", openedSmsId)
+        assertEquals(PrimarySectionTab.MESSAGES, activeSection)
+        assertFalse(financeAuth.isFinanceUnlocked.value)
+        assertTrue(viewModel.uiState.value.isFinanceLocked)
+    }
+}

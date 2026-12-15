@@ -52,7 +52,7 @@ All changes in this repository must follow these rules:
    - Every Passbook row preserves `sourceSmsId` linking back to `All Messages`.
 
 ## 6. Build & Verification Commands
-- **Authoritative CI Gate**: `.github/workflows/ci.yml` (`Android CI`) is the sole automated CI workflow for pull requests and pushes (`main`, `master`, `feat/**`, `stitch/**`).
+- **Authoritative CI Gate**: `.github/workflows/ci.yml` (`Android CI`) is the sole automated CI workflow for pull requests, pushes to `main`, `master`, and `feat/calculator-spa-10429529913694183197`, and manual `workflow_dispatch` events.
 - Format and verify Kotlin (`.kt`) and Gradle Kotlin DSL (`.kts`) code style across all modules (enforced via `.editorconfig`, Spotless, and ktlint):
   ```bash
   ./gradlew spotlessApply
