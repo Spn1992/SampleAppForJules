@@ -67,7 +67,6 @@ import com.mysmsapp.privatesms.core.telephony.HiddenThreadSelectionKey
  * Enforces `FLAG_SECURE`, masks `VAULT_OWNED` thread titles while locked, and blocks
  * selecting or restoring `VAULT_OWNED` conversations until Vault authentication succeeds.
  */
-@Suppress("CyclomaticComplexMethod")
 @Composable
 @Suppress("CyclomaticComplexMethod")
 fun DefaultSmsOffboardingScreen(
@@ -213,7 +212,6 @@ fun DefaultSmsOffboardingScreen(
  * and requiring biometric/PIN unlock (`SPEC.md` Section 4.15), matching the approved Stitch design
  * (`eaecdb59cc4e4a50ae9c8183eddf5b25`).
  */
-@Suppress("CyclomaticComplexMethod")
 @Composable
 @Suppress("CyclomaticComplexMethod")
 fun PrivateVaultManagementScreen(

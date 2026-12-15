@@ -3,6 +3,9 @@ package com.mysmsapp.privatesms.feature.inbox
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -12,10 +15,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
@@ -23,14 +28,19 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -44,6 +54,7 @@ import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import java.io.File
+import java.io.FileOutputStream
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -56,6 +67,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
+@Suppress("LargeClass")
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
@@ -554,6 +566,77 @@ class ConversationMoveRuleScreenTest {
         assertTrue(darkPng.exists() && darkPng.length() > 0)
     }
 
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `Move and Why sheets render inside modal dialog without sibling scrim and dismiss on Back and Escape`() {
+        val controller = InboxMoveRuleController(
+            repository = repository,
+            senderHeader = "AX-HDFCBK-S",
+            initialMessages = threadMessages,
+            initialSelectedMessageId = "msg-loan-2",
+            initialSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
+        )
+        runBlocking { controller.refresh() }
+
+        composeRule.setContent {
+            val state by controller.uiState.collectAsState()
+            MySmsTheme {
+                Box(
+                    modifier = Modifier
+                        .width(390.dp)
+                        .height(844.dp),
+                ) {
+                    ConversationMoveRuleScreen(
+                        state = state,
+                        onSelectMessage = controller::selectMessageForMove,
+                        onSelectDestination = controller::selectDestination,
+                        onSelectScope = controller::selectScope,
+                        onApplyScopedMove = { runBlocking { controller.applyScopedMove() } },
+                        onJustThisMessageClick = { runBlocking { controller.applyJustThisMessageMove() } },
+                        onOpenWhyIsThisHere = controller::openWhyIsThisHere,
+                        onEditRuleFromWhySheet = controller::openEditRuleSheet,
+                        onDeleteActiveRule = { id -> runBlocking { controller.removeRule(id) } },
+                        onDismissSheet = controller::dismissSheet,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // No sibling Box scrim exists; Move sheet is rendered in a modal Dialog window
+        composeRule.onNodeWithTag("sheet_scrim").assertDoesNotExist()
+        composeRule.onNode(isDialog()).assertIsDisplayed()
+        composeRule.onNode(hasTestTag("move_message_bottom_sheet") and hasAnyAncestor(isDialog()))
+            .assertIsDisplayed()
+
+        // Switching to Why sheet keeps modal Dialog active
+        composeRule.onNodeWithTag("why_is_this_here_card").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(isDialog()).assertIsDisplayed()
+        composeRule.onNode(hasTestTag("why_is_this_here_sheet") and hasAnyAncestor(isDialog()))
+            .assertIsDisplayed()
+
+        // Pressing Back dismisses Why sheet
+        composeRule.onNodeWithTag("why_is_this_here_sheet").performKeyInput {
+            pressKey(Key.Back)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("why_is_this_here_sheet").assertDoesNotExist()
+        assertEquals(ActiveSheetMode.NONE, controller.uiState.value.activeSheetMode)
+
+        // Re-open Move sheet and verify Escape dismisses it
+        composeRule.onNodeWithTag("sms_bubble_msg-loan-2").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasTestTag("move_message_bottom_sheet") and hasAnyAncestor(isDialog()))
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("move_message_bottom_sheet").performKeyInput {
+            pressKey(Key.Escape)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("move_message_bottom_sheet").assertDoesNotExist()
+        assertEquals(ActiveSheetMode.NONE, controller.uiState.value.activeSheetMode)
+    }
+
     @Test
     fun `maintains 48dp touch bounds and non-overlapping chips at 200 percent font scale`() {
         val controller = InboxMoveRuleController(
@@ -680,9 +763,36 @@ class ConversationMoveRuleScreenTest {
 
     @OptIn(ExperimentalRoborazziApi::class)
     private fun saveRootScreenshot(file: File) {
-        composeRule.onNode(androidx.compose.ui.test.isRoot()).captureRoboImage(
-            file = file,
-            roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record)
-        )
+        val roots = composeRule.onAllNodes(androidx.compose.ui.test.isRoot()).fetchSemanticsNodes()
+        if (roots.size == 1) {
+            composeRule.onNode(androidx.compose.ui.test.isRoot()).captureRoboImage(
+                file = file,
+                roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record)
+            )
+        } else {
+            saveCompositeWindowScreenshot(file)
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun saveCompositeWindowScreenshot(outputFile: File) {
+        val views: List<View> = runCatching {
+            val wmgClass = Class.forName("android.view.WindowManagerGlobal")
+            val instance = wmgClass.getMethod("getInstance").invoke(null)
+            val mViewsField = wmgClass.getDeclaredField("mViews").apply { isAccessible = true }
+            (mViewsField.get(instance) as List<View>).filter { it.isShown && it.width > 0 && it.height > 0 }
+        }.getOrElse { emptyList() }
+        require(views.isNotEmpty()) { "No root views found to render screenshot" }
+        val baseRoot = views.first()
+        val baseView = baseRoot.findViewById<View>(android.R.id.content) ?: baseRoot
+        val width = baseView.width.coerceAtLeast(1)
+        val height = baseView.height.coerceAtLeast(1)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        views.forEach { view -> view.draw(canvas) }
+        outputFile.parentFile?.mkdirs()
+        FileOutputStream(outputFile).use { fos ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)
+        }
     }
 }

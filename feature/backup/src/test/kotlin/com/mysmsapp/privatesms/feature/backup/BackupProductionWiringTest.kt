@@ -943,7 +943,6 @@ class BackupProductionWiringTest {
         }
     }
 
-    @Suppress("LongMethod")
     @Test
     @Suppress("LongMethod")
     fun populatedInboxRestore_2000LocalAnd2000Archived_usesSingleScanBatchedWritesAndBatchedAuditLookups() {
