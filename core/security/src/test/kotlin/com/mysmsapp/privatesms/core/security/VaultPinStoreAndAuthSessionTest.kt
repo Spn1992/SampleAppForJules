@@ -504,6 +504,24 @@ class VaultPinStoreAndAuthSessionTest {
         assertFalse(manager.isThrottled(now))
         assertFalse(manager.isUnlocked.value)
         assertFalse(manager.isAppUnlocked.value)
+
+        // One-shot biometric PIN-change authorization permits configureVaultPin once without unlocking Private Vault
+        manager.recordBiometricVerificationForAction(allowPinConfiguration = true)
+        assertFalse(manager.isUnlocked.value)
+        manager.configureVaultPin("8642".toCharArray())
+        assertFalse(manager.isUnlocked.value)
+        // Authorization is consumed after configureVaultPin; second call while locked must fail
+        assertThrows(IllegalStateException::class.java) {
+            manager.configureVaultPin("1357".toCharArray())
+        }
+        assertTrue(manager.verifyPinForAction("8642".toCharArray()))
+
+        // Revoking authorization before configureVaultPin blocks PIN change
+        manager.recordBiometricVerificationForAction(allowPinConfiguration = true)
+        manager.revokePinConfigurationAuthorization()
+        assertThrows(IllegalStateException::class.java) {
+            manager.configureVaultPin("1357".toCharArray())
+        }
     }
 
     @Test
@@ -541,5 +559,54 @@ class VaultPinStoreAndAuthSessionTest {
         manager.checkAutoLockOnTimeout()
         assertFalse(manager.isAppUnlocked.value)
         assertFalse(manager.isUnlocked.value)
+    }
+
+    @Test
+    fun `domain-scoped interaction and timeout checks keep App Lock and Private Vault independent`() {
+        var now = 300_000_000L
+        val timeout = 5L * 60L * 1000L
+        val session =
+            VaultAuthSessionManager(
+                clockMillis = { now },
+                inactivityTimeoutMillis = timeout,
+                pbkdf2Iterations = 10_000,
+            ).apply {
+                setAppLockEnabled(true)
+                lockSession()
+            }
+
+        // Scenario 1: Unlock App Lock, use app outside Vault for 10 minutes -> App Lock stays unlocked, Vault stays locked
+        session.unlockAppWithBiometricSuccess()
+        assertTrue(session.isAppUnlocked.value)
+        assertFalse(session.isUnlocked.value)
+
+        repeat(5) {
+            now += 2L * 60L * 1000L
+            session.onAppUserInteraction()
+            assertTrue(session.isAppUnlocked.value)
+            assertFalse(session.isUnlocked.value)
+        }
+        // Opening Vault triggers Vault timeout check -> must NOT expire active App Lock
+        session.checkVaultAutoLockOnTimeout()
+        assertTrue(session.isAppUnlocked.value)
+        assertFalse(session.isUnlocked.value)
+
+        // Scenario 2: Both Vault and App Lock unlocked; App stays active while Vault goes idle past 5 min
+        session.unlockVaultWithBiometricSuccess()
+        assertTrue(session.isUnlocked.value)
+        assertTrue(session.isAppUnlocked.value)
+
+        now += 3L * 60L * 1000L
+        session.onAppUserInteraction()
+        now += 3L * 60L * 1000L
+        // Vault is 6 min idle (expired), App Lock is 3 min idle (active)
+        session.checkAutoLockOnTimeout()
+        assertFalse(session.isUnlocked.value)
+        assertTrue(session.isAppUnlocked.value)
+
+        // Advance 2 more minutes -> App Lock now reaches 5 min idle and locks
+        now += 2L * 60L * 1000L
+        session.checkAppLockAutoLockOnTimeout()
+        assertFalse(session.isAppUnlocked.value)
     }
 }

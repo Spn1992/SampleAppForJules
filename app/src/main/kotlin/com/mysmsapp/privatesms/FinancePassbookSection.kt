@@ -216,7 +216,9 @@ internal fun FinancePassbookSection(
     passbookViewModel: PassbookViewModel = hiltViewModel(),
 ) {
     val passbookState by passbookViewModel.uiState.collectAsStateWithLifecycle()
+    val isFinanceUnlocked by financeAuthSessionManager.isFinanceUnlocked.collectAsStateWithLifecycle()
     val isFinancePinConfigured by financeAuthSessionManager.isPinConfigured.collectAsStateWithLifecycle()
+    val hasFinancePinStorageReadError by financeAuthSessionManager.hasPinStorageReadError.collectAsStateWithLifecycle()
     val financeThrottledUntilMillis by financeAuthSessionManager.throttledUntilMillis.collectAsStateWithLifecycle()
     var passbookAuthMode by remember { mutableStateOf<PassbookAuthMode?>(null) }
     var passbookAuthFeedback by remember { mutableStateOf<String?>(null) }
@@ -224,27 +226,18 @@ internal fun FinancePassbookSection(
     var isVerifyingPassbookPin by remember { mutableStateOf(false) }
     var passbookThrottleSeconds by remember { mutableLongStateOf(0L) }
     val authScope = rememberCoroutineScope()
-    val lifecycleOwner = LocalLifecycleOwner.current
-
-    DisposableEffect(lifecycleOwner) {
-        val observer =
-            LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_STOP) {
-                    passbookAuthMode = null
-                    passbookPinError = null
-                }
-            }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    LaunchedEffect(financeThrottledUntilMillis, financeAuthSessionManager) {
-        while (true) {
-            passbookThrottleSeconds = remainingThrottleSeconds(financeAuthSessionManager)
-            if (passbookThrottleSeconds <= 0L) break
-            delay(250L)
-        }
-    }
+    FinancePassbookLifecycleEffects(
+        financeAuthSessionManager = financeAuthSessionManager,
+        isFinanceUnlocked = isFinanceUnlocked,
+        isFinanceLockEnabled = passbookState.isFinanceLockEnabled,
+        financeThrottledUntilMillis = financeThrottledUntilMillis,
+        passbookAuthMode = passbookAuthMode,
+        onClearAuthOverlay = {
+            passbookAuthMode = null
+            passbookPinError = null
+        },
+        onThrottleSecondsChanged = { passbookThrottleSeconds = it },
+    )
 
     fun launchPassbookBiometric(mode: PassbookAuthMode) {
         vaultBiometricAuthenticator.authenticate(
@@ -288,7 +281,7 @@ internal fun FinancePassbookSection(
             onUnlockWithBiometrics = { launchPassbookBiometric(PassbookAuthMode.UNLOCK) },
             onUnlockWithPin = {
                 passbookPinError = null
-                if (isFinancePinConfigured) {
+                if (isFinancePinConfigured && !hasFinancePinStorageReadError) {
                     passbookAuthMode = PassbookAuthMode.UNLOCK
                 } else {
                     launchPassbookBiometric(PassbookAuthMode.RECOVER_PIN)
@@ -326,6 +319,63 @@ internal fun FinancePassbookSection(
                 onPinError = { passbookPinError = it },
                 onThrottleUpdated = { passbookThrottleSeconds = it },
             )
+        }
+    }
+}
+
+@Composable
+private fun FinancePassbookLifecycleEffects(
+    financeAuthSessionManager: FinanceAuthSessionManager,
+    isFinanceUnlocked: Boolean,
+    isFinanceLockEnabled: Boolean,
+    financeThrottledUntilMillis: Long,
+    passbookAuthMode: PassbookAuthMode?,
+    onClearAuthOverlay: () -> Unit,
+    onThrottleSecondsChanged: (Long) -> Unit,
+) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner, financeAuthSessionManager) {
+        val observer =
+            LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_STOP -> {
+                        onClearAuthOverlay()
+                        financeAuthSessionManager.lockSession()
+                    }
+                    Lifecycle.Event.ON_RESUME -> {
+                        financeAuthSessionManager.checkAutoLockOnTimeout()
+                    }
+                    else -> Unit
+                }
+            }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            financeAuthSessionManager.lockSession()
+        }
+    }
+
+    LaunchedEffect(isFinanceUnlocked, isFinanceLockEnabled, financeAuthSessionManager) {
+        while (isFinanceUnlocked && isFinanceLockEnabled) {
+            financeAuthSessionManager.checkAutoLockOnTimeout()
+            if (!financeAuthSessionManager.isFinanceUnlocked.value) break
+            delay(1_000L)
+        }
+    }
+
+    LaunchedEffect(isFinanceUnlocked) {
+        if (!isFinanceUnlocked && passbookAuthMode == PassbookAuthMode.RECOVER_PIN) {
+            onClearAuthOverlay()
+        }
+    }
+
+    LaunchedEffect(financeThrottledUntilMillis, financeAuthSessionManager) {
+        while (true) {
+            val seconds = remainingThrottleSeconds(financeAuthSessionManager)
+            onThrottleSecondsChanged(seconds)
+            if (seconds <= 0L) break
+            delay(250L)
         }
     }
 }
@@ -428,7 +478,18 @@ private fun PassbookPinGateOverlay(
                                     financeAuthSessionManager.unlockWithPin(pin)
                                 }
                             if (matched) {
-                                applyUnlockedFinanceMode(activeMode, passbookViewModel)
+                                when (activeMode) {
+                                    PassbookAuthMode.DISABLE_LOCK ->
+                                        passbookViewModel.setFinanceLockEnabled(enabled = false)
+                                    PassbookAuthMode.ENABLE_LOCK ->
+                                        passbookViewModel.setFinanceLockEnabled(
+                                            enabled = true,
+                                            unlockCurrentSession = true,
+                                        )
+                                    PassbookAuthMode.UNLOCK,
+                                    PassbookAuthMode.RECOVER_PIN,
+                                    -> Unit
+                                }
                                 onAuthSucceeded()
                             } else {
                                 onThrottleUpdated(remainingThrottleSeconds(financeAuthSessionManager))
@@ -470,18 +531,5 @@ private fun PassbookPinGateOverlay(
             strings = FinancePinSheetStrings,
             modifier = Modifier.verticalScroll(rememberScrollState()),
         )
-    }
-}
-
-private fun applyUnlockedFinanceMode(
-    activeMode: PassbookAuthMode,
-    passbookViewModel: PassbookViewModel,
-) {
-    when (activeMode) {
-        PassbookAuthMode.DISABLE_LOCK -> passbookViewModel.setFinanceLockEnabled(enabled = false)
-        PassbookAuthMode.ENABLE_LOCK -> passbookViewModel.setFinanceLockEnabled(enabled = true, unlockCurrentSession = true)
-        PassbookAuthMode.UNLOCK,
-        PassbookAuthMode.RECOVER_PIN,
-        -> Unit
     }
 }

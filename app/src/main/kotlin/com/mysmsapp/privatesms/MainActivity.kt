@@ -724,10 +724,7 @@ class MainActivity : FragmentActivity() {
                                             if (activeSection == PrimarySectionTab.FINANCE &&
                                                 nextSection != PrimarySectionTab.FINANCE
                                             ) {
-                                                val financeAuth = financeAuthSessionManager.get()
-                                                if (financeAuth.isFinanceLockEnabled.value) {
-                                                    financeAuth.lockSession()
-                                                }
+                                                financeAuthSessionManager.get().lockSession()
                                             }
                                             activeSection = nextSection
                                         },
@@ -740,6 +737,7 @@ class MainActivity : FragmentActivity() {
                                                 financeAuthSessionManager = financeAuthSessionManager.get(),
                                                 vaultBiometricAuthenticator = vaultBiometricAuthenticator,
                                                 onOpenSourceSms = { smsId ->
+                                                    financeAuthSessionManager.get().lockSession()
                                                     highlightedSmsId = smsId
                                                     activeSection = PrimarySectionTab.MESSAGES
                                                 },
@@ -1431,6 +1429,7 @@ class MainActivity : FragmentActivity() {
                                     errorMessage = preLockPinError,
                                     isBusy = isConfiguringPreLockPin,
                                     onDismiss = {
+                                        vaultAuthSessionManager.get().revokePinConfigurationAuthorization()
                                         pendingVaultLockAction = null
                                         preLockPinError = null
                                     },
@@ -1446,7 +1445,11 @@ class MainActivity : FragmentActivity() {
                                                 ),
                                             onResult = { result ->
                                                 if (result == VaultBiometricAuthResult.Succeeded) {
-                                                    vaultAuthSessionManager.get().unlockVaultWithBiometricSuccess()
+                                                    vaultAuthSessionManager
+                                                        .get()
+                                                        .recordBiometricVerificationForAction(
+                                                            allowPinConfiguration = true,
+                                                        )
                                                     preLockPinError = null
                                                 }
                                             },
@@ -1517,6 +1520,16 @@ class MainActivity : FragmentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        if (::vaultAuthSessionManager.isInitialized) {
+            vaultAuthSessionManager.get().onAppUserInteraction()
+        }
+        if (::financeAuthSessionManager.isInitialized) {
+            financeAuthSessionManager.get().onUserInteraction()
         }
     }
 
