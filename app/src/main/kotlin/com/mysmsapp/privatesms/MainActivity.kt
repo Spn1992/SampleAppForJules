@@ -1385,6 +1385,7 @@ class MainActivity : FragmentActivity() {
                                 composable(AppRoutes.VAULT_AND_RECYCLE_BIN) {
                                     val authSessionManager = remember { vaultAuthSessionManager.get() }
                                     DisposableEffect(authSessionManager) {
+                                        authSessionManager.lockVaultSession()
                                         onDispose {
                                             authSessionManager.lockVaultSession()
                                         }
@@ -1446,7 +1447,9 @@ class MainActivity : FragmentActivity() {
                                                 if (result == VaultBiometricAuthResult.Succeeded) {
                                                     vaultAuthSessionManager
                                                         .get()
-                                                        .verifyBiometricSuccess(allowPinConfiguration = true)
+                                                        .recordBiometricVerificationForAction(
+                                                            allowPinConfiguration = true,
+                                                        )
                                                     preLockPinError = null
                                                 }
                                             },
@@ -1466,6 +1469,7 @@ class MainActivity : FragmentActivity() {
                                                             }
                                                         }
                                                     if (configured.isSuccess) {
+                                                        vaultAuthSessionManager.get().lockVaultSession()
                                                         pendingVaultLockAction = null
                                                         preLockPinError = null
                                                         when (activePendingLock) {
@@ -1721,7 +1725,7 @@ class MainActivity : FragmentActivity() {
                 nowEpochMs = now,
             )
         }
-        backgroundInboxSorter.invalidateAndRefreshIfAuthorized()
+        backgroundInboxSorter.refreshInboxIfAuthorized()
     }
 
     private fun extractComposeDraftFromActivityIntent(source: Intent?): ComposeDraftPayload? {

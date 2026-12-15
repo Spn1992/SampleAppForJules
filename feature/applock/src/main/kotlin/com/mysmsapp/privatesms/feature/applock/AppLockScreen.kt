@@ -197,7 +197,7 @@ private class AppLockRouteController(
             try {
                 val matched =
                     withContext(Dispatchers.Default) {
-                        authSessionManager.verifyPin(pin)
+                        authSessionManager.verifyPinForAction(pin)
                     }
                 if (matched) {
                     authSessionManager.setAppLockEnabled(false)
@@ -228,6 +228,7 @@ private class AppLockRouteController(
                         runCatching { authSessionManager.configureVaultPin(pin = pin) }
                     }
                 if (configured.isSuccess) {
+                    authSessionManager.lockVaultSession()
                     activePinPurpose = null
                     pinError = null
                     feedbackMessage = "Vault PIN saved for App Lock, Passbook, and Private Vault."
@@ -260,7 +261,7 @@ private class AppLockRouteController(
     ) {
         when (result) {
             VaultBiometricAuthResult.Succeeded -> {
-                authSessionManager.verifyBiometricSuccess()
+                authSessionManager.recordBiometricVerificationForAction()
                 authSessionManager.setAppLockEnabled(false)
                 activePinPurpose = null
                 pinError = null
@@ -294,7 +295,7 @@ private class AppLockRouteController(
         val rejectionMessage =
             when (result) {
                 VaultBiometricAuthResult.Succeeded -> {
-                    authSessionManager.verifyBiometricSuccess(allowPinConfiguration = true)
+                    authSessionManager.recordBiometricVerificationForAction(allowPinConfiguration = true)
                     pinError = null
                     feedbackMessage = null
                     activePinPurpose = AppLockPinSheetPurpose.CONFIGURE_PIN
@@ -688,7 +689,7 @@ fun AppLockGateOverlay(
                     VaultBiometricAuthResult.Succeeded -> {
                         feedbackMessage = null
                         showPinSheet = false
-                        authSessionManager.unlockAppLockWithBiometricSuccess()
+                        authSessionManager.unlockAppWithBiometricSuccess()
                     }
 
                     VaultBiometricAuthResult.Cancelled -> {
@@ -884,7 +885,7 @@ fun AppLockGateOverlay(
                                 try {
                                     val matched =
                                         withContext(Dispatchers.Default) {
-                                            authSessionManager.unlockAppLockWithPin(pin)
+                                            authSessionManager.unlockAppWithPin(pin)
                                         }
                                     if (matched) {
                                         feedbackMessage = null

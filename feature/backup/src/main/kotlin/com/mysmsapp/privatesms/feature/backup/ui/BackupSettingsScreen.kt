@@ -150,14 +150,21 @@ fun BackupSettingsRoute(
     val throttledUntilMillis by authSessionManager.throttledUntilMillis.collectAsState()
     var remainingThrottleSeconds by remember { mutableLongStateOf(0L) }
 
-    // Clear any displayed recovery key immediately when backgrounding or leaving the screen.
+    // Clear any displayed recovery key immediately when backgrounding or leaving the screen,
+    // and check for completed or cancelled browser OAuth flows on resume.
     DisposableEffect(lifecycleOwner, viewModel) {
         val observer =
             LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_STOP) {
-                    showRecoveryPinSheet = false
-                    recoveryAuthError = null
-                    viewModel.onDismissRecoveryKeyDialog()
+                when (event) {
+                    Lifecycle.Event.ON_STOP -> {
+                        showRecoveryPinSheet = false
+                        recoveryAuthError = null
+                        viewModel.onDismissRecoveryKeyDialog()
+                    }
+                    Lifecycle.Event.ON_RESUME -> {
+                        viewModel.onBackupSettingsResumed()
+                    }
+                    else -> Unit
                 }
             }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -204,7 +211,7 @@ fun BackupSettingsRoute(
             onResult = { result ->
                 when (result) {
                     VaultBiometricAuthResult.Succeeded -> {
-                        authSessionManager.verifyBiometricSuccess()
+                        authSessionManager.recordBiometricVerificationForAction()
                         showRecoveryPinSheet = false
                         recoveryAuthError = null
                         viewModel.onRecoveryKeyAuthenticated()
@@ -399,7 +406,7 @@ fun BackupSettingsRoute(
                                 try {
                                     val matched =
                                         withContext(Dispatchers.Default) {
-                                            authSessionManager.verifyPin(pin)
+                                            authSessionManager.verifyPinForAction(pin)
                                         }
                                     if (matched) {
                                         showRecoveryPinSheet = false

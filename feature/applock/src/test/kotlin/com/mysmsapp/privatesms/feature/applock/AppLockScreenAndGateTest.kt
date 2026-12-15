@@ -66,7 +66,7 @@ class AppLockScreenAndGateTest {
     fun appLockSettings_enablesAndRequiresAuthToDisable() {
         val authSession =
             VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
-                unlockWithBiometricSuccess()
+                unlockVaultWithBiometricSuccess()
                 configureVaultPin("7391".toCharArray())
                 lockSession()
             }
@@ -131,6 +131,17 @@ class AppLockScreenAndGateTest {
         composeRule.waitForIdle()
         assertFalse(authSession.isAppLockEnabled.value)
         assertFalse(authSession.isUnlocked.value)
+
+        // Re-enable and disable via biometric -> must also keep Private Vault locked
+        composeRule.onNodeWithTag(AppLockTestTags.SWITCH).performClick()
+        composeRule.waitForIdle()
+        assertTrue(authSession.isAppLockEnabled.value)
+
+        biometricResult = VaultBiometricAuthResult.Succeeded
+        composeRule.onNodeWithTag(AppLockTestTags.SWITCH).performClick()
+        composeRule.waitForIdle()
+        assertFalse(authSession.isAppLockEnabled.value)
+        assertFalse(authSession.isUnlocked.value)
     }
 
     @Test
@@ -141,7 +152,7 @@ class AppLockScreenAndGateTest {
                 clockMillis = { now },
                 pbkdf2Iterations = 10_000,
             ).apply {
-                unlockWithBiometricSuccess()
+                unlockVaultWithBiometricSuccess()
                 configureVaultPin("2468".toCharArray())
                 setAppLockEnabled(true)
                 lockSession()
@@ -230,6 +241,14 @@ class AppLockScreenAndGateTest {
         authSession.lockSession()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(AppLockTestTags.GATE_OVERLAY).assertIsDisplayed()
+
+        // Unlocking App Lock via biometric must also keep Private Vault locked
+        biometricResult = VaultBiometricAuthResult.Succeeded
+        composeRule.onNodeWithTag(AppLockTestTags.GATE_BIOMETRIC_BTN).performClick()
+        composeRule.waitForIdle()
+        assertTrue(authSession.isAppUnlocked.value)
+        assertFalse(authSession.isUnlocked.value)
+        assertEquals(0, composeRule.onAllNodesWithTag(AppLockTestTags.GATE_OVERLAY).fetchSemanticsNodes().size)
     }
 
     @Test
@@ -342,7 +361,7 @@ class AppLockScreenAndGateTest {
     fun appLockGateOverlay_consumesBackgroundTouchesAndInterceptsBackPress() {
         val authSession =
             VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
-                unlockWithBiometricSuccess()
+                unlockVaultWithBiometricSuccess()
                 configureVaultPin("2468".toCharArray())
                 setAppLockEnabled(true)
                 lockSession()

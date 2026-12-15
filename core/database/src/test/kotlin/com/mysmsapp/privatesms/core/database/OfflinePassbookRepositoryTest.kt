@@ -279,4 +279,178 @@ class OfflinePassbookRepositoryTest {
             assertEquals(0, database.passbookDao().getAccountsSnapshot().size)
             assertEquals(0, database.passbookDao().getRemindersSnapshot().size)
         }
+
+    @Test
+    fun `deleteMessagesByIds cascades reminders, user overrides, transactions, messages, and orphaned accounts`() =
+        runTest {
+            val sms1 =
+                PassbookSmsRecord(
+                    smsId = "sms:501",
+                    senderAddress = "AD-HDFCBK-T",
+                    body = "INR 1,499.00 will be debited from HDFC Bank A/c XX1234",
+                    timestampEpochMillis = 1_763_100_000_000L,
+                    category = "TRANSACTIONS",
+                )
+            val sms2 =
+                PassbookSmsRecord(
+                    smsId = "sms:502",
+                    senderAddress = "+919876543210",
+                    body = "Keep this visible message",
+                    timestampEpochMillis = 1_763_100_010_000L,
+                    category = "PERSONAL",
+                )
+            val account = buildSampleAccount("bank_hdfc_1234", "1234", "sms:501")
+            val txn = buildSampleTxn("txn_sms_501", "sms:501", "bank_hdfc_1234", "1234")
+            val reminder = buildSampleReminder("rem_txn_501", "sms:501", "txn_sms_501", "1234")
+            repository.persistComputedLedger(
+                messages = listOf(sms1, sms2),
+                summary = buildSampleSummary(account, txn, reminder),
+                nowMillis = 1_763_100_000_000L,
+            )
+            repository.saveUserOverride("txn_sms_501", FinancialTransactionState.POSTED_EXPENSE, "Gym", 1_763_100_020_000L)
+
+            val deleted = repository.deleteMessagesByIds(listOf("sms:501"))
+
+            assertEquals(1, deleted)
+            assertEquals(listOf("sms:502"), repository.getAllMessagesSnapshot().map { it.smsId })
+            assertEquals(0, database.passbookDao().getTransactionsSnapshot().size)
+            assertEquals(0, database.passbookDao().getAccountsSnapshot().size)
+            assertEquals(0, database.passbookDao().getRemindersSnapshot().size)
+            assertEquals(0, database.passbookDao().getOverridesSnapshot().size)
+        }
+
+    @Test
+    fun `replaceDerivedSnapshot and pruneHiddenSuppressedMessages exclude VAULT_OWNED and TRASH_OWNED tombstones`() =
+        runTest {
+            val now = 1_763_100_000_000L
+            val metaId =
+                database.vaultTrashDao().insertMessageMeta(
+                    MessageMetaEntity(
+                        threadId = 10L,
+                        address = "AD-HDFCBK-T",
+                        protocol = com.mysmsapp.privatesms.core.model.MessageProtocol.SMS,
+                        providerMessageId = null,
+                        storageState = com.mysmsapp.privatesms.core.model.MessageStorageState.VAULT_OWNED,
+                        timestampMillis = now,
+                        isRead = true,
+                        displayTitle = "AD-HDFCBK-T",
+                        previewSummary = "Secret bank alert",
+                        createdAtMillis = now,
+                        updatedAtMillis = now,
+                    ),
+                )
+            database.vaultTrashDao().upsertSuppressionTombstone(
+                SuppressionTombstoneEntity(
+                    messageMetaId = metaId,
+                    protocol = com.mysmsapp.privatesms.core.model.MessageProtocol.SMS,
+                    suppressedProviderId = 777L,
+                    suppressedProviderUri = "content://sms/777",
+                    envelopeFingerprint = "fp-777",
+                    ownershipState = com.mysmsapp.privatesms.core.model.MessageStorageState.VAULT_OWNED,
+                    createdAtMillis = now,
+                ),
+            )
+            val hiddenSms = PassbookSmsRecord("sms:777", "AD-HDFCBK-T", "Secret vault alert", now, category = "TRANSACTIONS")
+            val visibleSms = PassbookSmsRecord("sms:778", "+919876543210", "Visible alert", now + 1, category = "PERSONAL")
+            val account = buildSampleAccount("bank_hdfc_1234", "1234", "sms:777")
+            val txn = buildSampleTxn("txn_sms_777", "sms:777", "bank_hdfc_1234", "1234")
+            val reminder = buildSampleReminder("rem_txn_777", "sms:777", "txn_sms_777", "1234")
+
+            repository.persistComputedLedger(
+                messages = listOf(hiddenSms, visibleSms),
+                summary = buildSampleSummary(account, txn, reminder),
+                nowMillis = now,
+            )
+
+            assertEquals(listOf("sms:778"), repository.getAllMessagesSnapshot().map { it.smsId })
+            assertEquals(0, database.passbookDao().getTransactionsSnapshot().size)
+            assertEquals(0, database.passbookDao().getAccountsSnapshot().size)
+            assertEquals(0, database.passbookDao().getRemindersSnapshot().size)
+        }
+
+    private fun buildSampleAccount(
+        accountId: String,
+        last4: String,
+        smsId: String,
+    ): FinancialAccountRef =
+        FinancialAccountRef(
+            accountId = accountId,
+            institution = "HDFC Bank",
+            displayName = "HDFC Bank ··$last4",
+            accountKind = AccountKind.BANK_ACCOUNT,
+            last4 = last4,
+            reportedBalancePaise = 4_085_100L,
+            availableCreditLimitPaise = null,
+            lastSmsTimestampMillis = 1_763_100_000_000L,
+            lastSmsId = smsId,
+        )
+
+    private fun buildSampleTxn(
+        id: String,
+        smsId: String,
+        accountId: String,
+        last4: String,
+    ): FinancialTransaction =
+        FinancialTransaction(
+            id = id,
+            sourceSmsId = smsId,
+            accountId = accountId,
+            institution = "HDFC Bank",
+            accountKind = AccountKind.BANK_ACCOUNT,
+            last4 = last4,
+            state = FinancialTransactionState.UPCOMING_MANDATE,
+            mandateStatus = MandateLifecycleStatus.OPEN,
+            umnOrMandateRef = "UMN5544",
+            merchantRaw = "Annual Gym Plan",
+            merchantNormalized = "annualgymplan",
+            merchantDisplayName = "Annual Gym Plan",
+            amountPaise = 149_900L,
+            scheduledDebitEpochMillis = 1_763_186_400_000L,
+            occurredAtEpochMillis = 1_763_100_000_000L,
+            paymentRail = PaymentRail.UPI_AUTOPAY,
+            direction = TransactionDirection.NOTICE,
+        )
+
+    private fun buildSampleReminder(
+        reminderId: String,
+        smsId: String,
+        txnId: String,
+        last4: String,
+    ): SmartReminderItem =
+        SmartReminderItem(
+            reminderId = reminderId,
+            sourceSmsId = smsId,
+            linkedTransactionId = txnId,
+            title = "Annual Gym Plan AutoPay",
+            provider = "HDFC Bank ··$last4",
+            amountPaise = 149_900L,
+            dueAtEpochMillis = 1_763_186_400_000L,
+            umnOrMandateRef = "UMN5544",
+            accountLast4 = last4,
+            state = ReminderLifecycleState.ACTIVE,
+        )
+
+    private fun buildSampleSummary(
+        account: FinancialAccountRef,
+        txn: FinancialTransaction,
+        reminder: SmartReminderItem,
+    ): MonthlyPassbookSummary =
+        MonthlyPassbookSummary(
+            monthLabel = "Nov 2026",
+            netSpendPaise = 0L,
+            settledExpenseCount = 0,
+            excludedInternalTransferPaise = 0L,
+            excludedMandateCapPaise = 0L,
+            expiredOptOutMandatePaise = 0L,
+            supersededNoticeCount = 0,
+            expiredNoticeCount = 0,
+            accounts = listOf(account),
+            openUpcomingMandates = listOf(txn),
+            expiredMandates = emptyList(),
+            mandateRegistrations = emptyList(),
+            settledActivity = emptyList(),
+            allTransactions = listOf(txn),
+            syncedReminders = listOf(reminder),
+            spendChartBuckets = emptyList(),
+        )
 }

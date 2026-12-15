@@ -116,12 +116,17 @@ class TrashPurgeWorkerFactory
             if (workerClassName != TrashPurgeWorker::class.java.name) {
                 return null
             }
+            val db = database.get()
             val stateMachine =
                 VaultTrashStateMachine(
-                    dao = database.get().vaultTrashDao(),
+                    dao = db.vaultTrashDao(),
                     providerGateway = NoOpReadOnlyProviderGuardGateway(),
                     attachmentCrypto = attachmentCrypto.get(),
                     clockMillis = clockMillis,
+                    passbookCleanupHook =
+                        PassbookCleanupHook { passbookSmsIds ->
+                            db.passbookDao().deleteMessagesAndDerivedByIds(passbookSmsIds)
+                        },
                 )
             return TrashPurgeWorker(
                 appContext = appContext,

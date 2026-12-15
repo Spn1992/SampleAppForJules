@@ -1,0 +1,503 @@
+package com.mysmsapp.privatesms.feature.backup
+
+import android.app.Application
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.common.DispatcherProvider
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
+import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
+import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
+import com.mysmsapp.privatesms.core.model.DriveSyncStatus
+import com.mysmsapp.privatesms.core.model.SafFolderConfig
+import com.mysmsapp.privatesms.core.model.SafProviderType
+import com.mysmsapp.privatesms.core.security.Argon2idConfig
+import com.mysmsapp.privatesms.core.security.KeystoreBackupCredentialStore
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectBridge
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectResult
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRequest
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthResult
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthToken
+import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
+import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
+import com.mysmsapp.privatesms.feature.backup.drive.PendingDriveOAuthRequest
+import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
+import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
+import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
+import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
+import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
+import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions
+import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
+import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
+import com.mysmsapp.privatesms.feature.backup.worker.SharedPrefsBackupConfigRepository
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+import javax.crypto.KeyGenerator
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class DriveOAuthHardeningTest {
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    @Test
+    fun pkceBrowserOAuth_blankClientIdFailsFastWithoutLaunchingBrowser() =
+        runTest {
+            val ioDispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            try {
+                val fixture = createFixture(ioDispatcher, "drive_oauth_blank_client_id")
+                fixture.oauthClient.failCreateRequestMessage =
+                    "Google Drive OAuth client ID is not configured for this build (set DRIVE_OAUTH_CLIENT_ID)."
+                advanceUntilIdle()
+
+                fixture.viewModel.onToggleDriveSync(true)
+                advanceUntilIdle()
+
+                assertFalse(fixture.viewModel.uiState.value.isAuthorizingDrive)
+                assertNull(fixture.viewModel.uiState.value.pendingDriveOAuthUrl)
+                assertNull(fixture.repo.getPendingDriveOAuthRequest())
+                assertTrue(
+                    fixture.viewModel.uiState.value.statusMessage
+                        .orEmpty()
+                        .contains("DRIVE_OAUTH_CLIENT_ID"),
+                )
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun pkceBrowserOAuth_browserCancellationResetsStateOnResume_andAllowsImmediateRetry() =
+        runTest {
+            val ioDispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            try {
+                val fixture =
+                    createFixture(
+                        ioDispatcher = ioDispatcher,
+                        folderName = "drive_oauth_browser_cancel",
+                        nextExchangeResult =
+                            DriveOAuthResult.Authorized(
+                                DriveOAuthToken("ya29.retry_token", "1//retry_refresh", DEFAULT_NOW_MS + ONE_HOUR_MS),
+                            ),
+                    )
+                advanceUntilIdle()
+
+                fixture.viewModel.onToggleDriveSync(true)
+                advanceUntilIdle()
+                assertTrue(fixture.viewModel.uiState.value.isAuthorizingDrive)
+                assertNotNull(fixture.repo.getPendingDriveOAuthRequest())
+
+                fixture.viewModel.onDriveOAuthBrowserLaunched()
+                fixture.viewModel.onBackupSettingsResumed()
+                advanceUntilIdle()
+
+                assertFalse(fixture.viewModel.uiState.value.isAuthorizingDrive)
+                assertNull(fixture.repo.getPendingDriveOAuthRequest())
+                assertTrue(
+                    fixture.viewModel.uiState.value.statusMessage
+                        .orEmpty()
+                        .contains("cancelled", ignoreCase = true),
+                )
+
+                fixture.viewModel.onToggleDriveSync(true)
+                advanceUntilIdle()
+                fixture.viewModel.onDriveOAuthBrowserLaunched()
+                fixture.viewModel.onDriveOAuthRedirectUri("com.mysmsapp.privatesms:/oauth2redirect?code=auth-code&state=state-2")
+                advanceUntilIdle()
+
+                assertFalse(fixture.viewModel.uiState.value.isAuthorizingDrive)
+                assertTrue(fixture.repo.getDriveSyncStatus().enabled)
+                assertEquals("ya29.retry_token", fixture.repo.getDriveAccessToken())
+                assertNull(fixture.repo.getPendingDriveOAuthRequest())
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun pkceBrowserOAuth_processDeathRecoveryRestoresPersistedStateAndConsumesRedirect() =
+        runTest {
+            val ioDispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            try {
+                val application = ApplicationProvider.getApplicationContext<Application>()
+                DriveOAuthRedirectBridge.clearPendingRedirect(application)
+                val noBackupDir = tempFolder.newFolder("process_death_no_backup")
+                val safDir = tempFolder.newFolder("process_death_saf")
+                val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+                val prefs = application.getSharedPreferences("process_death_oauth_prefs", Context.MODE_PRIVATE)
+                prefs.edit().clear().commit()
+                val oauthClient =
+                    HardeningFakeDriveOAuthClient(
+                        nextExchangeResult =
+                            DriveOAuthResult.Authorized(
+                                DriveOAuthToken("ya29.recovered_after_kill", "1//recovered_refresh", DEFAULT_NOW_MS + ONE_HOUR_MS),
+                            ),
+                    )
+
+                fun createRepo() =
+                    SharedPrefsBackupConfigRepository(
+                        context = application,
+                        prefs = prefs,
+                        credentialStore = KeystoreBackupCredentialStore(noBackupDir = noBackupDir, wrappingKeyProvider = { wrappingKey }),
+                    )
+
+                val repo1 = createRepo()
+                val vm1 = buildViewModel(repo1, safDir, oauthClient, ioDispatcher) { DEFAULT_NOW_MS }
+                advanceUntilIdle()
+                vm1.onToggleDriveSync(true)
+                advanceUntilIdle()
+                vm1.onDriveOAuthBrowserLaunched()
+                assertNotNull(repo1.getPendingDriveOAuthRequest())
+
+                DriveOAuthRedirectBridge.clearInMemoryForTest()
+                DriveOAuthRedirectBridge.deliverRedirect(
+                    uriString = "com.mysmsapp.privatesms.debug:/oauth2redirect?code=auth-code&state=state-1",
+                    context = application,
+                    nowEpochMs = DEFAULT_NOW_MS + 5_000L,
+                )
+                DriveOAuthRedirectBridge.clearInMemoryForTest()
+
+                val repo2 = createRepo()
+                val vm2 = buildViewModel(repo2, safDir, oauthClient, ioDispatcher) { DEFAULT_NOW_MS }
+                advanceUntilIdle()
+
+                assertFalse(vm2.uiState.value.isAuthorizingDrive)
+                assertTrue(repo2.getDriveSyncStatus().enabled)
+                assertEquals(DriveSyncScopeMode.DRIVE_FILE_VISIBLE, repo2.getDriveSyncStatus().grantedScopeMode)
+                assertEquals("ya29.recovered_after_kill", repo2.getDriveAccessToken())
+                assertEquals("1//recovered_refresh", repo2.getDriveRefreshToken())
+                assertEquals(listOf("auth-code:verifier-1"), oauthClient.exchangedCodes)
+                assertNull(repo2.getPendingDriveOAuthRequest())
+                assertFalse(repo2.hasPendingDriveOAuthRedirectUri())
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun pkceBrowserOAuth_expiredPendingRequestIsClearedAndRejected() =
+        runTest {
+            val ioDispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            try {
+                var currentNow = DEFAULT_NOW_MS
+                val fixture =
+                    createFixture(
+                        ioDispatcher = ioDispatcher,
+                        folderName = "drive_oauth_expired",
+                        nextExchangeResult =
+                            DriveOAuthResult.Authorized(
+                                DriveOAuthToken("ya29.should_not_be_used", "1//none", DEFAULT_NOW_MS + ONE_HOUR_MS),
+                            ),
+                        clockEpochMs = { currentNow },
+                    )
+                advanceUntilIdle()
+
+                fixture.viewModel.onToggleDriveSync(true)
+                advanceUntilIdle()
+                fixture.viewModel.onDriveOAuthBrowserLaunched()
+
+                currentNow += PendingDriveOAuthRequest.DEFAULT_TTL_MS + 1_000L
+                fixture.viewModel.onDriveOAuthRedirectUri("com.mysmsapp.privatesms:/oauth2redirect?code=auth-code&state=state-1")
+                advanceUntilIdle()
+
+                assertFalse(fixture.repo.getDriveSyncStatus().enabled)
+                assertNull(fixture.repo.getPendingDriveOAuthRequest())
+                assertTrue(fixture.oauthClient.exchangedCodes.isEmpty())
+                assertTrue(
+                    fixture.viewModel.uiState.value.statusMessage
+                        .orEmpty()
+                        .contains("expired", ignoreCase = true),
+                )
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun scopeSwitch_clearsTokensAndRemoteFolderId_andTriggersReconsent() =
+        runTest {
+            val ioDispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            try {
+                val fixture =
+                    createFixture(
+                        ioDispatcher = ioDispatcher,
+                        folderName = "drive_oauth_scope_switch",
+                        nextExchangeResult =
+                            DriveOAuthResult.Authorized(
+                                DriveOAuthToken("ya29.visible_token", "1//visible_refresh", DEFAULT_NOW_MS + ONE_HOUR_MS),
+                            ),
+                    )
+                advanceUntilIdle()
+
+                fixture.viewModel.onToggleDriveSync(true)
+                advanceUntilIdle()
+                fixture.viewModel.onDriveOAuthBrowserLaunched()
+                fixture.viewModel.onDriveOAuthRedirectUri("com.mysmsapp.privatesms:/oauth2redirect?code=auth-code&state=state-1")
+                advanceUntilIdle()
+                fixture.repo.updateDriveSyncStatus(fixture.repo.getDriveSyncStatus().copy(remoteFolderId = "visible_folder_99"))
+                assertEquals(DriveSyncScopeMode.DRIVE_FILE_VISIBLE, fixture.repo.getDriveSyncStatus().grantedScopeMode)
+
+                fixture.oauthClient.nextExchangeResult =
+                    DriveOAuthResult.Authorized(
+                        DriveOAuthToken("ya29.appdata_token", "1//appdata_refresh", DEFAULT_NOW_MS + ONE_HOUR_MS),
+                    )
+                fixture.viewModel.onRequestDriveScopeMode(DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN)
+                assertTrue(fixture.viewModel.uiState.value.showAppDataKeystoreWarningDialog)
+                fixture.viewModel.onConfirmAppDataKeystoreLockIn()
+                advanceUntilIdle()
+
+                assertNull(fixture.repo.getDriveAccessToken())
+                assertNull(fixture.repo.getDriveRefreshToken())
+                assertNull(fixture.repo.getDriveSyncStatus().remoteFolderId)
+                assertNull(fixture.repo.getDriveSyncStatus().grantedScopeMode)
+                assertEquals(DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN, fixture.repo.getDriveSyncStatus().scopeMode)
+                assertEquals(DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN, fixture.oauthClient.requestedScopes.last())
+                assertNotNull(fixture.viewModel.uiState.value.pendingDriveOAuthUrl)
+
+                fixture.viewModel.onDriveOAuthBrowserLaunched()
+                fixture.viewModel.onDriveOAuthRedirectUri("com.mysmsapp.privatesms:/oauth2redirect?code=auth-code&state=state-2")
+                advanceUntilIdle()
+                assertEquals(DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN, fixture.repo.getDriveSyncStatus().grantedScopeMode)
+                assertEquals("ya29.appdata_token", fixture.repo.getDriveAccessToken())
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun orchestrator_rejectsScopeMismatchWithInsufficientScopeAlert() =
+        runTest {
+            val ioDispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            try {
+                val fixture = createFixture(ioDispatcher, "drive_oauth_scope_mismatch")
+                advanceUntilIdle()
+
+                fixture.repo.updateDriveOAuthTokens(
+                    accessToken = "ya29.appdata_token",
+                    refreshToken = "1//appdata_refresh",
+                    expiresAtEpochMs = DEFAULT_NOW_MS + ONE_HOUR_MS,
+                )
+                fixture.repo.updateDriveSyncStatus(
+                    DriveSyncStatus(
+                        enabled = true,
+                        scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                        grantedScopeMode = DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN,
+                        lastErrorType = DriveOAuthErrorType.NONE,
+                    ),
+                )
+
+                fixture.viewModel.onTriggerBackupNow()
+                advanceUntilIdle()
+
+                assertEquals(DriveOAuthErrorType.INSUFFICIENT_SCOPE, fixture.repo.getDriveSyncStatus().lastErrorType)
+                assertEquals(
+                    "Reconnect",
+                    fixture.viewModel.uiState.value.driveBannerAlert
+                        ?.actionLabel,
+                )
+                assertTrue(
+                    fixture.viewModel.uiState.value.statusMessage
+                        .orEmpty()
+                        .contains("missing scope permissions", ignoreCase = true),
+                )
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
+    private fun createFixture(
+        ioDispatcher: CoroutineDispatcher,
+        folderName: String,
+        nextExchangeResult: DriveOAuthResult = DriveOAuthResult.Cancelled(),
+        clockEpochMs: () -> Long = { DEFAULT_NOW_MS },
+    ): HardeningOAuthFixture {
+        val safUri = "content://com.android.externalstorage.documents/tree/primary%3ABackups"
+        val safDir = tempFolder.newFolder(folderName)
+        val repo =
+            FakeBackupConfigRepository(
+                safFolderConfig =
+                    SafFolderConfig(
+                        treeUri = safUri,
+                        displayPath = "Backups",
+                        providerType = SafProviderType.LOCAL_STORAGE,
+                        hasPersistedReadWritePermission = true,
+                    ),
+                driveSyncStatus = DriveSyncStatus(enabled = false, scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE),
+                driveAccessToken = null,
+            ).apply {
+                networkAvailable = true
+                wifiConnected = true
+            }
+        val oauthClient = HardeningFakeDriveOAuthClient(nextExchangeResult = nextExchangeResult)
+        val viewModel = buildViewModel(repo, safDir, oauthClient, ioDispatcher, safUri, clockEpochMs)
+        return HardeningOAuthFixture(repo, oauthClient, viewModel)
+    }
+
+    @Suppress("LongParameterList")
+    private fun buildViewModel(
+        repo: BackupConfigRepository,
+        safDir: File,
+        oauthClient: HardeningFakeDriveOAuthClient,
+        ioDispatcher: CoroutineDispatcher,
+        safUri: String? = null,
+        clockEpochMs: () -> Long = { DEFAULT_NOW_MS },
+    ): BackupSettingsViewModel {
+        val gateway =
+            DirectoryBackedSafTreeGateway(safDir).apply {
+                if (safUri != null) grantPersistablePermission(safUri)
+            }
+        val logger = PrivacySafeLogger()
+        val dispatchers =
+            object : DispatcherProvider {
+                override val io = ioDispatcher
+                override val default = ioDispatcher
+                override val main = ioDispatcher
+            }
+        val fastArgon2 =
+            Argon2idConfig(
+                memoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
+                iterations = Argon2idConfig.MIN_ITERATIONS,
+                parallelism = 1,
+            )
+        return BackupSettingsViewModel(
+            configRepository = repo,
+            orchestrator =
+                BackupOrchestrator(
+                    configRepository = repo,
+                    safStorage = SafBackupStorage(gateway, logger),
+                    driveSyncClient = HardeningNoOpDriveSyncClient(),
+                    logger = logger,
+                    argon2Config = fastArgon2,
+                    dispatcherProvider = dispatchers,
+                    driveOAuthClient = oauthClient,
+                ),
+            restoreManager =
+                BackupRestoreManager(
+                    store = InMemorySmsRestoreStore(),
+                    logger = logger,
+                    dispatcherProvider = dispatchers,
+                ),
+            driveOAuthClient = oauthClient,
+            dispatcherProvider = dispatchers,
+            options =
+                BackupSettingsViewModelOptions(
+                    clockEpochMs = clockEpochMs,
+                    isDriveSupportedOverride = true,
+                    ioDispatcher = ioDispatcher,
+                ),
+        )
+    }
+
+    companion object {
+        private const val DEFAULT_NOW_MS = 1_765_000_000_000L
+        private const val ONE_HOUR_MS = 3_600_000L
+    }
+}
+
+private data class HardeningOAuthFixture(
+    val repo: FakeBackupConfigRepository,
+    val oauthClient: HardeningFakeDriveOAuthClient,
+    val viewModel: BackupSettingsViewModel,
+)
+
+private class HardeningFakeDriveOAuthClient(
+    var nextExchangeResult: DriveOAuthResult,
+    var failCreateRequestMessage: String? = null,
+) : DriveOAuthClient {
+    val requestedScopes = mutableListOf<DriveSyncScopeMode>()
+    val exchangedCodes = mutableListOf<String>()
+    override val isSupportedInFlavor: Boolean = true
+
+    override fun createAuthorizationRequest(scopeMode: DriveSyncScopeMode): DriveOAuthRequest {
+        failCreateRequestMessage?.let { throw IllegalArgumentException(it) }
+        requestedScopes += scopeMode
+        return DriveOAuthRequest(
+            authorizationUrl = "https://accounts.google.com/o/oauth2/v2/auth?state=state-${requestedScopes.size}",
+            state = "state-${requestedScopes.size}",
+            codeVerifier = "verifier-${requestedScopes.size}",
+            redirectUri = "com.mysmsapp.privatesms:/oauth2redirect",
+            scopeMode = scopeMode,
+        )
+    }
+
+    override fun parseRedirectUri(
+        redirectUriString: String,
+        expectedState: String,
+    ): DriveOAuthRedirectResult =
+        if (redirectUriString.contains("code=auth-code")) {
+            DriveOAuthRedirectResult.AuthorizationCode("auth-code")
+        } else {
+            DriveOAuthRedirectResult.Cancelled("Google Drive sign-in cancelled")
+        }
+
+    override suspend fun exchangeAuthorizationCode(
+        code: String,
+        codeVerifier: String,
+        redirectUri: String,
+        nowEpochMs: Long,
+    ): DriveOAuthResult {
+        exchangedCodes += "$code:$codeVerifier"
+        return nextExchangeResult
+    }
+
+    override suspend fun refreshAccessToken(
+        refreshToken: String,
+        nowEpochMs: Long,
+    ): DriveOAuthResult = DriveOAuthResult.Cancelled()
+}
+
+private class HardeningNoOpDriveSyncClient : DriveSyncClient {
+    override val isSupportedInFlavor: Boolean = true
+
+    override suspend fun uploadEncryptedArchive(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        fileName: String,
+        encryptedPsmsbakBytes: ByteArray,
+        keepLastN: Int,
+    ): DriveUploadOutcome =
+        DriveUploadOutcome.Success(
+            fileId = "file-$fileName",
+            folderId = "folder-1",
+            rotatedOutCount = 0,
+        )
+
+    override suspend fun uploadEncryptedArchiveStream(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        fileName: String,
+        archiveSizeBytes: Long,
+        openArchiveStream: () -> java.io.InputStream,
+        keepLastN: Int,
+    ): DriveUploadOutcome =
+        DriveUploadOutcome.Success(
+            fileId = "file-$fileName",
+            folderId = "folder-1",
+            rotatedOutCount = 0,
+        )
+}

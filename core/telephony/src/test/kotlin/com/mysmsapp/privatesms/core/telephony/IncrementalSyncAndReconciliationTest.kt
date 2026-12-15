@@ -11,8 +11,20 @@ import android.os.Build
 import android.provider.BaseColumns
 import android.provider.Telephony
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
+import com.mysmsapp.privatesms.core.database.SingleMessageOverrideEntity
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
+import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
+import com.mysmsapp.privatesms.core.model.IncomingSms
+import com.mysmsapp.privatesms.core.model.RuleScope
+import com.mysmsapp.privatesms.core.model.ScopedMoveRule
+import com.mysmsapp.privatesms.core.model.SingleMessageOverride
+import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
+import com.mysmsapp.privatesms.intelligence.rules.SmsTemplateNormalizer
+import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -347,6 +359,372 @@ class IncrementalSyncAndReconciliationTest {
             assertEquals("+919811112222", afterDeleteThreads.single().senderAddress)
         }
 
+    @Test
+    @Suppress("LongMethod")
+    fun `cold restart with SharedPreferences watermarks hydrates persisted summaries and merges new SMS`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val smsProvider = Robolectric.setupContentProvider(PagedSmsContentProvider::class.java, "sms")
+            Robolectric.setupContentProvider(BatchedMmsContentProvider::class.java, "mms")
+            smsProvider.rows.clear()
+            smsProvider.querySelections.clear()
+
+            val nowMs = System.currentTimeMillis()
+            smsProvider.rows[1L] = PagedSmsRow(1L, 10L, "AX-HDFCBK-S", "INR 500 debited", nowMs - 3000L, read = 0)
+            smsProvider.rows[2L] = PagedSmsRow(2L, 20L, "+919811112222", "Dinner at 8?", nowMs - 2000L, read = 1)
+
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            val watermarks = SharedPreferencesTelephonySyncWatermarkStore(context).also { it.reset() }
+            try {
+                val summaryDao = db.inboxThreadSummaryDao()
+                val firstLoader =
+                    ContentResolverTelephonyInboxThreadLoader(
+                        context = context,
+                        accessGuard = authorizedGuard(),
+                        ioDispatcher = StandardTestDispatcher(testScheduler),
+                        watermarkStore = watermarks,
+                        inboxThreadSummaryDao = summaryDao,
+                    )
+
+                val initialThreads = firstLoader.loadThreadsReadOnly()
+                assertEquals(2, initialThreads.size)
+                assertEquals(2L, watermarks.getLastSmsId())
+                assertEquals(2, summaryDao.countAll())
+
+                // Simulate cold process restart: brand new loader instance, same SharedPreferences + SQLCipher DB
+                smsProvider.querySelections.clear()
+                val coldLoader =
+                    ContentResolverTelephonyInboxThreadLoader(
+                        context = context,
+                        accessGuard = authorizedGuard(),
+                        ioDispatcher = StandardTestDispatcher(testScheduler),
+                        watermarkStore = SharedPreferencesTelephonySyncWatermarkStore(context),
+                        inboxThreadSummaryDao = summaryDao,
+                    )
+
+                val coldThreads = coldLoader.loadThreadsReadOnly()
+                assertEquals(2, coldThreads.size)
+                assertTrue(
+                    "Cold start must only query rows above persisted watermark 2",
+                    smsProvider.querySelections.any { it.contains("_id > ?") && it.contains("[2]") },
+                )
+                assertTrue(
+                    "Cold start must not rescan from watermark 0",
+                    smsProvider.querySelections.none { it.contains("_id > ?") && it.contains("[0]") },
+                )
+
+                // Arrive 1 new SMS after cold restart -> both new thread and previously synced threads returned
+                smsProvider.rows[3L] = PagedSmsRow(3L, 30L, "+919900112233", "New arrival", nowMs + 1000L, read = 0)
+                val afterArrival = coldLoader.loadThreadsReadOnly()
+                assertEquals(3, afterArrival.size)
+                assertEquals("+919900112233", afterArrival.first().senderAddress)
+                assertEquals(3, summaryDao.countAll())
+            } finally {
+                watermarks.reset()
+                db.close()
+            }
+        }
+
+    @Test
+    fun `upgraded install with non-zero watermarks and empty persisted summaries resets once and backfills`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val smsProvider = Robolectric.setupContentProvider(PagedSmsContentProvider::class.java, "sms")
+            Robolectric.setupContentProvider(BatchedMmsContentProvider::class.java, "mms")
+            smsProvider.rows.clear()
+            smsProvider.querySelections.clear()
+
+            val nowMs = System.currentTimeMillis()
+            smsProvider.rows[1L] = PagedSmsRow(1L, 10L, "+919800000001", "Older thread 1", nowMs - 2000L)
+            smsProvider.rows[2L] = PagedSmsRow(2L, 20L, "+919800000002", "Older thread 2", nowMs - 1000L)
+
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            val watermarks = SharedPreferencesTelephonySyncWatermarkStore(context).also { it.reset() }
+            try {
+                // Simulate upgraded install: watermarks already at 2, inbox_thread_summaries empty
+                watermarks.setLastSmsId(2L)
+                assertEquals(0, db.inboxThreadSummaryDao().countAll())
+
+                val loader =
+                    ContentResolverTelephonyInboxThreadLoader(
+                        context = context,
+                        accessGuard = authorizedGuard(),
+                        ioDispatcher = StandardTestDispatcher(testScheduler),
+                        watermarkStore = watermarks,
+                        inboxThreadSummaryDao = db.inboxThreadSummaryDao(),
+                    )
+
+                val backfilled = loader.loadThreadsReadOnly()
+                assertEquals(2, backfilled.size)
+                assertEquals(2, db.inboxThreadSummaryDao().countAll())
+                assertEquals(2L, watermarks.getLastSmsId())
+                assertTrue(
+                    "Upgraded install must reset watermark once and backfill from 0",
+                    smsProvider.querySelections.any { it.contains("_id > ?") && it.contains("[0]") },
+                )
+            } finally {
+                watermarks.reset()
+                db.close()
+            }
+        }
+
+    @Test
+    fun `markThreadAsRead reconciles unreadCount to zero on next refresh and persists across cold restart`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val smsProvider = Robolectric.setupContentProvider(PagedSmsContentProvider::class.java, "sms")
+            Robolectric.setupContentProvider(BatchedMmsContentProvider::class.java, "mms")
+            smsProvider.rows.clear()
+
+            val nowMs = System.currentTimeMillis()
+            smsProvider.rows[1L] = PagedSmsRow(1L, 10L, "+919811112222", "Unread 1", nowMs - 2000L, read = 0)
+            smsProvider.rows[2L] = PagedSmsRow(2L, 10L, "+919811112222", "Unread 2", nowMs - 1000L, read = 0)
+
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            val watermarks = SharedPreferencesTelephonySyncWatermarkStore(context).also { it.reset() }
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            try {
+                val guard = authorizedGuard()
+                val loader =
+                    ContentResolverTelephonyInboxThreadLoader(
+                        context = context,
+                        accessGuard = guard,
+                        ioDispatcher = dispatcher,
+                        watermarkStore = watermarks,
+                        inboxThreadSummaryDao = db.inboxThreadSummaryDao(),
+                    )
+                val sorter =
+                    DefaultBackgroundInboxSorter(
+                        onboardingStateStore = TestOnboardingStore(OnboardingCompletionState.Completed),
+                        smsRoleController = TestRoleController(held = true),
+                        accessGuard = guard,
+                        inboxCounter =
+                            object : TelephonyInboxCounter {
+                                override suspend fun countInboxMessagesReadOnly(): Int = smsProvider.rows.size
+                            },
+                        ioDispatcher = dispatcher,
+                        threadLoader = loader,
+                    )
+                val repo =
+                    AndroidTelephonyThreadRepository(
+                        context = context,
+                        accessGuard = guard,
+                        backgroundInboxSorter = sorter,
+                        ioDispatcher = dispatcher,
+                    )
+
+                assertEquals(2, loader.loadThreadsReadOnly().single().unreadCount)
+
+                assertTrue(repo.markThreadAsRead(threadId = 10L, fallbackAddress = "+919811112222") > 0)
+                advanceUntilIdle()
+                assertEquals(0, loader.loadThreadsReadOnly().single().unreadCount)
+
+                // Verify persisted summary reflects unreadCount == 0 on cold restart
+                val coldLoader =
+                    ContentResolverTelephonyInboxThreadLoader(
+                        context = context,
+                        accessGuard = guard,
+                        ioDispatcher = dispatcher,
+                        watermarkStore = SharedPreferencesTelephonySyncWatermarkStore(context),
+                        inboxThreadSummaryDao = db.inboxThreadSummaryDao(),
+                    )
+                assertEquals(0, coldLoader.loadThreadsReadOnly().single().unreadCount)
+            } finally {
+                watermarks.reset()
+                db.close()
+            }
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `scoped move rule, single message override, rule deletion, and external deletion apply persisted rules without full rescan`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val smsProvider = Robolectric.setupContentProvider(PagedSmsContentProvider::class.java, "sms")
+            Robolectric.setupContentProvider(BatchedMmsContentProvider::class.java, "mms")
+            smsProvider.rows.clear()
+            smsProvider.querySelections.clear()
+
+            val nowMs = 1_765_500_000_000L
+            val promoBody = "Exclusive 40% cashback on festive shopping today!"
+            smsProvider.rows[1L] = PagedSmsRow(1L, 10L, "AX-SHOPPR-S", promoBody, nowMs - 2000L)
+            smsProvider.rows[2L] = PagedSmsRow(2L, 20L, "+919811112222", "Let's meet tomorrow", nowMs - 1000L)
+
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val scorer = JointSmsScorer()
+            val watermarks = SharedPreferencesTelephonySyncWatermarkStore(context).also { it.reset() }
+            val trackedStoredIds = linkedSetOf<String>()
+
+            suspend fun scoreWithPersistedRules(messages: List<IngestedTelephonyMessage>): Map<String, ClassificationDecision> {
+                val rules = db.scopedMoveRuleDao().getAllRules().map { it.toModel() }
+                val overrides =
+                    db
+                        .singleMessageOverrideDao()
+                        .getAllOverrides()
+                        .associate { it.messageId to it.toModel() }
+                return messages.associate { msg ->
+                    msg.smsId to
+                        scorer.classify(
+                            sms = msg.toIncomingSms(),
+                            scopedRules = rules,
+                            singleMessageOverrides = overrides,
+                        )
+                }
+            }
+
+            val ingestor =
+                object : TelephonySmsBatchIngestor {
+                    override suspend fun ingestBatch(messages: List<IngestedTelephonyMessage>): Map<String, ClassificationDecision> {
+                        messages.forEach { trackedStoredIds += it.smsId }
+                        return scoreWithPersistedRules(messages)
+                    }
+
+                    override suspend fun evaluateBatchWithPersistedRules(
+                        messages: List<IngestedTelephonyMessage>,
+                    ): Map<String, ClassificationDecision> = scoreWithPersistedRules(messages)
+
+                    override suspend fun getRulesRevisionToken(): String {
+                        val ruleCount = db.scopedMoveRuleDao().countAll()
+                        val maxRuleUpdated = db.scopedMoveRuleDao().getMaxUpdatedAt()
+                        val overrideCount = db.singleMessageOverrideDao().countAll()
+                        val maxOverrideUpdated = db.singleMessageOverrideDao().getMaxUpdatedAt()
+                        return "$ruleCount:$maxRuleUpdated:$overrideCount:$maxOverrideUpdated"
+                    }
+
+                    override suspend fun reconcileDeletedTelephonyIds(
+                        pageSize: Int,
+                        findPresentIds: suspend (chunk: List<String>) -> Set<String>?,
+                    ): Int {
+                        val snapshot = trackedStoredIds.toList()
+                        val present = findPresentIds(snapshot) ?: return 0
+                        val missing = snapshot.filter { it !in present }
+                        trackedStoredIds.removeAll(missing.toSet())
+                        return missing.size
+                    }
+                }
+
+            try {
+                val guard = authorizedGuard()
+                val loader =
+                    ContentResolverTelephonyInboxThreadLoader(
+                        context = context,
+                        accessGuard = guard,
+                        ioDispatcher = dispatcher,
+                        batchIngestor = ingestor,
+                        watermarkStore = watermarks,
+                        inboxThreadSummaryDao = db.inboxThreadSummaryDao(),
+                    )
+                val sorter =
+                    DefaultBackgroundInboxSorter(
+                        onboardingStateStore = TestOnboardingStore(OnboardingCompletionState.Completed),
+                        smsRoleController = TestRoleController(held = true),
+                        accessGuard = guard,
+                        inboxCounter =
+                            object : TelephonyInboxCounter {
+                                override suspend fun countInboxMessagesReadOnly(): Int = smsProvider.rows.size
+                            },
+                        ioDispatcher = dispatcher,
+                        threadLoader = loader,
+                    )
+
+                sorter.startInitialSortIfAuthorized()
+                advanceUntilIdle()
+                val initialShop = sorter.threads.value.first { it.threadId == 10L }
+                assertEquals(SmsCategory.PROMOTIONS, initialShop.category)
+
+                // 1. Apply ScopedMoveRule -> updates category without full provider rescan
+                smsProvider.querySelections.clear()
+                val header = TraiHeaderParser.parse("AX-SHOPPR-S")
+                val rule =
+                    ScopedMoveRule(
+                        ruleId = "rule-shoppr-1",
+                        normalizedSender = header.normalizedSender,
+                        displaySender = "AX-SHOPPR-S",
+                        scope = RuleScope.ALL_NON_OTP,
+                        targetCategory = SmsCategory.PERSONAL,
+                        customFolderName = null,
+                        normalizedTemplateHash = SmsTemplateNormalizer.computeTemplateHash(promoBody),
+                        intentLabels = emptySet(),
+                        createdAtEpochMs = nowMs + 1000L,
+                        updatedAtEpochMs = nowMs + 1000L,
+                    )
+                db.scopedMoveRuleDao().upsertRule(ScopedMoveRuleEntity.fromModel(rule))
+                sorter.refreshInboxIfAuthorized()
+                advanceUntilIdle()
+                val movedShop = sorter.threads.value.first { it.threadId == 10L }
+                assertEquals(SmsCategory.PERSONAL, movedShop.category)
+                assertTrue(movedShop.matchesFilter(InboxFilterTab.ALL_MESSAGES))
+                assertTrue(
+                    "Move rule refresh must not rescan from watermark 0",
+                    smsProvider.querySelections.none { it.contains("_id > ?") && it.contains("[0]") },
+                )
+
+                // 2. Delete ScopedMoveRule -> reverts category to PROMOTIONS
+                db.scopedMoveRuleDao().deleteRuleById(rule.ruleId)
+                sorter.refreshInboxIfAuthorized()
+                advanceUntilIdle()
+                assertEquals(
+                    SmsCategory.PROMOTIONS,
+                    sorter.threads.value
+                        .first { it.threadId == 10L }
+                        .category,
+                )
+
+                // 3. Apply SingleMessageOverride -> updates category to TRANSACTIONS
+                db.singleMessageOverrideDao().upsertOverride(
+                    SingleMessageOverrideEntity.fromModel(
+                        SingleMessageOverride(
+                            messageId = "sms:1",
+                            targetCategory = SmsCategory.TRANSACTIONS,
+                            customFolderName = null,
+                            updatedAtEpochMs = nowMs + 2000L,
+                        ),
+                    ),
+                )
+                sorter.refreshInboxIfAuthorized()
+                advanceUntilIdle()
+                assertEquals(
+                    SmsCategory.TRANSACTIONS,
+                    sorter.threads.value
+                        .first { it.threadId == 10L }
+                        .category,
+                )
+
+                // 4. External deletion of sms:2 triggers rebuild -> remaining thread 10 retains persisted override
+                smsProvider.rows.remove(2L)
+                sorter.refreshInboxIfAuthorized()
+                advanceUntilIdle()
+                assertEquals(1, sorter.threads.value.size)
+                assertEquals(
+                    10L,
+                    sorter.threads.value
+                        .single()
+                        .threadId,
+                )
+                assertEquals(
+                    SmsCategory.TRANSACTIONS,
+                    sorter.threads.value
+                        .single()
+                        .category,
+                )
+                assertEquals(1, db.inboxThreadSummaryDao().countAll())
+            } finally {
+                watermarks.reset()
+                db.close()
+            }
+        }
+
+    private fun IngestedTelephonyMessage.toIncomingSms(): IncomingSms =
+        IncomingSms(
+            messageId = smsId,
+            sender = senderAddress,
+            body = body,
+            timestampEpochMs = timestampEpochMs,
+            formattedTime = formattedTime,
+            simSlot = simSlot,
+        )
+
     private fun authorizedGuard(): TelephonyAccessGuard =
         TelephonyAccessGuard(
             onboardingStateStore = TestOnboardingStore(OnboardingCompletionState.Completed),
@@ -394,6 +772,7 @@ data class PagedSmsRow(
     val address: String,
     val body: String,
     val dateMs: Long,
+    var read: Int = 1,
 )
 
 class PagedSmsContentProvider : ContentProvider() {
@@ -430,6 +809,8 @@ class PagedSmsContentProvider : ContentProvider() {
         } else if (selection != null && selection.contains("IN (") && !selectionArgs.isNullOrEmpty()) {
             val idSet = selectionArgs.mapNotNull { it.toLongOrNull() }.toSet()
             filtered = filtered.filter { it.id in idSet }
+        } else if (selection != null && selection.contains("${Telephony.Sms.READ} = 0")) {
+            filtered = filtered.filter { it.read == 0 }
         }
 
         filtered = filtered.sortedBy { it.id }
@@ -450,7 +831,7 @@ class PagedSmsContentProvider : ContentProvider() {
                         Telephony.Sms.BODY -> row.body
                         Telephony.Sms.DATE -> row.dateMs
                         Telephony.Sms.DATE_SENT -> row.dateMs
-                        Telephony.Sms.READ -> 1
+                        Telephony.Sms.READ -> row.read
                         Telephony.Sms.TYPE -> Telephony.Sms.MESSAGE_TYPE_INBOX
                         Telephony.Sms.SUBSCRIPTION_ID -> 1
                         else -> null
@@ -479,7 +860,25 @@ class PagedSmsContentProvider : ContentProvider() {
         values: ContentValues?,
         selection: String?,
         selectionArgs: Array<out String>?,
-    ): Int = 0
+    ): Int {
+        val newRead = values?.getAsInteger(Telephony.Sms.READ) ?: return 0
+        val targetThreadId =
+            if (selection?.contains(Telephony.Sms.THREAD_ID) == true) {
+                selectionArgs?.firstOrNull()?.toLongOrNull()
+            } else {
+                null
+            }
+        var updated = 0
+        for (row in rows.values) {
+            if (targetThreadId == null || row.threadId == targetThreadId) {
+                if (row.read != newRead) {
+                    row.read = newRead
+                    updated += 1
+                }
+            }
+        }
+        return updated
+    }
 }
 
 data class BatchedMmsRow(

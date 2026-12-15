@@ -336,7 +336,7 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         val reconciler = TelephonySyncReconciler(dao, provider, stateMachine)
         val authSession =
             VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
-                unlockWithBiometricSuccess()
+                unlockVaultWithBiometricSuccess()
                 configureVaultPin("135790".toCharArray())
                 lockSession()
             }
@@ -581,7 +581,7 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
                 pbkdf2Iterations = 10_000,
             )
         assertTrue(restartedSession.isPinConfigured.value)
-        assertTrue(restartedSession.unlockWithPin("2580".toCharArray()))
+        assertTrue(restartedSession.unlockVaultWithPin("2580".toCharArray()))
     }
 
     @Test
@@ -648,7 +648,7 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         val reconciler = TelephonySyncReconciler(dao, provider, stateMachine, clockMillis = { now })
         val authSession =
             VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
-                unlockWithBiometricSuccess()
+                unlockVaultWithBiometricSuccess()
                 configureVaultPin("135790".toCharArray())
                 lockSession()
             }
@@ -778,7 +778,7 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         val reconciler = TelephonySyncReconciler(dao, provider, stateMachine)
         val authSession =
             VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
-                unlockWithBiometricSuccess()
+                unlockVaultWithBiometricSuccess()
                 configureVaultPin("135790".toCharArray())
                 lockSession()
             }
