@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.consumeEach
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,7 +27,7 @@ internal class SerializedPinStoreActor<T : Any>(
     private val nextSnapshotToPersist: (persistedGeneration: Long) -> Pair<Long, T>?,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
-    private val writeChannel = Channel<T>(Channel.CONFLATED)
+    private val writeChannel = Channel<Unit>(Channel.CONFLATED)
     private val hydrationComplete = CompletableDeferred<Unit>()
     private val _isHydrated = MutableStateFlow(false)
     val isHydrated: StateFlow<Boolean> = _isHydrated.asStateFlow()
@@ -42,16 +43,14 @@ internal class SerializedPinStoreActor<T : Any>(
             if (needsPostHydrationWrite) {
                 drainPendingWrites()
             }
-            for (queued in writeChannel) {
-                if (queued != Unit) {
-                    drainPendingWrites()
-                }
+            writeChannel.consumeEach {
+                drainPendingWrites()
             }
         }
     }
 
-    fun enqueueWrite(snapshot: T) {
-        writeChannel.trySend(snapshot)
+    fun enqueueWrite() {
+        writeChannel.trySend(Unit)
     }
 
     suspend fun awaitHydration() {

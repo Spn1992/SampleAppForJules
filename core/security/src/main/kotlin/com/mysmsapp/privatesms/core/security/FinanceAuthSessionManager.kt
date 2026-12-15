@@ -102,7 +102,7 @@ class FinanceAuthSessionManager(
         enabled: Boolean,
         unlockCurrentSession: Boolean = false,
     ) {
-        val snapshot =
+        val shouldPersist =
             synchronized(lock) {
                 persistedFinanceLockEnabled = enabled
                 if (enabled && unlockCurrentSession) {
@@ -112,12 +112,12 @@ class FinanceAuthSessionManager(
                     financeLockMutatedBeforeHydration = true
                     sessionUnlockedBeforeHydration = true
                 }
-                queueSnapshotLocked()
+                _isFinanceUnlocked.value = !enabled || unlockCurrentSession
+                publishStateLocked()
+                queueWriteIfWritableLocked()
             }
-        persistenceActor.enqueueWrite(snapshot)
-        synchronized(lock) {
-            _isFinanceUnlocked.value = !enabled || unlockCurrentSession
-            publishStateLocked()
+        if (shouldPersist) {
+            persistenceActor.enqueueWrite()
         }
     }
 
@@ -129,6 +129,7 @@ class FinanceAuthSessionManager(
             synchronized(lock) {
                 requireFinancePinConfigAuthorized(
                     isUnlocked = _isFinanceUnlocked.value,
+                    hydratedOnce = hydratedOnce,
                     persistedReadError = persistedReadError,
                     persistedFinanceLockEnabled = persistedFinanceLockEnabled,
                     hasStoredPin = storedSalt != null && storedPinHash != null,
@@ -137,47 +138,45 @@ class FinanceAuthSessionManager(
             val salt = ByteArray(16).also { secureRandom.nextBytes(it) }
             val hash = deriveFinancePinHash(pin, salt, pbkdf2Iterations)
             var committed = false
-            val snapshot =
-                try {
-                    synchronized(lock) {
-                        requireFinancePinConfigAuthorized(
-                            isUnlocked = _isFinanceUnlocked.value,
-                            persistedReadError = persistedReadError,
-                            persistedFinanceLockEnabled = persistedFinanceLockEnabled,
-                            hasStoredPin = storedSalt != null && storedPinHash != null,
-                        )
-                        storedSalt?.let { SecretMemory.zeroize(it) }
-                        storedPinHash?.let { SecretMemory.zeroize(it) }
-                        storedSalt = salt
-                        storedPinHash = hash
-                        storedIterations = pbkdf2Iterations
-                        failedAttemptsCount = 0
-                        throttledUntilMs = 0L
-                        persistedReadError = false
-                        if (!hydratedOnce) {
-                            pinMutatedBeforeHydration = true
-                            throttleMutatedBeforeHydration = true
-                        }
-                        committed = true
-                        queueSnapshotLocked()
+            try {
+                synchronized(lock) {
+                    requireFinancePinConfigAuthorized(
+                        isUnlocked = _isFinanceUnlocked.value,
+                        hydratedOnce = hydratedOnce,
+                        persistedReadError = persistedReadError,
+                        persistedFinanceLockEnabled = persistedFinanceLockEnabled,
+                        hasStoredPin = storedSalt != null && storedPinHash != null,
+                    )
+                    storedSalt?.let { SecretMemory.zeroize(it) }
+                    storedPinHash?.let { SecretMemory.zeroize(it) }
+                    storedSalt = salt
+                    storedPinHash = hash
+                    storedIterations = pbkdf2Iterations
+                    failedAttemptsCount = 0
+                    throttledUntilMs = 0L
+                    persistedReadError = false
+                    if (!hydratedOnce) {
+                        pinMutatedBeforeHydration = true
+                        throttleMutatedBeforeHydration = true
                     }
-                } finally {
-                    if (!committed) {
-                        SecretMemory.zeroize(salt)
-                        SecretMemory.zeroize(hash)
-                    }
+                    committed = true
+                    requestedWriteGeneration += 1L
+                    publishStateLocked()
                 }
-            persistenceActor.enqueueWrite(snapshot)
-            synchronized(lock) {
-                publishStateLocked()
+            } finally {
+                if (!committed) {
+                    SecretMemory.zeroize(salt)
+                    SecretMemory.zeroize(hash)
+                }
             }
+            persistenceActor.enqueueWrite()
         } finally {
             SecretMemory.zeroize(pin)
         }
     }
 
     fun unlockWithBiometricSuccess() {
-        val snapshot =
+        val shouldPersist =
             synchronized(lock) {
                 val hadThrottleState = failedAttemptsCount != 0 || throttledUntilMs != 0L
                 val hasPersistedCredential =
@@ -189,16 +188,16 @@ class FinanceAuthSessionManager(
                     throttleMutatedBeforeHydration = true
                     sessionUnlockedBeforeHydration = true
                 }
+                publishStateLocked()
+                _isFinanceUnlocked.value = true
                 if (hadThrottleState && hasPersistedCredential) {
-                    queueSnapshotLocked()
+                    queueWriteIfWritableLocked()
                 } else {
-                    null
+                    false
                 }
             }
-        snapshot?.let { persistenceActor.enqueueWrite(it) }
-        synchronized(lock) {
-            publishStateLocked()
-            _isFinanceUnlocked.value = true
+        if (shouldPersist) {
+            persistenceActor.enqueueWrite()
         }
     }
 
@@ -226,7 +225,7 @@ class FinanceAuthSessionManager(
                     SecretMemory.zeroize(saltCopy)
                     SecretMemory.zeroize(expectedCopy)
                 }
-            val snapshot =
+            val shouldPersist =
                 synchronized(lock) {
                     val postNow = clockMillis()
                     if (!hydratedOnce) {
@@ -244,12 +243,12 @@ class FinanceAuthSessionManager(
                         val backoffSeconds = (1L shl failedAttemptsCount.coerceAtMost(6))
                         throttledUntilMs = postNow + backoffSeconds * 1000L
                     }
-                    queueSnapshotLocked()
+                    publishStateLocked()
+                    _isFinanceUnlocked.value = matched
+                    queueWriteIfWritableLocked()
                 }
-            persistenceActor.enqueueWrite(snapshot)
-            synchronized(lock) {
-                publishStateLocked()
-                _isFinanceUnlocked.value = matched
+            if (shouldPersist) {
+                persistenceActor.enqueueWrite()
             }
             return matched
         } finally {
@@ -303,9 +302,12 @@ class FinanceAuthSessionManager(
             } else {
                 applyHydratedRecordLocked(readResult.getOrThrow())
             }
+            if (persistedReadError) {
+                requestedWriteGeneration = 0L
+            }
             hydratedOnce = true
             publishStateLocked()
-            requestedWriteGeneration > 0L
+            !persistedReadError && requestedWriteGeneration > 0L
         }
 
     private fun applyHydratedFailureLocked() {
@@ -360,16 +362,17 @@ class FinanceAuthSessionManager(
 
     private fun nextSnapshotIfPending(persistedGeneration: Long): Pair<Long, FinancePinRecord>? =
         synchronized(lock) {
-            if (requestedWriteGeneration <= persistedGeneration) {
+            if (persistedReadError || requestedWriteGeneration <= persistedGeneration) {
                 null
             } else {
                 requestedWriteGeneration to buildRecordLocked()
             }
         }
 
-    private fun queueSnapshotLocked(): FinancePinRecord {
+    private fun queueWriteIfWritableLocked(): Boolean {
+        if (persistedReadError) return false
         requestedWriteGeneration += 1L
-        return buildRecordLocked()
+        return true
     }
 
     private fun buildRecordLocked(): FinancePinRecord {
@@ -422,12 +425,14 @@ private fun decodeFinancePinRecord(record: FinancePinRecord): DecodedFinancePinR
 
 private fun requireFinancePinConfigAuthorized(
     isUnlocked: Boolean,
+    hydratedOnce: Boolean,
     persistedReadError: Boolean,
     persistedFinanceLockEnabled: Boolean,
     hasStoredPin: Boolean,
 ) {
-    val pinAlreadyConfigured = persistedReadError || hasStoredPin
-    check(isUnlocked || (!persistedReadError && (!persistedFinanceLockEnabled || !pinAlreadyConfigured))) {
+    val lockNotEnforcingPin = !persistedFinanceLockEnabled || !hasStoredPin
+    val unauthenticatedSetupAllowed = hydratedOnce && !persistedReadError && lockNotEnforcingPin
+    check(isUnlocked || unauthenticatedSetupAllowed) {
         "Authenticate to unlock Finance Passbook before setting or changing the Finance PIN."
     }
 }
