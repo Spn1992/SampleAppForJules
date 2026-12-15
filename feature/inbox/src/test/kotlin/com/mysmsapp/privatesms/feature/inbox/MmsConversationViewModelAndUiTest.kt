@@ -364,6 +364,75 @@ class MmsConversationViewModelAndUiTest {
         composeRule.onNodeWithText(mappedError.userMessage).assertIsDisplayed()
     }
 
+    @Test
+    fun `bindConversation suppresses redundant reload after markThreadAsRead and ignores unrelated observer notifications`() {
+        val observerFlow = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+        var pageLoadCalls = 0
+        var markReadCalls = 0
+        val signature =
+            com.mysmsapp.privatesms.core.telephony
+                .ThreadChangeSignature(5, 5L, 0, 0L, 101, 0)
+        val countingRepo =
+            createCountingThreadRepo(
+                threadRecords = createUnreadSampleRecords(5),
+                observerFlow = observerFlow,
+                signatureProvider = { signature },
+                onPageLoad = { pageLoadCalls += 1 },
+                onMarkRead = {
+                    markReadCalls += 1
+                    observerFlow.tryEmit(Unit)
+                },
+            )
+        val vm =
+            LiveConversationViewModel(
+                scopedInboxRepository = scopedInboxRepository,
+                offlinePassbookRepository = offlinePassbookRepository,
+                telephonyThreadRepository = countingRepo,
+                outboundSmsCustodyHandler = createNoOpOutboundSmsHandler(),
+                ioDispatcher = Dispatchers.Unconfined,
+                initialPageSize = 3,
+            )
+
+        vm.bindConversation(senderAddress = "+919876543210", threadId = 42L)
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            vm.uiState.value.messages.size == 3 && markReadCalls == 1
+        }
+
+        // Initial page load is 1 (not 2: markThreadAsRead did NOT trigger a redundant full reload)
+        assertEquals(1, pageLoadCalls)
+        assertTrue(vm.uiState.value.hasMoreOlderMessages)
+        assertEquals(
+            listOf("sms:3", "sms:4", "sms:5"),
+            vm.uiState.value.messages
+                .map { it.sms.messageId },
+        )
+
+        val auditRowsBeforeUnrelatedPing =
+            runBlocking { db.classificationAuditDao().getAllReachableInAllMessages().size }
+        assertEquals(3, auditRowsBeforeUnrelatedPing)
+
+        // Simulate unrelated Thread B arrival: observer fires, but Thread A's signature is unchanged
+        observerFlow.tryEmit(Unit)
+        Thread.sleep(100)
+        assertEquals(1, pageLoadCalls)
+
+        // Load older page and verify chronological prepend + delta evaluation
+        vm.loadOlderMessages()
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            vm.uiState.value.messages.size == 5
+        }
+        assertEquals(2, pageLoadCalls)
+        assertEquals(false, vm.uiState.value.hasMoreOlderMessages)
+        assertEquals(
+            listOf("sms:1", "sms:2", "sms:3", "sms:4", "sms:5"),
+            vm.uiState.value.messages
+                .map { it.sms.messageId },
+        )
+        val auditRowsAfterOlderPage =
+            runBlocking { db.classificationAuditDao().getAllReachableInAllMessages().size }
+        assertEquals(5, auditRowsAfterOlderPage)
+    }
+
     private fun createMmsReplyTestViewModel(fakeCoordinator: RecordingMmsTransportCoordinator): LiveConversationViewModel {
         val fakeLoader =
             object : MmsAttachmentUriLoader {
@@ -643,4 +712,59 @@ class MmsConversationViewModelAndUiTest {
             // No-op in test
         }
     }
+
+    private fun createUnreadSampleRecords(count: Int): List<ThreadSmsRecord> =
+        (1..count).map { idx ->
+            ThreadSmsRecord(
+                providerId = idx.toLong(),
+                threadId = 42L,
+                address = "+919876543210",
+                body = "Unread message #$idx",
+                timestampEpochMs = 1_730_000_000_000L + idx * 10_000L,
+                smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                subId = 1,
+                isRead = false,
+            )
+        }
+
+    private fun createCountingThreadRepo(
+        threadRecords: List<ThreadSmsRecord>,
+        observerFlow: kotlinx.coroutines.flow.Flow<Unit>,
+        signatureProvider: () -> com.mysmsapp.privatesms.core.telephony.ThreadChangeSignature,
+        onPageLoad: () -> Unit,
+        onMarkRead: () -> Unit,
+    ): TelephonyThreadRepository =
+        object : TelephonyThreadRepository {
+            override suspend fun resolveThreadId(address: String): Long = 42L
+
+            override suspend fun loadMessagesForThread(
+                threadId: Long,
+                fallbackAddress: String?,
+            ): List<ThreadSmsRecord> = threadRecords
+
+            override suspend fun loadMessagesPageForThread(
+                threadId: Long,
+                fallbackAddress: String?,
+                beforeTimestampEpochMs: Long?,
+                pageSize: Int,
+            ): com.mysmsapp.privatesms.core.telephony.ThreadMessagePage {
+                onPageLoad()
+                return super.loadMessagesPageForThread(threadId, fallbackAddress, beforeTimestampEpochMs, pageSize)
+            }
+
+            override suspend fun readThreadSignature(
+                threadId: Long,
+                fallbackAddress: String?,
+            ): com.mysmsapp.privatesms.core.telephony.ThreadChangeSignature = signatureProvider()
+
+            override suspend fun markThreadAsRead(
+                threadId: Long,
+                fallbackAddress: String?,
+            ): Int {
+                onMarkRead()
+                return threadRecords.size
+            }
+
+            override fun observeSmsChanges(): kotlinx.coroutines.flow.Flow<Unit> = observerFlow
+        }
 }

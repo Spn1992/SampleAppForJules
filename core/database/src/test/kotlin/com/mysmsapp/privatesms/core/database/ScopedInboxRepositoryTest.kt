@@ -132,4 +132,53 @@ class ScopedInboxRepositoryTest {
             assertFalse(logDump.contains("5,00,000"))
             assertTrue(logDump.contains("tplHash="))
         }
+
+    @Test
+    fun `evaluateAndPersistBatch cleans non-transaction rows with chunked batch deletion while preserving valid transactions`() =
+        runTest {
+            val debitMsg =
+                IncomingSms(
+                    messageId = "sms:debit-1",
+                    sender = "AX-HDFCBK-S",
+                    body = "HDFC Bank Credit Card XX4821 used for INR 2,500.00 at SWIGGY on 05-Dec-2026.",
+                    timestampEpochMs = 1_764_926_000_000L,
+                )
+            val staleTxnMsg =
+                IncomingSms(
+                    messageId = "sms:stale-1",
+                    sender = "AX-HDFCBK-S",
+                    body = "HDFC Bank Credit Card XX4821 used for INR 1,200.00 at ZOMATO on 05-Dec-2026.",
+                    timestampEpochMs = 1_764_926_100_000L,
+                )
+
+            // First persist both transactions
+            repository.evaluateAndPersistBatch(listOf(debitMsg, staleTxnMsg))
+            assertEquals(2, repository.getAllPassbookTransactions().size)
+
+            // Now build a large batch (> 200 non-transaction messages so chunking executes multiple chunks)
+            // where stale-1 has a non-transactional body and debit-1 remains valid
+            val largeBatch =
+                buildList {
+                    add(debitMsg)
+                    add(staleTxnMsg.copy(body = "Thank you for visiting our website."))
+                    for (i in 1..450) {
+                        add(
+                            IncomingSms(
+                                messageId = "sms:chat-$i",
+                                sender = "+919876543210",
+                                body = "Regular personal chat message #$i",
+                                timestampEpochMs = 1_764_927_000_000L + i * 1_000L,
+                            ),
+                        )
+                    }
+                }
+
+            val evaluated = repository.evaluateAndPersistBatch(largeBatch)
+            assertEquals(452, evaluated.size)
+
+            val remainingTxns = repository.getAllPassbookTransactions()
+            assertEquals(1, remainingTxns.size)
+            assertEquals("sms:debit-1", remainingTxns.single().sourceSmsId)
+            assertEquals(250_000L, remainingTxns.single().amountPaise)
+        }
 }

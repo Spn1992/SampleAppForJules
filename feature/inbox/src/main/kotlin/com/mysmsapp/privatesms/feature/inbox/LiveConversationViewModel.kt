@@ -9,6 +9,7 @@ import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.CustomFolderDao
 import com.mysmsapp.privatesms.core.database.CustomFolderEntity
+import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.database.StarredMessageDao
@@ -28,6 +29,7 @@ import com.mysmsapp.privatesms.core.telephony.OutboundDeliveryState
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.SubscriptionIdExtractor
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
+import com.mysmsapp.privatesms.core.telephony.ThreadChangeSignature
 import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
@@ -96,6 +98,7 @@ class LiveConversationViewModel(
     private val contactsResolver: ContactsResolver = EmptyContactsResolver,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val draftSaveDebounceMs: Long = DEFAULT_DRAFT_DEBOUNCE_MS,
+    private val initialPageSize: Int = TelephonyThreadRepository.DEFAULT_THREAD_PAGE_SIZE,
 ) : ViewModel() {
     @Inject
     @Suppress("LongParameterList")
@@ -143,9 +146,23 @@ class LiveConversationViewModel(
     private var mmsTransferJob: Job? = null
     private var starredObserveJob: Job? = null
     private var draftSaveJob: Job? = null
+    private var loadOlderJob: Job? = null
     private var currentIncomingMessages: List<IncomingSms> = emptyList()
+    private var loadedThreadRecords: List<ThreadSmsRecord> = emptyList()
+    private var hasMoreOlderMessages: Boolean = false
+    private var isLoadingOlderMessages: Boolean = false
+    private var lastThreadSignature: ThreadChangeSignature? = null
+    private val evaluatedCacheByMessageId =
+        LinkedHashMap<String, Pair<MessageEvalSignature, EvaluatedSmsMessage>>()
     private var boundSenderAddress: String? = null
     private var boundThreadId: Long = -1L
+
+    private data class MessageEvalSignature(
+        val sender: String,
+        val body: String,
+        val timestampEpochMs: Long,
+        val formattedTime: String,
+    )
 
     private val _uiState = MutableStateFlow(buildInitialUiState())
     val uiState: StateFlow<ConversationMoveUiState> = _uiState.asStateFlow()
@@ -196,6 +213,13 @@ class LiveConversationViewModel(
         mmsTransferJob?.cancel()
         starredObserveJob?.cancel()
         draftSaveJob?.cancel()
+        loadOlderJob?.cancel()
+        currentIncomingMessages = emptyList()
+        loadedThreadRecords = emptyList()
+        hasMoreOlderMessages = false
+        isLoadingOlderMessages = false
+        lastThreadSignature = null
+        evaluatedCacheByMessageId.clear()
 
         val initialHeaderDisplay = normalized.ifBlank { "Unknown sender" }
         _uiState.update { current ->
@@ -207,6 +231,8 @@ class LiveConversationViewModel(
                 replyDraft = "",
                 isDraftSaved = false,
                 highlightedMessageId = normalizedHighlight,
+                hasMoreOlderMessages = false,
+                isLoadingOlderMessages = false,
             )
         }
 
@@ -230,15 +256,21 @@ class LiveConversationViewModel(
                     refreshThreadFromTelephony(
                         senderAddress = normalized,
                         threadId = resolvedThreadId,
+                        preserveOlderPages = false,
                     )
 
                 launch { restorePersistedDraft(resolvedThreadId, normalized) }
-                launch(ioDispatcher) {
+                withContext(ioDispatcher) {
                     telephonyThreadRepository.markThreadAsRead(
                         threadId = resolvedThreadId,
                         fallbackAddress = normalized,
                     )
                 }
+                lastThreadSignature =
+                    telephonyThreadRepository.readThreadSignature(
+                        threadId = resolvedThreadId,
+                        fallbackAddress = normalized,
+                    )
 
                 startObservingLiveThreadUpdates(normalized)
 
@@ -280,9 +312,21 @@ class LiveConversationViewModel(
         smsChangesJob =
             viewModelScope.launch {
                 telephonyThreadRepository.observeSmsChanges().collect {
+                    val sender = boundSenderAddress.orEmpty()
+                    val tid = boundThreadId
+                    val nextSignature =
+                        telephonyThreadRepository.readThreadSignature(
+                            threadId = tid,
+                            fallbackAddress = sender,
+                        )
+                    if (nextSignature != null && nextSignature == lastThreadSignature) {
+                        return@collect
+                    }
+                    lastThreadSignature = nextSignature
                     refreshThreadFromTelephony(
-                        senderAddress = boundSenderAddress.orEmpty(),
-                        threadId = boundThreadId,
+                        senderAddress = sender,
+                        threadId = tid,
+                        preserveOlderPages = true,
                     )
                 }
             }
@@ -295,6 +339,52 @@ class LiveConversationViewModel(
                     }
                 }
         }
+    }
+
+    fun loadOlderMessages() {
+        if (!hasMoreOlderMessages || isLoadingOlderMessages) return
+        val oldestTimestamp = loadedThreadRecords.firstOrNull()?.timestampEpochMs ?: return
+        val targetSender = boundSenderAddress.orEmpty()
+        val targetThreadId = boundThreadId
+
+        isLoadingOlderMessages = true
+        _uiState.update { it.copy(isLoadingOlderMessages = true) }
+
+        loadOlderJob?.cancel()
+        loadOlderJob =
+            viewModelScope.launch {
+                val olderPage =
+                    telephonyThreadRepository.loadMessagesPageForThread(
+                        threadId = targetThreadId,
+                        fallbackAddress = targetSender,
+                        beforeTimestampEpochMs = oldestTimestamp,
+                        pageSize = initialPageSize,
+                    )
+                if (boundThreadId != targetThreadId) {
+                    return@launch
+                }
+                isLoadingOlderMessages = false
+                if (olderPage.records.isEmpty()) {
+                    hasMoreOlderMessages = false
+                    _uiState.update {
+                        it.copy(
+                            hasMoreOlderMessages = false,
+                            isLoadingOlderMessages = false,
+                        )
+                    }
+                    return@launch
+                }
+
+                val mergedRecords = mergeRecordsChronologically(olderPage.records, loadedThreadRecords)
+                loadedThreadRecords = mergedRecords
+                hasMoreOlderMessages = olderPage.hasMoreOlder
+                applyLoadedThreadRecords(
+                    threadRecords = mergedRecords,
+                    senderAddress = targetSender,
+                    hasMoreOlder = hasMoreOlderMessages,
+                    isLoadingOlder = false,
+                )
+            }
     }
 
     private suspend fun observePassbookFallback(normalized: String) {
@@ -439,14 +529,47 @@ class LiveConversationViewModel(
     private suspend fun refreshThreadFromTelephony(
         senderAddress: String,
         threadId: Long,
+        preserveOlderPages: Boolean = false,
     ): Boolean {
-        val threadRecords =
-            telephonyThreadRepository.loadMessagesForThread(
+        val page =
+            telephonyThreadRepository.loadMessagesPageForThread(
                 threadId = threadId,
                 fallbackAddress = senderAddress,
+                beforeTimestampEpochMs = null,
+                pageSize = initialPageSize,
             )
-        if (threadRecords.isEmpty()) return false
+        if (page.records.isEmpty()) return false
 
+        val nextRecords =
+            if (preserveOlderPages && loadedThreadRecords.size > initialPageSize) {
+                val newestWindowStart = page.records.first().timestampEpochMs
+                val preservedOlder = loadedThreadRecords.filter { it.timestampEpochMs < newestWindowStart }
+                mergeRecordsChronologically(preservedOlder, page.records)
+            } else {
+                page.records
+            }
+        loadedThreadRecords = nextRecords
+        hasMoreOlderMessages =
+            if (preserveOlderPages && loadedThreadRecords.size > initialPageSize) {
+                hasMoreOlderMessages
+            } else {
+                page.hasMoreOlder
+            }
+        applyLoadedThreadRecords(
+            threadRecords = nextRecords,
+            senderAddress = senderAddress,
+            hasMoreOlder = hasMoreOlderMessages,
+            isLoadingOlder = isLoadingOlderMessages,
+        )
+        return true
+    }
+
+    private suspend fun applyLoadedThreadRecords(
+        threadRecords: List<ThreadSmsRecord>,
+        senderAddress: String,
+        hasMoreOlder: Boolean,
+        isLoadingOlder: Boolean,
+    ) {
         val resolvedSender =
             senderAddress
                 .takeIf { it.isNotBlank() && !it.equals("Unknown sender", ignoreCase = true) }
@@ -462,18 +585,7 @@ class LiveConversationViewModel(
 
         val evaluated =
             withContext(ioDispatcher) {
-                val incomingModels =
-                    threadRecords.map { rec ->
-                        IncomingSms(
-                            messageId = rec.stableMessageId,
-                            sender = rec.address.ifBlank { resolvedSender },
-                            body = rec.body,
-                            timestampEpochMs = rec.timestampEpochMs,
-                            formattedTime = formatBubbleTime(rec.timestampEpochMs),
-                        )
-                    }
-                currentIncomingMessages = incomingModels
-                scopedInboxRepository.evaluateAndPersistBatch(incomingModels)
+                evaluateThreadRecordsDelta(threadRecords, resolvedSender)
             }
         val outboundMeta = buildOutboundMetaMap(threadRecords)
         val mmsMeta = buildMmsMetaMap(threadRecords)
@@ -496,9 +608,78 @@ class LiveConversationViewModel(
                 mmsMetaByMessageId = mmsMeta,
                 selectedMessageId = selected?.sms?.messageId,
                 selectedDestination = selected?.decision?.category ?: current.selectedDestination,
+                hasMoreOlderMessages = hasMoreOlder,
+                isLoadingOlderMessages = isLoadingOlder,
             )
         }
-        return true
+    }
+
+    private suspend fun evaluateThreadRecordsDelta(
+        threadRecords: List<ThreadSmsRecord>,
+        resolvedSender: String,
+    ): List<EvaluatedSmsMessage> {
+        val incomingModels =
+            threadRecords.map { rec ->
+                IncomingSms(
+                    messageId = rec.stableMessageId,
+                    sender = rec.address.ifBlank { resolvedSender },
+                    body = rec.body,
+                    timestampEpochMs = rec.timestampEpochMs,
+                    formattedTime = formatBubbleTime(rec.timestampEpochMs),
+                )
+            }
+        currentIncomingMessages = incomingModels
+
+        val deltaIncoming = ArrayList<IncomingSms>()
+        for (sms in incomingModels) {
+            val sig = buildEvalSignature(sms)
+            val cached = evaluatedCacheByMessageId[sms.messageId]
+            if (cached == null || cached.first != sig) {
+                deltaIncoming += sms
+            }
+        }
+        if (deltaIncoming.isNotEmpty()) {
+            val newlyEvaluated = scopedInboxRepository.evaluateAndPersistBatch(deltaIncoming)
+            for (item in newlyEvaluated) {
+                evaluatedCacheByMessageId[item.sms.messageId] = buildEvalSignature(item.sms) to item
+            }
+        }
+        val activeIds = incomingModels.mapTo(HashSet(incomingModels.size)) { it.messageId }
+        evaluatedCacheByMessageId.keys.retainAll(activeIds)
+        return incomingModels.mapNotNull { evaluatedCacheByMessageId[it.messageId]?.second }
+    }
+
+    private fun buildEvalSignature(sms: IncomingSms): MessageEvalSignature =
+        MessageEvalSignature(
+            sender = sms.sender,
+            body = sms.body,
+            timestampEpochMs = sms.timestampEpochMs,
+            formattedTime = sms.formattedTime,
+        )
+
+    private fun updateEvaluatedCache(evaluated: List<EvaluatedSmsMessage>) {
+        evaluatedCacheByMessageId.clear()
+        for (item in evaluated) {
+            evaluatedCacheByMessageId[item.sms.messageId] = buildEvalSignature(item.sms) to item
+        }
+    }
+
+    private fun mergeRecordsChronologically(
+        older: List<ThreadSmsRecord>,
+        newer: List<ThreadSmsRecord>,
+    ): List<ThreadSmsRecord> {
+        val byId = LinkedHashMap<String, ThreadSmsRecord>(older.size + newer.size)
+        for (rec in older) {
+            byId[rec.stableMessageId] = rec
+        }
+        for (rec in newer) {
+            byId[rec.stableMessageId] = rec
+        }
+        return byId.values.sortedWith(
+            compareBy<ThreadSmsRecord> { it.timestampEpochMs }
+                .thenBy { it.providerId }
+                .thenBy { if (it.isMms) 1 else 0 },
+        )
     }
 
     private suspend fun resolveAndApplyContactHeader(senderAddress: String) {
@@ -1479,7 +1660,9 @@ class LiveConversationViewModel(
                         customFolderName = resolvedCustomFolder,
                         existingRuleIdToUpdate = existingRuleId,
                     )
-                    scopedInboxRepository.evaluateAndPersistBatch(currentIncomingMessages)
+                    scopedInboxRepository.evaluateAndPersistBatch(currentIncomingMessages).also {
+                        updateEvaluatedCache(it)
+                    }
                 }
             _uiState.update {
                 it.copy(
@@ -1515,7 +1698,9 @@ class LiveConversationViewModel(
                         scope = RuleScope.JUST_THIS_MESSAGE,
                         customFolderName = resolvedCustomFolder,
                     )
-                    scopedInboxRepository.evaluateAndPersistBatch(currentIncomingMessages)
+                    scopedInboxRepository.evaluateAndPersistBatch(currentIncomingMessages).also {
+                        updateEvaluatedCache(it)
+                    }
                 }
             _uiState.update {
                 it.copy(
@@ -1536,7 +1721,9 @@ class LiveConversationViewModel(
             val evaluated =
                 withContext(ioDispatcher) {
                     scopedInboxRepository.deleteScopedRule(ruleId)
-                    scopedInboxRepository.evaluateAndPersistBatch(currentIncomingMessages)
+                    scopedInboxRepository.evaluateAndPersistBatch(currentIncomingMessages).also {
+                        updateEvaluatedCache(it)
+                    }
                 }
             _uiState.update {
                 it.copy(
