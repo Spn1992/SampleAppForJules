@@ -8,10 +8,11 @@ import android.provider.Telephony
 internal fun buildMmsHeaderSelection(
     threadId: Long,
     beforeTimestampEpochMs: Long?,
+    beforeCursor: ThreadMessageCursor? = null,
     pendingOnly: Boolean,
 ): Pair<String?, Array<String>?> {
-    val clauses = ArrayList<String>(3)
-    val args = ArrayList<String>(6)
+    val clauses = ArrayList<String>(4)
+    val args = ArrayList<String>(8)
     if (threadId > 0L) {
         clauses += "${Telephony.Mms.THREAD_ID} = ?"
         args += threadId.toString()
@@ -25,10 +26,12 @@ internal fun buildMmsHeaderSelection(
         args += MMS_STATUS_TRANSIENT_FAILURE.toString()
         args += MMS_STATUS_PERMANENT_FAILURE.toString()
     }
-    if (beforeTimestampEpochMs != null) {
-        clauses += "${Telephony.Mms.DATE} <= ?"
-        args += EpochMillis(beforeTimestampEpochMs).toMmsProviderSeconds().toString()
-    }
+    appendMmsKeysetClause(
+        clauses = clauses,
+        args = args,
+        beforeTimestampEpochMs = beforeTimestampEpochMs,
+        beforeCursor = beforeCursor,
+    )
     return clauses.takeIf { it.isNotEmpty() }?.joinToString(" AND ") to
         args.takeIf { it.isNotEmpty() }?.toTypedArray()
 }

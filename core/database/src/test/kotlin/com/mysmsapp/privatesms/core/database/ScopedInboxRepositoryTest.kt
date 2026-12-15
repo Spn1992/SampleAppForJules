@@ -181,4 +181,47 @@ class ScopedInboxRepositoryTest {
             assertEquals("sms:debit-1", remainingTxns.single().sourceSmsId)
             assertEquals(250_000L, remainingTxns.single().amountPaise)
         }
+
+    @Test
+    fun `evaluateAndPersistBatch preserves paired and merged Passbook transactions in full and delta batches`() =
+        runTest {
+            val primaryDebitSms =
+                IncomingSms(
+                    messageId = "sms:dup-debit-1",
+                    sender = "AX-HDFCBK-S",
+                    body =
+                        "INR 2,500.00 debited from HDFC Bank A/c XX1234 to VPA swiggy@axis on 05-Dec-2026. " +
+                            "UPI Ref 632911223344. Avl Bal: INR 42,351.00.",
+                    timestampEpochMs = 1_764_926_000_000L,
+                )
+            val duplicateDebitSms =
+                IncomingSms(
+                    messageId = "sms:dup-debit-2",
+                    sender = "AX-HDFCBK-S",
+                    body =
+                        "Alert: Rs. 2,500.00 debited from HDFC Bank A/c XX1234 via UPI to swiggy@axis on 05-Dec-2026. " +
+                            "UPI Ref 632911223344.",
+                    timestampEpochMs = 1_764_926_030_000L,
+                )
+
+            // Both messages in one batch: PassbookLedgerEngine merges them with sourceSmsId=dup-debit-1, pairedSourceSmsId=dup-debit-2
+            repository.evaluateAndPersistBatch(listOf(primaryDebitSms, duplicateDebitSms))
+
+            val persistedAfterMerge = repository.getAllPassbookTransactions()
+            assertEquals(1, persistedAfterMerge.size)
+            assertEquals("sms:dup-debit-1", persistedAfterMerge.single().sourceSmsId)
+            assertEquals("sms:dup-debit-2", persistedAfterMerge.single().pairedSourceSmsId)
+
+            // Delta batch re-evaluating only the secondary paired SMS as a non-transaction must NOT delete the primary transaction
+            repository.evaluateAndPersistBatch(
+                listOf(
+                    duplicateDebitSms.copy(body = "Thank you for banking with HDFC Bank."),
+                ),
+            )
+
+            val persistedAfterDelta = repository.getAllPassbookTransactions()
+            assertEquals(1, persistedAfterDelta.size)
+            assertEquals("sms:dup-debit-1", persistedAfterDelta.single().sourceSmsId)
+            assertEquals("sms:dup-debit-2", persistedAfterDelta.single().pairedSourceSmsId)
+        }
 }

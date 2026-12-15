@@ -433,6 +433,97 @@ class MmsConversationViewModelAndUiTest {
         assertEquals(5, auditRowsAfterOlderPage)
     }
 
+    @Test
+    fun `ConversationMoveRuleScreen does not auto-trigger onLoadOlderMessages on initial open without user scroll`() {
+        var loadOlderCalls = 0
+        val messages =
+            runBlocking {
+                scopedInboxRepository.evaluateAndPersistBatch(
+                    (1..5).map { idx ->
+                        IncomingSms(
+                            messageId = "sms:$idx",
+                            sender = "+919876543210",
+                            body = "Message #$idx",
+                            timestampEpochMs = 1_730_000_000_000L + idx * 10_000L,
+                            formattedTime = "10:0$idx AM",
+                        )
+                    },
+                )
+            }
+        val state =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("+919876543210"),
+                messages = messages,
+                selectedMessageId = "sms:5",
+                activeSheetMode = ActiveSheetMode.NONE,
+                hasMoreOlderMessages = true,
+                isLoadingOlderMessages = false,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationMoveRuleScreen(
+                    state = state,
+                    onLoadOlderMessages = { loadOlderCalls += 1 },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        assertEquals(0, loadOlderCalls)
+    }
+
+    @Test
+    fun `bindConversation catches message arriving during markThreadAsRead via signature check`() {
+        val observerFlow = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+        val records = createUnreadSampleRecords(3).toMutableList()
+        var currentSig =
+            com.mysmsapp.privatesms.core.telephony
+                .ThreadChangeSignature(3, 3L, 0, 0L, 101, 0)
+        val countingRepo =
+            createCountingThreadRepo(
+                threadRecords = records,
+                observerFlow = observerFlow,
+                signatureProvider = { currentSig },
+                onPageLoad = {},
+                onMarkRead = {
+                    // Simulate a new message arriving while markThreadAsRead is executing
+                    records +=
+                        ThreadSmsRecord(
+                            providerId = 4L,
+                            threadId = 42L,
+                            address = "+919876543210",
+                            body = "Arrived during markThreadAsRead",
+                            timestampEpochMs = 1_730_000_040_000L,
+                            smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                            subId = 1,
+                            isRead = false,
+                        )
+                    currentSig =
+                        com.mysmsapp.privatesms.core.telephony
+                            .ThreadChangeSignature(4, 4L, 0, 0L, 202, 0)
+                },
+            )
+        val vm =
+            LiveConversationViewModel(
+                scopedInboxRepository = scopedInboxRepository,
+                offlinePassbookRepository = offlinePassbookRepository,
+                telephonyThreadRepository = countingRepo,
+                outboundSmsCustodyHandler = createNoOpOutboundSmsHandler(),
+                ioDispatcher = Dispatchers.Unconfined,
+                initialPageSize = 10,
+            )
+
+        vm.bindConversation(senderAddress = "+919876543210", threadId = 42L)
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            vm.uiState.value.messages.size == 4
+        }
+        assertEquals(
+            listOf("sms:1", "sms:2", "sms:3", "sms:4"),
+            vm.uiState.value.messages
+                .map { it.sms.messageId },
+        )
+    }
+
     private fun createMmsReplyTestViewModel(fakeCoordinator: RecordingMmsTransportCoordinator): LiveConversationViewModel {
         val fakeLoader =
             object : MmsAttachmentUriLoader {
@@ -747,9 +838,16 @@ class MmsConversationViewModelAndUiTest {
                 fallbackAddress: String?,
                 beforeTimestampEpochMs: Long?,
                 pageSize: Int,
+                beforeCursor: com.mysmsapp.privatesms.core.telephony.ThreadMessageCursor?,
             ): com.mysmsapp.privatesms.core.telephony.ThreadMessagePage {
                 onPageLoad()
-                return super.loadMessagesPageForThread(threadId, fallbackAddress, beforeTimestampEpochMs, pageSize)
+                return super.loadMessagesPageForThread(
+                    threadId = threadId,
+                    fallbackAddress = fallbackAddress,
+                    beforeTimestampEpochMs = beforeTimestampEpochMs,
+                    pageSize = pageSize,
+                    beforeCursor = beforeCursor,
+                )
             }
 
             override suspend fun readThreadSignature(

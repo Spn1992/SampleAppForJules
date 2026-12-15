@@ -16,11 +16,40 @@ internal const val MMS_MESSAGE_TYPE_NOTIFICATION_IND = 130 // 0x82
 internal const val MMS_STATUS_DOWNLOADING = 129 // 0x81
 internal const val MMS_STATUS_TRANSIENT_FAILURE = 130 // 0x82
 internal const val MMS_STATUS_PERMANENT_FAILURE = 135 // 0x87
+private const val MILLIS_PER_SECOND = 1_000L
+
+internal fun appendMmsKeysetClause(
+    clauses: MutableList<String>,
+    args: MutableList<String>,
+    beforeTimestampEpochMs: Long?,
+    beforeCursor: ThreadMessageCursor?,
+) {
+    if (beforeCursor != null) {
+        val cursorSeconds = EpochMillis(beforeCursor.timestampEpochMs).toMmsProviderSeconds()
+        if (beforeCursor.timestampEpochMs % MILLIS_PER_SECOND != 0L) {
+            clauses += "${Telephony.Mms.DATE} <= ?"
+            args += cursorSeconds.toString()
+        } else {
+            clauses += "(${Telephony.Mms.DATE} < ? OR (${Telephony.Mms.DATE} = ? AND ${BaseColumns._ID} < ?))"
+            args += cursorSeconds.toString()
+            args += cursorSeconds.toString()
+            args += beforeCursor.providerId.toString()
+        }
+        return
+    }
+    if (beforeTimestampEpochMs != null) {
+        val beforeSeconds = EpochMillis(beforeTimestampEpochMs).toMmsProviderSeconds()
+        val op = if (beforeTimestampEpochMs % MILLIS_PER_SECOND == 0L) "<" else "<="
+        clauses += "${Telephony.Mms.DATE} $op ?"
+        args += beforeSeconds.toString()
+    }
+}
 
 internal fun readMmsHeaderRow(
     cursor: Cursor,
     threadIdFilter: Long,
     beforeTimestampEpochMs: Long?,
+    beforeCursor: ThreadMessageCursor? = null,
     pendingOnly: Boolean,
 ): RawThreadMmsHeader? {
     val mmsId = cursor.getMmsLongOrDefault(BaseColumns._ID, 0L)
@@ -29,7 +58,13 @@ internal fun readMmsHeaderRow(
 
     val timestamps = cursor.readMmsTimestamps()
     val effectiveDate = if (timestamps.date.value > 0L) timestamps.date.value else timestamps.dateSent.value
-    if (beforeTimestampEpochMs != null && effectiveDate >= beforeTimestampEpochMs) return null
+    val outsideKeyset =
+        when {
+            beforeCursor != null -> !beforeCursor.isStrictlyAfter(effectiveDate, mmsId, isMms = true)
+            beforeTimestampEpochMs != null -> effectiveDate >= beforeTimestampEpochMs
+            else -> false
+        }
+    if (outsideKeyset) return null
 
     val msgBox = cursor.getMmsIntOrDefault(Telephony.Mms.MESSAGE_BOX, Telephony.Mms.MESSAGE_BOX_INBOX)
     val mmsType = cursor.getMmsIntOrDefault(Telephony.Mms.MESSAGE_TYPE, 0)
