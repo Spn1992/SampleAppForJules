@@ -18,6 +18,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
+import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.database.DatabaseMigrations
 import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -50,18 +51,33 @@ import com.mysmsapp.privatesms.feature.backup.restore.PersistentSmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
 import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
+import com.mysmsapp.privatesms.feature.backup.saf.SafTreeGateway
+import com.mysmsapp.privatesms.feature.backup.ui.BackupArchiveStreamOpener
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
+import com.mysmsapp.privatesms.feature.backup.ui.RestoreArchiveSource
+import com.mysmsapp.privatesms.feature.backup.ui.RestoreStagingDirectoryProvider
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import com.mysmsapp.privatesms.feature.backup.worker.DeviceBackupPayloadProvider
 import com.mysmsapp.privatesms.feature.backup.worker.SharedPrefsBackupConfigRepository
+import java.io.File
+import java.io.FileInputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.KeyGenerator
 import javax.inject.Provider
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -300,9 +316,16 @@ class BackupProductionWiringTest {
                 noBackupDir = tempFolder.newFolder("no_backup_manual"),
                 wrappingKeyProvider = { wrappingKey },
             )
+            val testIoDispatcher = UnconfinedTestDispatcher(testScheduler)
+            val testDispatchers = object : DispatcherProvider {
+                override val io = testIoDispatcher
+                override val default = testIoDispatcher
+                override val main = mainDispatcher
+            }
             val payloadProvider = DeviceBackupPayloadProvider(
                 context = application,
                 databaseProvider = Provider { database },
+                dispatcherProvider = testDispatchers,
             )
             val prefs = application.getSharedPreferences("manual_backup_test_prefs", Context.MODE_PRIVATE)
             val configRepo = SharedPrefsBackupConfigRepository(
@@ -326,6 +349,7 @@ class BackupProductionWiringTest {
                 driveSyncClient = DriveSyncClientFactory.create(logger),
                 logger = logger,
                 argon2Config = testArgon2Config,
+                dispatcherProvider = testDispatchers,
             )
             val viewModel = BackupSettingsViewModel(
                 configRepository = configRepo,
@@ -336,9 +360,12 @@ class BackupProductionWiringTest {
                         databaseProvider = Provider { database },
                         smsRoleController = FakeSmsRoleController(held = true),
                         logger = logger,
+                        dispatcherProvider = testDispatchers,
                     ),
                     logger = logger,
+                    dispatcherProvider = testDispatchers,
                 ),
+                dispatcherProvider = testDispatchers,
                 options = com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(
                     clockEpochMs = { 1_764_910_000_000L },
                 ),
@@ -443,9 +470,16 @@ class BackupProductionWiringTest {
                 noBackupDir = tempFolder.newFolder("no_backup_no_perm"),
                 wrappingKeyProvider = { wrappingKey },
             )
+            val testIoDispatcher = UnconfinedTestDispatcher(testScheduler)
+            val testDispatchers = object : DispatcherProvider {
+                override val io = testIoDispatcher
+                override val default = testIoDispatcher
+                override val main = mainDispatcher
+            }
             val payloadProvider = DeviceBackupPayloadProvider(
                 context = application,
                 databaseProvider = Provider { database },
+                dispatcherProvider = testDispatchers,
             )
             val prefs = application.getSharedPreferences("no_perm_backup_prefs", Context.MODE_PRIVATE)
             val configRepo = SharedPrefsBackupConfigRepository(
@@ -469,6 +503,7 @@ class BackupProductionWiringTest {
                 driveSyncClient = DriveSyncClientFactory.create(logger),
                 logger = logger,
                 argon2Config = testArgon2Config,
+                dispatcherProvider = testDispatchers,
             )
 
             assertThrows(SecurityException::class.java) {
@@ -484,9 +519,12 @@ class BackupProductionWiringTest {
                         databaseProvider = Provider { database },
                         smsRoleController = FakeSmsRoleController(held = false),
                         logger = logger,
+                        dispatcherProvider = testDispatchers,
                     ),
                     logger = logger,
+                    dispatcherProvider = testDispatchers,
                 ),
+                dispatcherProvider = testDispatchers,
             )
             viewModel.onTriggerBackupNow()
             advanceUntilIdle()
@@ -524,7 +562,7 @@ class BackupProductionWiringTest {
             context = application,
             databaseProvider = Provider { database },
         )
-        val deviceAPayload = payloadProvider.collectPayload(1_764_850_000_000L)
+        val deviceAPayload = runBlocking { payloadProvider.collectPayload(1_764_850_000_000L) }
         assertEquals(50, deviceAPayload.messages.size)
 
         val archiveBytes = encryptPayloadToPsmsbk01Bytes(
@@ -657,6 +695,12 @@ class BackupProductionWiringTest {
                     credentialStore = credentialStore,
                 )
                 configRepo.updatePassphraseChars(passphrase)
+                val testIoDispatcher = UnconfinedTestDispatcher(testScheduler)
+                val testDispatchers = object : DispatcherProvider {
+                    override val io = testIoDispatcher
+                    override val default = testIoDispatcher
+                    override val main = mainDispatcher
+                }
                 val viewModel = BackupSettingsViewModel(
                     configRepository = configRepo,
                     orchestrator = BackupOrchestrator(
@@ -665,8 +709,20 @@ class BackupProductionWiringTest {
                         driveSyncClient = DriveSyncClientFactory.create(logger),
                         logger = logger,
                         argon2Config = testArgon2Config,
+                        dispatcherProvider = testDispatchers,
                     ),
-                    restoreManager = restoreManager,
+                    restoreManager = BackupRestoreManager(
+                        store = PersistentSmsRestoreStore(
+                            context = application,
+                            databaseProvider = Provider { targetDb },
+                            smsRoleController = FakeSmsRoleController(held = false),
+                            logger = logger,
+                            dispatcherProvider = testDispatchers,
+                        ),
+                        logger = logger,
+                        dispatcherProvider = testDispatchers,
+                    ),
+                    dispatcherProvider = testDispatchers,
                     options = com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(
                         ioDispatcher = mainDispatcher,
                     ),
@@ -844,10 +900,12 @@ class BackupProductionWiringTest {
             )
         }
 
-        val payload = DeviceBackupPayloadProvider(
-            context = application,
-            databaseProvider = Provider { database },
-        ).collectPayload(1_764_900_010_000L)
+        val payload = runBlocking {
+            DeviceBackupPayloadProvider(
+                context = application,
+                databaseProvider = Provider { database },
+            ).collectPayload(1_764_900_010_000L)
+        }
         assertEquals(5, payload.messages.size)
         assertEquals(1, payload.reminders.size)
         assertEquals(1, payload.financeTransactions.size)
@@ -943,96 +1001,278 @@ class BackupProductionWiringTest {
         }
     }
 
-    @Test
-    @Suppress("LongMethod")
-    fun populatedInboxRestore_2000LocalAnd2000Archived_usesSingleScanBatchedWritesAndBatchedAuditLookups() {
-        Shadows.shadowOf(application).grantPermissions(Manifest.permission.READ_SMS)
-        val logger = PrivacySafeLogger()
-        val passphrase = "single-scan-2000-passphrase".toCharArray()
-        val recoveryKey = RecoveryKey.generate()
+    private data class DispatcherBackupFixture(
+        val safUri: String,
+        val stagingDir: File,
+        val configRepo: SharedPrefsBackupConfigRepository,
+        val safStorage: SafBackupStorage,
+        val restoreDb: PrivateSmsDatabase,
+        val viewModel: BackupSettingsViewModel,
+        val observedPayloadThreads: MutableList<String>,
+        val observedSafWriteThreads: MutableList<String>,
+        val observedRestoreStreamThreads: MutableList<String>,
+        val streamOpenCount: AtomicInteger,
+        val setArchiveFile: (File) -> Unit,
+    )
 
-        seedPopulatedInboxForSingleScanTest()
-        val archiveBytes = encryptPayloadToPsmsbk01Bytes(
-            payload = BackupPayload(
-                createdAtEpochMs = 1_765_300_000_000L,
-                messages = buildArchivedMessagesForSingleScanTest(),
-            ),
-            passphrase = passphrase,
-            recoveryKey = recoveryKey,
+    private fun createDispatcherConfigRepo(
+        namePrefix: String,
+        safUri: String,
+        dispatchers: DispatcherProvider,
+        observedPayloadThreads: MutableList<String>,
+    ): SharedPrefsBackupConfigRepository {
+        val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        val credentialStore = KeystoreBackupCredentialStore(
+            noBackupDir = tempFolder.newFolder("no_backup_$namePrefix"),
+            wrappingKeyProvider = { wrappingKey },
         )
-
-        val auditSelectQueries = AtomicInteger(0)
-        val instrumentedDb = createAuditCountingDatabase(auditSelectQueries)
-        try {
-            val store = PersistentSmsRestoreStore(
-                context = application,
-                databaseProvider = Provider { instrumentedDb },
-                smsRoleController = FakeSmsRoleController(held = true),
-                logger = logger,
+        val realPayloadProvider = DeviceBackupPayloadProvider(
+            context = application,
+            databaseProvider = Provider { database },
+            dispatcherProvider = dispatchers,
+        )
+        val recordingPayloadProvider = com.mysmsapp.privatesms.feature.backup.worker.BackupPayloadProvider { nowEpochMs ->
+            val result = realPayloadProvider.collectPayload(nowEpochMs)
+            observedPayloadThreads += Thread.currentThread().name
+            result
+        }
+        val prefs = application.getSharedPreferences("${namePrefix}_prefs", Context.MODE_PRIVATE)
+        return SharedPrefsBackupConfigRepository(
+            context = application,
+            prefs = prefs,
+            credentialStore = credentialStore,
+            payloadProvider = recordingPayloadProvider,
+        ).apply {
+            updateSafFolderConfig(
+                SafFolderConfig(
+                    treeUri = safUri,
+                    displayPath = namePrefix,
+                    providerType = SafProviderType.LOCAL_STORAGE,
+                    hasPersistedReadWritePermission = true,
+                ),
             )
-            val restoreManager = BackupRestoreManager(store, logger)
-
-            // 1. Pass 1 with REQUIRE_USER_CONFIRMATION: must detect all 500 conflicts in 1 provider query.
-            smsProvider.resetCounters()
-            val pass1 = restoreManager.restoreFromArchiveBytes(
-                archiveBytes = archiveBytes,
-                credential = BackupUnlockCredential.Passphrase(passphrase),
-                conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
-            )
-            assertTrue("Expected ConfirmationRequired, got $pass1", pass1 is RestoreOutcome.ConfirmationRequired)
-            val confirmation = pass1 as RestoreOutcome.ConfirmationRequired
-            assertEquals(500, confirmation.conflictingMessageCount)
-            assertEquals(2_000, confirmation.totalArchiveMessages)
-            assertEquals("Pass 1 must query Telephony.Sms once", 1, smsProvider.queryCallCount())
-            assertEquals(0, smsProvider.applyBatchCallCount())
-            assertEquals(0, smsProvider.directInsertCallCount())
-
-            // 2. Pass 2 with OVERWRITE_CONFIRMED: 1 provider query, chunked applyBatch IPCs, batched Room lookups.
-            verifyPass2OverwriteRestore(restoreManager, archiveBytes, passphrase, auditSelectQueries, instrumentedDb)
-        } finally {
-            instrumentedDb.close()
         }
     }
 
-    private fun verifyPass2OverwriteRestore(
-        restoreManager: BackupRestoreManager,
-        archiveBytes: ByteArray,
-        passphrase: CharArray,
-        auditSelectQueries: AtomicInteger,
-        instrumentedDb: PrivateSmsDatabase,
-    ) {
-        smsProvider.resetCounters()
-        auditSelectQueries.set(0)
-        val pass2 = restoreManager.restoreFromArchiveBytes(
-            archiveBytes = archiveBytes,
-            credential = BackupUnlockCredential.Passphrase(passphrase),
-            conflictPolicy = ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
-        ) as RestoreOutcome.Completed
+    private fun createDispatcherBackupFixture(
+        namePrefix: String,
+        ioDispatcher: CoroutineDispatcher,
+        mainDispatcher: CoroutineDispatcher,
+        expectedRestoreUri: String? = null,
+    ): DispatcherBackupFixture {
+        val logger = PrivacySafeLogger()
+        val safDir = tempFolder.newFolder("${namePrefix}_saf")
+        val stagingDir = tempFolder.newFolder("${namePrefix}_staging")
+        val safUri = "content://com.android.externalstorage.documents/tree/primary%3A$namePrefix"
+        val baseGateway = DirectoryBackedSafTreeGateway(safDir).apply { grantPersistablePermission(safUri) }
 
-        assertEquals(1_000, pass2.summary.messagesInserted)
-        assertEquals(500, pass2.summary.duplicatesSkipped)
-        assertEquals(500, pass2.summary.conflictsOverwritten)
-        assertEquals(0, pass2.summary.conflictsPreserved)
-        assertEquals(3_000, smsProvider.rowCount())
-        assertEquals("Full restore must query Telephony.Sms exactly once", 1, smsProvider.queryCallCount())
-        assertEquals("New inserts must use applyBatch, not per-row insert", 0, smsProvider.directInsertCallCount())
-        assertTrue(
-            "Expected chunked applyBatch IPCs in 10..16, got ${smsProvider.applyBatchCallCount()}",
-            smsProvider.applyBatchCallCount() in 10..16,
+        val observedPayloadThreads = Collections.synchronizedList(mutableListOf<String>())
+        val observedSafWriteThreads = Collections.synchronizedList(mutableListOf<String>())
+        val observedRestoreStreamThreads = Collections.synchronizedList(mutableListOf<String>())
+        val dispatchers = object : DispatcherProvider {
+            override val io: CoroutineDispatcher = ioDispatcher
+            override val default: CoroutineDispatcher = ioDispatcher
+            override val main: CoroutineDispatcher = mainDispatcher
+        }
+        val recordingSafGateway = object : SafTreeGateway by baseGateway {
+            override fun openArchiveOutputStream(
+                treeUri: String,
+                fileName: String,
+                epochMs: Long,
+            ): com.mysmsapp.privatesms.feature.backup.saf.SafArchiveWriteSession {
+                observedSafWriteThreads += Thread.currentThread().name
+                return baseGateway.openArchiveOutputStream(treeUri, fileName, epochMs)
+            }
+        }
+        val configRepo = createDispatcherConfigRepo(namePrefix, safUri, dispatchers, observedPayloadThreads)
+        val safStorage = SafBackupStorage(recordingSafGateway, logger)
+        val orchestrator = BackupOrchestrator(
+            configRepository = configRepo,
+            safStorage = safStorage,
+            driveSyncClient = DriveSyncClientFactory.create(logger),
+            logger = logger,
+            argon2Config = testArgon2Config,
+            dispatcherProvider = dispatchers,
         )
-        assertTrue(
-            "Expected batched ClassificationAuditDao SELECTs (<= 16, not 2000), got ${auditSelectQueries.get()}",
-            auditSelectQueries.get() in 1..16,
+        val restoreDb = Room.inMemoryDatabaseBuilder(application, PrivateSmsDatabase::class.java)
+            .allowMainThreadQueries().build()
+        val restoreManager = BackupRestoreManager(
+            PersistentSmsRestoreStore(application, Provider { restoreDb }, FakeSmsRoleController(held = true), logger, dispatchers),
+            logger,
+            dispatcherProvider = dispatchers,
         )
-        val persistedAuditCount = runBlocking { instrumentedDb.classificationAuditDao().countAll() }
-        assertEquals(2_000, persistedAuditCount)
+        val streamOpenCount = AtomicInteger(0)
+        var archiveFileOnDisk: File? = null
+        val viewModel = BackupSettingsViewModel(
+            configRepository = configRepo,
+            orchestrator = orchestrator,
+            restoreManager = restoreManager,
+            archiveStreamOpener = BackupArchiveStreamOpener { uriString ->
+                observedRestoreStreamThreads += Thread.currentThread().name
+                streamOpenCount.incrementAndGet()
+                if (expectedRestoreUri != null) assertEquals(expectedRestoreUri, uriString)
+                FileInputStream(requireNotNull(archiveFileOnDisk))
+            },
+            restoreStagingDirectoryProvider = RestoreStagingDirectoryProvider { stagingDir },
+            dispatcherProvider = dispatchers,
+        )
+        return DispatcherBackupFixture(
+            safUri, stagingDir, configRepo, safStorage, restoreDb, viewModel,
+            observedPayloadThreads, observedSafWriteThreads, observedRestoreStreamThreads, streamOpenCount,
+            setArchiveFile = { archiveFileOnDisk = it },
+        )
     }
 
-    private fun seedPopulatedInboxForSingleScanTest() {
-        // Seed M = 2,000 local SMS:
-        // - 1..500: exact duplicates of archived messages
-        // - 501..1000: slot conflicts (same address, date, type; different body)
-        // - 1001..2000: local-only messages untouched by archive
+    private fun withTestDispatchers(
+        ioThreadName: String,
+        mainThreadName: String,
+        block: (CoroutineDispatcher, CoroutineDispatcher, java.util.concurrent.ExecutorService) -> Unit,
+    ) {
+        val ioExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, ioThreadName) }
+        val mainExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, mainThreadName) }
+        val mainDispatcher = mainExecutor.asCoroutineDispatcher()
+        Dispatchers.setMain(mainDispatcher)
+        try {
+            Shadows.shadowOf(application).grantPermissions(Manifest.permission.READ_SMS)
+            block(ioExecutor.asCoroutineDispatcher(), mainDispatcher, mainExecutor)
+        } finally {
+            Dispatchers.resetMain()
+            ioExecutor.shutdownNow()
+            mainExecutor.shutdownNow()
+        }
+    }
+
+    private fun runOnMainAndMeasureMs(mainExecutor: java.util.concurrent.ExecutorService, action: () -> Unit): Double {
+        val elapsedNanos = AtomicLong(-1L)
+        val failure = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+        val latch = CountDownLatch(1)
+        mainExecutor.execute {
+            try {
+                val startNs = System.nanoTime()
+                action()
+                elapsedNanos.set(System.nanoTime() - startNs)
+            } catch (t: Throwable) {
+                failure.set(t)
+            } finally {
+                latch.countDown()
+            }
+        }
+        assertTrue("Timed out waiting for main-thread action dispatch", latch.await(15, TimeUnit.SECONDS))
+        failure.get()?.let { throw it }
+        return elapsedNanos.get() / 1_000_000.0
+    }
+
+    @Test
+    fun manualBackupAndStreamingRestore_executeOnInjectedIoDispatcher_neverOnMain_andAvoidArchiveByteArrayInUiState() {
+        withTestDispatchers("backup-io-test", "backup-main-test") { ioDispatcher, mainDispatcher, mainExecutor ->
+            smsProvider.clearAll()
+            smsProvider.seedRow(
+                address = "+919876543210",
+                body = "Dispatcher verified message #1",
+                date = 1_764_950_001_000L,
+                type = Telephony.Sms.MESSAGE_TYPE_INBOX,
+            )
+            val restoreUri = "content://saf/dispatcher-regression.psmsbak"
+            val fixture = createDispatcherBackupFixture("dispatcher_regression", ioDispatcher, mainDispatcher, restoreUri)
+            try {
+                runOnMainAndMeasureMs(mainExecutor) { fixture.viewModel.onTriggerBackupNow() }
+                waitForCondition(timeoutMs = 30_000L) {
+                    !fixture.viewModel.uiState.value.isBackingUp && fixture.viewModel.uiState.value.statusMessage != null
+                }
+                assertDispatcherBackupStep(fixture)
+
+                val archives = fixture.safStorage.listBackups(fixture.safUri)
+                assertEquals(1, archives.size)
+                val archiveFile = File(tempFolder.root, "dispatcher-regression.psmsbak").apply {
+                    writeBytes(fixture.safStorage.readBackup(fixture.safUri, archives.single().uriString))
+                }
+                fixture.setArchiveFile(archiveFile)
+
+                smsProvider.clearAll()
+                smsProvider.resetSequence(1L)
+                smsProvider.seedRow(
+                    address = "+919876543210",
+                    body = "Conflicting local body before restore",
+                    date = 1_764_950_001_000L,
+                    type = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                )
+                val passphrase = fixture.configRepo.getPassphraseChars()
+                runOnMainAndMeasureMs(mainExecutor) {
+                    fixture.viewModel.onRestoreArchiveUriSelected(uriString = restoreUri, displayName = archiveFile.name)
+                    fixture.viewModel.onUnlockAndRestore(BackupUnlockCredential.Passphrase(passphrase))
+                }
+                waitForCondition(timeoutMs = 30_000L) {
+                    !fixture.viewModel.uiState.value.isRestoring &&
+                        fixture.viewModel.uiState.value.pendingRestoreConfirmation != null
+                }
+                val pass1OpenCount = assertDispatcherPass1Confirmation(fixture)
+
+                runOnMainAndMeasureMs(mainExecutor) {
+                    fixture.viewModel.onResolveRestoreConflict(overwriteExisting = true)
+                }
+                waitForCondition(timeoutMs = 30_000L) {
+                    !fixture.viewModel.uiState.value.isRestoring &&
+                        fixture.viewModel.uiState.value.pendingRestoreConfirmation == null
+                }
+                assertDispatcherPass2Completed(fixture, pass1OpenCount)
+            } finally {
+                fixture.restoreDb.close()
+            }
+        }
+    }
+
+    private fun assertDispatcherBackupStep(fixture: DispatcherBackupFixture) {
+        assertTrue(
+            "Expected verified backup status, got ${fixture.viewModel.uiState.value.statusMessage}",
+            fixture.viewModel.uiState.value.statusMessage!!.contains("1 message"),
+        )
+        assertTrue("collectPayload must have executed", fixture.observedPayloadThreads.isNotEmpty())
+        assertTrue(
+            "collectPayload must run on injected IO thread, got ${fixture.observedPayloadThreads}",
+            fixture.observedPayloadThreads.all { it.startsWith("backup-io-test") },
+        )
+        assertTrue("SAF write must have executed", fixture.observedSafWriteThreads.isNotEmpty())
+        assertTrue(
+            "SAF write must run on injected IO thread, got ${fixture.observedSafWriteThreads}",
+            fixture.observedSafWriteThreads.all { it.startsWith("backup-io-test") },
+        )
+    }
+
+    private fun assertDispatcherPass1Confirmation(fixture: DispatcherBackupFixture): Int {
+        val pending = fixture.viewModel.uiState.value.pendingRestoreConfirmation
+        assertNotNull("Expected PendingRestoreConfirmation after Pass 1", pending)
+        assertEquals(1, pending!!.conflictingMessageCount)
+        assertTrue(
+            "PendingRestoreConfirmation must store DocumentUri instead of archive ByteArray, got ${pending.archiveSource}",
+            pending.archiveSource is RestoreArchiveSource.DocumentUri,
+        )
+        assertTrue("verifiedPayloadSha256 must be recorded on Pass 1", !pending.verifiedPayloadSha256.isNullOrBlank())
+        val pass1OpenCount = fixture.streamOpenCount.get()
+        assertTrue("Expected Pass 1 to open archive stream, got $pass1OpenCount", pass1OpenCount >= 1)
+        assertTrue(
+            "Pass 1 restore stream open must run on injected IO thread, got ${fixture.observedRestoreStreamThreads}",
+            fixture.observedRestoreStreamThreads.all { it.startsWith("backup-io-test") },
+        )
+        return pass1OpenCount
+    }
+
+    private fun assertDispatcherPass2Completed(fixture: DispatcherBackupFixture, pass1OpenCount: Int) {
+        assertTrue(
+            "Expected Pass 2 to re-open archive stream (pass1=$pass1OpenCount, total=${fixture.streamOpenCount.get()})",
+            fixture.streamOpenCount.get() > pass1OpenCount,
+        )
+        assertTrue(
+            "Pass 2 restore stream open must run on injected IO thread, got ${fixture.observedRestoreStreamThreads}",
+            fixture.observedRestoreStreamThreads.all { it.startsWith("backup-io-test") },
+        )
+        assertEquals("Dispatcher verified message #1", smsProvider.allRows().single().body)
+        assertTrue(
+            "Staging directory must be clean after restore, found: ${fixture.stagingDir.listFiles()?.map { it.name }}",
+            fixture.stagingDir.listFiles().orEmpty().isEmpty(),
+        )
+    }
+
+    private fun seedPopulatedInboxLocalMessages() {
         smsProvider.clearAll()
         smsProvider.resetSequence(1L)
         for (i in 1..500) {
@@ -1062,7 +1302,7 @@ class BackupProductionWiringTest {
         assertEquals(2_000, smsProvider.rowCount())
     }
 
-    private fun buildArchivedMessagesForSingleScanTest(): List<SmsMessageRecord> = buildList(2_000) {
+    private fun buildPopulatedInboxArchivedMessages(): List<SmsMessageRecord> = buildList(2_000) {
         for (i in 1..500) {
             add(
                 SmsMessageRecord(
@@ -1104,7 +1344,7 @@ class BackupProductionWiringTest {
         }
     }
 
-    private fun createAuditCountingDatabase(auditSelectQueries: AtomicInteger): PrivateSmsDatabase =
+    private fun createAuditCountingDb(auditSelectQueries: AtomicInteger): PrivateSmsDatabase =
         Room.inMemoryDatabaseBuilder(application, PrivateSmsDatabase::class.java)
             .allowMainThreadQueries()
             .setQueryCallback(
@@ -1118,6 +1358,180 @@ class BackupProductionWiringTest {
             )
             .build()
 
+    private fun assertPopulatedPass2Results(
+        pass2: RestoreOutcome.Completed,
+        auditSelectQueries: AtomicInteger,
+        instrumentedDb: PrivateSmsDatabase,
+    ) {
+        assertEquals(1_000, pass2.summary.messagesInserted)
+        assertEquals(500, pass2.summary.duplicatesSkipped)
+        assertEquals(500, pass2.summary.conflictsOverwritten)
+        assertEquals(0, pass2.summary.conflictsPreserved)
+        assertEquals(3_000, smsProvider.rowCount())
+        assertEquals("Full restore must query Telephony.Sms exactly once", 1, smsProvider.queryCallCount())
+        assertEquals("New inserts must use applyBatch, not per-row insert", 0, smsProvider.directInsertCallCount())
+        assertTrue(
+            "Expected chunked applyBatch IPCs in 10..16, got ${smsProvider.applyBatchCallCount()}",
+            smsProvider.applyBatchCallCount() in 10..16,
+        )
+        assertTrue(
+            "Expected batched ClassificationAuditDao SELECTs (<= 16, not 2000), got ${auditSelectQueries.get()}",
+            auditSelectQueries.get() in 1..16,
+        )
+        assertEquals(2_000, runBlocking { instrumentedDb.classificationAuditDao().countAll() })
+    }
+
+    @Test
+    fun populatedInboxRestore_2000LocalAnd2000Archived_usesSingleScanBatchedWritesAndBatchedAuditLookups() {
+        Shadows.shadowOf(application).grantPermissions(Manifest.permission.READ_SMS)
+        val logger = PrivacySafeLogger()
+        val passphrase = "single-scan-2000-passphrase".toCharArray()
+        seedPopulatedInboxLocalMessages()
+        val archiveBytes = encryptPayloadToPsmsbk01Bytes(
+            payload = BackupPayload(
+                createdAtEpochMs = 1_765_300_000_000L,
+                messages = buildPopulatedInboxArchivedMessages(),
+            ),
+            passphrase = passphrase,
+            recoveryKey = RecoveryKey.generate(),
+        )
+
+        val auditSelectQueries = AtomicInteger(0)
+        val instrumentedDb = createAuditCountingDb(auditSelectQueries)
+        try {
+            val store = PersistentSmsRestoreStore(
+                context = application,
+                databaseProvider = Provider { instrumentedDb },
+                smsRoleController = FakeSmsRoleController(held = true),
+                logger = logger,
+            )
+            val restoreManager = BackupRestoreManager(store, logger)
+
+            smsProvider.resetCounters()
+            val pass1 = restoreManager.restoreFromArchiveBytes(
+                archiveBytes = archiveBytes,
+                credential = BackupUnlockCredential.Passphrase(passphrase),
+                conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
+            )
+            assertTrue("Expected ConfirmationRequired, got $pass1", pass1 is RestoreOutcome.ConfirmationRequired)
+            val confirmation = pass1 as RestoreOutcome.ConfirmationRequired
+            assertEquals(500, confirmation.conflictingMessageCount)
+            assertEquals(2_000, confirmation.totalArchiveMessages)
+            assertEquals("Pass 1 must query Telephony.Sms once", 1, smsProvider.queryCallCount())
+            assertEquals(0, smsProvider.applyBatchCallCount())
+            assertEquals(0, smsProvider.directInsertCallCount())
+
+            smsProvider.resetCounters()
+            auditSelectQueries.set(0)
+            val pass2 = restoreManager.restoreFromArchiveBytes(
+                archiveBytes = archiveBytes,
+                credential = BackupUnlockCredential.Passphrase(passphrase),
+                conflictPolicy = ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
+            ) as RestoreOutcome.Completed
+            assertPopulatedPass2Results(pass2, auditSelectQueries, instrumentedDb)
+        } finally {
+            instrumentedDb.close()
+        }
+    }
+
+    private fun seedBenchmarkSms(count: Int) {
+        smsProvider.clearAll()
+        smsProvider.resetSequence(1L)
+        for (i in 1..count) {
+            smsProvider.seedRow(
+                address = "+919800${"%06d".format(i)}",
+                body = "Benchmark SMS payload #$i with realistic transaction details INR ${i * 10}.00",
+                date = 1_765_000_000_000L + i * 1_000L,
+                type = if (i % 2 == 0) Telephony.Sms.MESSAGE_TYPE_INBOX else Telephony.Sms.MESSAGE_TYPE_SENT,
+            )
+        }
+        assertEquals(count, smsProvider.rowCount())
+    }
+
+    @Test
+    fun manualBackupAndStreamingRestore_2000Messages_keepsMainThreadNonBlocking() {
+        withTestDispatchers("backup-bench-io", "backup-bench-main") { ioDispatcher, mainDispatcher, mainExecutor ->
+            seedBenchmarkSms(2_000)
+            val fixture = createDispatcherBackupFixture("bench_2000", ioDispatcher, mainDispatcher)
+            try {
+                val backupMainMs = runOnMainAndMeasureMs(mainExecutor) { fixture.viewModel.onTriggerBackupNow() }
+                waitForCondition(timeoutMs = 30_000L) {
+                    !fixture.viewModel.uiState.value.isBackingUp && fixture.viewModel.uiState.value.statusMessage != null
+                }
+                assertTrue(
+                    "Expected 2000 messages in status, got ${fixture.viewModel.uiState.value.statusMessage}",
+                    fixture.viewModel.uiState.value.statusMessage!!.contains("2000 messages"),
+                )
+                assertBenchmarkBackupThreadsOnIo(fixture)
+                assertTrue(
+                    "Main-thread wall time for onTriggerBackupNow() must stay non-blocking (<500ms), was ${"%.2f".format(backupMainMs)}ms",
+                    backupMainMs < 500.0,
+                )
+
+                val benchEntry = fixture.safStorage.listBackups(fixture.safUri).single()
+                val archiveFile = File(tempFolder.root, "bench-2000.psmsbak").apply {
+                    writeBytes(fixture.safStorage.readBackup(fixture.safUri, benchEntry.uriString))
+                }
+                fixture.setArchiveFile(archiveFile)
+
+                smsProvider.clearAll()
+                smsProvider.resetSequence(10_000L)
+                assertEquals(0, smsProvider.rowCount())
+
+                val passphrase = fixture.configRepo.getPassphraseChars()
+                val restoreMainMs = runOnMainAndMeasureMs(mainExecutor) {
+                    fixture.viewModel.onRestoreArchiveUriSelected("content://saf/bench-2000.psmsbak", archiveFile.name)
+                    fixture.viewModel.onUnlockAndRestore(BackupUnlockCredential.Passphrase(passphrase))
+                }
+                waitForCondition(timeoutMs = 30_000L) {
+                    !fixture.viewModel.uiState.value.isRestoring &&
+                        fixture.viewModel.uiState.value.lastRestoreSummary != null
+                }
+                assertEquals(2_000, fixture.viewModel.uiState.value.lastRestoreSummary!!.messagesInserted)
+                assertEquals(2_000, smsProvider.rowCount())
+                assertTrue(
+                    "Benchmark restore stream open must run on injected IO thread, got ${fixture.observedRestoreStreamThreads}",
+                    fixture.observedRestoreStreamThreads.isNotEmpty() &&
+                        fixture.observedRestoreStreamThreads.all { it.startsWith("backup-bench-io") },
+                )
+                assertTrue(
+                    "Main-thread wall time for onUnlockAndRestore() must stay non-blocking (<500ms), was ${"%.2f".format(restoreMainMs)}ms",
+                    restoreMainMs < 500.0,
+                )
+                assertTrue(
+                    "Staging directory must be clean after 2,000-message restore",
+                    fixture.stagingDir.listFiles().orEmpty().isEmpty(),
+                )
+                println(
+                    "[BENCHMARK_2000] backupMainMs=${"%.3f".format(backupMainMs)} restoreMainMs=${"%.3f".format(restoreMainMs)} archiveBytes=${archiveFile.length()}",
+                )
+            } finally {
+                fixture.restoreDb.close()
+            }
+        }
+    }
+
+    private fun assertBenchmarkBackupThreadsOnIo(fixture: DispatcherBackupFixture) {
+        assertTrue(
+            "Benchmark payload collection must run on injected IO thread, got ${fixture.observedPayloadThreads}",
+            fixture.observedPayloadThreads.isNotEmpty() &&
+                fixture.observedPayloadThreads.all { it.startsWith("backup-bench-io") },
+        )
+        assertTrue(
+            "Benchmark SAF write must run on injected IO thread, got ${fixture.observedSafWriteThreads}",
+            fixture.observedSafWriteThreads.isNotEmpty() &&
+                fixture.observedSafWriteThreads.all { it.startsWith("backup-bench-io") },
+        )
+    }
+
+    private fun waitForCondition(timeoutMs: Long, predicate: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (predicate()) return
+            Thread.sleep(10L)
+        }
+        assertTrue("Timed out after ${timeoutMs}ms waiting for async condition", predicate())
+    }
     @Test
     fun applyBatchFallback_onUnsupportedAndOperationApplicationExceptions_insertsAndLinksMetadata() {
         Shadows.shadowOf(application).grantPermissions(Manifest.permission.READ_SMS)
@@ -1208,7 +1622,7 @@ class BackupProductionWiringTest {
             smsRoleController = FakeSmsRoleController(held = true),
             logger = logger,
         )
-        assertTrue(store.isSmsStoreEmpty())
+        assertTrue(runBlocking { store.isSmsStoreEmpty() })
         assertEquals(1, smsProvider.queryCallCount())
 
         smsProvider.resetCounters()

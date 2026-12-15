@@ -66,6 +66,7 @@ import java.security.SecureRandom
 import java.util.Base64
 import java.util.Locale
 import kotlin.math.min
+import kotlin.time.Duration.Companion.minutes
 
 class SidecarBlobStreamingAcceptanceTest {
 
@@ -79,7 +80,7 @@ class SidecarBlobStreamingAcceptanceTest {
     )
 
     @Test
-    fun hundredThousandSmsAnd260MiBMms_backupAndIncrementalSkip_completeUnderXmx256m() = runTest {
+    fun hundredThousandSmsAnd260MiBMms_backupAndIncrementalSkip_completeUnderXmx256m() = runTest(timeout = 5.minutes) {
         val maxHeapBytes = Runtime.getRuntime().maxMemory()
         assertTrue(
             "Expected test JVM maxMemory <= 256 MiB (268435456 bytes), got $maxHeapBytes",
@@ -213,7 +214,6 @@ class SidecarBlobStreamingAcceptanceTest {
     }
 
     @Test
-    @Suppress("LongMethod")
     fun hundredThousandArchivedSmsOntoPopulatedStore_completesUnderXmx256m() {
         val maxHeapBytes = Runtime.getRuntime().maxMemory()
         assertTrue(
@@ -295,7 +295,8 @@ class SidecarBlobStreamingAcceptanceTest {
     }
 
     @Test
-    fun markAndSweepRotation_prunesUnreferencedBlobs_retainsSharedBlobs_andAbortsIfRetainedManifestUnreadable() = runTest {
+    fun markAndSweepRotation_prunesUnreferencedBlobs_retainsSharedBlobs_andAbortsIfRetainedManifestUnreadable() =
+        runTest(timeout = 2.minutes) {
         val safRoot = tempFolder.newFolder("saf_gc_rotation")
         val treeUri = "content://com.nutomic.syncthingandroid.documents/tree/Backups"
         val gateway = DirectoryBackedSafTreeGateway(safRoot).apply { grantPersistablePermission(treeUri) }
@@ -410,7 +411,7 @@ class SidecarBlobStreamingAcceptanceTest {
     }
 
     @Test
-    fun restore_withIntactBlobs_vsStandalonePsmsbakWithoutBlobs_vsLegacyPsmsbak1() = runTest {
+    fun restore_withIntactBlobs_vsStandalonePsmsbakWithoutBlobs_vsLegacyPsmsbak1() = runTest(timeout = 2.minutes) {
         val safRoot = tempFolder.newFolder("saf_restore_modes")
         val treeUri = "content://com.android.externalstorage.documents/tree/primary%3ARestore"
         val gateway = DirectoryBackedSafTreeGateway(safRoot).apply { grantPersistablePermission(treeUri) }
@@ -621,13 +622,13 @@ class SidecarBlobStreamingAcceptanceTest {
         var totalRestoredAttachmentBytes: Long = 0L
             private set
 
-        override fun currentMessages(): List<SmsMessageRecord> = emptyList()
-        override fun replaceAllMessages(messages: List<SmsMessageRecord>) {
+        override suspend fun currentMessages(): List<SmsMessageRecord> = emptyList()
+        override suspend fun replaceAllMessages(messages: List<SmsMessageRecord>) {
             smsCount = messages.size
         }
 
-        override fun currentMmsMessages(): List<MmsMessageRecord> = mmsList
-        override fun replaceAllMmsMessages(messages: List<MmsMessageRecord>) {
+        override suspend fun currentMmsMessages(): List<MmsMessageRecord> = mmsList
+        override suspend fun replaceAllMmsMessages(messages: List<MmsMessageRecord>) {
             mmsList = messages
         }
 
@@ -652,12 +653,12 @@ class SidecarBlobStreamingAcceptanceTest {
             return written
         }
 
-        override fun currentSenderRules(): List<SenderRuleRecord> = emptyList()
-        override fun replaceSenderRules(rules: List<SenderRuleRecord>) = Unit
-        override fun currentReminders(): List<ReminderRecord> = emptyList()
-        override fun replaceReminders(reminders: List<ReminderRecord>) = Unit
-        override fun currentFinanceTransactions(): List<FinanceTransactionRecord> = emptyList()
-        override fun replaceFinanceTransactions(transactions: List<FinanceTransactionRecord>) = Unit
+        override suspend fun currentSenderRules(): List<SenderRuleRecord> = emptyList()
+        override suspend fun replaceSenderRules(rules: List<SenderRuleRecord>) = Unit
+        override suspend fun currentReminders(): List<ReminderRecord> = emptyList()
+        override suspend fun replaceReminders(reminders: List<ReminderRecord>) = Unit
+        override suspend fun currentFinanceTransactions(): List<FinanceTransactionRecord> = emptyList()
+        override suspend fun replaceFinanceTransactions(transactions: List<FinanceTransactionRecord>) = Unit
     }
 
     private class PopulatedIndexedStreamingRestoreStore(
@@ -697,19 +698,19 @@ class SidecarBlobStreamingAcceptanceTest {
                     bySlot = slots
                 }
 
-                override fun isSmsStoreEmpty(): Boolean {
+                override suspend fun isSmsStoreEmpty(): Boolean {
                     ensureIndex()
                     return byFingerprint!!.isEmpty()
                 }
 
-                override fun hasSmsConflict(record: SmsMessageRecord): Boolean {
+                override suspend fun hasSmsConflict(record: SmsMessageRecord): Boolean {
                     ensureIndex()
                     val fp = MessageDeduplicator.messageFingerprint(record)
                     if (byFingerprint!!.containsKey(fp)) return false
                     return MessageDeduplicator.slotIdentityKey(record) in bySlot!!
                 }
 
-                override fun mergeSmsBatch(
+                override suspend fun mergeSmsBatch(
                     batch: List<SmsMessageRecord>,
                     conflictPolicy: ConflictResolutionPolicy,
                 ): SmsBatchMergeStats {
@@ -751,14 +752,14 @@ class SidecarBlobStreamingAcceptanceTest {
             }
         }
 
-        override fun currentMessages(): List<SmsMessageRecord> = emptyList()
-        override fun replaceAllMessages(messages: List<SmsMessageRecord>) = Unit
-        override fun currentSenderRules(): List<SenderRuleRecord> = emptyList()
-        override fun replaceSenderRules(rules: List<SenderRuleRecord>) = Unit
-        override fun currentReminders(): List<ReminderRecord> = emptyList()
-        override fun replaceReminders(reminders: List<ReminderRecord>) = Unit
-        override fun currentFinanceTransactions(): List<FinanceTransactionRecord> = emptyList()
-        override fun replaceFinanceTransactions(transactions: List<FinanceTransactionRecord>) = Unit
+        override suspend fun currentMessages(): List<SmsMessageRecord> = emptyList()
+        override suspend fun replaceAllMessages(messages: List<SmsMessageRecord>) = Unit
+        override suspend fun currentSenderRules(): List<SenderRuleRecord> = emptyList()
+        override suspend fun replaceSenderRules(rules: List<SenderRuleRecord>) = Unit
+        override suspend fun currentReminders(): List<ReminderRecord> = emptyList()
+        override suspend fun replaceReminders(reminders: List<ReminderRecord>) = Unit
+        override suspend fun currentFinanceTransactions(): List<FinanceTransactionRecord> = emptyList()
+        override suspend fun replaceFinanceTransactions(transactions: List<FinanceTransactionRecord>) = Unit
     }
 
     private class RecordingDriveSyncClient(
@@ -859,10 +860,10 @@ class SidecarBlobStreamingAcceptanceTest {
         }
         override fun isUnmeteredWifiConnected(): Boolean = wifiConnected
         override fun isNetworkAvailable(): Boolean = networkAvailable
-        override fun collectCurrentPayload(nowEpochMs: Long): BackupPayload =
+        override suspend fun collectCurrentPayload(nowEpochMs: Long): BackupPayload =
             BackupPayload(createdAtEpochMs = nowEpochMs, messages = emptyList())
 
-        override fun openStreamingBackupSource(nowEpochMs: Long): StreamingBackupDataSource =
+        override suspend fun openStreamingBackupSource(nowEpochMs: Long): StreamingBackupDataSource =
             sourceProvider(nowEpochMs)
     }
 }
