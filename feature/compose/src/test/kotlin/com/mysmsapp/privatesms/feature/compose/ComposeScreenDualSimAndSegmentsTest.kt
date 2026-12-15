@@ -413,6 +413,7 @@ class ComposeScreenDualSimAndSegmentsTest {
         assertTrue(viewModel.uiState.value.showScheduleSheet)
     }
 
+    @Suppress("LongMethod")
     @Test
     fun `ComposeScreen role warning banner exposes polite live region when default SMS role is not held`() {
         composeRule.setContent {
@@ -444,6 +445,7 @@ class ComposeScreenDualSimAndSegmentsTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun `ComposeScreen shows contact autocomplete suggestions, selects recipient, and captures Stitch screenshot`() {
         val fakeContacts =
             listOf(

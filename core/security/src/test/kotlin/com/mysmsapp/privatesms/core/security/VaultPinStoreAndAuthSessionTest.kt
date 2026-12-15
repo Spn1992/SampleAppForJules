@@ -200,6 +200,7 @@ class VaultPinStoreAndAuthSessionTest {
         assertTrue(sessionB.unlockWithPin("8642".toCharArray()))
     }
 
+    @Suppress("TooGenericExceptionThrown")
     @Test
     fun `pinStore read failure fails closed and blocks unauthenticated PIN reconfiguration`() {
         var shouldThrowOnRead = true

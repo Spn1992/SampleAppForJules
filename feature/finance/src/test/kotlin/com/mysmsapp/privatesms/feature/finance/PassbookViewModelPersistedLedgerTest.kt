@@ -68,7 +68,6 @@ class PassbookViewModelPersistedLedgerTest {
     }
 
     @Test
-    @Suppress("LongMethod")
     fun `persisted derived tables produce identical MonthlyPassbookSummary off Dispatchers Main without processCorpus`() =
         runBlocking {
             val corpus = SamplePassbookCorpus.fifteenSmsBenchmarkCorpus()

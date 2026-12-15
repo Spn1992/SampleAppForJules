@@ -10,15 +10,18 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
@@ -35,8 +38,10 @@ import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -72,6 +77,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
+import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.TabularDisplayStyle
 import com.mysmsapp.privatesms.core.model.AccountMaskValidator
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
@@ -256,31 +264,15 @@ private fun PassbookHeader(
     onToggleHideBalances: () -> Unit,
     onHeaderLockClick: () -> Unit,
 ) {
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column {
-            Text(
-                text = "Passbook",
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = "Offline · As per SMS alerts",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
+    ScreenTopBar(
+        title = "Passbook",
+        titleStyle = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+        titleColor = MaterialTheme.colorScheme.onSurface,
+        subtitle = "Offline · As per SMS alerts",
+        subtitleStyle = MaterialTheme.typography.bodySmall,
+        subtitleColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        trailingActionsSpacing = 6.dp,
+        trailingActions = {
             val isLockActive = isLocked || isLockEnabled
             val lockContentDescription =
                 when {
@@ -358,8 +350,9 @@ private fun PassbookHeader(
                     }
                 }
             }
-        }
-    }
+        },
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+    )
 }
 
 @Composable
@@ -689,8 +682,8 @@ private fun UpcomingAutoPayBanner(
                     tint = MaterialTheme.colorScheme.onTertiaryContainer,
                     modifier = Modifier.size(18.dp),
                 )
-                Text(
-                    text = "Upcoming AutoPay · 24h RBI Notice",
+                SectionHeader(
+                    title = "Upcoming AutoPay · 24h RBI Notice",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                 )
@@ -764,8 +757,8 @@ private fun SettledActivitySection(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "Settled Activity",
+            SectionHeader(
+                title = "Settled Activity",
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -1002,7 +995,7 @@ fun StateBadgePill(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun TransactionDetailOverlay(
     transaction: FinancialTransaction,
@@ -1014,181 +1007,170 @@ private fun TransactionDetailOverlay(
     var selectedState by remember(transaction.id) { mutableStateOf(transaction.state) }
     var merchantInput by remember(transaction.id) { mutableStateOf(transaction.merchantDisplayName) }
 
-    Box(
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.45f))
-                .clickable(onClick = onDismiss)
-                .imePadding()
-                .padding(16.dp),
-        contentAlignment = Alignment.BottomCenter,
+    MySmsModalBottomSheet(
+        onDismissRequest = onDismiss,
+        allowScrimDismiss = true,
+        contentWindowInsets = { WindowInsets.ime.union(BottomSheetDefaults.windowInsets) },
+        testTag = "transaction_detail_sheet",
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
     ) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        Column(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .clickable(enabled = false) {}
-                    .testTag("transaction_detail_sheet"),
+                    .verticalScroll(rememberScrollState())
+                    .imePadding()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Column(
-                modifier =
-                    Modifier
-                        .padding(16.dp)
-                        .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
+                Column(modifier = Modifier.weight(1f)) {
+                    SectionHeader(
+                        title = "Transaction & Ledger State",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "${transaction.institution} ··${transaction.last4} · ${InrCurrencyFormatter.formatRupeesFromPaise(
+                            transaction.amountPaise,
+                        )}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Close detail sheet",
+                    )
+                }
+            }
+
+            // Source SMS preview & link
+            if (sourceSms != null) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                         Text(
-                            text = "Transaction & Ledger State",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            text = "Source SMS (${sourceSms.smsId} · ${sourceSms.senderAddress})",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
                         )
                         Text(
-                            text = "${transaction.institution} ··${transaction.last4} · ${InrCurrencyFormatter.formatRupeesFromPaise(
-                                transaction.amountPaise,
-                            )}",
+                            text = AccountMaskValidator.redactAccountRuns(sourceSms.body),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                    }
-                    IconButton(onClick = onDismiss) {
-                        Icon(
-                            imageVector = Icons.Outlined.Close,
-                            contentDescription = "Close detail sheet",
-                        )
-                    }
-                }
-
-                // Source SMS preview & link
-                if (sourceSms != null) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        OutlinedButton(
+                            onClick = { onOpenSourceSms(sourceSms.smsId) },
+                            modifier = Modifier.testTag("open_source_sms_button"),
                         ) {
-                            Text(
-                                text = "Source SMS (${sourceSms.smsId} · ${sourceSms.senderAddress})",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
+                            Icon(
+                                imageVector = Icons.Outlined.Sms,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
                             )
-                            Text(
-                                text = AccountMaskValidator.redactAccountRuns(sourceSms.body),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            OutlinedButton(
-                                onClick = { onOpenSourceSms(sourceSms.smsId) },
-                                modifier = Modifier.testTag("open_source_sms_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Sms,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Open in All Messages")
-                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Open in All Messages")
                         }
                     }
                 }
+            }
 
-                // Merchant link override
-                OutlinedTextField(
-                    value = merchantInput,
-                    onValueChange = { merchantInput = it },
-                    label = { Text("Merchant / Payee Link") },
-                    singleLine = true,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag("merchant_override_input"),
-                )
+            // Merchant link override
+            OutlinedTextField(
+                value = merchantInput,
+                onValueChange = { merchantInput = it },
+                label = { Text("Merchant / Payee Link") },
+                singleLine = true,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag("merchant_override_input"),
+            )
 
-                Text(
-                    text = "Reclassify Ledger State (updates Net Spend & Chart)",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            Text(
+                text = "Reclassify Ledger State (updates Net Spend & Chart)",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
-                FlowRow(
-                    modifier = Modifier.selectableGroup(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    FinancialTransactionState.entries.forEach { option ->
-                        val isSelected = option == selectedState
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = { selectedState = option },
-                            label = {
-                                Text(
-                                    text = option.displayLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                )
+            FlowRow(
+                modifier = Modifier.selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FinancialTransactionState.entries.forEach { option ->
+                    val isSelected = option == selectedState
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { selectedState = option },
+                        label = {
+                            Text(
+                                text = option.displayLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        },
+                        leadingIcon =
+                            if (isSelected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                    )
+                                }
+                            } else {
+                                null
                             },
-                            leadingIcon =
-                                if (isSelected) {
-                                    {
-                                        Icon(
-                                            imageVector = Icons.Default.Check,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(FilterChipDefaults.IconSize),
-                                        )
-                                    }
-                                } else {
-                                    null
-                                },
-                            shape = CircleShape,
-                            colors =
-                                FilterChipDefaults.filterChipColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
-                                ),
-                            border =
-                                FilterChipDefaults.filterChipBorder(
-                                    enabled = true,
-                                    selected = isSelected,
-                                    borderColor = MaterialTheme.colorScheme.outlineVariant,
-                                    selectedBorderColor = Color.Transparent,
-                                    selectedBorderWidth = 0.dp,
-                                ),
-                            modifier =
-                                Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .semantics {
-                                        role = Role.RadioButton
-                                        selected = isSelected
-                                    }.testTag("state_chip_${option.name}"),
-                        )
-                    }
+                        shape = CircleShape,
+                        colors =
+                            FilterChipDefaults.filterChipColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
+                        border =
+                            FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = isSelected,
+                                borderColor = MaterialTheme.colorScheme.outlineVariant,
+                                selectedBorderColor = Color.Transparent,
+                                selectedBorderWidth = 0.dp,
+                            ),
+                        modifier =
+                            Modifier
+                                .minimumInteractiveComponentSize()
+                                .semantics {
+                                    role = Role.RadioButton
+                                    selected = isSelected
+                                }.testTag("state_chip_${option.name}"),
+                    )
                 }
+            }
 
-                Button(
-                    onClick = { onSaveOverride(selectedState, merchantInput) },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag("save_override_button"),
-                ) {
-                    Text("Save Local Override")
-                }
+            Button(
+                onClick = { onSaveOverride(selectedState, merchantInput) },
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag("save_override_button"),
+            ) {
+                Text("Save Local Override")
             }
         }
     }

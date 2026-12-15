@@ -58,6 +58,9 @@ interface AppMetadataDao {
 
     @Upsert
     suspend fun upsert(entity: AppMetadataEntity)
+
+    @Query("DELETE FROM app_metadata WHERE metadata_key = :key")
+    suspend fun deleteByKey(key: String)
 }
 
 /**
@@ -733,7 +736,72 @@ object DatabaseMigrations {
             }
         }
 
-    val allMigrations: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+    /**
+     * Non-destructive v5 -> v6 migration adding `starred_messages` to persist user-starred
+     * message IDs across sessions (`SPEC.md` Section 4.2 & 4.4).
+     */
+    val MIGRATION_5_6: Migration =
+        object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `starred_messages` (
+                        `message_id` TEXT NOT NULL,
+                        `starred_at_epoch_millis` INTEGER NOT NULL,
+                        PRIMARY KEY(`message_id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_starred_messages_starred_at_epoch_millis` ON `starred_messages` (`starred_at_epoch_millis`)",
+                )
+            }
+        }
+
+    /**
+     * Non-destructive v6 -> v7 migration adding the encrypted `thread_triage_state` table for
+     * per-thread pin, star, and archive metadata without mutating or deleting TelephonyProvider rows.
+     */
+    val MIGRATION_6_7: Migration =
+        object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `thread_triage_state` (
+                        `thread_key` TEXT NOT NULL,
+                        `is_pinned` INTEGER NOT NULL,
+                        `pinned_at_millis` INTEGER NOT NULL,
+                        `is_starred` INTEGER NOT NULL,
+                        `is_archived` INTEGER NOT NULL,
+                        `updated_at_millis` INTEGER NOT NULL,
+                        PRIMARY KEY(`thread_key`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_thread_triage_state_is_pinned` ON `thread_triage_state` (`is_pinned`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_thread_triage_state_is_starred` ON `thread_triage_state` (`is_starred`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_thread_triage_state_is_archived` ON `thread_triage_state` (`is_archived`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_thread_triage_state_updated_at_millis` ON `thread_triage_state` (`updated_at_millis`)",
+                )
+            }
+        }
+
+    val allMigrations: Array<Migration> =
+        arrayOf(
+            MIGRATION_1_2,
+            MIGRATION_2_3,
+            MIGRATION_3_4,
+            MIGRATION_4_5,
+            MIGRATION_5_6,
+            MIGRATION_6_7,
+        )
 }
 
 @Database(
@@ -762,8 +830,10 @@ object DatabaseMigrations {
         BlockRuleEntity::class,
         CustomFolderEntity::class,
         RecentSearchQueryEntity::class,
+        StarredMessageEntity::class,
+        ThreadTriageStateEntity::class,
     ],
-    version = 5,
+    version = 7,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
@@ -792,6 +862,10 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
     abstract fun customFolderDao(): CustomFolderDao
 
     abstract fun recentSearchQueryDao(): RecentSearchQueryDao
+
+    abstract fun starredMessageDao(): StarredMessageDao
+
+    abstract fun threadTriageStateDao(): ThreadTriageStateDao
 
     companion object {
         const val DATABASE_NAME = DatabaseMigrations.DATABASE_NAME
@@ -882,6 +956,12 @@ object DatabaseModule {
 
     @Provides
     fun provideRecentSearchQueryDao(database: PrivateSmsDatabase): RecentSearchQueryDao = database.recentSearchQueryDao()
+
+    @Provides
+    fun provideStarredMessageDao(database: PrivateSmsDatabase): StarredMessageDao = database.starredMessageDao()
+
+    @Provides
+    fun provideThreadTriageStateDao(database: PrivateSmsDatabase): ThreadTriageStateDao = database.threadTriageStateDao()
 
     @Provides
     @Singleton

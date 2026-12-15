@@ -435,7 +435,10 @@ class PassbookViewModel(
                     repo = repo,
                     engine = engine,
                     ioDispatcher = ioDispatcher,
-                    snapshot = latestPersistedSnapshot,
+                    snapshot =
+                        latestPersistedSnapshot?.takeIf {
+                            it.transactions.isNotEmpty() || current.summary.allTransactions.isEmpty()
+                        },
                     current = current,
                     nextOverrides = nextOverrides,
                     now = now,

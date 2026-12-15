@@ -591,4 +591,200 @@ class PrivateSmsDatabaseMigrationTest {
                 context.deleteDatabase(v4DbName)
             }
         }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `MIGRATION_5_6 adds starred_messages table without losing existing v5 rows`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val v5DbName = "migration_v5_to_v6_test.db"
+            context.deleteDatabase(v5DbName)
+            val dbFile = context.getDatabasePath(v5DbName)
+            dbFile.parentFile?.mkdirs()
+
+            val factory = FrameworkSQLiteOpenHelperFactory()
+            val helper =
+                factory.create(
+                    SupportSQLiteOpenHelper.Configuration
+                        .builder(context)
+                        .name(v5DbName)
+                        .callback(
+                            object : SupportSQLiteOpenHelper.Callback(5) {
+                                override fun onCreate(db: SupportSQLiteDatabase) {
+                                    DatabaseMigrations.MIGRATION_1_2.migrate(db)
+                                    DatabaseMigrations.MIGRATION_2_3.migrate(db)
+                                    DatabaseMigrations.MIGRATION_3_4.migrate(db)
+                                    DatabaseMigrations.MIGRATION_4_5.migrate(db)
+                                    db.execSQL(
+                                        """
+                                        INSERT INTO `app_metadata` (`metadata_key`, `metadata_value`, `created_at_epoch_millis`, `updated_at_epoch_millis`)
+                                        VALUES ('v5_seed', 'preserved_across_v6', 1765000000000, 1765000000000)
+                                        """.trimIndent(),
+                                    )
+                                }
+
+                                override fun onUpgrade(
+                                    db: SupportSQLiteDatabase,
+                                    oldVersion: Int,
+                                    newVersion: Int,
+                                ) = Unit
+                            },
+                        ).build(),
+                )
+            helper.writableDatabase.close()
+            helper.close()
+
+            val migratedDb =
+                Room
+                    .databaseBuilder(context, PrivateSmsDatabase::class.java, v5DbName)
+                    .addMigrations(*DatabaseMigrations.allMigrations)
+                    .allowMainThreadQueries()
+                    .setQueryExecutor(Runnable::run)
+                    .setTransactionExecutor(Runnable::run)
+                    .build()
+            try {
+                val seed = migratedDb.appMetadataDao().getByKey("v5_seed")
+                assertNotNull(seed)
+                assertEquals("preserved_across_v6", seed?.metadataValue)
+
+                migratedDb.starredMessageDao().star(
+                    StarredMessageEntity(
+                        messageId = "sms:101",
+                        starredAtEpochMillis = 1_765_099_000_000L,
+                    ),
+                )
+                assertTrue(migratedDb.starredMessageDao().isStarred("sms:101"))
+                assertEquals(listOf("sms:101"), migratedDb.starredMessageDao().getStarredMessageIds())
+
+                migratedDb.starredMessageDao().unstar("sms:101")
+                assertFalse(migratedDb.starredMessageDao().isStarred("sms:101"))
+            } finally {
+                migratedDb.close()
+                context.deleteDatabase(v5DbName)
+            }
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `MIGRATION_6_7 creates thread_triage_state without losing existing rows and persists flags across reopen`() =
+        runTest {
+            assertFalse(DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION)
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val v6DbName = "migration_v6_to_v7_test.db"
+            context.deleteDatabase(v6DbName)
+            val dbFile = context.getDatabasePath(v6DbName)
+            dbFile.parentFile?.mkdirs()
+
+            val factory = FrameworkSQLiteOpenHelperFactory()
+            val helper =
+                factory.create(
+                    SupportSQLiteOpenHelper.Configuration
+                        .builder(context)
+                        .name(v6DbName)
+                        .callback(
+                            object : SupportSQLiteOpenHelper.Callback(6) {
+                                override fun onCreate(db: SupportSQLiteDatabase) {
+                                    DatabaseMigrations.MIGRATION_1_2.migrate(db)
+                                    DatabaseMigrations.MIGRATION_2_3.migrate(db)
+                                    DatabaseMigrations.MIGRATION_3_4.migrate(db)
+                                    DatabaseMigrations.MIGRATION_4_5.migrate(db)
+                                    DatabaseMigrations.MIGRATION_5_6.migrate(db)
+                                    db.execSQL(
+                                        """
+                                        INSERT INTO `app_metadata` (
+                                            `metadata_key`, `metadata_value`, `created_at_epoch_millis`, `updated_at_epoch_millis`
+                                        ) VALUES (
+                                            'preserved_v6_key', 'preserved_v6_value', 1765000000000, 1765000000000
+                                        )
+                                        """.trimIndent(),
+                                    )
+                                }
+
+                                override fun onUpgrade(
+                                    db: SupportSQLiteDatabase,
+                                    oldVersion: Int,
+                                    newVersion: Int,
+                                ) = Unit
+                            },
+                        ).build(),
+                )
+            helper.writableDatabase.close()
+            helper.close()
+
+            val migratedDb =
+                Room
+                    .databaseBuilder(context, PrivateSmsDatabase::class.java, v6DbName)
+                    .addMigrations(*DatabaseMigrations.allMigrations)
+                    .allowMainThreadQueries()
+                    .setQueryExecutor(Runnable::run)
+                    .setTransactionExecutor(Runnable::run)
+                    .build()
+            try {
+                val preserved = migratedDb.appMetadataDao().getByKey("preserved_v6_key")
+                assertNotNull(preserved)
+                assertEquals("preserved_v6_value", preserved!!.metadataValue)
+
+                val triageDao = migratedDb.threadTriageStateDao()
+                triageDao.upsert(
+                    ThreadTriageStateEntity(
+                        threadKey = "42",
+                        isPinned = true,
+                        pinnedAtMillis = 1_765_100_000_000L,
+                        isStarred = true,
+                        isArchived = false,
+                        updatedAtMillis = 1_765_100_000_000L,
+                    ),
+                )
+                triageDao.upsert(
+                    ThreadTriageStateEntity(
+                        threadKey = "99",
+                        isPinned = false,
+                        pinnedAtMillis = 0L,
+                        isStarred = false,
+                        isArchived = true,
+                        updatedAtMillis = 1_765_100_005_000L,
+                    ),
+                )
+            } finally {
+                migratedDb.close()
+            }
+
+            // Reopen database and verify triage flags survived process/DB restart
+            val reopenedDb =
+                Room
+                    .databaseBuilder(context, PrivateSmsDatabase::class.java, v6DbName)
+                    .addMigrations(*DatabaseMigrations.allMigrations)
+                    .allowMainThreadQueries()
+                    .setQueryExecutor(Runnable::run)
+                    .setTransactionExecutor(Runnable::run)
+                    .build()
+            try {
+                val thread42 = reopenedDb.threadTriageStateDao().getByThreadKey("42")
+                assertNotNull(thread42)
+                assertTrue(thread42!!.isPinned)
+                assertEquals(1_765_100_000_000L, thread42.pinnedAtMillis)
+                assertTrue(thread42.isStarred)
+                assertFalse(thread42.isArchived)
+
+                val thread99 = reopenedDb.threadTriageStateDao().getByThreadKey("99")
+                assertNotNull(thread99)
+                assertFalse(thread99!!.isPinned)
+                assertTrue(thread99.isArchived)
+
+                // Verify SwipeGesturePreferencesStore persistence via AppMetadataDao
+                val prefsStore = SwipeGesturePreferencesStore(reopenedDb.appMetadataDao())
+                val defaults = prefsStore.getPreferences()
+                assertEquals(com.mysmsapp.privatesms.core.model.InboxSwipeAction.MARK_READ_UNREAD, defaults.leftSwipeAction)
+                assertEquals(com.mysmsapp.privatesms.core.model.InboxSwipeAction.MOVE_TO, defaults.rightSwipeAction)
+
+                prefsStore.setLeftSwipeAction(com.mysmsapp.privatesms.core.model.InboxSwipeAction.ARCHIVE)
+                prefsStore.setRightSwipeAction(com.mysmsapp.privatesms.core.model.InboxSwipeAction.STAR)
+                val updatedPrefs = prefsStore.getPreferences()
+                assertEquals(com.mysmsapp.privatesms.core.model.InboxSwipeAction.ARCHIVE, updatedPrefs.leftSwipeAction)
+                assertEquals(com.mysmsapp.privatesms.core.model.InboxSwipeAction.STAR, updatedPrefs.rightSwipeAction)
+            } finally {
+                reopenedDb.close()
+                context.deleteDatabase(v6DbName)
+            }
+        }
 }

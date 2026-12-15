@@ -29,8 +29,6 @@
     <ID>CyclomaticComplexMethod:BackupOrchestrator.kt$BackupOrchestrator$suspend fun runBackupNow(nowEpochMs: Long): BackupExecutionReport</ID>
     <ID>CyclomaticComplexMethod:BackupRestoreManager.kt$BackupRestoreManager$private fun restoreStreamingPsmsbk01( openArchiveStream: () -&gt; InputStream, credential: CoreBackupUnlockCredential, conflictPolicy: ConflictResolutionPolicy, blobSource: SidecarBlobSource?, stagingDirectory: File?, ): RestoreOutcome</ID>
     <ID>CyclomaticComplexMethod:BackupSettingsScreen.kt$@Composable fun BackupSettingsRoute( viewModel: BackupSettingsViewModel, onNavigateBack: () -&gt; Unit = {}, authSessionManager: VaultAuthSessionManager = remember { VaultAuthSessionManager() }, biometricAuthenticator: VaultBiometricAuthenticator = remember { AndroidXVaultBiometricAuthenticator() }, )</ID>
-    <ID>CyclomaticComplexMethod:ConversationMoveRuleScreen.kt$@Composable private fun IncomingSmsBubble( item: EvaluatedSmsMessage, mmsMeta: MmsMessageMeta? = null, isHighlighted: Boolean, isFirstInGroup: Boolean, onClick: () -&gt; Unit, onRetryMmsDownload: () -&gt; Unit = {}, )</ID>
-    <ID>CyclomaticComplexMethod:ConversationMoveRuleScreen.kt$@Composable private fun OutboundSmsBubble( item: EvaluatedSmsMessage, meta: OutboundMessageMeta, mmsMeta: MmsMessageMeta? = null, isFirstInGroup: Boolean, onRetryClick: () -&gt; Unit, )</ID>
     <ID>CyclomaticComplexMethod:DefaultSmsManifestComponents.kt$WapPushDeliverReceiver$override fun onReceive( context: Context, intent: Intent?, )</ID>
     <ID>CyclomaticComplexMethod:IncrementalSyncAndReconciliationTest.kt$BatchedMmsContentProvider$override fun query( uri: Uri, projection: Array&lt;out String&gt;?, selection: String?, selectionArgs: Array&lt;out String&gt;?, sortOrder: String?, ): Cursor</ID>
     <ID>CyclomaticComplexMethod:IncrementalSyncAndReconciliationTest.kt$PagedSmsContentProvider$override fun query( uri: Uri, projection: Array&lt;out String&gt;?, selection: String?, selectionArgs: Array&lt;out String&gt;?, sortOrder: String?, ): Cursor</ID>
@@ -42,8 +40,6 @@
     <ID>CyclomaticComplexMethod:LegacyDatabaseImporter.kt$LegacyDatabaseImporter$private fun readLegacySnapshots( rupeeVaultFile: File?, intelligenceFile: File?, ): LegacyImportSnapshot</ID>
     <ID>CyclomaticComplexMethod:LegacyDatabaseImporter.kt$LegacyDatabaseImporter$suspend fun importIfNeeded(): LegacyImportResult</ID>
     <ID>CyclomaticComplexMethod:LiveTelephonyInboxAndGatedTabsAcceptanceTest.kt$LiveFakeSmsProvider$override fun query( uri: Uri, projection: Array&lt;out String&gt;?, selection: String?, selectionArgs: Array&lt;out String&gt;?, sortOrder: String?, ): Cursor</ID>
-    <ID>CyclomaticComplexMethod:MainActivity.kt$@Composable fun InboxHomeScreen( appName: String, isSmsRoleHeld: Boolean, sortingState: InboxSortingState, onOpenSettingsClick: () -&gt; Unit, onOpenVaultAndRecycleBinClick: (() -&gt; Unit)? = null, onOpenSampleConversationClick: () -&gt; Unit = {}, onOpenRemindersClick: () -&gt; Unit = {}, onOpenSchedulerClick: () -&gt; Unit = {}, threads: List&lt;InboxThreadSummary&gt; = emptyList(), capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault, onOpenComposeClick: () -&gt; Unit = {}, onOpenThreadClick: (InboxThreadSummary) -&gt; Unit = { onOpenSampleConversationClick() }, vaultTrashInventory: VaultTrashInventory = emptyVaultTrashInventory(), statusBannerMessage: String? = null, onDismissStatusBanner: () -&gt; Unit = {}, onLockThreadsToVault: (List&lt;InboxThreadSummary&gt;) -&gt; Unit = {}, onMoveThreadsToTrash: (List&lt;InboxThreadSummary&gt;) -&gt; Unit = {}, retryingMmsThreadKeys: Set&lt;String&gt; = emptySet(), onRetryMmsClick: (InboxThreadSummary) -&gt; Unit = {}, onOpenGuidedOffboarding: () -&gt; Unit = { onOpenVaultAndRecycleBinClick?.invoke() }, onRequestDefaultSmsRole: () -&gt; Unit = onOpenSettingsClick, modifier: Modifier = Modifier, )</ID>
-    <ID>CyclomaticComplexMethod:MainActivity.kt$@OptIn(ExperimentalFoundationApi::class) @Composable internal fun InboxThreadRow( thread: InboxThreadSummary, paletteIndex: Int, isSelected: Boolean, isRetryingMms: Boolean = false, onClick: () -&gt; Unit, onLongClick: () -&gt; Unit, onRetryMmsClick: () -&gt; Unit = {}, )</ID>
     <ID>CyclomaticComplexMethod:MainActivity.kt$MainActivity$override fun onCreate(savedInstanceState: Bundle?)</ID>
     <ID>CyclomaticComplexMethod:MmsAttachmentUriLoader.kt$AndroidMmsAttachmentUriLoader.Companion$internal fun normalizeMimeType( rawMime: String?, filename: String, ): String</ID>
     <ID>CyclomaticComplexMethod:MmsNotificationIndParser.kt$MmsNotificationIndParser$fun parse( pduBytes: ByteArray, receivedAtEpochSeconds: Long = System.currentTimeMillis() / 1000L, ): MmsNotificationInd?</ID>
@@ -88,7 +84,6 @@
     <ID>LargeClass:BackupSettingsViewModel.kt$BackupSettingsViewModel : ViewModel</ID>
     <ID>LargeClass:ComposeAndInboxAcceptanceTest.kt$ComposeAndInboxAcceptanceTest</ID>
     <ID>LargeClass:ComposeScreen.kt$ComposeViewModel : ViewModel</ID>
-    <ID>LargeClass:ConversationMoveRuleScreenTest.kt$ConversationMoveRuleScreenTest</ID>
     <ID>LargeClass:DirectBootAndSmsLedgerAcceptanceTest.kt$DirectBootAndSmsLedgerAcceptanceTest</ID>
     <ID>LargeClass:InPlaceIndexedRestoreAcceptanceTest.kt$InPlaceIndexedRestoreAcceptanceTest</ID>
     <ID>LargeClass:LiveConversationViewModel.kt$LiveConversationViewModel : ViewModel</ID>
@@ -99,7 +94,6 @@
     <ID>LargeClass:SmsNotificationDispatcher.kt$AndroidSmsNotificationDispatcher : SmsNotificationDispatcher</ID>
     <ID>LargeClass:StreamingBackupEngineTest.kt$StreamingBackupEngineTest</ID>
     <ID>LargeClass:TelephonyCustodyReceiversAndServiceTest.kt$TelephonyCustodyReceiversAndServiceTest</ID>
-    <ID>LargeClass:TelephonyThreadRepository.kt$AndroidTelephonyThreadRepository : TelephonyThreadRepository</ID>
     <ID>LargeClass:VaultTrashStateMachine.kt$VaultTrashStateMachine</ID>
     <ID>LongMethod:AndroidApplicationConventionPlugin.kt$AndroidApplicationConventionPlugin$override fun apply(target: Project)</ID>
     <ID>LongMethod:AppLockScreenAndGateTest.kt$AppLockScreenAndGateTest$@Test fun appLockGateOverlay_blocksContentWithFlagSecure_throttlesWrongPin_andRelocksOnLockSession()</ID>
@@ -134,9 +128,13 @@
     <ID>LongMethod:ComposeAndInboxAcceptanceTest.kt$ComposeAndInboxAcceptanceTest$@Test fun `ComposeSmsEntryActivity forwards smsto 1909 recipient and EXTRA_TEXT body into ComposeScreen without auto-sending`()</ID>
     <ID>LongMethod:ComposeAndInboxAcceptanceTest.kt$ComposeAndInboxAcceptanceTest$@Test fun `InboxHomeScreen renders Stitch-aligned SMS and MMS threads, All Messages filter, SIM badges, and captures screenshot`()</ID>
     <ID>LongMethod:ComposeAndInboxAcceptanceTest.kt$ComposeAndInboxAcceptanceTest$@Test fun `OfflineSearchTab routes through MessageSearchRepository and excludes VAULT_OWNED and TRASH_OWNED messages`()</ID>
+    <ID>LongMethod:ComposeScreen.kt$ComposeViewModel$fun onConfirmScheduleClicked(nowEpochMillis: Long = System.currentTimeMillis())</ID>
     <ID>LongMethod:ComposeScreenDualSimAndSegmentsTest.kt$ComposeScreenDualSimAndSegmentsTest$@Test fun `ComposeScreen displays 2 UCS-2 segments for 75-char Hindi draft and sends on selected SIM 2`()</ID>
     <ID>LongMethod:ComposeScreenDualSimAndSegmentsTest.kt$ComposeScreenDualSimAndSegmentsTest$@Test fun `ComposeScreen opens Schedule send sheet with presets and captures Stitch screenshot`()</ID>
     <ID>LongMethod:ContactsResolverTest.kt$ContactsResolverTest$@Test fun `ContentResolverTelephonyInboxThreadLoader resolves saved contact names and preserves DLT senders`()</ID>
+    <ID>LongMethod:ConversationMessageActionsAndOtpTest.kt$ConversationMessageActionsAndOtpTest$private fun buildSampleActionBarState(): ConversationMoveUiState</ID>
+    <ID>LongMethod:ConversationMoveRuleScreen.kt$private fun buildConversationMessageEntries( messages: List&lt;EvaluatedSmsMessage&gt;, outboundMetaByMessageId: Map&lt;String, OutboundMessageMeta&gt;, ): ConversationMessageListState</ID>
+    <ID>LongMethod:ConversationMoveRuleScreenTest.kt$ConversationMoveRuleScreenTest$@OptIn(ExperimentalTestApi::class) @Test fun `Move and Why sheets render inside modal dialog without sibling scrim and dismiss on Back and Escape`()</ID>
     <ID>LongMethod:ConversationMoveRuleScreenTest.kt$ConversationMoveRuleScreenTest$@Test fun `move sheet defaults to Only similar messages, captures Stitch screenshot, and supports Why is this here edit flow`()</ID>
     <ID>LongMethod:ConversationMoveRuleScreenTest.kt$ConversationMoveRuleScreenTest$@Test fun `renders multi-day conversation with clear visual hierarchy in light and dark themes`()</ID>
     <ID>LongMethod:ConversationMoveRuleScreenTest.kt$ConversationMoveRuleScreenTest$@Test fun `renders outbound Sent and Failed bubbles with Retry, dual-SIM chip, Hindi 2-segment counter, and captures Stitch screenshot`()</ID>
@@ -170,6 +168,7 @@
     <ID>LongMethod:LegacyDatabaseImporter.kt$LegacyDatabaseImporter$suspend fun importIfNeeded(): LegacyImportResult</ID>
     <ID>LongMethod:LegacyDatabaseImporterTest.kt$LegacyDatabaseImporterTest$private fun seedLegacyIntelligenceDb(dbFile: File)</ID>
     <ID>LongMethod:LegacyDatabaseImporterTest.kt$LegacyDatabaseImporterTest$private fun seedLegacyRupeeVaultDb(dbFile: File)</ID>
+    <ID>LongMethod:LiveConversationViewModel.kt$LiveConversationViewModel$fun bindConversation( senderAddress: String, threadId: Long = -1L, highlightedMessageId: String? = null, )</ID>
     <ID>LongMethod:LiveConversationViewModel.kt$LiveConversationViewModel$private fun sendMmsReply( recipient: String, draft: String, attachments: List&lt;DraftMmsAttachment&gt;, subId: Int, )</ID>
     <ID>LongMethod:LiveConversationViewModelThreadingTest.kt$LiveConversationViewModelThreadingTest$@Test @Suppress("ktlint:standard:max-line-length") fun `constructor does not invoke synchronous SIM or role IPC and bindConversation displays messages before slow markThreadAsRead finishes`()</ID>
     <ID>LongMethod:LiveTelephonyInboxAndGatedTabsAcceptanceTest.kt$LiveTelephonyInboxAndGatedTabsAcceptanceTest$@Test fun `MainActivity wires live Telephony SMS into Messages, Conversation, Finance, Reminders, and Search via SQLCipher`()</ID>
@@ -340,7 +339,6 @@
     <ID>NestedBlockDepth:BackgroundInboxSorter.kt$ContentResolverTelephonyInboxThreadLoader$private fun querySmsPageSafely( lastSeenId: Long, pageSize: Int, ): CursorPageResult</ID>
     <ID>NestedBlockDepth:BackgroundInboxSorter.kt$ContentResolverTelephonyInboxThreadLoader$private suspend fun streamMmsPages( startAfterId: Long, pageSize: Int, onPage: suspend (page: List&lt;RawProviderMessage&gt;, observedTotal: Int) -&gt; Unit, ): Boolean</ID>
     <ID>NestedBlockDepth:BackgroundInboxSorter.kt$ContentResolverTelephonyInboxThreadLoader$private suspend fun streamSmsPages( startAfterId: Long, pageSize: Int, onPage: suspend (page: List&lt;RawProviderMessage&gt;, observedTotal: Int) -&gt; Unit, ): Boolean</ID>
-    <ID>NestedBlockDepth:BackgroundInboxSorter.kt$DefaultBackgroundInboxSorter$private suspend fun runInitialSortAndDrainPending()</ID>
     <ID>NestedBlockDepth:BackupKeyDerivation.kt$BackupKeyDerivation$fun deriveSlot1KekFromHeader( passphrase: CharArray, salt: ByteArray, spec: Slot1KdfSpec, ): ByteArray</ID>
     <ID>NestedBlockDepth:BackupOrchestrator.kt$BackupOrchestrator$suspend fun runBackupNow(nowEpochMs: Long): BackupExecutionReport</ID>
     <ID>NestedBlockDepth:BackupRestoreManager.kt$SmsRestoreStore$fun mergeSmsBatch( batch: List&lt;SmsMessageRecord&gt;, conflictPolicy: ConflictResolutionPolicy, ): SmsBatchMergeStats</ID>

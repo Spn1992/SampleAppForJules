@@ -439,6 +439,41 @@ class BackupSettingsComposeAndScreenshotTest {
     }
 
     @Test
+    fun backupSettingsScreen_exposesHeadingSemanticsOnTopBarAndSectionHeaders() {
+        composeRule.setContent {
+            MySmsTheme {
+                BackupSettingsScreen(
+                    state = BackupSettingsUiState.previewMockupState(),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithText("Backup & restore")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule
+            .onNodeWithText("AES-256-GCM Encrypted")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
+        composeRule
+            .onNodeWithText("Primary Backup Folder · SAF")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule
+            .onNodeWithText("Optional Google Drive Sync")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule
+            .onNodeWithText("Schedule & Encryption")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+    }
+
+    @Test
     fun backupSettingsScreen_statusFeedbackBannerExposesPoliteLiveRegion() {
         composeRule.setContent {
             MySmsTheme {

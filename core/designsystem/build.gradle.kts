@@ -6,6 +6,10 @@ plugins {
 
 android {
     namespace = "com.mysmsapp.privatesms.core.designsystem"
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
 }
 
 dependencies {
@@ -20,8 +24,11 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
     debugApi(libs.androidx.compose.ui.tooling)
 
+    testImplementation(libs.junit4)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.ext.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.compose.ui.test.junit4)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }
