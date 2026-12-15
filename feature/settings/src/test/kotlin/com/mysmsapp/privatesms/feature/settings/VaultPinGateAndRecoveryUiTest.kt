@@ -128,7 +128,7 @@ class VaultPinGateAndRecoveryUiTest {
         composeRule.waitForIdle()
 
         authSession.lockSession()
-        assertTrue(authSession.unlockWithPin("4321".toCharArray()))
+        assertTrue(authSession.unlockVaultWithPin("4321".toCharArray()))
     }
 
     @Test
@@ -195,7 +195,7 @@ class VaultPinGateAndRecoveryUiTest {
         composeRule.waitForIdle()
 
         authSession.lockSession()
-        assertTrue(authSession.unlockWithPin("7890".toCharArray()))
+        assertTrue(authSession.unlockVaultWithPin("7890".toCharArray()))
     }
 
     private fun setUpLockedVaultRoute(
