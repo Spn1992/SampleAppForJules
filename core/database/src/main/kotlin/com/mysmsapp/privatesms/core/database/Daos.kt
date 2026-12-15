@@ -28,6 +28,9 @@ interface ScopedMoveRuleDao {
     @Query("SELECT COUNT(*) FROM scoped_move_rules")
     suspend fun countAll(): Int
 
+    @Query("SELECT COALESCE(MAX(updatedAtEpochMs), 0) FROM scoped_move_rules")
+    suspend fun getMaxUpdatedAt(): Long
+
     @Query("DELETE FROM scoped_move_rules WHERE ruleId = :ruleId")
     suspend fun deleteRuleById(ruleId: String)
 }
@@ -45,6 +48,9 @@ interface SingleMessageOverrideDao {
 
     @Query("SELECT COUNT(*) FROM single_message_overrides")
     suspend fun countAll(): Int
+
+    @Query("SELECT COALESCE(MAX(updatedAtEpochMs), 0) FROM single_message_overrides")
+    suspend fun getMaxUpdatedAt(): Long
 
     @Query("DELETE FROM single_message_overrides WHERE messageId = :messageId")
     suspend fun deleteByMessageId(messageId: String)
