@@ -424,52 +424,63 @@ class VaultPinStoreAndAuthSessionTest {
     fun `async ioDispatcher offloads VaultPinStore IO from caller thread and coalesces back-to-back writes`() =
         runBlocking {
             val callerThreadName = Thread.currentThread().name
-            val initialRecord =
-                VaultPinRecord(
-                    saltBase64 = "AQIDBAUGBwgJCgsMDQ4PEA==",
-                    pinHashBase64 = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
-                    pbkdf2Iterations = 10_000,
-                    failedAttempts = 2,
-                    throttledUntilMillis = 999_999L,
-                    appLockEnabled = true,
+            val readStarted = CountDownLatch(1)
+            val allowRead = CountDownLatch(1)
+            val firstWriteStarted = CountDownLatch(1)
+            val allowFirstWrite = CountDownLatch(1)
+            val store =
+                ThreadRecordingDelayedVaultPinStore(
+                    initialRecord =
+                        VaultPinRecord(
+                            saltBase64 = "AQIDBAUGBwgJCgsMDQ4PEA==",
+                            pinHashBase64 = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+                            pbkdf2Iterations = 10_000,
+                            failedAttempts = 2,
+                            throttledUntilMillis = 999_999L,
+                            appLockEnabled = true,
+                        ),
+                    delayMillis = 0L,
+                    readStartedLatch = readStarted,
+                    allowReadLatch = allowRead,
+                    firstWriteStartedLatch = firstWriteStarted,
+                    allowFirstWriteLatch = allowFirstWrite,
                 )
-            val store = ThreadRecordingDelayedVaultPinStore(initialRecord = initialRecord, delayMillis = 50L)
             val executor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "vault-io-test") }
             try {
-                val initStartNs = System.nanoTime()
                 val session =
                     VaultAuthSessionManager(
                         pinStore = store,
                         pbkdf2Iterations = 10_000,
                         ioDispatcher = executor.asCoroutineDispatcher(),
                     )
-                val initElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - initStartNs)
-                assertTrue(initElapsedMs < 40L, "Constructor must not block caller thread (was ${initElapsedMs}ms)")
+                assertFalse(session.isAuthStateHydrated.value)
+                assertTrue(readStarted.await(5, TimeUnit.SECONDS))
+                allowRead.countDown()
 
                 session.awaitHydration()
                 assertTrue(session.isAuthStateHydrated.value)
                 assertTrue(session.isAppLockEnabled.value)
                 assertEquals(2, session.failedAttempts.value)
 
-                val mutateStartNs = System.nanoTime()
+                // Trigger write #1 and hold it in flight while queuing 3 rapid mutations
                 session.unlockWithBiometricSuccess()
+                assertTrue(firstWriteStarted.await(5, TimeUnit.SECONDS))
                 session.setAppLockEnabled(false)
-                val mutateElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - mutateStartNs)
-                assertTrue(mutateElapsedMs < 25L, "Mutators must not block caller thread (was ${mutateElapsedMs}ms)")
+                session.setAppLockEnabled(true)
+                session.setAppLockEnabled(false)
                 assertFalse(session.isAppLockEnabled.value)
                 assertEquals(0, session.failedAttempts.value)
+                allowFirstWrite.countDown()
 
                 session.flushPendingPersistence()
-                assertTrue(store.readThreads.isNotEmpty())
-                assertTrue(store.readThreads.none { it == callerThreadName })
-                assertTrue(store.writeThreads.none { it == callerThreadName })
-                assertTrue(
-                    store.writeCount <= 1,
-                    "Back-to-back biometric unlock + disable should coalesce to <= 1 write (was ${store.writeCount})",
-                )
+                assertTrue(store.readThreads.isNotEmpty() && store.readThreads.none { it == callerThreadName })
+                assertTrue(store.writeThreads.isNotEmpty() && store.writeThreads.none { it == callerThreadName })
+                assertEquals(2, store.writeCount)
                 assertFalse(store.latestRecord().appLockEnabled)
                 assertEquals(0, store.latestRecord().failedAttempts)
             } finally {
+                allowRead.countDown()
+                allowFirstWrite.countDown()
                 executor.shutdownNow()
             }
         }
@@ -480,6 +491,8 @@ internal class ThreadRecordingDelayedVaultPinStore(
     private val delayMillis: Long = 50L,
     private val readStartedLatch: CountDownLatch? = null,
     private val allowReadLatch: CountDownLatch? = null,
+    private val firstWriteStartedLatch: CountDownLatch? = null,
+    private val allowFirstWriteLatch: CountDownLatch? = null,
 ) : VaultPinStore {
     override val policy: VaultPinKeyPolicy = VaultPinKeyPolicy()
     private val delegate = InMemoryVaultPinStore().apply { write(initialRecord) }
@@ -502,6 +515,10 @@ internal class ThreadRecordingDelayedVaultPinStore(
 
     override fun write(record: VaultPinRecord) {
         writeThreads.add(Thread.currentThread().name)
+        if (writeCount == 0) {
+            firstWriteStartedLatch?.countDown()
+            allowFirstWriteLatch?.await(5, TimeUnit.SECONDS)
+        }
         if (delayMillis > 0L) Thread.sleep(delayMillis)
         writeCount += 1
         delegate.write(record)

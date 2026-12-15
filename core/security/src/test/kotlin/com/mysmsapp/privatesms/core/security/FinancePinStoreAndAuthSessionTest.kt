@@ -200,6 +200,10 @@ class FinancePinStoreAndAuthSessionTest {
     fun `async ioDispatcher offloads FinancePinStore IO from caller thread and coalesces writes`() =
         runBlocking {
             val callerThreadName = Thread.currentThread().name
+            val readStarted = CountDownLatch(1)
+            val allowRead = CountDownLatch(1)
+            val firstWriteStarted = CountDownLatch(1)
+            val allowFirstWrite = CountDownLatch(1)
             val initialRecord =
                 FinancePinRecord(
                     financeLockEnabled = true,
@@ -209,39 +213,50 @@ class FinancePinStoreAndAuthSessionTest {
                     failedAttempts = 2,
                     throttledUntilMillis = 999_999L,
                 )
-            val store = ThreadRecordingDelayedFinancePinStore(initialRecord = initialRecord, delayMillis = 50L)
+            val store =
+                ThreadRecordingDelayedFinancePinStore(
+                    initialRecord = initialRecord,
+                    delayMillis = 0L,
+                    readStartedLatch = readStarted,
+                    allowReadLatch = allowRead,
+                    firstWriteStartedLatch = firstWriteStarted,
+                    allowFirstWriteLatch = allowFirstWrite,
+                )
             val executor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "finance-io-test") }
             try {
-                val initStartNs = System.nanoTime()
                 val session =
                     FinanceAuthSessionManager(
                         pinStore = store,
                         pbkdf2Iterations = 10_000,
                         ioDispatcher = executor.asCoroutineDispatcher(),
                     )
-                val initElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - initStartNs)
-                assertTrue(initElapsedMs < 40L, "Constructor must not block caller thread (was ${initElapsedMs}ms)")
+                assertFalse(session.isAuthStateHydrated.value)
+                assertTrue(readStarted.await(5, TimeUnit.SECONDS))
+                allowRead.countDown()
 
                 session.awaitHydration()
                 assertTrue(session.isAuthStateHydrated.value)
                 assertTrue(session.isFinanceLockEnabled.value)
 
-                val mutateStartNs = System.nanoTime()
+                // Trigger write #1 and hold it in flight while queuing 3 rapid mutations
                 session.unlockWithBiometricSuccess()
+                assertTrue(firstWriteStarted.await(5, TimeUnit.SECONDS))
                 session.setFinanceLockEnabled(false)
-                val mutateElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - mutateStartNs)
-                assertTrue(mutateElapsedMs < 25L, "Mutators must not block caller thread (was ${mutateElapsedMs}ms)")
+                session.setFinanceLockEnabled(true)
+                session.setFinanceLockEnabled(false)
+                allowFirstWrite.countDown()
 
                 session.flushPendingPersistence()
+                assertTrue(store.readThreads.isNotEmpty())
                 assertTrue(store.readThreads.none { it == callerThreadName })
+                assertTrue(store.writeThreads.isNotEmpty())
                 assertTrue(store.writeThreads.none { it == callerThreadName })
-                assertTrue(
-                    store.writeCount <= 1,
-                    "Back-to-back biometric unlock + disable should coalesce to <= 1 write (was ${store.writeCount})",
-                )
+                assertEquals(2, store.writeCount)
                 assertFalse(store.latestRecord().financeLockEnabled)
                 assertEquals(0, store.latestRecord().failedAttempts)
             } finally {
+                allowRead.countDown()
+                allowFirstWrite.countDown()
                 executor.shutdownNow()
             }
         }
@@ -288,6 +303,8 @@ private class ThreadRecordingDelayedFinancePinStore(
     private val delayMillis: Long = 50L,
     private val readStartedLatch: CountDownLatch? = null,
     private val allowReadLatch: CountDownLatch? = null,
+    private val firstWriteStartedLatch: CountDownLatch? = null,
+    private val allowFirstWriteLatch: CountDownLatch? = null,
 ) : FinancePinStore {
     override val policy: FinancePinKeyPolicy = FinancePinKeyPolicy()
     private val delegate = InMemoryFinancePinStore().apply { write(initialRecord) }
@@ -310,6 +327,10 @@ private class ThreadRecordingDelayedFinancePinStore(
 
     override fun write(record: FinancePinRecord) {
         writeThreads.add(Thread.currentThread().name)
+        if (writeCount == 0) {
+            firstWriteStartedLatch?.countDown()
+            allowFirstWriteLatch?.await(5, TimeUnit.SECONDS)
+        }
         if (delayMillis > 0L) Thread.sleep(delayMillis)
         writeCount += 1
         delegate.write(record)
