@@ -125,6 +125,43 @@ data class ThreadSmsRecord(
                 Telephony.Sms.MESSAGE_TYPE_FAILED -> OutboundDeliveryState.FAILED
                 else -> null
             }
+
+    fun toCursor(): ThreadMessageCursor =
+        ThreadMessageCursor(
+            timestampEpochMs = timestampEpochMs,
+            providerId = providerId,
+            isMms = isMms,
+        )
+}
+
+/**
+ * Composite keyset cursor matching chronological thread ordering `(timestampEpochMs, providerId, isMms)`.
+ */
+data class ThreadMessageCursor(
+    val timestampEpochMs: Long,
+    val providerId: Long,
+    val isMms: Boolean,
+) {
+    fun isStrictlyAfter(
+        timestampEpochMs: Long,
+        providerId: Long,
+        isMms: Boolean,
+    ): Boolean {
+        if (timestampEpochMs != this.timestampEpochMs) {
+            return timestampEpochMs < this.timestampEpochMs
+        }
+        if (providerId != this.providerId) {
+            return providerId < this.providerId
+        }
+        return !isMms && this.isMms
+    }
+
+    fun isStrictlyAfter(record: ThreadSmsRecord): Boolean =
+        isStrictlyAfter(
+            timestampEpochMs = record.timestampEpochMs,
+            providerId = record.providerId,
+            isMms = record.isMms,
+        )
 }
 
 /**
@@ -167,14 +204,15 @@ interface TelephonyThreadRepository {
         fallbackAddress: String? = null,
         beforeTimestampEpochMs: Long? = null,
         pageSize: Int = DEFAULT_THREAD_PAGE_SIZE,
+        beforeCursor: ThreadMessageCursor? = null,
     ): ThreadMessagePage {
         val effectivePageSize = pageSize.coerceAtLeast(1)
         val all = loadMessagesForThread(threadId = threadId, fallbackAddress = fallbackAddress)
         val filtered =
-            if (beforeTimestampEpochMs != null) {
-                all.filter { it.timestampEpochMs < beforeTimestampEpochMs }
-            } else {
-                all
+            when {
+                beforeCursor != null -> all.filter { beforeCursor.isStrictlyAfter(it) }
+                beforeTimestampEpochMs != null -> all.filter { it.timestampEpochMs < beforeTimestampEpochMs }
+                else -> all
             }
         val hasMoreOlder = filtered.size > effectivePageSize
         val pageRecords =
@@ -305,6 +343,7 @@ class AndroidTelephonyThreadRepository(
         fallbackAddress: String?,
         beforeTimestampEpochMs: Long?,
         pageSize: Int,
+        beforeCursor: ThreadMessageCursor?,
     ): ThreadMessagePage =
         withContext(ioDispatcher) {
             if (!accessGuard.canReadHistoricalTelephony()) {
@@ -324,6 +363,7 @@ class AndroidTelephonyThreadRepository(
                 return@withContext loadFallbackAddressPage(
                     normalizedFallback = normalizedFallback,
                     beforeTimestampEpochMs = beforeTimestampEpochMs,
+                    beforeCursor = beforeCursor,
                     queryLimit = queryLimit,
                     effectivePageSize = effectivePageSize,
                 )
@@ -333,6 +373,7 @@ class AndroidTelephonyThreadRepository(
                 effectiveThreadId = effectiveThreadId,
                 normalizedFallback = normalizedFallback,
                 beforeTimestampEpochMs = beforeTimestampEpochMs,
+                beforeCursor = beforeCursor,
                 queryLimit = queryLimit,
                 effectivePageSize = effectivePageSize,
             )
@@ -341,6 +382,7 @@ class AndroidTelephonyThreadRepository(
     private fun loadFallbackAddressPage(
         normalizedFallback: String,
         beforeTimestampEpochMs: Long?,
+        beforeCursor: ThreadMessageCursor?,
         queryLimit: Int,
         effectivePageSize: Int,
     ): ThreadMessagePage {
@@ -348,6 +390,7 @@ class AndroidTelephonyThreadRepository(
             querySmsRowsByAddressWithFallback(
                 address = normalizedFallback,
                 beforeTimestampEpochMs = beforeTimestampEpochMs,
+                beforeCursor = beforeCursor,
                 limit = queryLimit,
                 descending = true,
             )
@@ -355,6 +398,7 @@ class AndroidTelephonyThreadRepository(
             mmsBatcher.queryMmsHeaders(
                 threadId = -1L,
                 beforeTimestampEpochMs = beforeTimestampEpochMs,
+                beforeCursor = beforeCursor,
                 limit = queryLimit,
                 descending = true,
             )
@@ -370,10 +414,12 @@ class AndroidTelephonyThreadRepository(
         return ThreadMessagePage(records = pageRecords, hasMoreOlder = hasMoreOlder)
     }
 
+    @Suppress("LongParameterList")
     private fun loadResolvedThreadPage(
         effectiveThreadId: Long,
         normalizedFallback: String,
         beforeTimestampEpochMs: Long?,
+        beforeCursor: ThreadMessageCursor?,
         queryLimit: Int,
         effectivePageSize: Int,
     ): ThreadMessagePage {
@@ -381,6 +427,7 @@ class AndroidTelephonyThreadRepository(
             querySmsRowsForThread(
                 threadId = effectiveThreadId,
                 beforeTimestampEpochMs = beforeTimestampEpochMs,
+                beforeCursor = beforeCursor,
                 limit = queryLimit,
                 descending = true,
             )
@@ -388,6 +435,7 @@ class AndroidTelephonyThreadRepository(
             mmsBatcher.queryMmsHeaders(
                 threadId = effectiveThreadId,
                 beforeTimestampEpochMs = beforeTimestampEpochMs,
+                beforeCursor = beforeCursor,
                 limit = queryLimit,
                 descending = true,
             )
@@ -396,6 +444,7 @@ class AndroidTelephonyThreadRepository(
                 querySmsRowsByAddressWithFallback(
                     address = normalizedFallback,
                     beforeTimestampEpochMs = beforeTimestampEpochMs,
+                    beforeCursor = beforeCursor,
                     limit = queryLimit,
                     descending = true,
                 )
@@ -498,7 +547,7 @@ class AndroidTelephonyThreadRepository(
                         val id = cursor.getLongOrDefault(Telephony.Sms._ID, 0L)
                         count += 1
                         if (id > maxId) maxId = id
-                        statusHash = 31 * statusHash + (id.toInt() xor type)
+                        statusHash += mixSignatureBits(id, type)
                     }
                 }
         }
@@ -533,11 +582,22 @@ class AndroidTelephonyThreadRepository(
                         val st = cursor.getIntOrDefault(Telephony.Mms.STATUS, 0)
                         count += 1
                         if (id > maxId) maxId = id
-                        statusHash = 31 * statusHash + (id.toInt() xor (box shl 8) xor (mType shl 4) xor st)
+                        statusHash += mixSignatureBits(id, (box shl 16) xor (mType shl 8) xor st)
                     }
                 }
         }
         return SignatureStats(count = count, maxId = maxId, statusHash = statusHash)
+    }
+
+    private fun mixSignatureBits(
+        id: Long,
+        statusBits: Int,
+    ): Int {
+        var h = (id xor (id ushr 32)).toInt() * SIGNATURE_HASH_GOLDEN_RATIO
+        h = (h xor statusBits) * SIGNATURE_HASH_MIX_A
+        h = h xor (h ushr 13)
+        h *= SIGNATURE_HASH_MIX_B
+        return h xor (h ushr 16)
     }
 
     private data class SignatureStats(
@@ -918,23 +978,24 @@ class AndroidTelephonyThreadRepository(
     private fun querySmsRowsForThread(
         threadId: Long,
         beforeTimestampEpochMs: Long? = null,
+        beforeCursor: ThreadMessageCursor? = null,
         limit: Int? = null,
         descending: Boolean = false,
     ): List<ThreadSmsRecord> {
-        val clauses = ArrayList<String>(2)
-        val args = ArrayList<String>(2)
+        val clauses = ArrayList<String>(3)
+        val args = ArrayList<String>(5)
         clauses += "${Telephony.Sms.THREAD_ID} = ?"
         args += threadId.toString()
-        if (beforeTimestampEpochMs != null) {
-            clauses += "${Telephony.Sms.DATE} < ?"
-            args += beforeTimestampEpochMs.toString()
-        }
+        clauses += "${Telephony.Sms.TYPE} != ?"
+        args += Telephony.Sms.MESSAGE_TYPE_DRAFT.toString()
+        appendSmsKeysetClause(clauses, args, beforeTimestampEpochMs, beforeCursor)
         return querySmsRows(
             selection = clauses.joinToString(" AND "),
             selectionArgs = args.toTypedArray(),
             threadIdFilter = threadId,
             addressFilter = null,
             beforeTimestampEpochMs = beforeTimestampEpochMs,
+            beforeCursor = beforeCursor,
             limit = limit,
             descending = descending,
         )
@@ -943,17 +1004,17 @@ class AndroidTelephonyThreadRepository(
     private fun querySmsRowsByAddressWithFallback(
         address: String,
         beforeTimestampEpochMs: Long? = null,
+        beforeCursor: ThreadMessageCursor? = null,
         limit: Int? = null,
         descending: Boolean = false,
     ): List<ThreadSmsRecord> {
-        val exactClauses = ArrayList<String>(2)
-        val exactArgs = ArrayList<String>(2)
+        val exactClauses = ArrayList<String>(3)
+        val exactArgs = ArrayList<String>(5)
         exactClauses += "${Telephony.Sms.ADDRESS} = ?"
         exactArgs += address
-        if (beforeTimestampEpochMs != null) {
-            exactClauses += "${Telephony.Sms.DATE} < ?"
-            exactArgs += beforeTimestampEpochMs.toString()
-        }
+        exactClauses += "${Telephony.Sms.TYPE} != ?"
+        exactArgs += Telephony.Sms.MESSAGE_TYPE_DRAFT.toString()
+        appendSmsKeysetClause(exactClauses, exactArgs, beforeTimestampEpochMs, beforeCursor)
         val exact =
             querySmsRows(
                 selection = exactClauses.joinToString(" AND "),
@@ -961,6 +1022,7 @@ class AndroidTelephonyThreadRepository(
                 threadIdFilter = -1L,
                 addressFilter = address,
                 beforeTimestampEpochMs = beforeTimestampEpochMs,
+                beforeCursor = beforeCursor,
                 limit = limit,
                 descending = descending,
             )
@@ -969,16 +1031,20 @@ class AndroidTelephonyThreadRepository(
         }
         val targetKey = normalizeAddressForMatch(address)
         if (targetKey.isEmpty()) return emptyList()
-        val fallbackSelection = if (beforeTimestampEpochMs != null) "${Telephony.Sms.DATE} < ?" else null
-        val fallbackArgs = beforeTimestampEpochMs?.let { arrayOf(it.toString()) }
+        val fallbackClauses = ArrayList<String>(2)
+        val fallbackArgs = ArrayList<String>(4)
+        fallbackClauses += "${Telephony.Sms.TYPE} != ?"
+        fallbackArgs += Telephony.Sms.MESSAGE_TYPE_DRAFT.toString()
+        appendSmsKeysetClause(fallbackClauses, fallbackArgs, beforeTimestampEpochMs, beforeCursor)
         val fallbackRows =
             querySmsRows(
-                selection = fallbackSelection,
-                selectionArgs = fallbackArgs,
+                selection = fallbackClauses.joinToString(" AND "),
+                selectionArgs = fallbackArgs.toTypedArray(),
                 threadIdFilter = -1L,
                 addressFilter = null,
                 normalizedAddressKeyFilter = targetKey,
                 beforeTimestampEpochMs = beforeTimestampEpochMs,
+                beforeCursor = beforeCursor,
                 limit = null,
                 descending = descending,
             )
@@ -986,6 +1052,27 @@ class AndroidTelephonyThreadRepository(
             fallbackRows.take(limit)
         } else {
             fallbackRows
+        }
+    }
+
+    private fun appendSmsKeysetClause(
+        clauses: MutableList<String>,
+        args: MutableList<String>,
+        beforeTimestampEpochMs: Long?,
+        beforeCursor: ThreadMessageCursor?,
+    ) {
+        if (beforeCursor != null) {
+            val idOp = if (beforeCursor.isMms) "<=" else "<"
+            clauses += "(${Telephony.Sms.DATE} < ? OR (${Telephony.Sms.DATE} = ? AND ${Telephony.Sms._ID} $idOp ?))"
+            val tsArg = beforeCursor.timestampEpochMs.toString()
+            args += tsArg
+            args += tsArg
+            args += beforeCursor.providerId.toString()
+            return
+        }
+        if (beforeTimestampEpochMs != null) {
+            clauses += "${Telephony.Sms.DATE} < ?"
+            args += beforeTimestampEpochMs.toString()
         }
     }
 
@@ -997,6 +1084,7 @@ class AndroidTelephonyThreadRepository(
         addressFilter: String?,
         normalizedAddressKeyFilter: String? = null,
         beforeTimestampEpochMs: Long? = null,
+        beforeCursor: ThreadMessageCursor? = null,
         limit: Int? = null,
         descending: Boolean = false,
     ): List<ThreadSmsRecord> {
@@ -1025,6 +1113,7 @@ class AndroidTelephonyThreadRepository(
                                 addressFilter = addressFilter,
                                 normalizedAddressKeyFilter = normalizedAddressKeyFilter,
                                 beforeTimestampEpochMs = beforeTimestampEpochMs,
+                                beforeCursor = beforeCursor,
                             ) ?: continue
                         rows += record
                     }
@@ -1033,16 +1122,25 @@ class AndroidTelephonyThreadRepository(
         return rows
     }
 
+    @Suppress("LongParameterList")
     private fun readSmsRowIfMatching(
         cursor: Cursor,
         threadIdFilter: Long,
         addressFilter: String?,
         normalizedAddressKeyFilter: String?,
         beforeTimestampEpochMs: Long?,
+        beforeCursor: ThreadMessageCursor?,
     ): ThreadSmsRecord? {
+        val providerId = cursor.getLongOrDefault(Telephony.Sms._ID, 0L)
         val timestamps = cursor.readSmsTimestamps()
         val effectiveDate = if (timestamps.date.value > 0L) timestamps.date.value else timestamps.dateSent.value
-        if (beforeTimestampEpochMs != null && effectiveDate >= beforeTimestampEpochMs) return null
+        val outsideKeyset =
+            when {
+                beforeCursor != null -> !beforeCursor.isStrictlyAfter(effectiveDate, providerId, isMms = false)
+                beforeTimestampEpochMs != null -> effectiveDate >= beforeTimestampEpochMs
+                else -> false
+            }
+        if (outsideKeyset) return null
 
         val rowType = cursor.getIntOrDefault(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_INBOX)
         if (rowType == Telephony.Sms.MESSAGE_TYPE_DRAFT) return null
@@ -1060,7 +1158,7 @@ class AndroidTelephonyThreadRepository(
         if (!matchesThread) return null
 
         return ThreadSmsRecord(
-            providerId = cursor.getLongOrDefault(Telephony.Sms._ID, 0L),
+            providerId = providerId,
             threadId = rowThreadId,
             address = rowAddress,
             body = cursor.getMmsStringOrEmpty(Telephony.Sms.BODY),
@@ -1169,6 +1267,9 @@ class AndroidTelephonyThreadRepository(
 
     companion object {
         const val DEFAULT_OBSERVER_DEBOUNCE_MS = 250L
+        private const val SIGNATURE_HASH_GOLDEN_RATIO = -0x61c88647 // 0x9E3779B9
+        private const val SIGNATURE_HASH_MIX_A = -0x7a143595 // 0x85EBCA6B
+        private const val SIGNATURE_HASH_MIX_B = -0x3d4d51cb // 0xC2B2AE35
 
         private val THREAD_ASC_COMPARATOR =
             compareBy<ThreadSmsRecord> { it.timestampEpochMs }

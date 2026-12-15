@@ -165,6 +165,13 @@ class OfflinePassbookRepository
             }
         }
 
+        suspend fun deleteTransactionsByPrimarySourceSmsIds(sourceSmsIds: List<String>) {
+            if (sourceSmsIds.isEmpty()) return
+            for (chunk in sourceSmsIds.distinct().chunked(DEFAULT_DELETE_CHUNK_SIZE)) {
+                dao.deleteTransactionsByPrimarySourceSmsIds(chunk)
+            }
+        }
+
         suspend fun persistDerivedLedgerOnly(
             summary: MonthlyPassbookSummary,
             nowMillis: Long = System.currentTimeMillis(),

@@ -100,6 +100,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -379,31 +380,59 @@ fun ConversationMoveRuleScreen(
                         outboundMetaByMessageId = state.outboundMetaByMessageId,
                     )
                 }
+            val hasDatePill = !messageListState.usePerDaySeparators && state.dateLabel.isNotBlank()
+            val hasPhishingBanner = activePhishingBanner != null
+            val headerCount = (if (hasDatePill) 1 else 0) + (if (hasPhishingBanner) 1 else 0)
             val listState = rememberLazyListState()
-            var previousOldestItemKey by remember { mutableStateOf<String?>(null) }
+            var previousOldestMessageKey by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
+            var previousOldestLazyIndex by remember(state.threadHeader.rawSender) { mutableStateOf<Int?>(null) }
+            var hasInitializedScroll by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
 
-            LaunchedEffect(messageListState.timelineItems) {
+            val currentTimelineItems by rememberUpdatedState(messageListState.timelineItems)
+            val currentHeaderCount by rememberUpdatedState(headerCount)
+            val currentOnLoadOlderMessages by rememberUpdatedState(onLoadOlderMessages)
+
+            LaunchedEffect(messageListState.timelineItems, headerCount) {
                 val items = messageListState.timelineItems
-                val currentOldestKey = items.firstOrNull()?.key
-                val prevOldestKey = previousOldestItemKey
-                if (prevOldestKey != null && currentOldestKey != null && prevOldestKey != currentOldestKey) {
-                    val shiftedIndex = items.indexOfFirst { it.key == prevOldestKey }
-                    if (shiftedIndex > 0) {
-                        listState.scrollToItem(
-                            index = listState.firstVisibleItemIndex + shiftedIndex,
-                            scrollOffset = listState.firstVisibleItemScrollOffset,
-                        )
+                val currentOldestIndex = items.indexOfFirst { it is ConversationTimelineItem.MessageItem }
+                val currentOldestKey = items.getOrNull(currentOldestIndex)?.key
+                val currentOldestLazyIndex =
+                    if (currentOldestIndex >= 0) headerCount + currentOldestIndex else null
+                val prevKey = previousOldestMessageKey
+                val prevLazyIndex = previousOldestLazyIndex
+                val oldestKeyChanged = prevKey != null && currentOldestKey != null && prevKey != currentOldestKey
+                if (oldestKeyChanged && prevLazyIndex != null) {
+                    val shiftedTimelineIndex = items.indexOfFirst { it.key == prevKey }
+                    if (shiftedTimelineIndex >= 0) {
+                        val indexDelta = (headerCount + shiftedTimelineIndex) - prevLazyIndex
+                        if (indexDelta > 0) {
+                            listState.scrollToItem(
+                                index = (listState.firstVisibleItemIndex + indexDelta).coerceAtLeast(0),
+                                scrollOffset = listState.firstVisibleItemScrollOffset,
+                            )
+                        }
                     }
                 }
-                previousOldestItemKey = currentOldestKey
+                previousOldestMessageKey = currentOldestKey
+                previousOldestLazyIndex = currentOldestLazyIndex
+                if (items.isNotEmpty()) {
+                    hasInitializedScroll = true
+                }
             }
 
-            LaunchedEffect(listState, state.hasMoreOlderMessages, state.isLoadingOlderMessages) {
-                if (!state.hasMoreOlderMessages || state.isLoadingOlderMessages) return@LaunchedEffect
-                snapshotFlow { listState.firstVisibleItemIndex }.collect { firstVisibleIndex ->
-                    val isNearTop = firstVisibleIndex <= 3 && messageListState.timelineItems.isNotEmpty()
+            LaunchedEffect(listState, state.hasMoreOlderMessages, state.isLoadingOlderMessages, hasInitializedScroll) {
+                if (!hasInitializedScroll || !state.hasMoreOlderMessages || state.isLoadingOlderMessages) {
+                    return@LaunchedEffect
+                }
+                snapshotFlow {
+                    listState.isScrollInProgress to listState.firstVisibleItemIndex
+                }.collect { (isScrolling, firstVisibleIndex) ->
+                    val isNearTop =
+                        isScrolling &&
+                            firstVisibleIndex <= currentHeaderCount + 3 &&
+                            currentTimelineItems.isNotEmpty()
                     if (isNearTop) {
-                        onLoadOlderMessages()
+                        currentOnLoadOlderMessages()
                     }
                 }
             }
@@ -416,7 +445,7 @@ fun ConversationMoveRuleScreen(
                         .fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             ) {
-                if (!messageListState.usePerDaySeparators && state.dateLabel.isNotBlank()) {
+                if (hasDatePill) {
                     item(key = "conversation_date_pill") {
                         ConversationDateSeparator(
                             label = state.dateLabel,
@@ -426,7 +455,7 @@ fun ConversationMoveRuleScreen(
                 }
 
                 // Requirement 2: Phishing banner when OTP or banking text arrives on -P
-                if (activePhishingBanner != null) {
+                if (hasPhishingBanner) {
                     item(key = "conversation_phishing_banner") {
                         PromotionalPhishingWarningBanner(
                             banner = activePhishingBanner,

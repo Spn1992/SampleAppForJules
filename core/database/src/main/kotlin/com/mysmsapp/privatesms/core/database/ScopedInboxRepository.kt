@@ -100,6 +100,13 @@ class ScopedInboxRepository(
                 referenceTimeEpochMillis = nowEpochMs,
             )
         val validTxnByMsgId = ledgerSummary.allTransactions.associateBy { it.sourceSmsId }
+        val linkedSmsIds =
+            buildSet {
+                for (txn in ledgerSummary.allTransactions) {
+                    add(txn.sourceSmsId)
+                    txn.pairedSourceSmsId?.let { add(it) }
+                }
+            }
 
         passbookRepository.persistComputedLedger(
             messages = smsRecords,
@@ -108,11 +115,12 @@ class ScopedInboxRepository(
         )
         val nonTransactionIds =
             decisions.mapNotNull { (sms, _) ->
-                sms.messageId.takeIf { validTxnByMsgId[it] == null }
+                sms.messageId.takeIf { it !in linkedSmsIds }
             }
         if (nonTransactionIds.isNotEmpty()) {
             // Ensure messages moved out of Transactions or rejected by anchors do not linger in Passbook
-            passbookRepository.deleteTransactionsBySourceSmsIds(nonTransactionIds)
+            // without deleting primary transactions that paired with a secondary SMS ID in an earlier batch.
+            passbookRepository.deleteTransactionsByPrimarySourceSmsIds(nonTransactionIds)
         }
         return validTxnByMsgId
     }
