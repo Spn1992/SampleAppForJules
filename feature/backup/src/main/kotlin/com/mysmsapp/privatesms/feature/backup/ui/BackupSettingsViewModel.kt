@@ -6,7 +6,6 @@ import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
-import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.ScheduleFrequency
@@ -14,10 +13,8 @@ import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.feature.backup.BuildConfig
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
-import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectResult
-import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRequest
-import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthResult
 import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveOAuthClient
+import com.mysmsapp.privatesms.feature.backup.drive.PendingDriveOAuthRequest
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
@@ -97,7 +94,8 @@ class BackupSettingsViewModel
         private val _uiState = MutableStateFlow(buildInitialState())
         val uiState: StateFlow<BackupSettingsUiState> = _uiState.asStateFlow()
 
-        private var pendingOAuthRequest: DriveOAuthRequest? = null
+        @Volatile
+        private var isExchangingOAuthCode: Boolean = false
 
         init {
             loadCredentialsAsync()
@@ -127,6 +125,7 @@ class BackupSettingsViewModel
                             )
                         }
                     }
+                    restorePendingDriveOAuthState()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -137,6 +136,16 @@ class BackupSettingsViewModel
                         )
                     }
                 }
+            }
+        }
+
+        private suspend fun restorePendingDriveOAuthState() {
+            if (!_uiState.value.isDriveSupportedInFlavor) return
+            val restored =
+                loadRestoredPendingDriveOAuth(configRepository, clockEpochMs(), effectiveIoDispatcher) ?: return
+            _uiState.update { it.copy(isAuthorizingDrive = true) }
+            restored.pendingRedirectUri?.let { redirectUri ->
+                processDriveOAuthRedirectUri(redirectUri, preloadedPending = restored.pendingRequest)
             }
         }
 
@@ -195,15 +204,9 @@ class BackupSettingsViewModel
         fun onToggleDriveSync(enabled: Boolean) {
             if (!_uiState.value.isDriveSupportedInFlavor) return
             if (!enabled) {
-                val current = configRepository.getDriveSyncStatus()
-                configRepository.updateDriveSyncStatus(current.copy(enabled = false))
-                pendingOAuthRequest = null
-                _uiState.update {
-                    it.copy(
-                        isAuthorizingDrive = false,
-                        pendingDriveOAuthUrl = null,
-                    )
-                }
+                configRepository.updateDriveSyncStatus(configRepository.getDriveSyncStatus().copy(enabled = false))
+                viewModelScope.launch { clearPendingDriveOAuthState(configRepository, effectiveIoDispatcher) }
+                _uiState.update { it.copy(isAuthorizingDrive = false, pendingDriveOAuthUrl = null) }
                 refreshState()
                 return
             }
@@ -214,11 +217,10 @@ class BackupSettingsViewModel
                     withContext(effectiveIoDispatcher) {
                         hasUsableDriveToken(configRepository, clockEpochMs(), TOKEN_EXPIRY_SKEW_MS)
                     }
-                val hasBlockingAuthError =
-                    currentStatus.lastErrorType == DriveOAuthErrorType.INVALID_GRANT ||
-                        currentStatus.lastErrorType == DriveOAuthErrorType.CLIENT_USER_MISMATCH
+                val hasScopeMismatch =
+                    currentStatus.grantedScopeMode != null && currentStatus.grantedScopeMode != currentStatus.scopeMode
 
-                if (hasUsableToken && !hasBlockingAuthError) {
+                if (hasUsableToken && !hasBlockingDriveAuthError(currentStatus.lastErrorType) && !hasScopeMismatch) {
                     configRepository.updateDriveSyncStatus(currentStatus.copy(enabled = true))
                     refreshState()
                     _uiState.update {
@@ -259,9 +261,16 @@ class BackupSettingsViewModel
         }
 
         private fun applyDriveScopeMode(mode: DriveSyncScopeMode) {
-            val updated = configRepository.getDriveSyncStatus().copy(scopeMode = mode)
-            configRepository.updateDriveSyncStatus(updated)
-            refreshState()
+            if (!applyDriveScopeModeConfig(configRepository, mode)) {
+                refreshState()
+                return
+            }
+            viewModelScope.launch {
+                resetDriveTokensForScopeChange(configRepository, effectiveIoDispatcher)
+                _uiState.update { it.copy(isAuthorizingDrive = false, pendingDriveOAuthUrl = null) }
+                refreshState()
+                startDriveOAuthFlow()
+            }
         }
 
         fun onReconnectDriveOAuth() {
@@ -276,7 +285,6 @@ class BackupSettingsViewModel
                 try {
                     driveOAuthClient.createAuthorizationRequest(scopeMode)
                 } catch (e: Exception) {
-                    pendingOAuthRequest = null
                     _uiState.update {
                         it.copy(
                             isAuthorizingDrive = false,
@@ -286,13 +294,20 @@ class BackupSettingsViewModel
                     }
                     return
                 }
-            pendingOAuthRequest = request
-            _uiState.update {
-                it.copy(
-                    isAuthorizingDrive = true,
-                    pendingDriveOAuthUrl = request.authorizationUrl,
-                    statusMessage = null,
-                )
+            val pendingRequest = request.toPending(createdAtEpochMs = clockEpochMs())
+            _uiState.update { it.copy(isAuthorizingDrive = true, pendingDriveOAuthUrl = null, statusMessage = null) }
+            viewModelScope.launch {
+                withContext(effectiveIoDispatcher) {
+                    configRepository.consumePendingDriveOAuthRedirectUri()
+                    configRepository.setPendingDriveOAuthRequest(pendingRequest)
+                }
+                _uiState.update {
+                    it.copy(
+                        isAuthorizingDrive = true,
+                        pendingDriveOAuthUrl = request.authorizationUrl,
+                        statusMessage = null,
+                    )
+                }
             }
         }
 
@@ -301,48 +316,50 @@ class BackupSettingsViewModel
         }
 
         fun onDriveOAuthBrowserLaunchFailed(message: String) {
-            pendingOAuthRequest = null
-            _uiState.update {
-                it.copy(
-                    isAuthorizingDrive = false,
-                    pendingDriveOAuthUrl = null,
-                    statusMessage = message,
-                )
+            viewModelScope.launch { clearPendingDriveOAuthState(configRepository, effectiveIoDispatcher) }
+            _uiState.update { it.copy(isAuthorizingDrive = false, pendingDriveOAuthUrl = null, statusMessage = message) }
+        }
+
+        fun onBackupSettingsResumed() {
+            if (!_uiState.value.isDriveSupportedInFlavor || isExchangingOAuthCode || _uiState.value.pendingDriveOAuthUrl != null) return
+            viewModelScope.launch {
+                if (isExchangingOAuthCode || _uiState.value.pendingDriveOAuthUrl != null) return@launch
+                val pendingRedirect = withContext(effectiveIoDispatcher) { configRepository.consumePendingDriveOAuthRedirectUri() }
+                if (pendingRedirect != null) {
+                    processDriveOAuthRedirectUri(pendingRedirect)
+                    return@launch
+                }
+                val persistedPending = withContext(effectiveIoDispatcher) { configRepository.getPendingDriveOAuthRequest() }
+                if (_uiState.value.isAuthorizingDrive || persistedPending != null) {
+                    withContext(effectiveIoDispatcher) { configRepository.setPendingDriveOAuthRequest(null) }
+                    finishDriveOAuthFlow("Google Drive sign-in cancelled")
+                }
             }
         }
 
         fun onDriveOAuthRedirectUri(redirectUriString: String) {
-            val pending = pendingOAuthRequest ?: return
-            pendingOAuthRequest = null
-            when (val parsed = driveOAuthClient.parseRedirectUri(redirectUriString, expectedState = pending.state)) {
-                is DriveOAuthRedirectResult.AuthorizationCode -> {
-                    viewModelScope.launch {
-                        val result =
-                            exchangeDriveAuthCodeSafely(
-                                driveOAuthClient = driveOAuthClient,
-                                code = parsed.code,
-                                pending = pending,
-                                ioDispatcher = effectiveIoDispatcher,
-                            )
-                        handleDriveOAuthResult(result)
-                    }
-                }
-                is DriveOAuthRedirectResult.Cancelled -> finishDriveOAuthFlow(parsed.reason)
-                is DriveOAuthRedirectResult.Failed -> {
-                    recordDriveOAuthErrorIfEnabled(configRepository, parsed.errorType)
-                    finishDriveOAuthFlow(parsed.message)
-                }
+            viewModelScope.launch {
+                processDriveOAuthRedirectUri(redirectUriString)
             }
         }
 
-        private suspend fun handleDriveOAuthResult(result: DriveOAuthResult) {
+        private suspend fun processDriveOAuthRedirectUri(
+            redirectUriString: String,
+            preloadedPending: PendingDriveOAuthRequest? = null,
+        ) {
             val statusMessage =
-                persistDriveOAuthOutcome(
-                    result = result,
-                    configRepository = configRepository,
-                    clockEpochMs = clockEpochMs,
-                    ioDispatcher = effectiveIoDispatcher,
-                )
+                processPendingDriveOAuthRedirect(
+                    context =
+                        DriveOAuthRedirectContext(
+                            configRepository = configRepository,
+                            driveOAuthClient = driveOAuthClient,
+                            clockEpochMs = clockEpochMs,
+                            ioDispatcher = effectiveIoDispatcher,
+                            onExchangingChanged = { isExchangingOAuthCode = it },
+                        ),
+                    redirectUriString = redirectUriString,
+                    preloadedPending = preloadedPending,
+                ) ?: return
             finishDriveOAuthFlow(statusMessage)
         }
 
@@ -670,7 +687,6 @@ class BackupSettingsViewModel
         }
 
         override fun onCleared() {
-            pendingOAuthRequest = null
             zeroizeBackupCredential(_uiState.value.pendingRestoreConfirmation?.credential)
             super.onCleared()
         }

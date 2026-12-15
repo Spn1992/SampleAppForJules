@@ -1711,7 +1711,7 @@ class MainActivity : FragmentActivity() {
                 nowEpochMs = now,
             )
         }
-        backgroundInboxSorter.invalidateAndRefreshIfAuthorized()
+        backgroundInboxSorter.refreshInboxIfAuthorized()
     }
 
     private fun extractComposeDraftFromActivityIntent(source: Intent?): ComposeDraftPayload? {

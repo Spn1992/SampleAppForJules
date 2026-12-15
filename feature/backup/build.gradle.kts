@@ -24,8 +24,9 @@ android {
             buildConfigField("Boolean", "ENABLE_DRIVE_SYNC", "true")
             val driveClientId =
                 (project.findProperty("DRIVE_OAUTH_CLIENT_ID") as? String)
+                    ?.trim()
                     ?.takeIf { it.isNotBlank() }
-                    ?: "com.mysmsapp.privatesms.apps.googleusercontent.com"
+                    ?: ""
             buildConfigField("String", "DRIVE_OAUTH_CLIENT_ID", "\"$driveClientId\"")
         }
         named("offline") {

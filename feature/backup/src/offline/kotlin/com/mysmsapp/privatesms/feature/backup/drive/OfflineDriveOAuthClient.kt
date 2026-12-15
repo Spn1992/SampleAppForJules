@@ -34,5 +34,6 @@ class OfflineDriveOAuthClient : DriveOAuthClient {
 object DriveOAuthClientFactory {
     fun create(
         @Suppress("UNUSED_PARAMETER") logger: PrivacySafeLogger,
+        @Suppress("UNUSED_PARAMETER") redirectUri: String = "",
     ): DriveOAuthClient = OfflineDriveOAuthClient()
 }

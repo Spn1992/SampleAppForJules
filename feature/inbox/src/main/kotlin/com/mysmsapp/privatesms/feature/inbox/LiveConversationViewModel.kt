@@ -4,7 +4,6 @@ import android.net.Uri
 import android.telephony.SubscriptionManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.CustomFolderDao
@@ -77,10 +76,10 @@ import javax.inject.Inject
  * selection and local attachments, and retries failed outbound messages and inbound MMS downloads.
  */
 @HiltViewModel
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "UNUSED_PARAMETER")
 class LiveConversationViewModel(
     private val scopedInboxRepository: ScopedInboxRepository,
-    private val offlinePassbookRepository: OfflinePassbookRepository,
+    offlinePassbookRepository: OfflinePassbookRepository? = null,
     private val telephonyThreadRepository: TelephonyThreadRepository,
     private val outboundSmsCustodyHandler: OutboundSmsCustodyHandler,
     private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
@@ -227,6 +226,10 @@ class LiveConversationViewModel(
                 threadHeader = TraiHeaderParser.parse(initialHeaderDisplay),
                 contactDisplayName = null,
                 contactPhotoUri = null,
+                messages = emptyList(),
+                outboundMetaByMessageId = emptyMap(),
+                mmsMetaByMessageId = emptyMap(),
+                selectedMessageId = null,
                 activeSheetMode = ActiveSheetMode.NONE,
                 replyDraft = "",
                 isDraftSaved = false,
@@ -252,12 +255,11 @@ class LiveConversationViewModel(
                     }
                 boundThreadId = resolvedThreadId
 
-                val loadedFromTelephony =
-                    refreshThreadFromTelephony(
-                        senderAddress = normalized,
-                        threadId = resolvedThreadId,
-                        preserveOlderPages = false,
-                    )
+                refreshThreadFromTelephony(
+                    senderAddress = normalized,
+                    threadId = resolvedThreadId,
+                    preserveOlderPages = false,
+                )
 
                 launch { restorePersistedDraft(resolvedThreadId, normalized) }
                 withContext(ioDispatcher) {
@@ -273,10 +275,6 @@ class LiveConversationViewModel(
                     )
 
                 startObservingLiveThreadUpdates(normalized)
-
-                if (!loadedFromTelephony && normalized.isNotEmpty()) {
-                    observePassbookFallback(normalized)
-                }
             }
     }
 
@@ -387,45 +385,6 @@ class LiveConversationViewModel(
             }
     }
 
-    private suspend fun observePassbookFallback(normalized: String) {
-        offlinePassbookRepository.observeMessagesBySender(normalized).collect { records ->
-            if (records.isEmpty()) return@collect
-            val evaluated =
-                withContext(ioDispatcher) {
-                    val incoming =
-                        records.map { rec ->
-                            IncomingSms(
-                                messageId = rec.smsId,
-                                sender = rec.senderAddress,
-                                body = rec.body,
-                                timestampEpochMs = rec.timestampEpochMillis,
-                                formattedTime = SmsDateFormatter.formatDayMonth(rec.timestampEpochMillis),
-                            )
-                        }
-                    currentIncomingMessages = incoming
-                    scopedInboxRepository.evaluateAndPersistBatch(incoming)
-                }
-            val latestDateLabel =
-                records.lastOrNull()?.let {
-                    formatDaySeparatorLabel(it.timestampEpochMillis)
-                } ?: "Today"
-            _uiState.update { current ->
-                val selected =
-                    evaluated.firstOrNull { it.sms.messageId == current.selectedMessageId }
-                        ?: evaluated.lastOrNull()
-                current.copy(
-                    threadHeader = TraiHeaderParser.parse(normalized),
-                    dateLabel = latestDateLabel,
-                    messages = evaluated,
-                    outboundMetaByMessageId = emptyMap(),
-                    mmsMetaByMessageId = emptyMap(),
-                    selectedMessageId = selected?.sms?.messageId,
-                    selectedDestination = selected?.decision?.category ?: current.selectedDestination,
-                )
-            }
-        }
-    }
-
     private data class MmsTransferBatchUpdate(
         val sendingIds: Set<Long>,
         val sentIds: Set<Long>,
@@ -526,6 +485,24 @@ class LiveConversationViewModel(
         }
     }
 
+    private fun clearLoadedMessages() {
+        currentIncomingMessages = emptyList()
+        loadedThreadRecords = emptyList()
+        hasMoreOlderMessages = false
+        isLoadingOlderMessages = false
+        evaluatedCacheByMessageId.clear()
+        _uiState.update { current ->
+            current.copy(
+                messages = emptyList(),
+                outboundMetaByMessageId = emptyMap(),
+                mmsMetaByMessageId = emptyMap(),
+                selectedMessageId = null,
+                hasMoreOlderMessages = false,
+                isLoadingOlderMessages = false,
+            )
+        }
+    }
+
     private suspend fun refreshThreadFromTelephony(
         senderAddress: String,
         threadId: Long,
@@ -538,7 +515,10 @@ class LiveConversationViewModel(
                 beforeTimestampEpochMs = null,
                 pageSize = initialPageSize,
             )
-        if (page.records.isEmpty()) return false
+        if (page.records.isEmpty()) {
+            clearLoadedMessages()
+            return false
+        }
 
         val nextRecords =
             if (preserveOlderPages && loadedThreadRecords.size > initialPageSize) {

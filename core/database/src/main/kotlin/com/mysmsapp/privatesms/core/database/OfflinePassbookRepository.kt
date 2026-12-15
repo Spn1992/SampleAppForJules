@@ -70,6 +70,10 @@ class OfflinePassbookRepository
 
         suspend fun deleteMessagesByIds(smsIds: List<String>): Int = dao.deleteMessagesAndDerivedByIds(smsIds)
 
+        suspend fun getSuppressedPassbookSmsIds(): Set<String> = dao.getAllSuppressedPassbookSmsIds().toSet()
+
+        suspend fun pruneHiddenSuppressedMessages(): Int = dao.pruneHiddenSuppressedMessages()
+
         /**
          * Scans stored Telephony-backed IDs (`sms:*` and `mms:*`) in keyset-paged chunks, compares
          * each chunk against live provider IDs returned by [findPresentIds], and deletes any missing
