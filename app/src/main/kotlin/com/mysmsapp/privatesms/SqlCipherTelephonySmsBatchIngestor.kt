@@ -43,9 +43,17 @@ class SqlCipherTelephonySmsBatchIngestor(
 
     override suspend fun ingestBatch(messages: List<IngestedTelephonyMessage>): Map<String, ClassificationDecision> {
         if (messages.isEmpty()) return emptyMap()
+        val suppressedIds = offlinePassbookRepository.getSuppressedPassbookSmsIds()
+        val visibleMessages =
+            if (suppressedIds.isEmpty()) {
+                messages
+            } else {
+                messages.filter { it.smsId !in suppressedIds }
+            }
+        if (visibleMessages.isEmpty()) return emptyMap()
         val nowMs = System.currentTimeMillis()
         val incoming =
-            messages.map { msg ->
+            visibleMessages.map { msg ->
                 IncomingSms(
                     messageId = msg.smsId,
                     sender = msg.senderAddress,
@@ -84,6 +92,10 @@ class SqlCipherTelephonySmsBatchIngestor(
     }
 
     override suspend fun finalizePassbookSnapshot() {
+        val prunedHidden = offlinePassbookRepository.pruneHiddenSuppressedMessages()
+        if (prunedHidden > 0) {
+            passbookDirty.set(true)
+        }
         if (!passbookDirty.compareAndSet(true, false)) {
             return
         }
