@@ -117,6 +117,24 @@ class SqlCipherTelephonySmsBatchIngestor(
         )
     }
 
+    override suspend fun evaluateBatchWithPersistedRules(messages: List<IngestedTelephonyMessage>): Map<String, ClassificationDecision> {
+        if (messages.isEmpty()) return emptyMap()
+        val incoming =
+            messages.map { msg ->
+                IncomingSms(
+                    messageId = msg.smsId,
+                    sender = msg.senderAddress,
+                    body = msg.body,
+                    timestampEpochMs = msg.timestampEpochMs,
+                    formattedTime = msg.formattedTime,
+                    simSlot = msg.simSlot,
+                )
+            }
+        return scopedInboxRepository.evaluateBatchWithPersistedRules(incoming)
+    }
+
+    override suspend fun getRulesRevisionToken(): String = scopedInboxRepository.getRulesRevisionToken()
+
     private fun isFinancialDecision(decision: ClassificationDecision): Boolean {
         if (decision.passbookEligible && decision.phishingBanner == null) return true
         if (decision.category == SmsCategory.TRANSACTIONS) return true

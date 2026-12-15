@@ -793,6 +793,47 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * Non-destructive v7 -> v8 migration adding the encrypted `inbox_thread_summaries` table so
+     * synced conversation thread summaries persist across cold restarts without full rescans.
+     */
+    val MIGRATION_7_8: Migration =
+        object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `inbox_thread_summaries` (
+                        `thread_key` TEXT NOT NULL,
+                        `thread_id` INTEGER NOT NULL,
+                        `latest_message_row_id` INTEGER NOT NULL,
+                        `latest_message_is_mms` INTEGER NOT NULL,
+                        `sender_address` TEXT NOT NULL,
+                        `snippet` TEXT NOT NULL,
+                        `timestamp_epoch_ms` INTEGER NOT NULL,
+                        `latest_message_is_read` INTEGER NOT NULL,
+                        `sub_id` INTEGER NOT NULL,
+                        `mms_download_state` TEXT NOT NULL,
+                        `unread_count` INTEGER NOT NULL,
+                        `is_otp` INTEGER NOT NULL,
+                        `has_autopay_notice` INTEGER NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `updated_at_epoch_ms` INTEGER NOT NULL,
+                        PRIMARY KEY(`thread_key`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_inbox_thread_summaries_thread_id` ON `inbox_thread_summaries` (`thread_id`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_inbox_thread_summaries_timestamp_epoch_ms` ON `inbox_thread_summaries` (`timestamp_epoch_ms`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_inbox_thread_summaries_category` ON `inbox_thread_summaries` (`category`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -801,6 +842,7 @@ object DatabaseMigrations {
             MIGRATION_4_5,
             MIGRATION_5_6,
             MIGRATION_6_7,
+            MIGRATION_7_8,
         )
 }
 
@@ -832,8 +874,9 @@ object DatabaseMigrations {
         RecentSearchQueryEntity::class,
         StarredMessageEntity::class,
         ThreadTriageStateEntity::class,
+        InboxThreadSummaryEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
@@ -866,6 +909,8 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
     abstract fun starredMessageDao(): StarredMessageDao
 
     abstract fun threadTriageStateDao(): ThreadTriageStateDao
+
+    abstract fun inboxThreadSummaryDao(): InboxThreadSummaryDao
 
     companion object {
         const val DATABASE_NAME = DatabaseMigrations.DATABASE_NAME
@@ -962,6 +1007,9 @@ object DatabaseModule {
 
     @Provides
     fun provideThreadTriageStateDao(database: PrivateSmsDatabase): ThreadTriageStateDao = database.threadTriageStateDao()
+
+    @Provides
+    fun provideInboxThreadSummaryDao(database: PrivateSmsDatabase): InboxThreadSummaryDao = database.inboxThreadSummaryDao()
 
     @Provides
     @Singleton
