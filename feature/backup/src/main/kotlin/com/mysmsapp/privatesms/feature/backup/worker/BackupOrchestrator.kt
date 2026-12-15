@@ -20,10 +20,12 @@ import com.mysmsapp.privatesms.feature.backup.NdjsonArchiveRecord
 import com.mysmsapp.privatesms.feature.backup.PartPayloadHasher
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectBridge
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthResult
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
 import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveOAuthClient
+import com.mysmsapp.privatesms.feature.backup.drive.PendingDriveOAuthRequest
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.saf.SafWriteAndVerifyResult
 import kotlinx.coroutines.withContext
@@ -65,6 +67,14 @@ interface BackupConfigRepository {
     ) {
         updateDriveAccessToken(accessToken)
     }
+
+    fun getPendingDriveOAuthRequest(): PendingDriveOAuthRequest? = null
+
+    fun setPendingDriveOAuthRequest(request: PendingDriveOAuthRequest?) {}
+
+    fun consumePendingDriveOAuthRedirectUri(): String? = DriveOAuthRedirectBridge.consumePendingRedirect()
+
+    fun hasPendingDriveOAuthRedirectUri(): Boolean = DriveOAuthRedirectBridge.hasPendingRedirect()
 
     fun consumeCredentialRecoveryNotice(): Boolean = false
 
@@ -482,6 +492,11 @@ class BackupOrchestrator
             driveStatus: DriveSyncStatus,
             nowEpochMs: Long,
         ): TokenResolution {
+            val grantedScopeMode = driveStatus.grantedScopeMode
+            if (grantedScopeMode != null && grantedScopeMode != driveStatus.scopeMode) {
+                return TokenResolution.Failure(DriveOAuthErrorType.INSUFFICIENT_SCOPE)
+            }
+
             val currentToken = configRepository.getDriveAccessToken()
             val expiresAt = configRepository.getDriveAccessTokenExpiresAtEpochMs()
             val isExpired = expiresAt != null && nowEpochMs >= (expiresAt - TOKEN_REFRESH_SKEW_MS)
@@ -502,6 +517,7 @@ class BackupOrchestrator
                         )
                         val updatedStatus =
                             driveStatus.copy(
+                                grantedScopeMode = driveStatus.grantedScopeMode ?: driveStatus.scopeMode,
                                 tokenIssuedAtEpochMs = nowEpochMs,
                                 lastErrorType = DriveOAuthErrorType.NONE,
                             )
@@ -513,7 +529,13 @@ class BackupOrchestrator
                 }
             }
 
-            return TokenResolution.Failure(DriveOAuthErrorType.INVALID_GRANT)
+            val missingTokenError =
+                if (driveStatus.lastErrorType == DriveOAuthErrorType.INSUFFICIENT_SCOPE) {
+                    DriveOAuthErrorType.INSUFFICIENT_SCOPE
+                } else {
+                    DriveOAuthErrorType.INVALID_GRANT
+                }
+            return TokenResolution.Failure(missingTokenError)
         }
 
         companion object {

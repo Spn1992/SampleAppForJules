@@ -1391,6 +1391,7 @@ class MainActivity : FragmentActivity() {
                                 composable(AppRoutes.VAULT_AND_RECYCLE_BIN) {
                                     val authSessionManager = remember { vaultAuthSessionManager.get() }
                                     DisposableEffect(authSessionManager) {
+                                        authSessionManager.lockVaultSession()
                                         onDispose {
                                             authSessionManager.lockVaultSession()
                                         }
@@ -1449,7 +1450,7 @@ class MainActivity : FragmentActivity() {
                                                 ),
                                             onResult = { result ->
                                                 if (result == VaultBiometricAuthResult.Succeeded) {
-                                                    vaultAuthSessionManager.get().unlockWithBiometricSuccess()
+                                                    vaultAuthSessionManager.get().unlockVaultWithBiometricSuccess()
                                                     preLockPinError = null
                                                 }
                                             },
@@ -1469,6 +1470,7 @@ class MainActivity : FragmentActivity() {
                                                             }
                                                         }
                                                     if (configured.isSuccess) {
+                                                        vaultAuthSessionManager.get().lockVaultSession()
                                                         pendingVaultLockAction = null
                                                         preLockPinError = null
                                                         when (activePendingLock) {
@@ -1719,7 +1721,7 @@ class MainActivity : FragmentActivity() {
                 nowEpochMs = now,
             )
         }
-        backgroundInboxSorter.invalidateAndRefreshIfAuthorized()
+        backgroundInboxSorter.refreshInboxIfAuthorized()
     }
 
     private fun extractComposeDraftFromActivityIntent(source: Intent?): ComposeDraftPayload? {

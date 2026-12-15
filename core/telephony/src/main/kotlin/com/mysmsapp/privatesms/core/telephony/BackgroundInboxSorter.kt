@@ -5,6 +5,8 @@ import android.database.Cursor
 import android.net.Uri
 import android.provider.BaseColumns
 import android.provider.Telephony
+import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
+import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
@@ -228,6 +230,18 @@ interface TelephonySmsBatchIngestor {
     ): Int = 0
 
     suspend fun finalizePassbookSnapshot() {}
+
+    /**
+     * Evaluates a batch of messages against persisted user Move rules (`ScopedMoveRule` and
+     * `SingleMessageOverride`) without mutating Passbook/SMS ledger rows.
+     */
+    suspend fun evaluateBatchWithPersistedRules(messages: List<IngestedTelephonyMessage>): Map<String, ClassificationDecision> = emptyMap()
+
+    /**
+     * Returns a lightweight revision token representing persisted Move rules and single-message
+     * overrides so incremental syncs can detect rule changes without full provider rescans.
+     */
+    suspend fun getRulesRevisionToken(): String? = null
 }
 
 object NoOpTelephonySmsBatchIngestor : TelephonySmsBatchIngestor {
@@ -245,6 +259,8 @@ interface TelephonyInboxThreadLoader {
         threadId: Long,
         fallbackAddress: String? = null,
     ): List<InboxThreadSummary>? = null
+
+    suspend fun persistPendingUnreadUpdates() {}
 }
 
 object EmptyTelephonyInboxThreadLoader : TelephonyInboxThreadLoader {
@@ -263,6 +279,7 @@ class ContentResolverTelephonyInboxThreadLoader(
     private val watermarkStore: TelephonySyncWatermarkStore = InMemoryTelephonySyncWatermarkStore(),
     private val threadTriageStateDao: ThreadTriageStateDao? = null,
     private val contactsResolver: ContactsResolver = EmptyContactsResolver,
+    private val inboxThreadSummaryDao: InboxThreadSummaryDao? = null,
 ) : TelephonyInboxThreadLoader {
     @Inject
     constructor(
@@ -272,6 +289,7 @@ class ContentResolverTelephonyInboxThreadLoader(
         watermarkStore: TelephonySyncWatermarkStore,
         threadTriageStateDao: ThreadTriageStateDao,
         contactsResolver: ContactsResolver,
+        inboxThreadSummaryDao: InboxThreadSummaryDao,
     ) : this(
         context = context,
         accessGuard = accessGuard,
@@ -282,21 +300,27 @@ class ContentResolverTelephonyInboxThreadLoader(
         watermarkStore = watermarkStore,
         threadTriageStateDao = threadTriageStateDao,
         contactsResolver = contactsResolver,
+        inboxThreadSummaryDao = inboxThreadSummaryDao,
     )
 
     private val threadCacheLock = Any()
     private val threadAccumulators = LinkedHashMap<String, ThreadAccumulator>()
     private val trackedMessageIds = HashSet<String>()
+    private val pendingPersistThreadKeys = HashSet<String>()
     private val mmsSenderCache = HashMap<MessageCacheKey, String>()
     private val mmsPartsPreviewCache = HashMap<MessageCacheKey, MmsPartsPreview>()
     private val classificationCache = HashMap<MessageCacheKey, ClassificationDecision>()
+    private var hydratedFromStore = false
+
+    @Volatile
+    private var lastAppliedRulesToken: String? = null
 
     @Volatile
     private var cachedTriageByThreadKey: Map<String, ThreadTriageStateEntity> = emptyMap()
 
-    override fun currentTotalMessageCount(): Int =
+    override fun currentTotalMessageCount(): Int? =
         synchronized(threadCacheLock) {
-            trackedMessageIds.size
+            trackedMessageIds.size.takeIf { it > 0 }
         }
 
     override fun markThreadReadInPlace(
@@ -317,6 +341,7 @@ class ContentResolverTelephonyInboxThreadLoader(
                 for (acc in threadAccumulators.values) {
                     if (acc.matchesThread(threadId, normalizedFallback, normalizedKey)) {
                         acc.markReadInPlace()
+                        pendingPersistThreadKeys += acc.threadKey
                         anyMatched = true
                     }
                 }
@@ -328,11 +353,43 @@ class ContentResolverTelephonyInboxThreadLoader(
         return snapshotSortedThreads(nowMs = nowMs, triageByThreadKey = cachedTriageByThreadKey)
     }
 
+    override suspend fun persistPendingUnreadUpdates() {
+        val dao = inboxThreadSummaryDao ?: return
+        val nowMs = System.currentTimeMillis()
+        val updates =
+            synchronized(threadCacheLock) {
+                if (pendingPersistThreadKeys.isEmpty()) {
+                    emptyList()
+                } else {
+                    val keys = pendingPersistThreadKeys.toList()
+                    pendingPersistThreadKeys.clear()
+                    keys.mapNotNull { key ->
+                        threadAccumulators[key]?.let { acc -> key to acc.currentUnreadCount() }
+                    }
+                }
+            }
+        if (updates.isEmpty()) return
+        runCatching {
+            for ((threadKey, unreadCount) in updates) {
+                dao.updateUnreadCount(
+                    threadKey = threadKey,
+                    unreadCount = unreadCount,
+                    updatedAtEpochMs = nowMs,
+                )
+            }
+        }
+    }
+
     override fun invalidateCache() {
         synchronized(threadCacheLock) {
             threadAccumulators.clear()
+            trackedMessageIds.clear()
+            classificationCache.clear()
+            pendingPersistThreadKeys.clear()
+            hydratedFromStore = false
         }
         cachedTriageByThreadKey = emptyMap()
+        lastAppliedRulesToken = null
         watermarkStore.reset()
     }
 
@@ -344,6 +401,13 @@ class ContentResolverTelephonyInboxThreadLoader(
 
             val nowMs = System.currentTimeMillis()
             val effectivePageSize = batchSize.coerceAtLeast(1)
+            val hydrationState = hydratePersistedSummariesIfNeeded()
+            val dirtyThreadKeys =
+                synchronized(threadCacheLock) {
+                    val drained = HashSet(pendingPersistThreadKeys)
+                    pendingPersistThreadKeys.clear()
+                    drained
+                }
             var processed = 0
             var estimatedTotal = 0
             var ingestedOrModifiedCount = 0
@@ -356,7 +420,14 @@ class ContentResolverTelephonyInboxThreadLoader(
                     if (observedTotal > estimatedTotal) {
                         estimatedTotal = observedTotal
                     }
-                    ingestedOrModifiedCount += processPage(page = page, ingestIntoStore = true, nowMs = nowMs)
+                    ingestedOrModifiedCount +=
+                        processPage(
+                            page = page,
+                            ingestIntoStore = true,
+                            evaluateWithPersistedRules = false,
+                            nowMs = nowMs,
+                            dirtyThreadKeys = dirtyThreadKeys,
+                        )
                     val maxRowId = page.maxOfOrNull { it.rowId } ?: 0L
                     if (maxRowId > 0L) {
                         watermarkStore.setLastSmsId(maxRowId)
@@ -376,7 +447,14 @@ class ContentResolverTelephonyInboxThreadLoader(
                     if (observedTotal > estimatedTotal) {
                         estimatedTotal = observedTotal
                     }
-                    ingestedOrModifiedCount += processPage(page = page, ingestIntoStore = true, nowMs = nowMs)
+                    ingestedOrModifiedCount +=
+                        processPage(
+                            page = page,
+                            ingestIntoStore = true,
+                            evaluateWithPersistedRules = false,
+                            nowMs = nowMs,
+                            dirtyThreadKeys = dirtyThreadKeys,
+                        )
                     val maxRowId = page.maxOfOrNull { it.rowId } ?: 0L
                     if (maxRowId > 0L) {
                         watermarkStore.setLastMmsId(maxRowId)
@@ -407,11 +485,28 @@ class ContentResolverTelephonyInboxThreadLoader(
                 }
             }
 
+            reconcileRulesOnThreadsIfNeeded(
+                wasFullScan = hydrationState.wasFullScan,
+                prunedCount = prunedCount,
+                hydratedFromDb = hydrationState.hydratedFromDb,
+                maxPersistedUpdatedAtMs = hydrationState.maxPersistedUpdatedAtMs,
+                pageSize = effectivePageSize,
+                nowMs = nowMs,
+                dirtyThreadKeys = dirtyThreadKeys,
+            )
+
             if (ingestedOrModifiedCount > 0 || prunedCount > 0) {
                 batchIngestor.finalizePassbookSnapshot()
             }
 
-            refreshUnreadCountsFromProvider()
+            val unreadChangedKeys = refreshUnreadCountsFromProvider()
+            dirtyThreadKeys.addAll(unreadChangedKeys)
+
+            persistThreadSummaries(
+                replaceAll = hydrationState.wasFullScan || prunedCount > 0,
+                dirtyThreadKeys = dirtyThreadKeys,
+                nowMs = nowMs,
+            )
 
             val triageByThreadKey =
                 runCatching {
@@ -422,10 +517,143 @@ class ContentResolverTelephonyInboxThreadLoader(
             snapshotSortedThreads(nowMs, triageByThreadKey)
         }
 
+    private data class HydrationState(
+        val wasFullScan: Boolean,
+        val hydratedFromDb: Boolean,
+        val maxPersistedUpdatedAtMs: Long,
+    )
+
+    private suspend fun hydratePersistedSummariesIfNeeded(): HydrationState {
+        val dao = inboxThreadSummaryDao
+        val hasWatermark = watermarkStore.getLastSmsId() > 0L || watermarkStore.getLastMmsId() > 0L
+        if (dao == null) {
+            return HydrationState(wasFullScan = !hasWatermark, hydratedFromDb = false, maxPersistedUpdatedAtMs = 0L)
+        }
+        val alreadyHydrated = synchronized(threadCacheLock) { hydratedFromStore }
+        if (alreadyHydrated) {
+            return HydrationState(wasFullScan = !hasWatermark, hydratedFromDb = false, maxPersistedUpdatedAtMs = 0L)
+        }
+        if (!hasWatermark) {
+            synchronized(threadCacheLock) { hydratedFromStore = true }
+            return HydrationState(wasFullScan = true, hydratedFromDb = false, maxPersistedUpdatedAtMs = 0L)
+        }
+        val persisted =
+            runCatching { dao.getAll() }.getOrNull()
+                ?: return HydrationState(wasFullScan = false, hydratedFromDb = false, maxPersistedUpdatedAtMs = 0L)
+        if (persisted.isEmpty()) {
+            // Upgraded installation with non-zero watermarks and no persisted thread summaries yet:
+            // reset watermarks once so bounded paginated backfill populates SQLCipher.
+            watermarkStore.reset()
+            synchronized(threadCacheLock) { hydratedFromStore = true }
+            return HydrationState(wasFullScan = true, hydratedFromDb = false, maxPersistedUpdatedAtMs = 0L)
+        }
+        val maxUpdatedAt = persisted.maxOf { it.updatedAtEpochMs }
+        synchronized(threadCacheLock) {
+            for (entity in persisted) {
+                val acc =
+                    threadAccumulators.getOrPut(entity.threadKey) {
+                        ThreadAccumulator(threadKey = entity.threadKey)
+                    }
+                acc.restoreFromEntity(entity)
+            }
+            hydratedFromStore = true
+        }
+        return HydrationState(
+            wasFullScan = false,
+            hydratedFromDb = true,
+            maxPersistedUpdatedAtMs = maxUpdatedAt,
+        )
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun reconcileRulesOnThreadsIfNeeded(
+        wasFullScan: Boolean,
+        prunedCount: Int,
+        hydratedFromDb: Boolean,
+        maxPersistedUpdatedAtMs: Long,
+        pageSize: Int,
+        nowMs: Long,
+        dirtyThreadKeys: MutableSet<String>,
+    ) {
+        val currentToken = runCatching { batchIngestor.getRulesRevisionToken() }.getOrNull()
+        val previousToken = lastAppliedRulesToken
+        val rulesChangedInProcess = previousToken != null && currentToken != previousToken
+        val rulesNewerThanPersisted =
+            hydratedFromDb && rulesTokenNewerThan(currentToken, maxPersistedUpdatedAtMs)
+        val shouldReconcile = rulesChangedInProcess || rulesNewerThanPersisted
+        if (!wasFullScan && prunedCount == 0 && shouldReconcile) {
+            reEvaluateThreadSnapshotsWithPersistedRules(pageSize, nowMs, dirtyThreadKeys)
+        }
+        if (currentToken != null) {
+            lastAppliedRulesToken = currentToken
+        }
+    }
+
+    private suspend fun reEvaluateThreadSnapshotsWithPersistedRules(
+        pageSize: Int,
+        nowMs: Long,
+        dirtyThreadKeys: MutableSet<String>,
+    ) {
+        val threadSnapshots =
+            synchronized(threadCacheLock) {
+                classificationCache.clear()
+                threadAccumulators.entries.mapNotNull { (key, acc) ->
+                    acc.latestMessageSnapshot()?.let { key to it }
+                }
+            }
+        for (chunk in threadSnapshots.chunked(pageSize.coerceAtLeast(1))) {
+            val ingestedChunk = chunk.map { (_, msg) -> toIngestedMessage(msg, nowMs) }
+            val decisions = batchIngestor.evaluateBatchWithPersistedRules(ingestedChunk)
+            if (decisions.isEmpty()) continue
+            applyReEvaluatedDecisions(chunk, decisions, dirtyThreadKeys)
+        }
+    }
+
+    private fun applyReEvaluatedDecisions(
+        chunk: List<Pair<String, RawProviderMessage>>,
+        decisions: Map<String, ClassificationDecision>,
+        dirtyThreadKeys: MutableSet<String>,
+    ) {
+        synchronized(threadCacheLock) {
+            for ((threadKey, msg) in chunk) {
+                val decision = decisions[msg.stableSmsId] ?: continue
+                val acc = threadAccumulators[threadKey] ?: continue
+                acc.updateLatestDecision(decision)
+                classificationCache[msg.cacheKey] = decision
+                dirtyThreadKeys += threadKey
+            }
+        }
+    }
+
+    private suspend fun persistThreadSummaries(
+        replaceAll: Boolean,
+        dirtyThreadKeys: Set<String>,
+        nowMs: Long,
+    ) {
+        val dao = inboxThreadSummaryDao ?: return
+        if (replaceAll) {
+            val allEntities =
+                synchronized(threadCacheLock) {
+                    threadAccumulators.values.mapNotNull { it.toEntity(nowMs) }
+                }
+            runCatching { dao.replaceAll(allEntities) }
+        } else if (dirtyThreadKeys.isNotEmpty()) {
+            val dirtyEntities =
+                synchronized(threadCacheLock) {
+                    dirtyThreadKeys.mapNotNull { key -> threadAccumulators[key]?.toEntity(nowMs) }
+                }
+            if (dirtyEntities.isNotEmpty()) {
+                runCatching { dao.upsertInChunks(dirtyEntities) }
+            }
+        }
+    }
+
     private suspend fun processPage(
         page: List<RawProviderMessage>,
         ingestIntoStore: Boolean,
+        evaluateWithPersistedRules: Boolean,
         nowMs: Long,
+        dirtyThreadKeys: MutableSet<String>? = null,
     ): Int {
         if (page.isEmpty()) return 0
         val cachedDecisions = HashMap<String, ClassificationDecision>(page.size)
@@ -434,10 +662,12 @@ class ContentResolverTelephonyInboxThreadLoader(
 
         val uncachedIngested = uncachedMessages.map { msg -> toIngestedMessage(msg, nowMs) }
         val persistedDecisions =
-            if (ingestIntoStore && uncachedIngested.isNotEmpty()) {
-                batchIngestor.ingestBatch(uncachedIngested)
-            } else {
-                emptyMap()
+            when {
+                ingestIntoStore && uncachedIngested.isNotEmpty() ->
+                    batchIngestor.ingestBatch(uncachedIngested)
+                evaluateWithPersistedRules && uncachedIngested.isNotEmpty() ->
+                    batchIngestor.evaluateBatchWithPersistedRules(uncachedIngested)
+                else -> emptyMap()
             }
 
         val pageDecisions = HashMap<String, ClassificationDecision>(page.size)
@@ -451,6 +681,11 @@ class ContentResolverTelephonyInboxThreadLoader(
             )
 
         mergePageIntoAccumulators(page, pageDecisions, newCacheEntries)
+        if (dirtyThreadKeys != null) {
+            for (msg in page) {
+                dirtyThreadKeys += msg.groupingKey
+            }
+        }
         return uncachedMessages.size
     }
 
@@ -540,37 +775,52 @@ class ContentResolverTelephonyInboxThreadLoader(
         synchronized(threadCacheLock) {
             threadAccumulators.clear()
             trackedMessageIds.clear()
+            classificationCache.clear()
         }
         val smsOk =
             streamSmsPages(
                 startAfterId = 0L,
                 pageSize = pageSize,
             ) { page, _ ->
-                processPage(page = page, ingestIntoStore = false, nowMs = nowMs)
+                processPage(
+                    page = page,
+                    ingestIntoStore = false,
+                    evaluateWithPersistedRules = true,
+                    nowMs = nowMs,
+                )
             }
         if (!smsOk) return
         streamMmsPages(
             startAfterId = 0L,
             pageSize = pageSize,
         ) { page, _ ->
-            processPage(page = page, ingestIntoStore = false, nowMs = nowMs)
+            processPage(
+                page = page,
+                ingestIntoStore = false,
+                evaluateWithPersistedRules = true,
+                nowMs = nowMs,
+            )
         }
     }
 
-    private fun refreshUnreadCountsFromProvider() {
+    private fun refreshUnreadCountsFromProvider(): Set<String> {
         val hasCachedThreads = synchronized(threadCacheLock) { threadAccumulators.isNotEmpty() }
         if (!hasCachedThreads || !accessGuard.canReadHistoricalTelephony()) {
-            return
+            return emptySet()
         }
         val unreadByKey = HashMap<String, Int>()
         val smsQueried = collectUnreadSmsCounts(unreadByKey)
         val mmsQueried = collectUnreadMmsCounts(unreadByKey)
-        if (!smsQueried && !mmsQueried) return
+        if (!smsQueried && !mmsQueried) return emptySet()
+        val changedKeys = HashSet<String>()
         synchronized(threadCacheLock) {
             for ((key, acc) in threadAccumulators) {
-                acc.setUnreadCount(unreadByKey[key] ?: 0)
+                if (acc.setUnreadCount(unreadByKey[key] ?: 0)) {
+                    changedKeys += key
+                }
             }
         }
+        return changedKeys
     }
 
     private fun collectUnreadSmsCounts(unreadByKey: MutableMap<String, Int>): Boolean {
@@ -1241,12 +1491,51 @@ class ContentResolverTelephonyInboxThreadLoader(
     ) {
         private var latestMessage: RawProviderMessage? = null
         private var latestDecision: ClassificationDecision? = null
+        private var persistedCategory: SmsCategory? = null
         private var unreadCount: Int = 0
         private var otpDetected: Boolean = false
         private var hasAutoPay: Boolean = false
 
-        fun setUnreadCount(count: Int) {
-            unreadCount = count.coerceAtLeast(0)
+        fun currentUnreadCount(): Int = unreadCount
+
+        fun latestMessageSnapshot(): RawProviderMessage? = latestMessage
+
+        fun setUnreadCount(count: Int): Boolean {
+            val coerced = count.coerceAtLeast(0)
+            if (unreadCount == coerced) return false
+            unreadCount = coerced
+            return true
+        }
+
+        fun restoreFromEntity(entity: InboxThreadSummaryEntity) {
+            if (latestMessage != null) return
+            latestMessage =
+                RawProviderMessage(
+                    rowId = entity.latestMessageRowId,
+                    threadId = entity.threadId,
+                    sender = entity.senderAddress,
+                    snippet = entity.snippet,
+                    timestampEpochMs = entity.timestampEpochMs,
+                    isRead = entity.latestMessageIsRead,
+                    subId = entity.subId,
+                    isMms = entity.latestMessageIsMms,
+                    mmsDownloadState = parseMmsDownloadState(entity.mmsDownloadState, entity.latestMessageIsMms),
+                )
+            persistedCategory = parseSmsCategory(entity.category)
+            unreadCount = entity.unreadCount.coerceAtLeast(0)
+            otpDetected = entity.isOtp
+            hasAutoPay = entity.hasAutoPayNotice
+        }
+
+        fun updateLatestDecision(decision: ClassificationDecision) {
+            latestDecision = decision
+            persistedCategory = decision.category
+            if (decision.labels.contains(MessageLabel.OTP)) {
+                otpDetected = true
+            }
+            if (decision.labels.contains(MessageLabel.MANDATE)) {
+                hasAutoPay = true
+            }
         }
 
         fun merge(
@@ -1279,7 +1568,34 @@ class ContentResolverTelephonyInboxThreadLoader(
             ) {
                 latestMessage = msg
                 latestDecision = decision
+                persistedCategory = decision?.category ?: persistedCategory
             }
+        }
+
+        fun toEntity(nowMs: Long): InboxThreadSummaryEntity? {
+            val latest = latestMessage ?: return null
+            val rawSender = latest.sender.ifBlank { "Unknown sender" }
+            val resolvedCategory =
+                latestDecision?.category
+                    ?: persistedCategory
+                    ?: inferLightweightCategory(rawSender, otpDetected)
+            return InboxThreadSummaryEntity(
+                threadKey = threadKey,
+                threadId = latest.threadId,
+                latestMessageRowId = latest.rowId,
+                latestMessageIsMms = latest.isMms,
+                senderAddress = rawSender,
+                snippet = latest.snippet,
+                timestampEpochMs = latest.timestampEpochMs,
+                latestMessageIsRead = latest.isRead,
+                subId = latest.subId,
+                mmsDownloadState = latest.mmsDownloadState.name,
+                unreadCount = unreadCount,
+                isOtp = otpDetected,
+                hasAutoPayNotice = hasAutoPay,
+                category = resolvedCategory.name,
+                updatedAtEpochMs = nowMs,
+            )
         }
 
         fun matchesThread(
@@ -1323,6 +1639,7 @@ class ContentResolverTelephonyInboxThreadLoader(
             val resolvedDisplayTitle = resolvedContact?.displayName?.takeIf { it.isNotBlank() } ?: rawSender
             val resolvedCategory =
                 latestDecision?.category
+                    ?: persistedCategory
                     ?: inferLightweightCategory(rawSender, otpDetected)
             return InboxThreadSummary(
                 threadKey = threadKey,
@@ -1801,6 +2118,9 @@ class DefaultBackgroundInboxSorter(
             )
         if (updatedFromLoader != null) {
             _threads.value = updatedFromLoader
+            scope.launch {
+                threadLoader.persistPendingUnreadUpdates()
+            }
             return
         }
         val normalizedFallback = fallbackAddress?.trim().orEmpty()

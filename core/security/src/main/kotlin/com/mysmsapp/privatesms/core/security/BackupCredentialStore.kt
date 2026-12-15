@@ -55,6 +55,19 @@ data class DriveOAuthTokenSnapshot(
     val expiresAtEpochMs: Long? = null,
 )
 
+@Serializable
+data class PendingDriveOAuthRequestSnapshot(
+    val state: String,
+    val codeVerifier: String,
+    val redirectUri: String,
+    val scopeModeName: String,
+    val createdAtEpochMs: Long,
+) {
+    override fun toString(): String =
+        "PendingDriveOAuthRequestSnapshot(scopeModeName=$scopeModeName, createdAtEpochMs=$createdAtEpochMs, REDACTED)"
+}
+
+@Suppress("TooManyFunctions")
 interface BackupCredentialStore {
     val policy: BackupCredentialKeyPolicy
 
@@ -83,6 +96,10 @@ interface BackupCredentialStore {
         setDriveAccessToken(accessToken)
     }
 
+    fun getPendingDriveOAuthRequest(): PendingDriveOAuthRequestSnapshot? = null
+
+    fun setPendingDriveOAuthRequest(request: PendingDriveOAuthRequestSnapshot?) {}
+
     fun migrateIfAbsent(snapshot: BackupCredentialsSnapshot)
 
     fun consumeCredentialRecoverySignal(): Boolean = false
@@ -95,6 +112,7 @@ private data class EncryptedBackupCredentialsPayload(
     val driveAccessToken: String? = null,
     val driveRefreshToken: String? = null,
     val driveAccessTokenExpiresAtEpochMs: Long? = null,
+    val pendingDriveOAuthRequest: PendingDriveOAuthRequestSnapshot? = null,
 )
 
 /**
@@ -200,6 +218,17 @@ class KeystoreBackupCredentialStore(
             ),
         )
     }
+
+    override fun getPendingDriveOAuthRequest(): PendingDriveOAuthRequestSnapshot? =
+        synchronized(lock) {
+            readPayload().pendingDriveOAuthRequest
+        }
+
+    override fun setPendingDriveOAuthRequest(request: PendingDriveOAuthRequestSnapshot?) =
+        synchronized(lock) {
+            val current = readPayload()
+            writePayload(current.copy(pendingDriveOAuthRequest = request))
+        }
 
     override fun migrateIfAbsent(snapshot: BackupCredentialsSnapshot) =
         synchronized(lock) {

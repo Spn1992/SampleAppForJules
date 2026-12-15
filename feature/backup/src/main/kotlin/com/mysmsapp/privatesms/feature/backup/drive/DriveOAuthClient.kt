@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.backup.drive
 
+import android.content.Context
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -24,7 +25,38 @@ data class DriveOAuthRequest(
     val redirectUri: String,
     val scopeMode: DriveSyncScopeMode,
 ) {
+    fun toPending(createdAtEpochMs: Long): PendingDriveOAuthRequest =
+        PendingDriveOAuthRequest(
+            state = state,
+            codeVerifier = codeVerifier,
+            redirectUri = redirectUri,
+            scopeMode = scopeMode,
+            createdAtEpochMs = createdAtEpochMs,
+        )
+
     override fun toString(): String = "DriveOAuthRequest(scopeMode=$scopeMode, REDACTED)"
+}
+
+data class PendingDriveOAuthRequest(
+    val state: String,
+    val codeVerifier: String,
+    val redirectUri: String,
+    val scopeMode: DriveSyncScopeMode,
+    val createdAtEpochMs: Long,
+) {
+    fun isExpired(
+        nowEpochMs: Long,
+        ttlMs: Long = DEFAULT_TTL_MS,
+    ): Boolean =
+        nowEpochMs - createdAtEpochMs >= ttlMs ||
+            nowEpochMs < createdAtEpochMs - CLOCK_SKEW_TOLERANCE_MS
+
+    override fun toString(): String = "PendingDriveOAuthRequest(scopeMode=$scopeMode, createdAtEpochMs=$createdAtEpochMs, REDACTED)"
+
+    companion object {
+        const val DEFAULT_TTL_MS: Long = 10L * 60L * 1000L
+        private const val CLOCK_SKEW_TOLERANCE_MS: Long = 60_000L
+    }
 }
 
 sealed interface DriveOAuthRedirectResult {
@@ -163,12 +195,72 @@ object NoOpDriveOAuthClient : DriveOAuthClient {
 }
 
 object DriveOAuthRedirectBridge {
+    private const val PREFS_NAME = "privatesms_drive_oauth_redirect"
+    private const val KEY_PENDING_REDIRECT_URI = "pending_redirect_uri"
+    private const val KEY_PENDING_REDIRECT_AT_MS = "pending_redirect_at_ms"
+
+    private val lock = Any()
     private val _redirectUris = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val redirectUris: SharedFlow<String> = _redirectUris.asSharedFlow()
 
-    fun deliverRedirect(uriString: String) {
-        if (uriString.isNotBlank()) {
-            _redirectUris.tryEmit(uriString)
+    @Volatile
+    private var inMemoryPendingRedirectUri: String? = null
+
+    fun deliverRedirect(
+        uriString: String,
+        context: Context? = null,
+        nowEpochMs: Long = System.currentTimeMillis(),
+    ) {
+        if (uriString.isBlank()) return
+        synchronized(lock) {
+            inMemoryPendingRedirectUri = uriString
+            context
+                ?.applicationContext
+                ?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                ?.edit()
+                ?.putString(KEY_PENDING_REDIRECT_URI, uriString)
+                ?.putLong(KEY_PENDING_REDIRECT_AT_MS, nowEpochMs)
+                ?.commit()
+        }
+        _redirectUris.tryEmit(uriString)
+    }
+
+    fun hasPendingRedirect(context: Context? = null): Boolean =
+        synchronized(lock) {
+            if (!inMemoryPendingRedirectUri.isNullOrBlank()) return true
+            val persisted =
+                context
+                    ?.applicationContext
+                    ?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    ?.getString(KEY_PENDING_REDIRECT_URI, null)
+            !persisted.isNullOrBlank()
+        }
+
+    fun consumePendingRedirect(context: Context? = null): String? =
+        synchronized(lock) {
+            val prefs =
+                context
+                    ?.applicationContext
+                    ?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val uri =
+                inMemoryPendingRedirectUri
+                    ?: prefs?.getString(KEY_PENDING_REDIRECT_URI, null)
+            inMemoryPendingRedirectUri = null
+            prefs
+                ?.edit()
+                ?.remove(KEY_PENDING_REDIRECT_URI)
+                ?.remove(KEY_PENDING_REDIRECT_AT_MS)
+                ?.commit()
+            uri?.takeIf { it.isNotBlank() }
+        }
+
+    fun clearPendingRedirect(context: Context? = null) {
+        consumePendingRedirect(context)
+    }
+
+    internal fun clearInMemoryForTest() {
+        synchronized(lock) {
+            inMemoryPendingRedirectUri = null
         }
     }
 }

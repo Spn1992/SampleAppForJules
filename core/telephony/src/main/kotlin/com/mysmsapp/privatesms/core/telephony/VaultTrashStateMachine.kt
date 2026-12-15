@@ -50,16 +50,31 @@ fun interface DatabaseCommitInterceptor {
 }
 
 /**
+ * Hook invoked after a message transitions into `VAULT_OWNED`, `TRASH_OWNED`, or `PURGED`
+ * so derived Passbook tables (`sms_message_meta`, `financial_transactions`, `smart_reminders`,
+ * `user_transaction_overrides`, and orphaned `financial_accounts`) cascade-delete matching rows.
+ */
+fun interface PassbookCleanupHook {
+    suspend fun onMessagesHiddenOrPurged(passbookSmsIds: List<String>)
+
+    companion object {
+        val NO_OP = PassbookCleanupHook { _ -> }
+    }
+}
+
+/**
  * Explicit state machine coordinating all eight Private Vault (`VAULT_OWNED`) and
  * 30-day Recycle Bin (`TRASH_OWNED`) transitions across `TelephonyProvider`, SQLCipher,
  * and Google Tink `StreamingAead` app-private media storage.
  */
+@Suppress("LongParameterList")
 class VaultTrashStateMachine(
     private val dao: VaultTrashDao,
     private val providerGateway: TelephonyProviderGateway,
     private val attachmentCrypto: TinkStreamingAttachmentCrypto,
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
     private val databaseCommitInterceptor: DatabaseCommitInterceptor = DatabaseCommitInterceptor.NO_OP,
+    private val passbookCleanupHook: PassbookCleanupHook = PassbookCleanupHook.NO_OP,
 ) {
     private val transitionMutex = Mutex()
 
@@ -544,6 +559,9 @@ class VaultTrashStateMachine(
             )
         }
 
+        // Phase 4: Cascade-delete derived Passbook rows only after provider deletion succeeded.
+        passbookCleanupHook.onMessagesHiddenOrPurged(listOf(formatPassbookSmsId(meta.protocol, providerId)))
+
         return requireMeta(meta.messageMetaId).toDomainModel()
     }
 
@@ -726,6 +744,10 @@ class VaultTrashStateMachine(
                 dao.deleteVaultedThread(meta.threadId)
             }
         }
+        val passbookIds = resolvePassbookSmsIds(listOf(meta))
+        if (passbookIds.isNotEmpty()) {
+            passbookCleanupHook.onMessagesHiddenOrPurged(passbookIds)
+        }
         return updatedMeta.toDomainModel()
     }
 
@@ -736,6 +758,7 @@ class VaultTrashStateMachine(
         require(expectedTransition.isPermanentPurge)
         if (metas.isEmpty()) return 0
         val ids = metas.map { it.messageMetaId }
+        val passbookIds = resolvePassbookSmsIds(metas)
         val attachmentPaths = dao.getEncryptedAttachmentPathsForMessages(ids)
         metas.forEach { databaseCommitInterceptor.beforeDatabaseCommit(expectedTransition, it.messageMetaId) }
 
@@ -743,12 +766,46 @@ class VaultTrashStateMachine(
         dao.deleteMessageMetasByIds(ids)
         ids.forEach { dao.deleteFtsEntry(it) }
 
+        if (passbookIds.isNotEmpty()) {
+            passbookCleanupHook.onMessagesHiddenOrPurged(passbookIds)
+        }
+
         // Unlink Tink StreamingAead ciphertext files from app-private storage (zero TelephonyProvider I/O)
         attachmentPaths.forEach { path ->
             attachmentCrypto.deleteCiphertextAttachment(path)
         }
         return ids.size
     }
+
+    private suspend fun resolvePassbookSmsIds(metas: List<MessageMetaEntity>): List<String> {
+        val result = LinkedHashSet<String>()
+        for (meta in metas) {
+            meta.providerMessageId?.let { result += formatPassbookSmsId(meta.protocol, it) }
+            dao.getTombstoneForMessage(meta.messageMetaId)?.suppressedProviderId?.let {
+                result += formatPassbookSmsId(meta.protocol, it)
+            }
+            when (meta.protocol) {
+                MessageProtocol.SMS ->
+                    dao.getArchivedSms(meta.messageMetaId)?.originalProviderId?.let {
+                        result += formatPassbookSmsId(MessageProtocol.SMS, it)
+                    }
+                MessageProtocol.MMS ->
+                    dao.getArchivedMmsPdu(meta.messageMetaId)?.originalPduId?.let {
+                        result += formatPassbookSmsId(MessageProtocol.MMS, it)
+                    }
+            }
+        }
+        return result.toList()
+    }
+
+    private fun formatPassbookSmsId(
+        protocol: MessageProtocol,
+        providerId: Long,
+    ): String =
+        when (protocol) {
+            MessageProtocol.SMS -> "sms:$providerId"
+            MessageProtocol.MMS -> "mms:$providerId"
+        }
 
     private suspend fun requireMeta(id: Long): MessageMetaEntity =
         dao.getMessageMetaById(id)
