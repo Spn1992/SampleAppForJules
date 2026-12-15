@@ -192,6 +192,9 @@ interface PassbookDao {
     @Query("DELETE FROM financial_transactions WHERE sourceSmsId IN (:smsIds) OR pairedSourceSmsId IN (:smsIds)")
     suspend fun deleteTransactionsBySourceSmsIds(smsIds: List<String>): Int
 
+    @Query("DELETE FROM financial_transactions WHERE sourceSmsId IN (:smsIds)")
+    suspend fun deleteTransactionsByPrimarySourceSmsIds(smsIds: List<String>): Int
+
     @Query("DELETE FROM sms_message_meta WHERE smsId IN (:smsIds)")
     suspend fun deleteSmsMessagesByIds(smsIds: List<String>): Int
 

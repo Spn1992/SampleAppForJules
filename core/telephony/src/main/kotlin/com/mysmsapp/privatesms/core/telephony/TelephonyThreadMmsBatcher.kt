@@ -36,14 +36,22 @@ internal class TelephonyThreadMmsBatcher(
     private val context: Context,
     private val normalizeAddress: (String) -> String,
 ) {
+    @Suppress("LongParameterList")
     fun queryMmsHeaders(
         threadId: Long,
         beforeTimestampEpochMs: Long? = null,
+        beforeCursor: ThreadMessageCursor? = null,
         limit: Int? = null,
         descending: Boolean = false,
         pendingOnly: Boolean = false,
     ): List<RawThreadMmsHeader> {
-        val (selection, selectionArgs) = buildMmsHeaderSelection(threadId, beforeTimestampEpochMs, pendingOnly)
+        val (selection, selectionArgs) =
+            buildMmsHeaderSelection(
+                threadId = threadId,
+                beforeTimestampEpochMs = beforeTimestampEpochMs,
+                beforeCursor = beforeCursor,
+                pendingOnly = pendingOnly,
+            )
         val baseSort =
             if (descending) {
                 "${Telephony.Mms.DATE} DESC, ${BaseColumns._ID} DESC"
@@ -68,6 +76,7 @@ internal class TelephonyThreadMmsBatcher(
                                 cursor = cursor,
                                 threadIdFilter = threadId,
                                 beforeTimestampEpochMs = beforeTimestampEpochMs,
+                                beforeCursor = beforeCursor,
                                 pendingOnly = pendingOnly,
                             ) ?: continue
                         headers += header

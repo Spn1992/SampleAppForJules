@@ -267,11 +267,128 @@ class TelephonyThreadRepositoryEdgeCasesTest {
             assertEquals(false, page3.hasMoreOlder)
             assertEquals(listOf("sms:1"), page3.records.map { it.stableMessageId })
         }
+
+    @Test
+    fun `buildMmsHeaderSelection uses strict less-than on exact second boundaries and composite cursor tie-breaker`() {
+        val exactSecondSelection =
+            buildMmsHeaderSelection(
+                threadId = 7L,
+                beforeTimestampEpochMs = 1_765_000_040_000L,
+                beforeCursor = null,
+                pendingOnly = false,
+            )
+        assertTrue(exactSecondSelection.first.orEmpty().contains("${Telephony.Mms.DATE} < ?"))
+        assertEquals(listOf("7", "1765000040"), exactSecondSelection.second?.toList())
+
+        val subSecondSelection =
+            buildMmsHeaderSelection(
+                threadId = 7L,
+                beforeTimestampEpochMs = 1_765_000_040_500L,
+                beforeCursor = null,
+                pendingOnly = false,
+            )
+        assertTrue(subSecondSelection.first.orEmpty().contains("${Telephony.Mms.DATE} <= ?"))
+        assertEquals(listOf("7", "1765000040"), subSecondSelection.second?.toList())
+
+        val cursorSelection =
+            buildMmsHeaderSelection(
+                threadId = 7L,
+                beforeTimestampEpochMs = 1_765_000_040_000L,
+                beforeCursor = ThreadMessageCursor(1_765_000_040_000L, providerId = 12L, isMms = true),
+                pendingOnly = false,
+            )
+        assertTrue(
+            cursorSelection.first.orEmpty().contains(
+                "(${Telephony.Mms.DATE} < ? OR (${Telephony.Mms.DATE} = ? AND ${android.provider.BaseColumns._ID} < ?))",
+            ),
+        )
+        assertEquals(listOf("7", "1765000040", "1765000040", "12"), cursorSelection.second?.toList())
+    }
+
+    @Test
+    fun `loadMessagesPageForThread excludes drafts in SQL WHERE and paginates same-timestamp SMS and MMS without drops`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val repo = createRepository(dispatcher)
+
+            // Same-second timestamp shared by 2 SMS and 2 MMS rows plus a newer draft SMS
+            val sharedTs = 1_765_000_050_000L
+            val sharedSec = 1_765_000_050L
+            smsProvider.addRow(id = 10L, threadId = 202L, address = "+919876543210", body = "sms-10", dateMs = sharedTs)
+            mmsProvider.addMmsRow(
+                id = 10L,
+                threadId = 202L,
+                dateSeconds = sharedSec,
+                subject = "mms-10",
+                partContentType = "image/jpeg",
+                partText = null,
+            )
+            smsProvider.addRow(id = 11L, threadId = 202L, address = "+919876543210", body = "sms-11", dateMs = sharedTs)
+            mmsProvider.addMmsRow(
+                id = 11L,
+                threadId = 202L,
+                dateSeconds = sharedSec,
+                subject = "mms-11",
+                partContentType = "image/png",
+                partText = null,
+            )
+            smsProvider.addDraftRow(
+                id = 99L,
+                threadId = 202L,
+                address = "+919876543210",
+                body = "draft-body",
+                dateMs = sharedTs + 10_000L,
+            )
+
+            val page1 =
+                repo.loadMessagesPageForThread(
+                    threadId = 202L,
+                    fallbackAddress = "+919876543210",
+                    beforeTimestampEpochMs = null,
+                    pageSize = 2,
+                )
+            assertTrue(smsProvider.lastSelection.orEmpty().contains("${Telephony.Sms.TYPE} != ?"))
+            assertTrue(page1.hasMoreOlder)
+            assertEquals(listOf("sms:11", "mms:11"), page1.records.map { it.stableMessageId })
+
+            val page2 =
+                repo.loadMessagesPageForThread(
+                    threadId = 202L,
+                    fallbackAddress = "+919876543210",
+                    beforeTimestampEpochMs = page1.records.first().timestampEpochMs,
+                    pageSize = 2,
+                    beforeCursor = page1.records.first().toCursor(),
+                )
+            assertEquals(false, page2.hasMoreOlder)
+            assertEquals(listOf("sms:10", "mms:10"), page2.records.map { it.stableMessageId })
+        }
+
+    @Test
+    fun `readThreadSignature hash is order-independent`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val repo = createRepository(dispatcher)
+
+            smsProvider.addRow(id = 1L, threadId = 303L, address = "+919876543210", body = "a", dateMs = 1_000L)
+            smsProvider.addRow(id = 2L, threadId = 303L, address = "+919876543210", body = "b", dateMs = 2_000L)
+            val sigForward = repo.readThreadSignature(threadId = 303L, fallbackAddress = "+919876543210")
+
+            smsProvider.reverseRows()
+            val sigReversed = repo.readThreadSignature(threadId = 303L, fallbackAddress = "+919876543210")
+
+            assertEquals(sigForward, sigReversed)
+        }
 }
 
 class ThreadEdgeCaseFakeSmsProvider : ContentProvider() {
     private val rows = mutableListOf<ContentValues>()
     private var nextId = 1000L
+    var lastSelection: String? = null
+        private set
+
+    fun reverseRows() {
+        rows.reverse()
+    }
 
     fun addRow(
         id: Long,
@@ -294,6 +411,27 @@ class ThreadEdgeCaseFakeSmsProvider : ContentProvider() {
             }
     }
 
+    fun addDraftRow(
+        id: Long,
+        threadId: Long,
+        address: String,
+        body: String,
+        dateMs: Long,
+    ) {
+        rows +=
+            ContentValues().apply {
+                put(Telephony.Sms._ID, id)
+                put(Telephony.Sms.THREAD_ID, threadId)
+                put(Telephony.Sms.ADDRESS, address)
+                put(Telephony.Sms.BODY, body)
+                put(Telephony.Sms.DATE, dateMs)
+                put(Telephony.Sms.DATE_SENT, dateMs)
+                put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_DRAFT)
+                put(Telephony.Sms.SUBSCRIPTION_ID, 1)
+                put(Telephony.Sms.READ, 1)
+            }
+    }
+
     override fun onCreate(): Boolean = true
 
     override fun query(
@@ -303,6 +441,7 @@ class ThreadEdgeCaseFakeSmsProvider : ContentProvider() {
         selectionArgs: Array<out String>?,
         sortOrder: String?,
     ): Cursor {
+        lastSelection = selection
         val cols =
             arrayOf(
                 Telephony.Sms._ID,
