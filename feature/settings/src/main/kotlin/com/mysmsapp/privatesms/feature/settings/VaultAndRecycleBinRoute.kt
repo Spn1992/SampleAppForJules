@@ -202,7 +202,7 @@ fun VaultAndRecycleBinStatefulRoute(
                         val shouldOpenPinSetup = pendingPinSetupAfterAuth
                         pendingPinSetupAfterAuth = false
                         authFeedbackMessage = null
-                        authSessionManager.unlockWithBiometricSuccess()
+                        authSessionManager.unlockVaultWithBiometricSuccess()
                         showPinSheet = shouldOpenPinSetup
                     }
 
@@ -271,7 +271,7 @@ fun VaultAndRecycleBinStatefulRoute(
             try {
                 val matched =
                     withContext(Dispatchers.Default) {
-                        authSessionManager.unlockWithPin(pin)
+                        authSessionManager.unlockVaultWithPin(pin)
                     }
                 if (matched) {
                     authFeedbackMessage = null

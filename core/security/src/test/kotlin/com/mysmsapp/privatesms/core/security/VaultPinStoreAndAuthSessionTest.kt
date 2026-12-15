@@ -53,7 +53,7 @@ class VaultPinStoreAndAuthSessionTest {
             )
         assertFalse(session1.isPinConfigured.value)
 
-        session1.unlockWithBiometricSuccess()
+        session1.unlockVaultWithBiometricSuccess()
         val pinBuffer = "482915".toCharArray()
         session1.configureVaultPin(pinBuffer)
         assertTrue(session1.isPinConfigured.value)
@@ -85,7 +85,7 @@ class VaultPinStoreAndAuthSessionTest {
 
         // Wrong PIN fails and persists exponential throttle across restarts
         val wrongBuffer = "111111".toCharArray()
-        assertFalse(session2.unlockWithPin(wrongBuffer))
+        assertFalse(session2.unlockVaultWithPin(wrongBuffer))
         assertTrue(wrongBuffer.all { it == '\u0000' })
         assertEquals(1, session2.failedAttempts.value)
         assertTrue(session2.isThrottled(now))
@@ -100,11 +100,11 @@ class VaultPinStoreAndAuthSessionTest {
             )
         assertEquals(1, session3.failedAttempts.value)
         assertTrue(session3.isThrottled(now))
-        assertFalse(session3.unlockWithPin("482915".toCharArray()))
+        assertFalse(session3.unlockVaultWithPin("482915".toCharArray()))
 
         // Advance past 2s backoff -> correct PIN unlocks and resets throttle
         now += 3_000L
-        assertTrue(session3.unlockWithPin("482915".toCharArray()))
+        assertTrue(session3.unlockVaultWithPin("482915".toCharArray()))
         assertTrue(session3.isUnlocked.value)
         assertEquals(0, session3.failedAttempts.value)
         assertFalse(session3.isThrottled(now))
@@ -128,7 +128,7 @@ class VaultPinStoreAndAuthSessionTest {
     @Test
     fun `configureVaultPin enforces 4 to 8 digit range and numeric characters`() {
         val session = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
-        session.unlockWithBiometricSuccess()
+        session.unlockVaultWithBiometricSuccess()
         assertThrows(IllegalArgumentException::class.java) {
             session.configureVaultPin("123".toCharArray())
         }
@@ -140,7 +140,7 @@ class VaultPinStoreAndAuthSessionTest {
         }
         session.configureVaultPin("12345678".toCharArray())
         session.lockSession()
-        assertTrue(session.unlockWithPin("12345678".toCharArray()))
+        assertTrue(session.unlockVaultWithPin("12345678".toCharArray()))
     }
 
     @Test
@@ -158,7 +158,7 @@ class VaultPinStoreAndAuthSessionTest {
         assertTrue(blockedFirstPin.all { it == '\u0000' })
         assertFalse(sessionA.isPinConfigured.value)
         assertFalse(sessionA.isUnlocked.value)
-        assertFalse(sessionA.unlockWithPin("1234".toCharArray()))
+        assertFalse(sessionA.unlockVaultWithPin("1234".toCharArray()))
         assertFalse(sessionA.isUnlocked.value)
 
         // Bypass path 2: overwriting an existing PIN while locked must fail and preserve salt, hash, and throttle counters
@@ -170,13 +170,13 @@ class VaultPinStoreAndAuthSessionTest {
                 clockMillis = { now },
                 pbkdf2Iterations = 10_000,
             )
-        sessionB.unlockWithBiometricSuccess()
+        sessionB.unlockVaultWithBiometricSuccess()
         sessionB.configureVaultPin("9876".toCharArray())
         assertTrue(sessionB.isPinConfigured.value)
         sessionB.lockSession()
 
         // Record a failed attempt so throttle counters are non-zero
-        assertFalse(sessionB.unlockWithPin("0000".toCharArray()))
+        assertFalse(sessionB.unlockVaultWithPin("0000".toCharArray()))
         assertEquals(1, sessionB.failedAttempts.value)
         val recordBeforeLockedOverwrite = storeB.read()
 
@@ -191,13 +191,13 @@ class VaultPinStoreAndAuthSessionTest {
 
         // After backoff expires, original PIN still unlocks and new PIN works once unlocked
         now += 3_000L
-        assertFalse(sessionB.unlockWithPin("1234".toCharArray()))
+        assertFalse(sessionB.unlockVaultWithPin("1234".toCharArray()))
         now += 5_000L
-        assertTrue(sessionB.unlockWithPin("9876".toCharArray()))
+        assertTrue(sessionB.unlockVaultWithPin("9876".toCharArray()))
         assertTrue(sessionB.isUnlocked.value)
         sessionB.configureVaultPin("8642".toCharArray())
         sessionB.lockSession()
-        assertTrue(sessionB.unlockWithPin("8642".toCharArray()))
+        assertTrue(sessionB.unlockVaultWithPin("8642".toCharArray()))
     }
 
     @Suppress("TooGenericExceptionThrown")
@@ -236,19 +236,19 @@ class VaultPinStoreAndAuthSessionTest {
             session.configureVaultPin(attemptPin)
         }
         assertTrue(attemptPin.all { it == '\u0000' })
-        assertFalse(session.unlockWithPin("1234".toCharArray()))
+        assertFalse(session.unlockVaultWithPin("1234".toCharArray()))
         assertFalse(session.isUnlocked.value)
         assertTrue(session.hasPinStorageReadError.value)
 
         // Biometric / device-credential recovery unlocks session and allows configuring a new PIN
         shouldThrowOnRead = false
-        session.unlockWithBiometricSuccess()
+        session.unlockVaultWithBiometricSuccess()
         assertTrue(session.isUnlocked.value)
         session.configureVaultPin("5678".toCharArray())
         assertFalse(session.hasPinStorageReadError.value)
         assertTrue(session.isPinConfigured.value)
         session.lockSession()
-        assertTrue(session.unlockWithPin("5678".toCharArray()))
+        assertTrue(session.unlockVaultWithPin("5678".toCharArray()))
     }
 
     @Test
@@ -294,7 +294,7 @@ class VaultPinStoreAndAuthSessionTest {
             )
         assertFalse(session1.isAppLockEnabled.value)
 
-        session1.unlockWithBiometricSuccess()
+        session1.unlockVaultWithBiometricSuccess()
         session1.configureVaultPin("5678".toCharArray())
         session1.setAppLockEnabled(true)
         assertTrue(session1.isAppLockEnabled.value)
@@ -310,15 +310,17 @@ class VaultPinStoreAndAuthSessionTest {
         assertFalse(session2.isUnlocked.value)
         assertFalse(session2.isAppUnlocked.value)
 
-        // Unlocking with PIN unlocks Vault and App Lock
-        assertTrue(session2.unlockWithPin("5678".toCharArray()))
+        // Unlocking App Lock with PIN unlocks only App Lock, keeping Private Vault locked
+        assertTrue(session2.unlockAppWithPin("5678".toCharArray()))
+        assertTrue(session2.isAppUnlocked.value)
+        assertFalse(session2.isUnlocked.value)
+
+        // Unlocking Private Vault with PIN unlocks Private Vault explicitly
+        assertTrue(session2.unlockVaultWithPin("5678".toCharArray()))
         assertTrue(session2.isUnlocked.value)
         assertTrue(session2.isAppUnlocked.value)
 
-        // Re-unlock via biometrics then lockSession() (e.g. MainActivity.onStop()) locks Vault and App Lock
-        session2.unlockWithBiometricSuccess()
-        assertTrue(session2.isAppUnlocked.value)
-
+        // lockSession() (e.g. MainActivity.onStop()) locks both Vault and App Lock
         session2.lockSession()
         assertFalse(session2.isUnlocked.value)
         assertFalse(session2.isAppUnlocked.value)
@@ -349,7 +351,7 @@ class VaultPinStoreAndAuthSessionTest {
         assertFalse(appLockedSession.isPinConfigured.value)
         assertTrue(appPin.all { it == '\u0000' })
 
-        appLockedSession.unlockWithBiometricSuccess()
+        appLockedSession.unlockVaultWithBiometricSuccess()
         appLockedSession.configureVaultPin("8765".toCharArray())
         assertTrue(appLockedSession.isPinConfigured.value)
     }
@@ -358,10 +360,11 @@ class VaultPinStoreAndAuthSessionTest {
     fun `lockVaultSession locks only vault without locking whole-app session`() {
         val session =
             VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
-                unlockWithBiometricSuccess()
+                unlockVaultWithBiometricSuccess()
                 configureVaultPin("1122".toCharArray())
                 setAppLockEnabled(true)
-                unlockWithBiometricSuccess()
+                unlockAppWithBiometricSuccess()
+                unlockVaultWithBiometricSuccess()
             }
         assertTrue(session.isUnlocked.value)
         assertTrue(session.isAppUnlocked.value)
@@ -382,14 +385,12 @@ class VaultPinStoreAndAuthSessionTest {
                 pbkdf2Iterations = 10_000,
             ).apply {
                 setAppLockEnabled(true)
-                unlockWithBiometricSuccess()
-                // Navigating out of Vault leaves only App unlocked
-                lockVaultSession()
+                unlockAppWithBiometricSuccess()
             }
         assertFalse(session.isUnlocked.value)
         assertTrue(session.isAppUnlocked.value)
 
-        // Activity before timeout refreshes lastActivityMillis
+        // Activity before timeout refreshes lastAppActivityMillis
         now += 30_000L
         session.onUserInteraction()
         assertTrue(session.isAppUnlocked.value)
@@ -406,11 +407,139 @@ class VaultPinStoreAndAuthSessionTest {
         assertFalse(session.isAppUnlocked.value)
 
         // Also verify onUserInteraction auto-locks when called after timeout
-        session.unlockWithBiometricSuccess()
-        session.lockVaultSession()
+        session.unlockAppWithBiometricSuccess()
         now += timeout + 1L
         session.onUserInteraction()
         assertFalse(session.isUnlocked.value)
         assertFalse(session.isAppUnlocked.value)
+    }
+
+    @Test
+    fun `unlockAppWithPin and unlockAppWithBiometricSuccess leave Private Vault locked and block configureVaultPin`() {
+        val manager = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
+        manager.unlockVaultWithBiometricSuccess()
+        manager.configureVaultPin("1234".toCharArray())
+        manager.setAppLockEnabled(true)
+
+        manager.lockSession()
+        val pinBuffer = "1234".toCharArray()
+        val pinMatched = manager.unlockAppWithPin(pinBuffer)
+        assertTrue(pinBuffer.all { it == '\u0000' })
+        assertTrue(pinMatched)
+        assertTrue(manager.isAppUnlocked.value)
+        assertFalse(manager.isUnlocked.value)
+
+        val reconfigureAttempt = "5678".toCharArray()
+        assertThrows(IllegalStateException::class.java) {
+            manager.configureVaultPin(reconfigureAttempt)
+        }
+        assertTrue(reconfigureAttempt.all { it == '\u0000' })
+        assertFalse(manager.isUnlocked.value)
+
+        manager.lockSession()
+        manager.unlockAppWithBiometricSuccess()
+        assertTrue(manager.isAppUnlocked.value)
+        assertFalse(manager.isUnlocked.value)
+        assertThrows(IllegalStateException::class.java) {
+            manager.configureVaultPin("5678".toCharArray())
+        }
+    }
+
+    @Test
+    fun `unlockVaultWithPin and unlockVaultWithBiometricSuccess leave Whole-App Lock locked`() {
+        val manager = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
+        manager.unlockVaultWithBiometricSuccess()
+        manager.configureVaultPin("2468".toCharArray())
+        manager.setAppLockEnabled(true)
+
+        manager.lockSession()
+        assertTrue(manager.unlockVaultWithPin("2468".toCharArray()))
+        assertTrue(manager.isUnlocked.value)
+        assertFalse(manager.isAppUnlocked.value)
+
+        manager.lockSession()
+        manager.unlockVaultWithBiometricSuccess()
+        assertTrue(manager.isUnlocked.value)
+        assertFalse(manager.isAppUnlocked.value)
+    }
+
+    @Test
+    fun `verifyPinForAction and recordBiometricVerificationForAction keep Vault and App Lock locked`() {
+        var now = 200_000_000L
+        val manager =
+            VaultAuthSessionManager(
+                clockMillis = { now },
+                pbkdf2Iterations = 10_000,
+            )
+        manager.unlockVaultWithBiometricSuccess()
+        manager.configureVaultPin("1357".toCharArray())
+        manager.setAppLockEnabled(true)
+        manager.lockSession()
+
+        val wrongPin = "0000".toCharArray()
+        assertFalse(manager.verifyPinForAction(wrongPin))
+        assertTrue(wrongPin.all { it == '\u0000' })
+        assertEquals(1, manager.failedAttempts.value)
+        assertTrue(manager.isThrottled(now))
+        assertFalse(manager.isUnlocked.value)
+        assertFalse(manager.isAppUnlocked.value)
+
+        // Throttled attempt rejects even the correct PIN
+        assertFalse(manager.verifyPinForAction("1357".toCharArray()))
+
+        // After throttle expires, verifyPinForAction returns true without unlocking Vault or App
+        now += 3_000L
+        val validPin = "1357".toCharArray()
+        assertTrue(manager.verifyPinForAction(validPin))
+        assertTrue(validPin.all { it == '\u0000' })
+        assertEquals(0, manager.failedAttempts.value)
+        assertFalse(manager.isUnlocked.value)
+        assertFalse(manager.isAppUnlocked.value)
+
+        // Biometric action verification clears throttle without unlocking Vault or App
+        assertFalse(manager.verifyPinForAction("9999".toCharArray()))
+        assertEquals(1, manager.failedAttempts.value)
+        manager.recordBiometricVerificationForAction()
+        assertEquals(0, manager.failedAttempts.value)
+        assertFalse(manager.isThrottled(now))
+        assertFalse(manager.isUnlocked.value)
+        assertFalse(manager.isAppUnlocked.value)
+    }
+
+    @Test
+    fun `separate inactivity timestamps auto-lock App Lock and Private Vault independently`() {
+        var now = 300_000_000L
+        val timeout = 60_000L
+        val manager =
+            VaultAuthSessionManager(
+                clockMillis = { now },
+                inactivityTimeoutMillis = timeout,
+                pbkdf2Iterations = 10_000,
+            )
+        manager.setAppLockEnabled(true)
+        manager.lockSession()
+
+        // Unlock App at t=0
+        manager.unlockAppWithBiometricSuccess()
+        assertTrue(manager.isAppUnlocked.value)
+        assertFalse(manager.isUnlocked.value)
+
+        // Unlock Vault at t=30s
+        now += 30_000L
+        manager.unlockVaultWithBiometricSuccess()
+        assertTrue(manager.isAppUnlocked.value)
+        assertTrue(manager.isUnlocked.value)
+
+        // At t=60s: App Lock has been idle for 60s (expires), Vault only 30s (remains unlocked)
+        now += 30_000L
+        manager.checkAutoLockOnTimeout()
+        assertFalse(manager.isAppUnlocked.value)
+        assertTrue(manager.isUnlocked.value)
+
+        // At t=90s: Vault has been idle for 60s (expires)
+        now += 30_000L
+        manager.checkAutoLockOnTimeout()
+        assertFalse(manager.isAppUnlocked.value)
+        assertFalse(manager.isUnlocked.value)
     }
 }
