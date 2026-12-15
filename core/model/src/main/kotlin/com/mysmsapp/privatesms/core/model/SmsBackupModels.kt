@@ -188,6 +188,7 @@ enum class DriveOAuthErrorType {
     NONE,
     INVALID_GRANT,
     CLIENT_USER_MISMATCH,
+    INSUFFICIENT_SCOPE,
     NETWORK_UNAVAILABLE,
 }
 
@@ -202,6 +203,7 @@ enum class DriveTokenHealthState {
 data class DriveSyncStatus(
     val enabled: Boolean = false,
     val scopeMode: DriveSyncScopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+    val grantedScopeMode: DriveSyncScopeMode? = null,
     val publishingMode: OAuthPublishingMode = OAuthPublishingMode.TESTING,
     val tokenIssuedAtEpochMs: Long? = null,
     val lastSyncedEpochMs: Long? = null,

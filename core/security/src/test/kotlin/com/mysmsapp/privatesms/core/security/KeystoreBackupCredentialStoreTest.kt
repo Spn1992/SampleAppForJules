@@ -169,4 +169,41 @@ class KeystoreBackupCredentialStoreTest {
         assertEquals("LEGACY-RECOVERY-KEY-1234", store.getPrintableRecoveryKey())
         assertEquals("legacy-oauth-token", store.getDriveAccessToken())
     }
+
+    @Test
+    fun `persists and clears pending PKCE OAuth request encrypted at rest without plaintext leakage`() {
+        val wrappingKey = testWrappingKey()
+        val store =
+            KeystoreBackupCredentialStore(
+                noBackupDir = tempDir,
+                wrappingKeyProvider = { wrappingKey },
+            )
+        val pending =
+            PendingDriveOAuthRequestSnapshot(
+                state = "pkce-state-secret-xyz",
+                codeVerifier = "pkce-verifier-secret-987654321",
+                redirectUri = "com.mysmsapp.privatesms.debug:/oauth2redirect",
+                scopeModeName = "DRIVE_FILE_VISIBLE",
+                createdAtEpochMs = 1_765_000_000_000L,
+            )
+        assertFalse(pending.toString().contains("pkce-state-secret-xyz"))
+        assertFalse(pending.toString().contains("pkce-verifier-secret-987654321"))
+
+        store.setPendingDriveOAuthRequest(pending)
+
+        val secretsFile = File(tempDir, KeystoreBackupCredentialStore.ENCRYPTED_SECRETS_FILE_NAME)
+        val rawSecretsText = String(secretsFile.readBytes(), StandardCharsets.UTF_8)
+        assertFalse(rawSecretsText.contains("pkce-state-secret-xyz"))
+        assertFalse(rawSecretsText.contains("pkce-verifier-secret-987654321"))
+
+        val reopened =
+            KeystoreBackupCredentialStore(
+                noBackupDir = tempDir,
+                wrappingKeyProvider = { wrappingKey },
+            )
+        assertEquals(pending, reopened.getPendingDriveOAuthRequest())
+
+        reopened.setPendingDriveOAuthRequest(null)
+        assertNull(reopened.getPendingDriveOAuthRequest())
+    }
 }
