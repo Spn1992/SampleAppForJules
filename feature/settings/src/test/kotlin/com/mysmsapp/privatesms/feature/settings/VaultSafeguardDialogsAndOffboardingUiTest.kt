@@ -80,7 +80,7 @@ class VaultSafeguardDialogsAndOffboardingUiTest {
         val crypto = TinkStreamingAttachmentCrypto(tempFolder.newFolder("offboard_empty_sel_files"), EphemeralAesGcmKeyWrapper())
         val stateMachine = VaultTrashStateMachine(dao, provider, crypto)
         val reconciler = TelephonySyncReconciler(dao, provider, stateMachine)
-        val authSession = createLockedVaultAuthSession("135790")
+        val authSession = createLockedAuthSession("135790")
         val fakeBiometric = FakeVaultBiometricAuthenticator(nextResult = VaultBiometricAuthResult.Cancelled)
         val roleController = DefaultSmsRoleController(context)
 
@@ -198,11 +198,10 @@ class VaultSafeguardDialogsAndOffboardingUiTest {
         }
     }
 
-    private fun createLockedVaultAuthSession(pin: String): VaultAuthSessionManager {
-        val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
-        authSession.unlockWithBiometricSuccess()
-        authSession.configureVaultPin(pin.toCharArray())
-        authSession.lockSession()
-        return authSession
-    }
+    private fun createLockedAuthSession(pin: String): VaultAuthSessionManager =
+        VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+            unlockWithBiometricSuccess()
+            configureVaultPin(pin.toCharArray())
+            lockSession()
+        }
 }

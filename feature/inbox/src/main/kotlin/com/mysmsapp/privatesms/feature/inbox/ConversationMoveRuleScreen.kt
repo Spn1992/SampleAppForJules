@@ -72,6 +72,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Report
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Videocam
@@ -220,6 +221,12 @@ data class ConversationMoveUiState(
     val showSimPermissionRationale: Boolean = false,
     val isSendingReply: Boolean = false,
     val isSmsRoleHeld: Boolean = true,
+    val showScheduleSheet: Boolean = false,
+    val canScheduleExactAlarms: Boolean = true,
+    val selectedSchedulePreset: ScheduleSendPreset = ScheduleSendPreset.TOMORROW_MORNING,
+    val customScheduledEpochMillis: Long? = null,
+    val scheduleValidationError: String? = null,
+    val scheduleConfirmationMessage: String? = null,
 ) {
     val headerDisplayTitle: String
         get() = contactDisplayName?.takeIf { it.isNotBlank() } ?: threadHeader.rawSender
@@ -251,6 +258,9 @@ data class ConversationMoveUiState(
 
     val canSendReply: Boolean
         get() = isSmsRoleHeld && !isSendingReply && (replyDraft.isNotBlank() || pendingAttachments.isNotEmpty())
+
+    val canScheduleReply: Boolean
+        get() = isSmsRoleHeld && !isSendingReply && replyDraft.isNotBlank() && pendingAttachments.isEmpty()
 }
 
 @Composable
@@ -269,6 +279,13 @@ fun ConversationMoveRuleScreen(
     onDismissSheet: () -> Unit = {},
     onReplyDraftChanged: (String) -> Unit = {},
     onSendReply: () -> Unit = {},
+    onOpenScheduleSheet: () -> Unit = {},
+    onDismissScheduleSheet: () -> Unit = {},
+    onSelectSchedulePreset: (ScheduleSendPreset) -> Unit = {},
+    onAdjustCustomSchedule: (Long, Long) -> Unit = { _, _ -> },
+    onConfirmScheduleReply: () -> Unit = {},
+    onDismissScheduleConfirmation: () -> Unit = {},
+    onOpenSchedulerClick: () -> Unit = {},
     onRetryFailedMessage: (String) -> Unit = {},
     onRetryMmsDownload: (Long) -> Unit = {},
     onAttachClick: () -> Unit = {},
@@ -500,6 +517,47 @@ fun ConversationMoveRuleScreen(
                 }
             }
 
+            state.scheduleConfirmationMessage?.let { confirmationText ->
+                Surface(
+                    color = colors.secondaryContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("conversation_schedule_confirmation_banner")
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = confirmationText,
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = colors.onSecondaryContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(
+                                onClick = onOpenSchedulerClick,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("conversation_open_scheduler_button"),
+                            ) {
+                                Text("View queue", color = colors.primary)
+                            }
+                            TextButton(
+                                onClick = onDismissScheduleConfirmation,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text("Dismiss", color = colors.onSecondaryContainer)
+                            }
+                        }
+                    }
+                }
+            }
+
             ConversationReplyBar(
                 draft = state.replyDraft,
                 isDraftSaved = state.isDraftSaved,
@@ -509,8 +567,10 @@ fun ConversationMoveRuleScreen(
                 availableSims = state.availableSims,
                 hasReadPhoneStatePermission = state.hasReadPhoneStatePermission,
                 canSend = state.canSendReply,
+                canSchedule = state.canScheduleReply,
                 onDraftChanged = onReplyDraftChanged,
                 onSendClick = onSendReply,
+                onScheduleClick = onOpenScheduleSheet,
                 onAttachClick = onAttachClick,
                 onAttachVisualMediaClick = onAttachVisualMediaClick,
                 onAttachDocumentClick = onAttachDocumentClick,
@@ -520,24 +580,49 @@ fun ConversationMoveRuleScreen(
             )
         }
 
-        ConversationModalSheetOverlay(
-            state = state,
-            selectedItem = selectedItem,
-            onDismissSheet = onDismissSheet,
-            onOpenWhyIsThisHere = onOpenWhyIsThisHere,
-            onSelectDestination = onSelectDestination,
-            onSelectScope = onSelectScope,
-            onApplyScopedMove = onApplyScopedMove,
-            onJustThisMessageClick = onJustThisMessageClick,
-            onEditRuleFromWhySheet = onEditRuleFromWhySheet,
-            onDeleteActiveRule = onDeleteActiveRule,
-            onCopyOtp = onCopyOtp,
-            onCopyMessage = onCopyMessage,
-            onOpenMoveAndSetRuleFromActions = onOpenMoveAndSetRuleFromActions,
-            onBlockSender = onBlockSender,
-            onReportSpam1909 = onReportSpam1909,
-            onMoveConversationToTrash = onMoveConversationToTrash,
-        )
+        if (state.showScheduleSheet) {
+            val segmentMetrics = remember(state.replyDraft) { SmsSegmentCounter.calculate(state.replyDraft) }
+            val partLabel = if (segmentMetrics.segmentCount == 1) "1 SMS part" else "${segmentMetrics.segmentCount} SMS parts"
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(colors.onSurface.copy(alpha = 0.35f))
+                    .clickable(onClick = onDismissScheduleSheet)
+                    .testTag("conversation_schedule_scrim"),
+            )
+            ScheduleSendBottomSheet(
+                selectedPreset = state.selectedSchedulePreset,
+                customScheduledEpochMillis = state.customScheduledEpochMillis,
+                simAndPartSummary = "${state.selectedSimChipLabel} · $partLabel",
+                canScheduleExactAlarms = state.canScheduleExactAlarms,
+                validationError = state.scheduleValidationError,
+                onSelectPreset = onSelectSchedulePreset,
+                onAdjustCustomSchedule = onAdjustCustomSchedule,
+                onConfirmClick = onConfirmScheduleReply,
+                onCancelClick = onDismissScheduleSheet,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        } else {
+            ConversationModalSheetOverlay(
+                state = state,
+                selectedItem = selectedItem,
+                onDismissSheet = onDismissSheet,
+                onOpenWhyIsThisHere = onOpenWhyIsThisHere,
+                onSelectDestination = onSelectDestination,
+                onSelectScope = onSelectScope,
+                onApplyScopedMove = onApplyScopedMove,
+                onJustThisMessageClick = onJustThisMessageClick,
+                onEditRuleFromWhySheet = onEditRuleFromWhySheet,
+                onDeleteActiveRule = onDeleteActiveRule,
+                onCopyOtp = onCopyOtp,
+                onCopyMessage = onCopyMessage,
+                onOpenMoveAndSetRuleFromActions = onOpenMoveAndSetRuleFromActions,
+                onBlockSender = onBlockSender,
+                onReportSpam1909 = onReportSpam1909,
+                onMoveConversationToTrash = onMoveConversationToTrash,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
 
         if (state.showCustomFolderDialog) {
             CustomFolderPickerOverlay(
@@ -915,7 +1000,7 @@ private fun ConversationTopBar(
                                     .testTag("conversation_menu_block_sender"),
                             )
                             DropdownMenuItem(
-                                text = { Text("Report spam to 1909") },
+                                text = { Text("Report spam (1909)") },
                                 leadingIcon = {
                                     Icon(
                                         imageVector = Icons.Outlined.Report,
@@ -1713,6 +1798,83 @@ private fun ConversationMessageListItem(
 }
 
 @Composable
+private fun ConversationReplyAttachButton(
+    onAttachClick: () -> Unit,
+    onAttachVisualMediaClick: (() -> Unit)?,
+    onAttachDocumentClick: (() -> Unit)?,
+) {
+    val colors = MaterialTheme.colorScheme
+    var attachMenuExpanded by remember { mutableStateOf(false) }
+    val hasSplitPickers = onAttachVisualMediaClick != null || onAttachDocumentClick != null
+    Box {
+        Surface(
+            color = colors.surfaceContainerLow,
+            shape = CircleShape,
+            modifier = Modifier.size(48.dp),
+        ) {
+            IconButton(
+                onClick = {
+                    if (hasSplitPickers) {
+                        attachMenuExpanded = true
+                    } else {
+                        onAttachClick()
+                    }
+                },
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("conversation_attach_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.AttachFile,
+                    contentDescription = "Attach file",
+                    tint = colors.onSurfaceVariant,
+                )
+            }
+        }
+
+        if (hasSplitPickers) {
+            DropdownMenu(
+                expanded = attachMenuExpanded,
+                onDismissRequest = { attachMenuExpanded = false },
+            ) {
+                DropdownMenuItem(
+                    text = { Text("Photos & videos") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.PhotoLibrary,
+                            contentDescription = null,
+                        )
+                    },
+                    onClick = {
+                        attachMenuExpanded = false
+                        (onAttachVisualMediaClick ?: onAttachClick).invoke()
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("conversation_attach_menu_media"),
+                )
+                DropdownMenuItem(
+                    text = { Text("Audio & contact card") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Description,
+                            contentDescription = null,
+                        )
+                    },
+                    onClick = {
+                        attachMenuExpanded = false
+                        (onAttachDocumentClick ?: onAttachClick).invoke()
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("conversation_attach_menu_files"),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun MessageActionBar(
     isStarred: Boolean,
     onCopyClick: () -> Unit,
@@ -1857,8 +2019,10 @@ private fun ConversationReplyBar(
     availableSims: List<ActiveSimSlot>,
     hasReadPhoneStatePermission: Boolean,
     canSend: Boolean,
+    canSchedule: Boolean,
     onDraftChanged: (String) -> Unit,
     onSendClick: () -> Unit,
+    onScheduleClick: () -> Unit,
     onAttachClick: () -> Unit,
     onAttachVisualMediaClick: (() -> Unit)? = null,
     onAttachDocumentClick: (() -> Unit)? = null,
@@ -1867,7 +2031,6 @@ private fun ConversationReplyBar(
     onRequestSimPermissionRationale: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    var attachMenuExpanded by remember { mutableStateOf(false) }
     val isMms = pendingAttachments.isNotEmpty()
     val (statusText, statusColor) = rememberReplyBarStatus(
         draft = draft,
@@ -1936,73 +2099,11 @@ private fun ConversationReplyBar(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.Bottom,
                 ) {
-                    Box {
-                        val hasSplitPickers = onAttachVisualMediaClick != null || onAttachDocumentClick != null
-                        Surface(
-                            color = colors.surfaceContainerLow,
-                            shape = CircleShape,
-                            modifier = Modifier.size(48.dp),
-                        ) {
-                            IconButton(
-                                onClick = {
-                                    if (hasSplitPickers) {
-                                        attachMenuExpanded = true
-                                    } else {
-                                        onAttachClick()
-                                    }
-                                },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("conversation_attach_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.AttachFile,
-                                    contentDescription = "Attach file",
-                                    tint = colors.onSurfaceVariant,
-                                )
-                            }
-                        }
-
-                        if (hasSplitPickers) {
-                            DropdownMenu(
-                                expanded = attachMenuExpanded,
-                                onDismissRequest = { attachMenuExpanded = false },
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Photos & videos") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Outlined.PhotoLibrary,
-                                            contentDescription = null,
-                                        )
-                                    },
-                                    onClick = {
-                                        attachMenuExpanded = false
-                                        (onAttachVisualMediaClick ?: onAttachClick).invoke()
-                                    },
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("conversation_attach_menu_media"),
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Audio & contact card") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Description,
-                                            contentDescription = null,
-                                        )
-                                    },
-                                    onClick = {
-                                        attachMenuExpanded = false
-                                        (onAttachDocumentClick ?: onAttachClick).invoke()
-                                    },
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("conversation_attach_menu_files"),
-                                )
-                            }
-                        }
-                    }
+                    ConversationReplyAttachButton(
+                        onAttachClick = onAttachClick,
+                        onAttachVisualMediaClick = onAttachVisualMediaClick,
+                        onAttachDocumentClick = onAttachDocumentClick,
+                    )
 
                     OutlinedTextField(
                         value = draft,

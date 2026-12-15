@@ -153,7 +153,7 @@ class SharedPrefsBackupConfigRepository(
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
-    override fun collectCurrentPayload(nowEpochMs: Long): BackupPayload =
+    override suspend fun collectCurrentPayload(nowEpochMs: Long): BackupPayload =
         payloadProvider.collectPayload(nowEpochMs)
 
     companion object {

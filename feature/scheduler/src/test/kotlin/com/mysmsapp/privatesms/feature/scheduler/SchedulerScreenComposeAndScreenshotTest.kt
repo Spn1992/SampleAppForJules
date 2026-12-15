@@ -68,7 +68,7 @@ class SchedulerScreenComposeAndScreenshotTest {
         assertTrue("Scheduler Stitch screenshot must be non-empty", screenshotFile.length() > 1024)
 
         // Verify base screen callbacks
-        composeRule.onNodeWithTag("scheduler_new_sms_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("scheduler_new_sms_button").performClick()
         composeRule.onNodeWithTag("allow_exact_timing_button").performScrollTo().performClick()
         composeRule.onNodeWithTag(retryTag).performScrollTo().performClick()
         composeRule.waitForIdle()
