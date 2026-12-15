@@ -17,8 +17,10 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
+import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -468,5 +470,122 @@ class SmsNotificationDispatcherRobolectricTest {
                 .text
                 .toString(),
         )
+    }
+
+    @Test
+    fun `whole-app lock redacts incoming SMS, MMS, inline reply, and failed notifications without history or quick actions`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        shadowOf(context as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        registerLauncherActivity(context)
+
+        val auth =
+            VaultAuthSessionManager().apply {
+                setAppLockEnabled(true)
+                lockSession()
+            }
+        val dispatcher = AndroidSmsNotificationDispatcher(context, auth)
+        val manager = context.getSystemService(NotificationManager::class.java)!!
+        val smsId = dispatcher.threadNotificationId(77L, "+15550100001")
+        val mmsId = dispatcher.threadNotificationId(78L, "+15550100002")
+
+        dispatcher.notifyIncomingSms(
+            Uri.parse("content://sms/inbox/101"),
+            "+15550100001",
+            "Your verification code is 123456 [CANARY_APPLOCK_NOTIF]",
+            1,
+            77L,
+        )
+        dispatcher.notifyIncomingMms(Uri.parse("content://mms/inbox/102"), "+15550100002", "Private MMS Subject 654321", false, 1, 78L)
+        dispatcher.appendInlineReply(smsId, "+15550100001", "Secret inline reply text", 77L, 1)
+        dispatcher.notifyFailedMessage(Uri.parse("content://sms/failed/103"), "+15550100003")
+
+        assertRedactedLockedNotification(
+            manager.activeNotifications.first { it.id == smsId }.notification,
+            "New message",
+            listOf("+15550100001", "123456", "CANARY_APPLOCK_NOTIF", "Secret inline reply"),
+        )
+        assertRedactedLockedNotification(
+            manager.activeNotifications.first { it.id == mmsId }.notification,
+            "New multimedia message",
+            listOf("+15550100002", "Private MMS Subject", "654321"),
+        )
+        assertRedactedLockedNotification(
+            manager.activeNotifications.first { it.notification.channelId == "failed_messages" }.notification,
+            "Message not sent",
+            listOf("+15550100003"),
+        )
+    }
+
+    @Test
+    fun `cancelAllActiveNotifications clears pre-lock plaintext notifications and preserves vaulted suppression while locked`() =
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            shadowOf(context as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+            registerLauncherActivity(context)
+
+            val db =
+                Room
+                    .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                    .allowMainThreadQueries()
+                    .build()
+            try {
+                val dao = db.vaultTrashDao()
+                dao.upsertVaultedThread(
+                    VaultedThreadEntity(
+                        threadId = 420L,
+                        normalizedAddressKey = "+15550109999",
+                        lockedAtMillis = 1_730_000_000_000L,
+                    ),
+                )
+                val auth = VaultAuthSessionManager()
+                val dispatcher = AndroidSmsNotificationDispatcher(context, MessageNotificationPrivacyFilter(dao), auth)
+                val manager = context.getSystemService(NotificationManager::class.java)!!
+
+                // Post plaintext notification while unlocked, then lock and clear
+                dispatcher.notifyIncomingSms(Uri.parse("content://sms/inbox/201"), "+15550100011", "Pre-lock secret", 1, 81L)
+                dispatcher.notifyFailedMessage(Uri.parse("content://sms/failed/202"), "+15550100012")
+                assertTrue(manager.activeNotifications.isNotEmpty())
+
+                auth.setAppLockEnabled(true)
+                auth.lockSession()
+                dispatcher.cancelAllActiveNotifications()
+                assertEquals(0, manager.activeNotifications.size)
+
+                // Vaulted thread remains completely suppressed even when Whole-App Lock is locked
+                dispatcher.notifyIncomingSms(Uri.parse("content://sms/inbox/203"), "+15550109999", "Vault secret", 1, 420L)
+                assertEquals(0, manager.activeNotifications.size)
+            } finally {
+                db.close()
+            }
+        }
+
+    private fun assertRedactedLockedNotification(
+        notification: Notification,
+        expectedText: String,
+        forbiddenTokens: List<String>,
+    ) {
+        val title =
+            notification.extras
+                .getCharSequence(Notification.EXTRA_TITLE)
+                ?.toString()
+                .orEmpty()
+        val text =
+            notification.extras
+                .getCharSequence(Notification.EXTRA_TEXT)
+                ?.toString()
+                .orEmpty()
+        assertEquals(AppBrandConfig.DEFAULT_APP_NAME, title)
+        assertEquals(expectedText, text)
+        assertEquals(Notification.VISIBILITY_PRIVATE, notification.visibility)
+        assertNotNull(notification.publicVersion)
+        assertNull(NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification))
+        assertTrue(notification.actions.isNullOrEmpty())
+        val launchIntent = shadowOf(notification.contentIntent).savedIntent
+        assertFalse(launchIntent.getBooleanExtra(NotificationActionContract.EXTRA_OPEN_CONVERSATION, false))
+        assertNull(launchIntent.getStringExtra(NotificationActionContract.EXTRA_CONVERSATION_SENDER))
+        for (token in forbiddenTokens) {
+            assertFalse("Notification title leaked $token", title.contains(token))
+            assertFalse("Notification text leaked $token", text.contains(token))
+        }
     }
 }

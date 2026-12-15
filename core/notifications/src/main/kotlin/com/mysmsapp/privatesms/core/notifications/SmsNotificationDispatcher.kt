@@ -16,6 +16,7 @@ import androidx.core.app.Person
 import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import com.mysmsapp.privatesms.core.model.AppBrandConfig
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import dagger.Binds
 import dagger.Lazy
 import dagger.Module
@@ -70,7 +71,16 @@ interface SmsNotificationDispatcher {
     ) = Unit
 
     fun cancelThreadNotification(notificationId: Int) = Unit
+
+    fun cancelAllActiveNotifications() = Unit
 }
+
+/**
+ * Shared fail-closed Whole-App Lock state check for notifications and quick actions.
+ * Returns `true` whenever Whole-App Lock is enabled (or persisted lock state failed to read)
+ * and the current session is not unlocked.
+ */
+fun VaultAuthSessionManager.isWholeAppLocked(): Boolean = (isAppLockEnabled.value || hasPinStorageReadError.value) && !isAppUnlocked.value
 
 object NotificationChannelRouter {
     const val CHANNEL_PERSONAL = "messages_personal"
@@ -113,6 +123,7 @@ object NotificationChannelRouter {
 class AndroidSmsNotificationDispatcher private constructor(
     private val context: Context,
     private val privacyFilterProvider: (() -> MessageNotificationPrivacyFilter?)?,
+    private val vaultAuthSessionManagerProvider: (() -> VaultAuthSessionManager?)?,
 ) : SmsNotificationDispatcher {
     private data class ThreadMessageEntry(
         val text: String,
@@ -134,16 +145,30 @@ class AndroidSmsNotificationDispatcher private constructor(
     constructor(
         @ApplicationContext context: Context,
         privacyFilter: Lazy<MessageNotificationPrivacyFilter>,
-    ) : this(context = context, privacyFilterProvider = { privacyFilter.get() })
+        vaultAuthSessionManager: Lazy<VaultAuthSessionManager>,
+    ) : this(
+        context = context,
+        privacyFilterProvider = { privacyFilter.get() },
+        vaultAuthSessionManagerProvider = { vaultAuthSessionManager.get() },
+    )
 
-    constructor(context: Context) : this(context = context, privacyFilterProvider = null)
+    constructor(
+        context: Context,
+        vaultAuthSessionManager: VaultAuthSessionManager? = null,
+    ) : this(
+        context = context,
+        privacyFilterProvider = null,
+        vaultAuthSessionManagerProvider = vaultAuthSessionManager?.let { manager -> { manager } },
+    )
 
     constructor(
         context: Context,
         privacyFilter: MessageNotificationPrivacyFilter,
+        vaultAuthSessionManager: VaultAuthSessionManager? = null,
     ) : this(
         context = context,
         privacyFilterProvider = { privacyFilter },
+        vaultAuthSessionManagerProvider = vaultAuthSessionManager?.let { manager -> { manager } },
     )
 
     override fun ensureChannelsRegistered() {
@@ -189,6 +214,19 @@ class AndroidSmsNotificationDispatcher private constructor(
 
         val channelId = NotificationChannelRouter.selectIncomingChannelId(sender, body)
         val notificationId = threadNotificationId(threadId = threadId, sender = sender)
+        if (isWholeAppLocked()) {
+            threadStates.remove(notificationId)
+            val notification =
+                buildRedactedLockedNotification(
+                    notificationId = notificationId,
+                    channelId = channelId,
+                    redactedText = "New message",
+                    silentOverride = false,
+                )
+            postGroupSummaryNotification(channelId = channelId)
+            postSafely(notificationId, notification)
+            return
+        }
         val displayTitle = sender.ifBlank { "New message" }
         val otpCode = NotificationChannelRouter.extractOtpCode(body)
 
@@ -241,6 +279,19 @@ class AndroidSmsNotificationDispatcher private constructor(
         val channelId = NotificationChannelRouter.selectIncomingChannelId(sender, subject)
         val normalizedSender = sender.orEmpty().trim()
         val notificationId = threadNotificationId(threadId = threadId, sender = normalizedSender)
+        if (isWholeAppLocked()) {
+            threadStates.remove(notificationId)
+            val notification =
+                buildRedactedLockedNotification(
+                    notificationId = notificationId,
+                    channelId = channelId,
+                    redactedText = "New multimedia message",
+                    silentOverride = false,
+                )
+            postGroupSummaryNotification(channelId = channelId)
+            postSafely(notificationId, notification)
+            return
+        }
         val displayTitle = normalizedSender.ifBlank { "New MMS" }
         val preview =
             when {
@@ -297,6 +348,18 @@ class AndroidSmsNotificationDispatcher private constructor(
 
         val existing = threadStates[notificationId]
         val channelId = existing?.channelId ?: NotificationChannelRouter.CHANNEL_PERSONAL
+        if (isWholeAppLocked()) {
+            threadStates.remove(notificationId)
+            val notification =
+                buildRedactedLockedNotification(
+                    notificationId = notificationId,
+                    channelId = channelId,
+                    redactedText = "New message",
+                    silentOverride = true,
+                )
+            postSafely(notificationId, notification)
+            return
+        }
         val effectiveSender = sender.ifBlank { existing?.sender.orEmpty() }
         val effectiveThreadId = threadId?.takeIf { it > 0L } ?: existing?.threadId
         val effectiveSubId = if (subId >= 0) subId else (existing?.subId ?: -1)
@@ -353,6 +416,30 @@ class AndroidSmsNotificationDispatcher private constructor(
         }
     }
 
+    override fun cancelAllActiveNotifications() {
+        val trackedIds = threadStates.keys.toList()
+        threadStates.clear()
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        for (id in trackedIds) {
+            if (id > 0) {
+                manager.cancel(id)
+            }
+        }
+        val activeIdsToCancel =
+            runCatching {
+                manager.activeNotifications
+                    .filter { sbn ->
+                        sbn.id == NotificationActionContract.GROUP_SUMMARY_NOTIFICATION_ID ||
+                            sbn.notification.group == NotificationActionContract.GROUP_KEY_INCOMING_MESSAGES ||
+                            sbn.notification.channelId in MESSAGE_NOTIFICATION_CHANNEL_IDS
+                    }.map { it.id }
+            }.getOrDefault(emptyList())
+        for (id in activeIdsToCancel) {
+            manager.cancel(id)
+        }
+        manager.cancel(NotificationActionContract.GROUP_SUMMARY_NOTIFICATION_ID)
+    }
+
     override fun notifyFailedMessage(
         messageUri: Uri?,
         recipient: String,
@@ -361,6 +448,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         if (!canPostNotifications()) return
 
         val channelId = NotificationChannelRouter.CHANNEL_FAILED
+        val isLocked = isWholeAppLocked()
         val publicRedacted =
             buildRedactedPublicNotification(
                 channelId = channelId,
@@ -370,12 +458,12 @@ class AndroidSmsNotificationDispatcher private constructor(
             NotificationCompat
                 .Builder(context, channelId)
                 .setSmallIcon(android.R.drawable.stat_notify_error)
-                .setContentTitle("Message not sent")
+                .setContentTitle(if (isLocked) AppBrandConfig.DEFAULT_APP_NAME else "Message not sent")
                 .setContentText(
-                    if (recipient.isNotBlank()) {
-                        "Tap to review failed reply to $recipient"
-                    } else {
-                        "Tap to review failed message"
+                    when {
+                        isLocked -> "Message not sent"
+                        recipient.isNotBlank() -> "Tap to review failed reply to $recipient"
+                        else -> "Tap to review failed message"
                     },
                 ).setCategory(NotificationCompat.CATEGORY_ERROR)
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
@@ -388,6 +476,44 @@ class AndroidSmsNotificationDispatcher private constructor(
                 }.build()
 
         postSafely(notificationIdFor(messageUri, "failed"), notification)
+    }
+
+    private fun buildRedactedLockedNotification(
+        notificationId: Int,
+        channelId: String,
+        redactedText: String,
+        silentOverride: Boolean,
+    ): Notification {
+        val channelSpec = NotificationChannelsContract.allChannels.firstOrNull { it.channelId == channelId }
+        val publicRedacted =
+            buildRedactedPublicNotification(
+                channelId = channelId,
+                redactedText = redactedText,
+            )
+        val builder =
+            NotificationCompat
+                .Builder(context, channelId)
+                .setSmallIcon(android.R.drawable.sym_action_chat)
+                .setContentTitle(AppBrandConfig.DEFAULT_APP_NAME)
+                .setContentText(redactedText)
+                .setGroup(NotificationActionContract.GROUP_KEY_INCOMING_MESSAGES)
+                .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(publicRedacted)
+                .setAutoCancel(true)
+                .setSilent(silentOverride || channelSpec?.silentByDefault == true)
+
+        buildLaunchPendingIntent(requestCode = notificationId)?.let { builder.setContentIntent(it) }
+        return builder.build()
+    }
+
+    private fun isWholeAppLocked(): Boolean {
+        val provider = vaultAuthSessionManagerProvider ?: return false
+        return runCatching { provider.invoke() }.fold(
+            onSuccess = { manager -> manager?.isWholeAppLocked() == true },
+            onFailure = { true },
+        )
     }
 
     private fun buildIncomingMessagingNotification(
@@ -792,6 +918,14 @@ class AndroidSmsNotificationDispatcher private constructor(
         private const val ACTION_SALT_REPLY = 1
         private const val ACTION_SALT_MARK_READ = 2
         private const val ACTION_SALT_COPY_OTP = 3
+        private val MESSAGE_NOTIFICATION_CHANNEL_IDS =
+            setOf(
+                NotificationChannelRouter.CHANNEL_PERSONAL,
+                NotificationChannelRouter.CHANNEL_TRANSACTIONS,
+                NotificationChannelRouter.CHANNEL_OTP,
+                NotificationChannelRouter.CHANNEL_PROMOTIONS,
+                NotificationChannelRouter.CHANNEL_FAILED,
+            )
     }
 }
 
