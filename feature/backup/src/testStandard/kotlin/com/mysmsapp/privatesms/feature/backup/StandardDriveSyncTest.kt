@@ -323,20 +323,9 @@ class StandardDriveSyncTest {
             assertEquals(DriveOAuthErrorType.CLIENT_USER_MISMATCH, mismatchOutcome.errorType)
         }
 
-    private fun createTestPkceOAuthClient(): com.mysmsapp.privatesms.feature.backup.drive.PkceBrowserDriveOAuthClient =
-        com.mysmsapp.privatesms.feature.backup.drive.PkceBrowserDriveOAuthClient(
-            logger = PrivacySafeLogger(),
-            clientId = "1234567890-testclient.apps.googleusercontent.com",
-            redirectUri = "com.mysmsapp.privatesms:/oauth2redirect",
-            endpoints =
-                com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthEndpoints(
-                    tokenEndpoint = server.url("/token").toString(),
-                ),
-        )
-
     @Test
     fun pkceBrowserDriveOAuthClient_buildsMinimalScopeS256Url_andValidatesRedirectState() {
-        val oauthClient = createTestPkceOAuthClient()
+        val oauthClient = createTestPkceOAuthClient(server)
 
         val request = oauthClient.createAuthorizationRequest(DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
         assertTrue(request.authorizationUrl.contains("code_challenge_method=S256"))
@@ -370,7 +359,7 @@ class StandardDriveSyncTest {
     fun pkceBrowserDriveOAuthClient_exchangesCode_andRefreshesOrClassifiesRevokedTokens() =
         runTest {
             val fixedNow = 1_765_000_000_000L
-            val oauthClient = createTestPkceOAuthClient()
+            val oauthClient = createTestPkceOAuthClient(server)
             val request = oauthClient.createAuthorizationRequest(DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
 
             server.enqueue(
@@ -420,4 +409,103 @@ class StandardDriveSyncTest {
                 ) as com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthResult.Failed
             assertEquals(DriveOAuthErrorType.INVALID_GRANT, failedRefresh.errorType)
         }
+
+    @Test
+    fun pkceBrowserDriveOAuthClient_usesDynamicPackageRedirectUri_andRejectsBlankClientId() {
+        val debugClient =
+            com.mysmsapp.privatesms.feature.backup.drive.PkceBrowserDriveOAuthClient(
+                logger = PrivacySafeLogger(),
+                clientId = "1234567890-debugclient.apps.googleusercontent.com",
+                redirectUri = "com.mysmsapp.privatesms.debug:/oauth2redirect",
+            )
+        val debugRequest = debugClient.createAuthorizationRequest(DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
+        assertEquals("com.mysmsapp.privatesms.debug:/oauth2redirect", debugRequest.redirectUri)
+        assertTrue(
+            debugRequest.authorizationUrl.contains("redirect_uri=com.mysmsapp.privatesms.debug%3A%2Foauth2redirect"),
+        )
+
+        val unconfiguredClient =
+            com.mysmsapp.privatesms.feature.backup.drive.PkceBrowserDriveOAuthClient(
+                logger = PrivacySafeLogger(),
+                clientId = "",
+                redirectUri = "com.mysmsapp.privatesms.debug:/oauth2redirect",
+            )
+        var failureMessage: String? = null
+        try {
+            unconfiguredClient.createAuthorizationRequest(DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
+        } catch (e: IllegalArgumentException) {
+            failureMessage = e.message
+        }
+        assertTrue(
+            "Expected blank client ID to fail fast with a clear configuration message",
+            failureMessage.orEmpty().contains("DRIVE_OAUTH_CLIENT_ID"),
+        )
+
+        val factoryClient =
+            com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClientFactory.create(
+                logger = PrivacySafeLogger(),
+                redirectUri = "com.mysmsapp.privatesms.debug:/oauth2redirect",
+            )
+        if (BuildConfig.DRIVE_OAUTH_CLIENT_ID.isBlank()) {
+            var factoryError: IllegalArgumentException? = null
+            try {
+                factoryClient.createAuthorizationRequest(DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
+            } catch (e: IllegalArgumentException) {
+                factoryError = e
+            }
+            assertTrue("Unset BuildConfig.DRIVE_OAUTH_CLIENT_ID must fail fast", factoryError != null)
+        }
+    }
+
+    @Test
+    fun http403ScopeErrors_mapToInsufficientScope_andSurfaceReconnectAlert() =
+        runTest {
+            val archive = createPsmsbk01ArchiveBytes("pass".toCharArray(), emptyList())
+            val client = OkHttpGoogleDriveSyncClient(PrivacySafeLogger(), server.url("").toString().trimEnd('/'))
+
+            val payloads =
+                listOf(
+                    DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN to
+                        """{"error":{"code":403,"errors":[{"reason":"insufficientPermissions"}]}}""",
+                    DriveSyncScopeMode.DRIVE_FILE_VISIBLE to
+                        """{"error":{"code":403,"status":"PERMISSION_DENIED","details":[{"reason":"ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]}}""",
+                )
+            for ((scopeMode, body) in payloads) {
+                server.enqueue(MockResponse().setResponseCode(403).setBody(body))
+                val outcome =
+                    client.uploadEncryptedArchiveStream(
+                        accessToken = "wrong-scope-token",
+                        scopeMode = scopeMode,
+                        fileName = "backup.psmsbak",
+                        archiveSizeBytes = archive.size.toLong(),
+                        openArchiveStream = { ByteArrayInputStream(archive) },
+                        keepLastN = 5,
+                    ) as DriveUploadOutcome.Failure
+                assertEquals(DriveOAuthErrorType.INSUFFICIENT_SCOPE, outcome.errorType)
+            }
+
+            val alert =
+                com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthTokenTracker.evaluateAlert(
+                    status =
+                        com.mysmsapp.privatesms.core.model.DriveSyncStatus(
+                            enabled = true,
+                            scopeMode = DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN,
+                            lastErrorType = DriveOAuthErrorType.INSUFFICIENT_SCOPE,
+                        ),
+                    nowEpochMs = 1_765_000_000_000L,
+                )
+            assertEquals(com.mysmsapp.privatesms.core.model.DriveTokenHealthState.AUTH_ERROR, alert?.healthState)
+            assertEquals("Reconnect", alert?.actionLabel)
+        }
 }
+
+private fun createTestPkceOAuthClient(server: MockWebServer): com.mysmsapp.privatesms.feature.backup.drive.PkceBrowserDriveOAuthClient =
+    com.mysmsapp.privatesms.feature.backup.drive.PkceBrowserDriveOAuthClient(
+        logger = PrivacySafeLogger(),
+        clientId = "1234567890-testclient.apps.googleusercontent.com",
+        redirectUri = "com.mysmsapp.privatesms:/oauth2redirect",
+        endpoints =
+            com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthEndpoints(
+                tokenEndpoint = server.url("/token").toString(),
+            ),
+    )

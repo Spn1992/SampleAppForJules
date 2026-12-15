@@ -146,7 +146,7 @@ class AppLockAndRoutesWiringTest {
     fun rootFlagSecureRemainsActiveWhileUnlocked_andUnderlyingTreeHiddenFromAccessibilityWhileLocked() {
         val authSession =
             VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
-                unlockWithBiometricSuccess()
+                unlockVaultWithBiometricSuccess()
                 configureVaultPin("1234".toCharArray())
                 setAppLockEnabled(true)
                 lockSession()
@@ -210,8 +210,9 @@ class AppLockAndRoutesWiringTest {
         assertEquals(0, composeRule.onAllNodesWithTag("underlying_navhost_content").fetchSemanticsNodes().size)
 
         // Unlock: underlying content is restored AND FLAG_SECURE stays active for Recents protection
-        authSession.unlockWithBiometricSuccess()
+        authSession.unlockAppWithBiometricSuccess()
         composeRule.waitForIdle()
+        assertFalse(authSession.isUnlocked.value)
         composeRule.onNodeWithTag("underlying_navhost_content").assertIsDisplayed()
         assertTrue(FlagSecureWindowController.isFlagSecureActive(composeRule.activity.window))
 

@@ -16,6 +16,7 @@ import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.UserTransactionOverride
 import com.mysmsapp.privatesms.core.telephony.IngestedTelephonyMessage
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -178,6 +179,128 @@ class SqlCipherTelephonySmsBatchIngestorTest {
             assertTrue(passbookDb.passbookDao().getAccountsSnapshot().isEmpty())
             assertTrue(passbookDb.passbookDao().getRemindersSnapshot().isEmpty())
         }
+
+    @Test
+    fun `vault lock and permanent purge leave zero Passbook leakage and suppress re-ingestion on sync`() =
+        runTest {
+            val nowMs = 1_763_100_000_000L
+            val sender = "AX-HDFCBK-S"
+            val canaryMarker = "CANARY-E2E-7741"
+            val body = "INR 1,450.00 debited from HDFC Bank A/c XX4821 to Swiggy via UPI. UPI Ref 634011223344. $canaryMarker"
+            val providerId = 420L
+            val threadId = 88L
+            val vaultDao = passbookDb.vaultTrashDao()
+            val provider = SingleSmsMemoryProvider(providerId, threadId, sender, body, nowMs)
+            val tempDir =
+                java.nio.file.Files
+                    .createTempDirectory("vault_e2e_test")
+                    .toFile()
+            try {
+                val crypto =
+                    com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto(
+                        tempDir,
+                        com.mysmsapp.privatesms.core.security
+                            .EphemeralAesGcmKeyWrapper(),
+                    )
+                val stateMachine =
+                    com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine(
+                        dao = vaultDao,
+                        providerGateway = provider,
+                        attachmentCrypto = crypto,
+                        passbookCleanupHook = { ids -> offlinePassbookRepository.deleteMessagesByIds(ids) },
+                    )
+                val reconciler =
+                    com.mysmsapp.privatesms.core.telephony
+                        .TelephonySyncReconciler(vaultDao, provider, stateMachine)
+
+                reconciler.reconcileWithProvider()
+                val meta = vaultDao.findByProviderMessage(com.mysmsapp.privatesms.core.model.MessageProtocol.SMS, providerId)!!
+                val ingestedMsg = IngestedTelephonyMessage("sms:$providerId", threadId, sender, body, nowMs, "11 Dec", 0, false)
+                ingestor.ingestBatch(listOf(ingestedMsg))
+                ingestor.finalizePassbookSnapshot()
+                assertEquals(1, offlinePassbookRepository.getTransactionsSnapshot().size)
+
+                stateMachine.lockToVault(listOf(meta.messageMetaId))
+                assertTrue(offlinePassbookRepository.observeMessagesBySender(sender).first().none { it.body.contains(canaryMarker) })
+                assertTrue(offlinePassbookRepository.searchMessages(canaryMarker).first().none { it.body.contains(canaryMarker) })
+                assertTrue(offlinePassbookRepository.getTransactionsSnapshot().none { it.sourceSmsId == "sms:$providerId" })
+
+                ingestor.ingestBatch(listOf(ingestedMsg))
+                ingestor.finalizePassbookSnapshot()
+                assertTrue(offlinePassbookRepository.getAllMessagesSnapshot().none { it.body.contains(canaryMarker) })
+
+                stateMachine.purgeVaultMessagesPermanently(listOf(meta.messageMetaId))
+                assertTrue(offlinePassbookRepository.getAllMessagesSnapshot().none { it.body.contains(canaryMarker) })
+                assertTrue(offlinePassbookRepository.getTransactionsSnapshot().none { it.sourceSmsId == "sms:$providerId" })
+            } finally {
+                tempDir.deleteRecursively()
+            }
+        }
+
+    private class SingleSmsMemoryProvider(
+        private val providerId: Long,
+        private val threadId: Long,
+        private val sender: String,
+        private val body: String,
+        private val timestamp: Long,
+    ) : com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway {
+        private var present = true
+
+        private fun envelope() =
+            com.mysmsapp.privatesms.core.model.SmsEnvelope(
+                originalProviderId = providerId,
+                originalThreadId = threadId,
+                address = sender,
+                body = body,
+                dateMillis = timestamp,
+                dateSentMillis = timestamp,
+                smsType = 1,
+                read = true,
+                seen = true,
+                status = -1,
+                subject = null,
+                serviceCenter = null,
+                protocolId = 0,
+                replyPathPresent = false,
+                locked = false,
+                subId = 0,
+                errorCode = 0,
+                creator = null,
+                person = null,
+            )
+
+        override fun readSmsEnvelope(providerSmsId: Long) = if (present && providerSmsId == providerId) envelope() else null
+
+        override fun readMmsRecord(providerPduId: Long) = null
+
+        override fun openMmsPartInputStream(partId: Long) = throw UnsupportedOperationException()
+
+        override fun listAllSmsEnvelopes() = if (present) listOf(envelope()) else emptyList()
+
+        override fun listAllMmsRecords() = emptyList<com.mysmsapp.privatesms.core.telephony.ProviderMmsRecord>()
+
+        override fun deleteSms(providerSmsId: Long): Boolean {
+            if (!present || providerSmsId != providerId) return false
+            present = false
+            return true
+        }
+
+        override fun deleteMms(providerPduId: Long) = false
+
+        override fun insertSms(envelope: com.mysmsapp.privatesms.core.model.SmsEnvelope) =
+            com.mysmsapp.privatesms.core.telephony
+                .InsertedProviderMessage(providerId, threadId, "content://sms/$providerId")
+
+        override fun insertMms(
+            envelope: com.mysmsapp.privatesms.core.model.MmsEnvelope,
+            writeBinaryPart: (com.mysmsapp.privatesms.core.model.MmsPartEntry, java.io.OutputStream) -> Unit,
+        ) = throw UnsupportedOperationException()
+
+        override fun canonicalUri(
+            protocol: com.mysmsapp.privatesms.core.model.MessageProtocol,
+            providerId: Long,
+        ) = "content://sms/$providerId"
+    }
 
     private data class ProcessCorpusInvocation(
         val messageIds: List<String>,

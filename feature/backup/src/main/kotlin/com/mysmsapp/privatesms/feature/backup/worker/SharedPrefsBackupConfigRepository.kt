@@ -6,12 +6,16 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
+import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.DriveSyncStatus
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.security.BackupCredentialStore
 import com.mysmsapp.privatesms.core.security.BackupCredentialsSnapshot
 import com.mysmsapp.privatesms.core.security.KeystoreBackupCredentialStore
+import com.mysmsapp.privatesms.core.security.PendingDriveOAuthRequestSnapshot
 import com.mysmsapp.privatesms.core.security.RecoveryKey
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectBridge
+import com.mysmsapp.privatesms.feature.backup.drive.PendingDriveOAuthRequest
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -126,6 +130,42 @@ class SharedPrefsBackupConfigRepository(
             expiresAtEpochMs = expiresAtEpochMs,
         )
     }
+
+    override fun getPendingDriveOAuthRequest(): PendingDriveOAuthRequest? =
+        synchronized(secretLock) {
+            migrateLegacySecretsIfNeeded()
+            val snapshot = credentialStore.getPendingDriveOAuthRequest() ?: return null
+            val scopeMode =
+                DriveSyncScopeMode.entries.firstOrNull { it.name == snapshot.scopeModeName }
+                    ?: return null
+            PendingDriveOAuthRequest(
+                state = snapshot.state,
+                codeVerifier = snapshot.codeVerifier,
+                redirectUri = snapshot.redirectUri,
+                scopeMode = scopeMode,
+                createdAtEpochMs = snapshot.createdAtEpochMs,
+            )
+        }
+
+    override fun setPendingDriveOAuthRequest(request: PendingDriveOAuthRequest?) =
+        synchronized(secretLock) {
+            migrateLegacySecretsIfNeeded()
+            credentialStore.setPendingDriveOAuthRequest(
+                request?.let {
+                    PendingDriveOAuthRequestSnapshot(
+                        state = it.state,
+                        codeVerifier = it.codeVerifier,
+                        redirectUri = it.redirectUri,
+                        scopeModeName = it.scopeMode.name,
+                        createdAtEpochMs = it.createdAtEpochMs,
+                    )
+                },
+            )
+        }
+
+    override fun consumePendingDriveOAuthRedirectUri(): String? = DriveOAuthRedirectBridge.consumePendingRedirect(context)
+
+    override fun hasPendingDriveOAuthRedirectUri(): Boolean = DriveOAuthRedirectBridge.hasPendingRedirect(context)
 
     override fun consumeCredentialRecoveryNotice(): Boolean =
         synchronized(secretLock) {

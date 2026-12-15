@@ -91,7 +91,14 @@ object BackupModule {
 
     @Provides
     @Singleton
-    fun provideDriveOAuthClient(logger: PrivacySafeLogger): DriveOAuthClient = DriveOAuthClientFactory.create(logger)
+    fun provideDriveOAuthClient(
+        @ApplicationContext context: Context,
+        logger: PrivacySafeLogger,
+    ): DriveOAuthClient =
+        DriveOAuthClientFactory.create(
+            logger = logger,
+            redirectUri = "${context.packageName}:/oauth2redirect",
+        )
 
     @Provides
     @Singleton

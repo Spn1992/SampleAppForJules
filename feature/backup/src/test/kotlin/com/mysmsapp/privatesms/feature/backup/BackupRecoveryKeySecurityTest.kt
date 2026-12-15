@@ -124,7 +124,7 @@ class BackupRecoveryKeySecurityTest {
 
         val authSession =
             VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
-                unlockWithBiometricSuccess()
+                unlockVaultWithBiometricSuccess()
                 configureVaultPin("4829".toCharArray())
                 lockSession()
             }
@@ -186,6 +186,8 @@ class BackupRecoveryKeySecurityTest {
             viewModel.uiState.value.printableRecoveryKey
                 .isNotEmpty(),
         )
+        assertFalse(authSession.isUnlocked.value)
+        assertFalse(authSession.isAppUnlocked.value)
         composeRule.onNodeWithTag("recovery_key_value").assertIsDisplayed()
         assertTrue(FlagSecureWindowController.isFlagSecureActive(composeRule.activity.window))
 
@@ -196,7 +198,7 @@ class BackupRecoveryKeySecurityTest {
         assertEquals("", viewModel.uiState.value.printableRecoveryKey)
         assertEquals(0, composeRule.onAllNodesWithTag("recovery_key_value").fetchSemanticsNodes().size)
 
-        // 4. Biometric success opens dialog again, then ON_STOP clears key and closes dialog
+        // 4. Biometric success opens dialog again without unlocking Private Vault, then ON_STOP clears key and closes dialog
         nextBiometricResult = VaultBiometricAuthResult.Succeeded
         composeRule.onNodeWithTag("recovery_key_row").performScrollTo().performClick()
         composeRule.waitForIdle()
@@ -205,6 +207,8 @@ class BackupRecoveryKeySecurityTest {
             viewModel.uiState.value.printableRecoveryKey
                 .isNotEmpty(),
         )
+        assertFalse(authSession.isUnlocked.value)
+        assertFalse(authSession.isAppUnlocked.value)
 
         composeRule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
         composeRule.waitForIdle()

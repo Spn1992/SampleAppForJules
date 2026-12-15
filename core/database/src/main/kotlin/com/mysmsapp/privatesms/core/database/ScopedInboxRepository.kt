@@ -166,6 +166,34 @@ class ScopedInboxRepository(
             database.scopedMoveRuleDao().deleteRuleById(ruleId)
         }
 
+    suspend fun evaluateBatchWithPersistedRules(messages: List<IncomingSms>): Map<String, ClassificationDecision> =
+        withContext(ioDispatcher) {
+            if (messages.isEmpty()) return@withContext emptyMap()
+            val rules = database.scopedMoveRuleDao().getAllRules().map { it.toModel() }
+            val overrides =
+                database
+                    .singleMessageOverrideDao()
+                    .getAllOverrides()
+                    .associate { it.messageId to it.toModel() }
+            messages.associate { sms ->
+                sms.messageId to
+                    scorer.classify(
+                        sms = sms,
+                        scopedRules = rules,
+                        singleMessageOverrides = overrides,
+                    )
+            }
+        }
+
+    suspend fun getRulesRevisionToken(): String =
+        withContext(ioDispatcher) {
+            val ruleCount = database.scopedMoveRuleDao().countAll()
+            val maxRuleUpdated = database.scopedMoveRuleDao().getMaxUpdatedAt()
+            val overrideCount = database.singleMessageOverrideDao().countAll()
+            val maxOverrideUpdated = database.singleMessageOverrideDao().getMaxUpdatedAt()
+            "$ruleCount:$maxRuleUpdated:$overrideCount:$maxOverrideUpdated"
+        }
+
     suspend fun getAllScopedRules(): List<ScopedMoveRule> =
         withContext(ioDispatcher) {
             database.scopedMoveRuleDao().getAllRules().map { it.toModel() }

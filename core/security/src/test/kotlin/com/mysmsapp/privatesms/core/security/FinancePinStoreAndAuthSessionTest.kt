@@ -145,18 +145,18 @@ class FinancePinStoreAndAuthSessionTest {
                 pbkdf2Iterations = 10_000,
             )
 
-        vaultSession.unlockWithBiometricSuccess()
+        vaultSession.unlockVaultWithBiometricSuccess()
         vaultSession.configureVaultPin("1111".toCharArray())
         vaultSession.lockSession()
         financeSession.configureFinancePin("2222".toCharArray())
         financeSession.setFinanceLockEnabled(enabled = true, unlockCurrentSession = false)
 
         // Unlocking Private Vault must NEVER unlock Finance Passbook
-        assertTrue(vaultSession.unlockWithPin("1111".toCharArray()))
+        assertTrue(vaultSession.unlockVaultWithPin("1111".toCharArray()))
         assertTrue(vaultSession.isUnlocked.value)
         assertFalse(financeSession.isFinanceUnlocked.value)
 
-        vaultSession.unlockWithBiometricSuccess()
+        vaultSession.unlockVaultWithBiometricSuccess()
         assertTrue(vaultSession.isUnlocked.value)
         assertFalse(financeSession.isFinanceUnlocked.value)
 

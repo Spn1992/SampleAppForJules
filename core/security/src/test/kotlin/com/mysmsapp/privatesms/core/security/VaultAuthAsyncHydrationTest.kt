@@ -88,11 +88,11 @@ class VaultAuthAsyncHydrationTest {
                         ioDispatcher = dispatcher,
                     )
                 session1.awaitHydration()
-                session1.unlockWithBiometricSuccess()
+                session1.unlockVaultWithBiometricSuccess()
                 session1.configureVaultPin("7391".toCharArray())
                 session1.setAppLockEnabled(true)
                 session1.lockSession()
-                assertFalse(session1.unlockWithPin("0000".toCharArray()))
+                assertFalse(session1.unlockVaultWithPin("0000".toCharArray()))
                 session1.flushPendingPersistence()
 
                 val session2 =
@@ -109,7 +109,7 @@ class VaultAuthAsyncHydrationTest {
                 assertTrue(session2.isThrottled(now))
 
                 now += 3_000L
-                assertTrue(session2.unlockWithPin("7391".toCharArray()))
+                assertTrue(session2.unlockVaultWithPin("7391".toCharArray()))
                 session2.flushPendingPersistence()
                 assertEquals(0, session2.failedAttempts.value)
             } finally {

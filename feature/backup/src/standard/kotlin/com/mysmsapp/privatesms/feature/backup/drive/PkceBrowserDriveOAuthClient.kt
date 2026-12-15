@@ -52,6 +52,12 @@ class PkceBrowserDriveOAuthClient(
     override val isSupportedInFlavor: Boolean = true
 
     override fun createAuthorizationRequest(scopeMode: DriveSyncScopeMode): DriveOAuthRequest {
+        require(clientId.isNotBlank()) {
+            "Google Drive OAuth client ID is not configured for this build (set DRIVE_OAUTH_CLIENT_ID)."
+        }
+        require(redirectUri.isNotBlank()) {
+            "Google Drive OAuth redirect URI is not configured."
+        }
         validateAllowedScope(scopeMode)
         val codeVerifier = generateUrlSafeRandom(CODE_VERIFIER_BYTE_LENGTH)
         val codeChallenge = computeS256CodeChallenge(codeVerifier)
@@ -95,6 +101,12 @@ class PkceBrowserDriveOAuthClient(
         nowEpochMs: Long,
     ): DriveOAuthResult =
         withContext(Dispatchers.IO) {
+            if (clientId.isBlank()) {
+                return@withContext DriveOAuthResult.Failed(
+                    errorType = DriveOAuthErrorType.CLIENT_USER_MISMATCH,
+                    message = "Google Drive OAuth client ID is not configured for this build (set DRIVE_OAUTH_CLIENT_ID).",
+                )
+            }
             val formBody =
                 FormBody
                     .Builder()
@@ -118,6 +130,12 @@ class PkceBrowserDriveOAuthClient(
         nowEpochMs: Long,
     ): DriveOAuthResult =
         withContext(Dispatchers.IO) {
+            if (clientId.isBlank()) {
+                return@withContext DriveOAuthResult.Failed(
+                    errorType = DriveOAuthErrorType.CLIENT_USER_MISMATCH,
+                    message = "Google Drive OAuth client ID is not configured for this build (set DRIVE_OAUTH_CLIENT_ID).",
+                )
+            }
             if (refreshToken.isBlank()) {
                 return@withContext DriveOAuthResult.Failed(
                     errorType = DriveOAuthErrorType.INVALID_GRANT,
@@ -197,6 +215,8 @@ class PkceBrowserDriveOAuthClient(
                         "Google Drive authorization expired or was revoked. Tap Reconnect to sign in again."
                     DriveOAuthErrorType.CLIENT_USER_MISMATCH ->
                         "Google Drive OAuth client configuration mismatch."
+                    DriveOAuthErrorType.INSUFFICIENT_SCOPE ->
+                        "Google Drive authorization is missing required scope permissions. Tap Reconnect to sign in again."
                     DriveOAuthErrorType.NETWORK_UNAVAILABLE,
                     DriveOAuthErrorType.NONE,
                     -> "Google Drive authorization failed (HTTP $statusCode)."
@@ -269,5 +289,12 @@ class PkceBrowserDriveOAuthClient(
 }
 
 object DriveOAuthClientFactory {
-    fun create(logger: PrivacySafeLogger): DriveOAuthClient = PkceBrowserDriveOAuthClient(logger = logger)
+    fun create(
+        logger: PrivacySafeLogger,
+        redirectUri: String = PkceBrowserDriveOAuthClient.DEFAULT_REDIRECT_URI,
+    ): DriveOAuthClient =
+        PkceBrowserDriveOAuthClient(
+            logger = logger,
+            redirectUri = redirectUri,
+        )
 }

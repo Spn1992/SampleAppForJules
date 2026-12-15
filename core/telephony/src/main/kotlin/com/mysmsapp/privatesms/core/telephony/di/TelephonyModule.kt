@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.core.telephony.di
 
 import android.content.Context
+import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
@@ -19,6 +20,7 @@ import com.mysmsapp.privatesms.core.telephony.DefaultBackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.InstallSourceDetector
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
+import com.mysmsapp.privatesms.core.telephony.PassbookCleanupHook
 import com.mysmsapp.privatesms.core.telephony.SharedPreferencesTelephonySyncWatermarkStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyInboxCounter
@@ -141,11 +143,16 @@ abstract class TelephonyModule {
             dao: VaultTrashDao,
             providerGateway: TelephonyProviderGateway,
             attachmentCrypto: TinkStreamingAttachmentCrypto,
+            offlinePassbookRepository: OfflinePassbookRepository,
         ): VaultTrashStateMachine =
             VaultTrashStateMachine(
                 dao = dao,
                 providerGateway = providerGateway,
                 attachmentCrypto = attachmentCrypto,
+                passbookCleanupHook =
+                    PassbookCleanupHook { passbookSmsIds ->
+                        offlinePassbookRepository.deleteMessagesByIds(passbookSmsIds)
+                    },
             )
 
         @Provides
