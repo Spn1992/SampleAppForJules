@@ -1,0 +1,220 @@
+package com.mysmsapp.privatesms.feature.backup.ui
+
+import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
+import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectResult
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthResult
+import com.mysmsapp.privatesms.feature.backup.drive.PendingDriveOAuthRequest
+import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.withContext
+
+@Suppress("TooGenericExceptionCaught")
+internal suspend fun exchangeDriveAuthCodeSafely(
+    driveOAuthClient: DriveOAuthClient,
+    code: String,
+    pending: PendingDriveOAuthRequest,
+    ioDispatcher: CoroutineDispatcher,
+): DriveOAuthResult =
+    try {
+        withContext(ioDispatcher) {
+            driveOAuthClient.exchangeAuthorizationCode(
+                code = code,
+                codeVerifier = pending.codeVerifier,
+                redirectUri = pending.redirectUri,
+            )
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        DriveOAuthResult.Failed(
+            errorType = DriveOAuthErrorType.INVALID_GRANT,
+            message = e.message ?: "Google Drive sign-in failed",
+        )
+    }
+
+internal suspend fun persistDriveOAuthOutcome(
+    result: DriveOAuthResult,
+    grantedScopeMode: DriveSyncScopeMode,
+    configRepository: BackupConfigRepository,
+    clockEpochMs: () -> Long,
+    ioDispatcher: CoroutineDispatcher,
+): String =
+    when (result) {
+        is DriveOAuthResult.Authorized -> {
+            val now = clockEpochMs()
+            withContext(ioDispatcher) {
+                val existingRefreshToken = configRepository.getDriveRefreshToken()
+                configRepository.updateDriveOAuthTokens(
+                    accessToken = result.token.accessToken,
+                    refreshToken = result.token.refreshToken ?: existingRefreshToken,
+                    expiresAtEpochMs = result.token.expiresAtEpochMs,
+                )
+            }
+            val current = configRepository.getDriveSyncStatus()
+            configRepository.updateDriveSyncStatus(
+                current.copy(
+                    enabled = true,
+                    scopeMode = grantedScopeMode,
+                    grantedScopeMode = grantedScopeMode,
+                    tokenIssuedAtEpochMs = now,
+                    lastErrorType = DriveOAuthErrorType.NONE,
+                ),
+            )
+            "Google Drive connected"
+        }
+        is DriveOAuthResult.Cancelled -> result.reason
+        is DriveOAuthResult.Failed -> {
+            recordDriveOAuthErrorIfEnabled(configRepository, result.errorType)
+            result.message
+        }
+    }
+
+internal data class DriveOAuthRedirectContext(
+    val configRepository: BackupConfigRepository,
+    val driveOAuthClient: DriveOAuthClient,
+    val clockEpochMs: () -> Long,
+    val ioDispatcher: CoroutineDispatcher,
+    val onExchangingChanged: (Boolean) -> Unit,
+)
+
+internal suspend fun processPendingDriveOAuthRedirect(
+    context: DriveOAuthRedirectContext,
+    redirectUriString: String,
+    preloadedPending: PendingDriveOAuthRequest? = null,
+): String? {
+    val pending =
+        withContext(context.ioDispatcher) {
+            val loaded = preloadedPending ?: context.configRepository.getPendingDriveOAuthRequest()
+            context.configRepository.setPendingDriveOAuthRequest(null)
+            context.configRepository.consumePendingDriveOAuthRedirectUri()
+            loaded
+        } ?: return null
+
+    if (pending.isExpired(context.clockEpochMs())) {
+        return "Google Drive sign-in expired. Please try connecting again."
+    }
+
+    return when (val parsed = context.driveOAuthClient.parseRedirectUri(redirectUriString, expectedState = pending.state)) {
+        is DriveOAuthRedirectResult.AuthorizationCode -> {
+            context.onExchangingChanged(true)
+            try {
+                val result =
+                    exchangeDriveAuthCodeSafely(
+                        driveOAuthClient = context.driveOAuthClient,
+                        code = parsed.code,
+                        pending = pending,
+                        ioDispatcher = context.ioDispatcher,
+                    )
+                persistDriveOAuthOutcome(
+                    result = result,
+                    grantedScopeMode = pending.scopeMode,
+                    configRepository = context.configRepository,
+                    clockEpochMs = context.clockEpochMs,
+                    ioDispatcher = context.ioDispatcher,
+                )
+            } finally {
+                context.onExchangingChanged(false)
+            }
+        }
+        is DriveOAuthRedirectResult.Cancelled -> parsed.reason
+        is DriveOAuthRedirectResult.Failed -> {
+            recordDriveOAuthErrorIfEnabled(context.configRepository, parsed.errorType)
+            parsed.message
+        }
+    }
+}
+
+internal suspend fun clearPendingDriveOAuthState(
+    configRepository: BackupConfigRepository,
+    ioDispatcher: CoroutineDispatcher,
+) {
+    withContext(ioDispatcher) {
+        configRepository.setPendingDriveOAuthRequest(null)
+        configRepository.consumePendingDriveOAuthRedirectUri()
+    }
+}
+
+internal suspend fun resetDriveTokensForScopeChange(
+    configRepository: BackupConfigRepository,
+    ioDispatcher: CoroutineDispatcher,
+) {
+    withContext(ioDispatcher) {
+        configRepository.updateDriveOAuthTokens(
+            accessToken = null,
+            refreshToken = null,
+            expiresAtEpochMs = null,
+        )
+        configRepository.setPendingDriveOAuthRequest(null)
+        configRepository.consumePendingDriveOAuthRedirectUri()
+    }
+}
+
+internal data class RestoredPendingDriveOAuth(
+    val pendingRequest: PendingDriveOAuthRequest,
+    val pendingRedirectUri: String?,
+)
+
+internal suspend fun loadRestoredPendingDriveOAuth(
+    configRepository: BackupConfigRepository,
+    nowEpochMs: Long,
+    ioDispatcher: CoroutineDispatcher,
+): RestoredPendingDriveOAuth? {
+    val pending = withContext(ioDispatcher) { configRepository.getPendingDriveOAuthRequest() } ?: return null
+    if (pending.isExpired(nowEpochMs)) {
+        clearPendingDriveOAuthState(configRepository, ioDispatcher)
+        return null
+    }
+    val pendingRedirect = withContext(ioDispatcher) { configRepository.consumePendingDriveOAuthRedirectUri() }
+    return RestoredPendingDriveOAuth(pendingRequest = pending, pendingRedirectUri = pendingRedirect)
+}
+
+internal fun applyDriveScopeModeConfig(
+    configRepository: BackupConfigRepository,
+    mode: DriveSyncScopeMode,
+): Boolean {
+    val current = configRepository.getDriveSyncStatus()
+    if (current.scopeMode == mode) return false
+    val needsReconsent = current.enabled
+    configRepository.updateDriveSyncStatus(
+        current.copy(
+            scopeMode = mode,
+            grantedScopeMode = if (needsReconsent) null else current.grantedScopeMode,
+            tokenIssuedAtEpochMs = if (needsReconsent) null else current.tokenIssuedAtEpochMs,
+            remoteFolderId = null,
+            lastErrorType = if (needsReconsent) DriveOAuthErrorType.INSUFFICIENT_SCOPE else current.lastErrorType,
+        ),
+    )
+    return needsReconsent
+}
+
+internal fun hasBlockingDriveAuthError(errorType: DriveOAuthErrorType): Boolean =
+    errorType == DriveOAuthErrorType.INVALID_GRANT ||
+        errorType == DriveOAuthErrorType.CLIENT_USER_MISMATCH ||
+        errorType == DriveOAuthErrorType.INSUFFICIENT_SCOPE
+
+internal fun recordDriveOAuthErrorIfEnabled(
+    configRepository: BackupConfigRepository,
+    errorType: DriveOAuthErrorType,
+) {
+    val current = configRepository.getDriveSyncStatus()
+    if (current.enabled) {
+        configRepository.updateDriveSyncStatus(current.copy(lastErrorType = errorType))
+    }
+}
+
+internal fun hasUsableDriveToken(
+    configRepository: BackupConfigRepository,
+    nowEpochMs: Long,
+    expirySkewMs: Long,
+): Boolean {
+    val accessToken = configRepository.getDriveAccessToken()
+    val refreshToken = configRepository.getDriveRefreshToken()
+    val expiresAt = configRepository.getDriveAccessTokenExpiresAtEpochMs()
+    val accessValid =
+        !accessToken.isNullOrBlank() &&
+            (expiresAt == null || expiresAt > nowEpochMs + expirySkewMs)
+    return accessValid || !refreshToken.isNullOrBlank()
+}

@@ -235,6 +235,57 @@ class LiveConversationDraftAndStarTest {
             assertFalse(db.starredMessageDao().isStarred("sms:101"))
         }
 
+    @Test
+    fun `bindConversation displays zero messages when TelephonyProvider is empty even if Passbook has rows`() =
+        runBlocking {
+            val sender = "AX-HDFCBK-S"
+            offlinePassbookRepository.upsertSmsMessages(
+                listOf(
+                    com.mysmsapp.privatesms.core.model.PassbookSmsRecord(
+                        smsId = "sms:9001",
+                        senderAddress = sender,
+                        body = "CONFIDENTIAL VAULTED BANK ALERT CANARY-9001",
+                        timestampEpochMillis = 1_763_100_000_000L,
+                        category = "TRANSACTIONS",
+                    ),
+                ),
+            )
+
+            val emptyTelephonyRepo =
+                object : TelephonyThreadRepository {
+                    override suspend fun loadMessagesForThread(
+                        threadId: Long,
+                        fallbackAddress: String?,
+                    ): List<ThreadSmsRecord> = emptyList()
+
+                    override suspend fun resolveThreadId(address: String): Long? = null
+
+                    override suspend fun markThreadAsRead(
+                        threadId: Long,
+                        fallbackAddress: String?,
+                    ): Int = 0
+                }
+            val vm =
+                LiveConversationViewModel(
+                    scopedInboxRepository = scopedRepository,
+                    offlinePassbookRepository = offlinePassbookRepository,
+                    telephonyThreadRepository = emptyTelephonyRepo,
+                    outboundSmsCustodyHandler = outboundSmsCustodyHandler,
+                    smsRoleController = fakeRoleController(held = true),
+                    appMetadataDao = db.appMetadataDao(),
+                    starredMessageDao = db.starredMessageDao(),
+                    ioDispatcher = Dispatchers.Unconfined,
+                    draftSaveDebounceMs = 0L,
+                )
+
+            vm.bindConversation(senderAddress = sender, threadId = 900L)
+
+            assertTrue(
+                vm.uiState.value.messages
+                    .isEmpty(),
+            )
+        }
+
     private fun fakeRoleController(held: Boolean): SmsRoleController =
         object : SmsRoleController {
             override val packageName: String = "com.mysmsapp.privatesms"
