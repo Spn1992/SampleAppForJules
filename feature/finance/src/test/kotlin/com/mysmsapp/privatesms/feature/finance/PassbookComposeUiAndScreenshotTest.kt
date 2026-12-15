@@ -137,6 +137,14 @@ class PassbookComposeUiAndScreenshotTest {
         return vm
     }
 
+    private fun waitForText(text: String) {
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            composeRule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.waitForIdle()
+    }
+
     @Test
     fun `renders Passbook screen, captures screenshots, links to source SMS, and updates spend chart on reclassification`() {
         val viewModel = createSeededViewModel()
@@ -203,7 +211,7 @@ class PassbookComposeUiAndScreenshotTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("state_chip_POSTED_EXPENSE").performClick()
         composeRule.onNodeWithTag("save_override_button").performClick()
-        composeRule.waitForIdle()
+        waitForText("₹13,499")
 
         composeRule.onNodeWithText("₹13,499").assertIsDisplayed()
 
